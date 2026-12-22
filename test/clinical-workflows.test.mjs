@@ -135,6 +135,8 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
     });
 
     await t.test('authorized staff export full or date-filtered records without private workflow data', async () => {
+      const patientAlert = 'Avoid the left forelimb for blood draws.';
+      await db.query('UPDATE registry.patient SET alerts=$2 WHERE id=$1', [visit.patient_id, patientAlert]);
       await request(exportPath + 'pdf', tech, 403);
       await request(exportPath + 'pdf?from=2026-12-01&to=2026-01-01', vet, 400);
       const { data: encounter } = await request(path + '/visit', vet);
@@ -146,6 +148,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       assert.equal(res.headers.get('content-type'), 'application/pdf');
       const { text: data } = await extractText(pdf, { mergePages: true });
       assert.match(data, /Clinical record export/);
+      assert.match(data, /Patient alerts: Avoid the left forelimb for blood draws\./);
       assert.match(data, /Dental aftercare/);
       assert.match(data, /Surgery consent/);
       assert.match(data, /Мария 王/);
@@ -154,6 +157,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       assert.doesNotMatch(data, /Internal case discussion|Call owner/);
       const structured = (await request(exportPath + 'json?from=' + today + '&to=' + today, vet)).data;
       assert.equal(structured.patient.name, visit.patient);
+      assert.equal(structured.patient.alerts, patientAlert);
       assert.ok(structured.records.length >= 3);
       assert.ok(structured.records.every(row => row.date === today));
       const { data: filtered } = await request(exportPath + 'json?to=2020-01-01', vet);

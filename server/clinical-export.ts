@@ -13,6 +13,7 @@ const range = z.object({ from: date.optional(), to: date.optional() })
 type Detail = { date: string; title: string; fields: Record<string, unknown> };
 const fieldLabels: Record<string, string> = {
   SOAP: 'SOAP', weight_kg: 'Weight (kg)', venom: 'VeNom code', signed_at: 'Signed at (UTC)', recorded_at: 'Recorded at (UTC)',
+  alerts: 'Patient alerts',
 };
 function detailLines(fields: Record<string, unknown>): string[] {
   return Object.entries(fields).flatMap(([key, value]) => {
@@ -35,7 +36,7 @@ export class ClinicalExportController {
     const { from = null, to = null } = parse(range, rawRange);
     const record = await transaction(async db => {
       await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
-      const patient = found((await db.query(`SELECT p.name,p.species,p.breed,p.sex,p.birth_date::text,p.microchip,
+      const patient = found((await db.query(`SELECT p.name,p.species,p.breed,p.sex,p.birth_date::text,p.microchip,p.alerts,
         t.name AS clinic,l.time_zone FROM registry.patient p JOIN identity.tenant t ON t.id=p.tenant_id
         JOIN identity.location l ON (l.tenant_id,l.id)=(p.tenant_id,$2) WHERE (p.tenant_id,p.id)=($1,$3)`,
       [...scope, patientId])).rows[0], 'Patient');
