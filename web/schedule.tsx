@@ -54,7 +54,7 @@ export function Schedule({ rows, clinic, day, setDay, book, onChange }: {
           <button className="btn icon-btn" aria-label="Previous day" onClick={() => shift(-1)}><Icon name="back" /></button>
           <input aria-label="Schedule date" type="date" value={day} onChange={e => { if (e.target.value) setDay(e.target.value); }} />
           <button className="btn icon-btn" aria-label="Next day" onClick={() => shift(1)}><Icon name="arrow" /></button>
-          <button className="btn" onClick={() => setDay(clinic.today)}>Today</button>
+          <button className="btn" onClick={() => setDay('')}>Today</button>
         </div>
       </div>
       <AppointmentTable rows={rows} clinic={clinic} onChange={onChange} />

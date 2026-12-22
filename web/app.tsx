@@ -24,20 +24,28 @@ function App() {
   const [booking, setBooking] = useState<{ patient?: Patient }>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
+  const [clinicError, setClinicError] = useState('');
   const [liveError, setLiveError] = useState('');
   const refresh = () => setRevision(v => v + 1);
   const activePage = page === 'visit' || page === 'checkout' ? 'board' : page;
-  const visibleDay = page === 'schedule' ? day : clinic?.today;
+  const scheduleDay = day || clinic?.today;
+  const visibleDay = page === 'schedule' ? scheduleDay : clinic?.today;
   useEffect(() => {
     const hashChange = () => { setRoute(route()); window.scrollTo(0, 0); };
     window.addEventListener('hashchange', hashChange);
-    api<Clinic>('clinic').then(info => { setClinic(info); setDay(info.today); }).catch(e => setError(errorText(e)));
     const events = new EventSource('/api/v1/board/events');
     events.onopen = () => { setLiveError(''); refresh(); };
     events.addEventListener('board', refresh);
     events.onerror = () => setLiveError('Live connection interrupted. Reconnecting…');
     return () => { window.removeEventListener('hashchange', hashChange); events.close(); };
   }, []);
+  useEffect(() => {
+    let current = true;
+    api<Clinic>('clinic').then(info => {
+      if (current) { setClinic(info); setClinicError(''); }
+    }).catch(e => { if (current) setClinicError(errorText(e)); });
+    return () => { current = false; };
+  }, [revision]);
   useEffect(() => {
     if (!visibleDay || !['overview', 'board', 'schedule'].includes(page)) return;
     let current = true;
@@ -62,18 +70,18 @@ function App() {
         {page === 'visit' ? 'Visit notes' : page === 'checkout' ? 'Checkout' : nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
         <span className="demo"><i /> Demo clinic</span></header>
       <main>
-        <Alert error={error} />
+        <Alert error={clinicError || error} />
         {liveError && ['board', 'schedule'].includes(page) && <p className="reconnecting" role="status">{liveError}</p>}
-        {!clinic && !error && <p role="status">Loading workspace…</p>}
+        {!clinic && !clinicError && <p role="status">Loading workspace…</p>}
         {clinic && <>
           {page === 'overview' && <Overview clinic={clinic} rows={rows} book={() => setBooking({})} onChange={refresh} />}
-          {page === 'schedule' && <Schedule clinic={clinic} rows={rows} day={day} setDay={setDay} book={() => setBooking({})} onChange={refresh} />}
+          {page === 'schedule' && <Schedule clinic={clinic} rows={rows} day={day || clinic.today} setDay={setDay} book={() => setBooking({})} onChange={refresh} />}
           {page === 'board' && <Board clinic={clinic} rows={rows} onChange={refresh} />}
           {page === 'clients' && <Registry book={patient => setBooking({ patient })} />}
           {(page === 'visit' || page === 'checkout') && id && <VisitScreen key={page + id} id={id} clinic={clinic} mode={page} onChange={refresh} />}
           {!nav.some(([key]) => key === page) && !((page === 'visit' || page === 'checkout') && id) &&
             <p>Page not found. <a href="#overview">Back to overview</a></p>}
-          {booking && <Booking clinic={clinic} day={page === 'schedule' ? day : clinic.today} patient={booking.patient} onClose={() => setBooking(undefined)}
+          {booking && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today} patient={booking.patient} onClose={() => setBooking(undefined)}
             onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}
         </>}
       </main>
