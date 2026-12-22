@@ -112,7 +112,7 @@ function AppointmentActions({ appointment: a, clinic, onChange, onRescheduled, o
   const [busy, setBusy] = useState(false);
   const [cancel, setCancel] = useState(false);
   const [early, setEarly] = useState(false);
-  const [reschedule, setReschedule] = useState(false);
+  const [reschedule, setReschedule] = useState<Pick<Appointment, 'version' | 'local_date' | 'local_time'>>();
   const available = flow[a.status] ?? [];
   async function update(status: Status, reason?: string, acknowledgeFuture = false) {
     if (status === 'cancelled' && reason === undefined) { setCancel(true); return; }
@@ -131,14 +131,15 @@ function AppointmentActions({ appointment: a, clinic, onChange, onRescheduled, o
   }
   async function move(event: FormEvent<HTMLFormElement>) {
     const data = formValues(event);
+    if (!reschedule) return;
     setBusy(true); setError('');
     try {
-      await api('appointments/' + a.id, 'PATCH', { ...data, version: a.version });
-      setReschedule(false); onRescheduled?.(data.date); onChange();
+      await api('appointments/' + a.id, 'PATCH', { ...data, version: reschedule.version });
+      setReschedule(undefined); onRescheduled?.(data.date); onChange();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
-  function closeDialog(close: (open: boolean) => void) {
-    if (!busy) { close(false); setError(''); }
+  function closeDialog(close: () => void) {
+    if (!busy) { close(); setError(''); }
   }
   return <>
     <div className="actions appointment-actions">
@@ -146,7 +147,7 @@ function AppointmentActions({ appointment: a, clinic, onChange, onRescheduled, o
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
       {!primaryAction && (a.status === 'booked' || a.status === 'confirmed') &&
-        <button className="btn compact" onClick={() => { setError(''); setReschedule(true); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
+        <button className="btn compact" onClick={() => { setError(''); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
       {available.length > 0 && (primaryAction
         ? <button className="btn compact soft" disabled={busy} onClick={() => update(available[0][0])}>{available[0][1]}</button>
         : <select aria-label={'Change status for ' + a.patient} className="compact action-select" disabled={busy} value=""
@@ -157,17 +158,17 @@ function AppointmentActions({ appointment: a, clinic, onChange, onRescheduled, o
     {!cancel && !early && !reschedule && <Alert error={error} />}
     {early && <Dialog title={'Check in ' + a.patient + ' early?'}
       hint={'This appointment is scheduled for ' + formatDay(a.local_date) + '. Confirm only if the patient is here now.'}
-      onClose={() => closeDialog(setEarly)}>
-      <Alert error={error} /><div className="dialog-actions"><button className="btn" disabled={busy} onClick={() => closeDialog(setEarly)}>Keep scheduled</button>
+      onClose={() => closeDialog(() => setEarly(false))}>
+      <Alert error={error} /><div className="dialog-actions"><button className="btn" disabled={busy} onClick={() => closeDialog(() => setEarly(false))}>Keep scheduled</button>
         <button className="btn primary" disabled={busy} onClick={() => update('checked_in', undefined, true)}>Confirm early check-in</button></div>
     </Dialog>}
     {reschedule && <Dialog title={'Reschedule ' + a.patient} hint={a.type + ' · ' + a.provider}
-      onClose={() => closeDialog(setReschedule)}>
+      onClose={() => closeDialog(() => setReschedule(undefined))}>
       <form onSubmit={move}><div className="form-grid">
-        <label>Date<input name="date" type="date" defaultValue={a.local_date} required /></label>
-        <label>Start time<input name="time" type="time" defaultValue={a.local_time} required /></label>
+        <label>Date<input name="date" type="date" defaultValue={reschedule.local_date} required /></label>
+        <label>Start time<input name="time" type="time" defaultValue={reschedule.local_time} required /></label>
       </div><Alert error={error} />
-      <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(setReschedule)}>Cancel</button>
+      <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(() => setReschedule(undefined))}>Cancel</button>
         <button className="btn primary" disabled={busy}>Save new time</button></div></form>
     </Dialog>}
     {cancel && <Dialog title={'Cancel ' + a.patient + '’s appointment?'} onClose={() => { if (!busy) setCancel(false); }}>

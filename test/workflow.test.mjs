@@ -95,7 +95,8 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const moved = await request(path, 200, 'PATCH', reschedule);
     assert.equal((await request(path)).local_time, '16:45');
     assert.equal(Date.parse(moved.ends_at) - Date.parse(moved.starts_at), 30 * 60000);
-    assert.match((await request(path, 409, 'PATCH', reschedule)).message, /Refresh the schedule/);
+    assert.match((await request(path, 409, 'PATCH', { ...reschedule, time: '16:50' })).message, /Refresh the schedule/);
+    assert.equal((await request(path)).local_time, '16:45');
     const nextDay = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
     const early = await request('appointments', 201, 'POST', { ...booking, date: nextDay });
     const earlyPath = 'appointments/' + early.id;
