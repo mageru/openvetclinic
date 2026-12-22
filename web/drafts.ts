@@ -19,6 +19,20 @@ export function writeDraft(key: string, value?: unknown) {
   }
 }
 
+export function clearUserDrafts(userId: string) {
+  try {
+    const prefixes = ['ovc:soap:' + userId + ':', 'ovc:invoice:' + userId + ':'];
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const key = sessionStorage.key(i);
+      if (key && prefixes.some(prefix => key.startsWith(prefix))) {
+        sessionStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 let navigationWarning = '';
 
 export function confirmNavigation() {

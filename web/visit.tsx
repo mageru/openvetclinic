@@ -61,7 +61,7 @@ function Notes({ appointment, user }: { appointment: Appointment; user: AuthUser
   const canWrite = can(user, 'clinical.write');
   const canSign = can(user, 'clinical.sign');
   const path = 'appointments/' + appointment.id + '/visit';
-  const draftKey = 'ovc:soap:' + appointment.id;
+  const draftKey = 'ovc:soap:' + user.id + ':' + appointment.id;
   useNavigationWarning(dirty, storageError
     ? 'Your SOAP edits could not be kept in this tab. Leave and lose them?'
     : 'Your SOAP edits are not saved to the visit record. Leave and keep them in this tab?');
@@ -144,7 +144,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   appointment: Appointment; clinic: Clinic; user: AuthUser; branding?: ClinicBranding; revision: number; onPaid: () => void;
 }) {
   const canWrite = can(user, 'billing.write');
-  const draftKey = 'ovc:invoice:' + appointment.id;
+  const draftKey = 'ovc:invoice:' + user.id + ':' + appointment.id;
   const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods }>(draftKey)
     ?? { lines: [makeLine(1)], method: 'cash' as const });
   const { lines, method } = draft;

@@ -4,7 +4,7 @@ import { ROLE_META } from '../shared/rbac.js';
 import { ApiError, api, applyBranding, can, errorText, formatDay } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Patient, Permission } from './api.js';
 import { BrandingScreen, PasswordDialog, TeamScreen } from './admin.js';
-import { confirmNavigation } from './drafts.js';
+import { clearUserDrafts, confirmNavigation } from './drafts.js';
 import { LoginScreen } from './login.js';
 import { Registry } from './registry.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
@@ -102,7 +102,17 @@ function App() {
   }, [appointmentPath, revision]);
 
   async function signOut() {
-    try { await api('auth/logout', 'POST', {}); } catch { /* ignore */ }
+    if (!confirmNavigation()) return;
+    setError('');
+    try {
+      await api('auth/logout', 'POST', {});
+    } catch (e) {
+      if (!(e instanceof ApiError && e.status === 401)) {
+        setError('Could not sign out: ' + errorText(e));
+        return;
+      }
+    }
+    if (user) clearUserDrafts(user.id);
     setUser(null);
     setBooking(undefined);
     setPasswordModal(false);
