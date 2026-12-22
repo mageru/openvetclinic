@@ -26,6 +26,7 @@ const icons = {
   lock: 'M5 11h14v10H5z M7 11V7a5 5 0 0 1 10 0v4',
   upload: 'M12 16V4m-5 5 5-5 5 5 M4 20h16',
   kennel: 'M3 10 12 4l9 6v10H3V10Z M9 20v-6a3 3 0 0 1 6 0v6',
+  grip: 'M9 5.5v1M9 11.5v1M9 17.5v1M15 5.5v1M15 11.5v1M15 17.5v1',
 };
 export function Icon({ name, size = 19 }: { name: keyof typeof icons; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"

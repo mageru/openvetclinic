@@ -1,27 +1,13 @@
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
-import { api, ApiError, can, errorText, formatDay, formatTime } from './api.js';
+import { useEffect, useRef, useState } from 'react';
+import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { api, ApiError, can, errorText, formatDay, formatTime, labels } from './api.js';
 import type { Appointment, AuthUser, Client, Clinic, Patient, RosterResponse, StaffShift, Status } from './api.js';
+import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
 import { Alert, Badge, Dialog, Empty, Icon, PetIcon, RoleBadge, formValues } from './ui.js';
 
-const flow: Partial<Record<Status, [Status, string][]>> = {
-  booked: [['checked_in', 'Check in'], ['confirmed', 'Confirm'], ['no_show', 'Mark no-show'], ['cancelled', 'Cancel booking']],
-  confirmed: [['checked_in', 'Check in'], ['no_show', 'Mark no-show'], ['cancelled', 'Cancel booking']],
-  checked_in: [['in_room', 'Move to room'], ['with_doctor', 'With doctor'], ['cancelled', 'Cancel booking']],
-  in_room: [['with_doctor', 'With doctor'], ['ready_for_checkout', 'Ready for checkout']],
-  with_doctor: [['ready_for_checkout', 'Ready for checkout']],
-  ready_for_checkout: [['with_doctor', 'Return to doctor']],
-};
 const locationLabel: Partial<Record<Status, string>> = {
   checked_in: 'Lobby', in_room: 'Exam room', with_doctor: 'Exam room', ready_for_checkout: 'Front desk',
 };
-const boardLanes: { name: string; statuses: Status[]; color: string }[] = [
-  { name: 'Expected', statuses: ['booked', 'confirmed'], color: 'neutral' },
-  { name: 'Checked in', statuses: ['checked_in'], color: 'amber' },
-  { name: 'In care', statuses: ['in_room', 'with_doctor'], color: 'blue' },
-  { name: 'Ready to pay', statuses: ['ready_for_checkout'], color: 'violet' },
-  { name: 'Checked out', statuses: ['checked_out'], color: 'green' },
-];
 
 function shiftSummaryFor(shifts: StaffShift[], staffId: string): string {
   const items = shifts.filter(s => s.staff_id === staffId);
@@ -176,46 +162,293 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange }: {
 
 const boardConnection = { connecting: 'Connecting…', live: 'Live board', degraded: 'Delayed updates · reconnecting', reconnecting: 'Reconnecting…' };
 
+interface DragState {
+  appointment: Appointment;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  x: number;
+  y: number;
+  offsetX: number;
+  offsetY: number;
+  width: number;
+  active: boolean;
+  fromHandle: boolean;
+  hoverLaneId: string | null;
+}
+
 export function Board({ rows, clinic, user, onChange, connection = 'live', pending = false, showSnapshot = true }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void;
   connection?: keyof typeof boardConnection; pending?: boolean; showSnapshot?: boolean;
 }) {
   const today = formatDay(clinic.today);
+  const canStatus = can(user, 'appointments.status');
   const [moveError, setMoveError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
+  const [movingIds, setMovingIds] = useState<string[]>([]);
+  const [earlyCheckIn, setEarlyCheckIn] = useState<Appointment>();
+  const [earlyError, setEarlyError] = useState('');
+  const [drag, setDrag] = useState<DragState | null>(null);
+  const dragRef = useRef<DragState | null>(null);
+  const lanesRef = useRef<HTMLDivElement>(null);
+  const laneEls = useRef<Record<string, HTMLElement | null>>({});
+  const moveCardRef = useRef<(appointment: Appointment, status: Status, acknowledgeFuture?: boolean) => Promise<void>>(async () => {});
+
+  async function moveCard(appointment: Appointment, status: Status, acknowledgeFuture = false) {
+    if (status === 'checked_in' && appointment.local_date > clinic.today && !acknowledgeFuture) {
+      setEarlyError('');
+      setEarlyCheckIn(appointment);
+      return;
+    }
+    setMoveError('');
+    setMovingIds(ids => ids.includes(appointment.id) ? ids : [...ids, appointment.id]);
+    try {
+      await api('appointments/' + appointment.id + '/status', 'POST', {
+        status, version: appointment.version, acknowledge_future: acknowledgeFuture,
+      });
+      setEarlyCheckIn(undefined);
+      setEarlyError('');
+      const toLane = laneForStatus(status);
+      setAnnouncement(`Moved ${appointment.patient} to ${toLane ? `${toLane.name} (${labels[status]})` : labels[status]}.`);
+      onChange();
+    } catch (e) {
+      if (acknowledgeFuture) {
+        setEarlyError(errorText(e));
+        if (e instanceof ApiError && e.status === 409) onChange();
+      } else {
+        setMoveError(appointment.patient + ': ' + errorText(e));
+        onChange();
+      }
+    } finally {
+      setMovingIds(ids => ids.filter(id => id !== appointment.id));
+    }
+  }
+  moveCardRef.current = moveCard;
+
+  const isTrackingDrag = drag !== null;
+  useEffect(() => {
+    if (!isTrackingDrag) return;
+    function findLaneAt(clientX: number, clientY: number): string | null {
+      const scroller = lanesRef.current;
+      const boardRect = scroller?.getBoundingClientRect();
+      if (boardRect && (clientX < boardRect.left || clientX > boardRect.right || clientY < boardRect.top || clientY > boardRect.bottom)) {
+        return null;
+      }
+      for (const lane of boardLanes) {
+        const el = laneEls.current[lane.id];
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        const left = boardRect ? Math.max(rect.left, boardRect.left) : rect.left;
+        const right = boardRect ? Math.min(rect.right, boardRect.right) : rect.right;
+        const top = boardRect ? Math.max(rect.top, boardRect.top) : rect.top;
+        const bottom = boardRect ? Math.min(rect.bottom, boardRect.bottom) : rect.bottom;
+        if (left < right && top < bottom && clientX >= left && clientX <= right && clientY >= top && clientY <= bottom) {
+          return lane.id;
+        }
+      }
+      return null;
+    }
+    let rafId = 0;
+    function stopAutoScroll() {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }
+    function tickAutoScroll() {
+      rafId = 0;
+      const current = dragRef.current;
+      const scroller = lanesRef.current;
+      if (!current?.active || !scroller) return;
+      const rect = scroller.getBoundingClientRect();
+      if (current.y < rect.top || current.y > rect.bottom) return;
+      let delta = 0;
+      if (current.x >= rect.left && current.x < rect.left + 56) delta = -10;
+      else if (current.x <= rect.right && current.x > rect.right - 56) delta = 10;
+      if (delta === 0) return;
+      const prev = scroller.scrollLeft;
+      scroller.scrollLeft += delta;
+      if (scroller.scrollLeft !== prev) {
+        const hoverLaneId = findLaneAt(current.x, current.y);
+        if (hoverLaneId !== current.hoverLaneId) {
+          const updated: DragState = { ...current, hoverLaneId };
+          dragRef.current = updated;
+          setDrag(updated);
+        }
+        rafId = window.requestAnimationFrame(tickAutoScroll);
+      }
+    }
+    function onPointerMove(e: PointerEvent) {
+      const current = dragRef.current;
+      if (!current || e.pointerId !== current.pointerId) return;
+      const dist = Math.hypot(e.clientX - current.startX, e.clientY - current.startY);
+      const threshold = current.fromHandle ? 4 : 6;
+      if (!current.active && dist < threshold) return;
+      if (!current.active) window.getSelection()?.removeAllRanges();
+      if (e.cancelable) e.preventDefault();
+      const next: DragState = {
+        ...current, active: true, x: e.clientX, y: e.clientY, hoverLaneId: findLaneAt(e.clientX, e.clientY),
+      };
+      dragRef.current = next;
+      setDrag(next);
+      if (!rafId) rafId = window.requestAnimationFrame(tickAutoScroll);
+    }
+    function onPointerUp(e: PointerEvent) {
+      const current = dragRef.current;
+      if (!current || e.pointerId !== current.pointerId) return;
+      stopAutoScroll();
+      dragRef.current = null;
+      setDrag(null);
+      if (!current.active) return;
+      const targetLaneId = findLaneAt(e.clientX, e.clientY);
+      const targetLane = boardLanes.find(l => l.id === targetLaneId);
+      if (!targetLane) return;
+      const target = dropTargetForLane(current.appointment.status, targetLane);
+      if (target) {
+        void moveCardRef.current(current.appointment, target.status);
+      } else {
+        const reason = invalidDropReason(current.appointment.status, targetLane);
+        if (reason) setMoveError(`${current.appointment.patient}: ${reason}`);
+      }
+    }
+    function onPointerCancel(e: PointerEvent) {
+      if (dragRef.current?.pointerId === e.pointerId) {
+        stopAutoScroll();
+        dragRef.current = null;
+        setDrag(null);
+      }
+    }
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && dragRef.current) {
+        stopAutoScroll();
+        dragRef.current = null;
+        setDrag(null);
+      }
+    }
+    window.addEventListener('pointermove', onPointerMove, { passive: false });
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerCancel);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      stopAutoScroll();
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isTrackingDrag]);
+
+  function startPointerDrag(e: ReactPointerEvent, appointment: Appointment, fromHandle: boolean) {
+    if (!canDragStatus(appointment.status, canStatus) || movingIds.includes(appointment.id)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (!fromHandle) {
+      if (e.pointerType === 'touch') return;
+      if ((e.target as HTMLElement).closest('button, a, select, input, textarea, label')) return;
+    } else {
+      e.stopPropagation();
+      if (e.pointerType !== 'touch') e.preventDefault();
+    }
+    const cardEl = (e.currentTarget as HTMLElement).closest('article') ?? (e.currentTarget as HTMLElement);
+    const rect = cardEl.getBoundingClientRect();
+    const next: DragState = {
+      appointment, pointerId: e.pointerId, startX: e.clientX, startY: e.clientY,
+      x: e.clientX, y: e.clientY, offsetX: e.clientX - rect.left, offsetY: e.clientY - rect.top,
+      width: rect.width, active: false, fromHandle, hoverLaneId: null,
+    };
+    dragRef.current = next;
+    setDrag(next);
+  }
+
+  const activeDrag = drag?.active ? drag : null;
+  const hoverTarget = activeDrag && activeDrag.hoverLaneId
+    ? (() => {
+        const lane = boardLanes.find(l => l.id === activeDrag.hoverLaneId);
+        return lane ? dropTargetForLane(activeDrag.appointment.status, lane) : null;
+      })()
+    : null;
+
   return <>
     <header className="page-head"><div><div className="eyebrow">CLINIC OPERATIONS</div><h1>Status board</h1>
-      <p>Track arrivals, visits and checkout across the clinic today.</p></div>
+      <p>{canStatus
+        ? 'Track arrivals, visits and checkout across the clinic today. Drag cards between allowed lanes or use Move on any card.'
+        : 'Track arrivals, visits and checkout across the clinic today.'}</p></div>
       <span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span></header>
+    <p className="sr-only" aria-live="polite">{announcement}</p>
     <Alert error={moveError} />
     {pending && <p role="status">Loading status board…</p>}
     {showSnapshot && <><p className="board-scroll-hint">Scroll horizontally to see all five lanes <Icon name="arrow" size={16} /></p>
-    <div className="lanes" tabIndex={0} aria-label="Status board lanes" role="region">{boardLanes.map(lane => {
+    <div ref={lanesRef} className={'lanes' + (activeDrag ? ' lanes-dragging' : '')} tabIndex={0} aria-label="Status board lanes" role="region">{boardLanes.map(lane => {
       const entries = rows.filter(a => lane.statuses.includes(a.status));
-      return <section className="lane" key={lane.name} aria-label={lane.name}>
+      const dropTarget = activeDrag ? dropTargetForLane(activeDrag.appointment.status, lane) : null;
+      const isOrigin = activeDrag ? lane.statuses.includes(activeDrag.appointment.status) : false;
+      const isOver = Boolean(activeDrag && activeDrag.hoverLaneId === lane.id && dropTarget);
+      const laneClass = 'lane'
+        + (dropTarget ? ' lane-drop-valid' : '')
+        + (isOver ? ' lane-drop-over' : '')
+        + (activeDrag && !dropTarget && !isOrigin ? ' lane-drop-invalid' : '');
+      return <section className={laneClass} key={lane.id} data-lane={lane.id} aria-label={lane.name}
+        ref={el => { laneEls.current[lane.id] = el; }}>
         <h2><i className={'dot-' + lane.color} />{lane.name}<span>{entries.length}</span></h2>
+        {dropTarget && <p className="lane-drop-banner">Drop to {dropTarget.label.toLowerCase()}</p>}
+        {activeDrag && !dropTarget && lane.id === 'checked_out' && activeDrag.appointment.status === 'ready_for_checkout' &&
+          <p className="lane-drop-hint">Complete via Checkout</p>}
         {entries.map(a => {
           const appointmentDay = formatDay(a.starts_at, clinic.time_zone);
-          return <article className="panel board-card" key={a.id}>
-            <div className="table-patient"><PetIcon species={a.species} /><div><h3 title={a.patient}>{a.patient}</h3><small>{a.client}</small></div></div>
+          const draggable = canDragStatus(a.status, canStatus);
+          const isBeingDragged = activeDrag?.appointment.id === a.id;
+          const moving = movingIds.includes(a.id);
+          const cardClass = 'panel board-card'
+            + (draggable ? ' board-card-draggable' : '')
+            + (isBeingDragged ? ' board-card-dragging' : '')
+            + (moving ? ' board-card-moving' : '');
+          return <article className={cardClass} key={a.id} data-appointment-id={a.id} data-draggable={draggable ? 'true' : undefined}
+            onPointerDown={draggable ? e => startPointerDrag(e, a, false) : undefined}>
+            <div className="board-card-head">
+              <div className="table-patient"><PetIcon species={a.species} /><div><h3 title={a.patient}>{a.patient}</h3><small>{a.client}</small></div></div>
+              {draggable && <span className="drag-handle" aria-hidden="true" title="Drag to move between lanes"
+                onPointerDown={e => startPointerDrag(e, a, true)}><Icon name="grip" size={16} /></span>}
+            </div>
             {a.alerts && <p className="patient-alert">Alert: {a.alerts}</p>}
             {appointmentDay !== today && <p><strong>{appointmentDay}</strong></p>}
             <p>{a.type} · {formatTime(a.starts_at, clinic)}</p>
             <small>{a.provider}{a.technician ? ` · Tech: ${a.technician}` : ''}</small>
             <p className="board-status"><Badge status={a.status} /></p>
             {locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
-            <AppointmentActions appointment={a} clinic={clinic} user={user} onChange={() => { setMoveError(''); onChange(); }}
+            {moving && <small role="status">Moving…</small>}
+            <AppointmentActions appointment={a} clinic={clinic} user={user} disabled={moving}
+              onChange={() => { setMoveError(''); onChange(); }}
+              onMoved={(moved, status) => {
+                const toLane = laneForStatus(status);
+                setAnnouncement(`Moved ${moved.patient} to ${toLane ? `${toLane.name} (${labels[status]})` : labels[status]}.`);
+              }}
               onConflict={message => { setMoveError(message); onChange(); }} primaryAction />
           </article>;
         })}
         {!entries.length && <p className="lane-empty">No patients</p>}
       </section>;
     })}</div></>}
+    {activeDrag && <div className="panel board-card board-drag-ghost" aria-hidden="true"
+      style={{ width: activeDrag.width, transform: `translate3d(${activeDrag.x - activeDrag.offsetX}px, ${activeDrag.y - activeDrag.offsetY}px, 0) rotate(1deg)` }}>
+      <div className="table-patient"><PetIcon species={activeDrag.appointment.species} />
+        <div><h3>{activeDrag.appointment.patient}</h3><small>{activeDrag.appointment.client}</small></div></div>
+      <p className="board-status"><Badge status={activeDrag.appointment.status} /></p>
+      {hoverTarget && <span className="board-drag-ghost-target">{hoverTarget.label}</span>}
+    </div>}
+    {earlyCheckIn && <Dialog title={'Check in ' + earlyCheckIn.patient + ' early?'}
+      hint={'This appointment is scheduled for ' + formatDay(earlyCheckIn.local_date) + '. Confirm only if the patient is here now.'}
+      onClose={() => { if (!movingIds.includes(earlyCheckIn.id)) { setEarlyCheckIn(undefined); setEarlyError(''); } }}>
+      <Alert error={earlyError} />
+      <div className="dialog-actions">
+        <button className="btn" disabled={movingIds.includes(earlyCheckIn.id)} onClick={() => { setEarlyCheckIn(undefined); setEarlyError(''); }}>Keep scheduled</button>
+        <button className="btn primary" disabled={movingIds.includes(earlyCheckIn.id)} onClick={() => void moveCard(earlyCheckIn, 'checked_in', true)}>Confirm early check-in</button>
+      </div>
+    </Dialog>}
   </>;
 }
 
-function AppointmentActions({ appointment: a, clinic, user, onChange, onRescheduled, onConflict, primaryAction = false }: {
+function AppointmentActions({ appointment: a, clinic, user, onChange, onRescheduled, onConflict, onMoved, disabled = false, primaryAction = false }: {
   appointment: Appointment; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
-  onConflict?: (message: string) => void; primaryAction?: boolean;
+  onConflict?: (message: string) => void; onMoved?: (appointment: Appointment, status: Status) => void; disabled?: boolean; primaryAction?: boolean;
 }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -228,7 +461,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const canVisit = can(user, 'clinical.read');
   const canBilling = can(user, 'billing.read');
   const available = canStatus ? (flow[a.status] ?? []) : [];
-
+  const isDisabled = busy || disabled;
   async function update(status: Status, reason?: string, acknowledgeFuture = false) {
     if (status === 'cancelled' && reason === undefined) { setCancel(true); return; }
     if (status === 'checked_in' && a.local_date > clinic.today && !acknowledgeFuture) { setEarly(true); return; }
@@ -237,7 +470,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       await api('appointments/' + a.id + '/status', 'POST', {
         status, reason, version: a.version, acknowledge_future: acknowledgeFuture,
       });
-      setCancel(false); setEarly(false); onChange();
+      setCancel(false); setEarly(false); onMoved?.(a, status); onChange();
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && onConflict && !cancel && !early) {
         onConflict(a.patient + ': ' + errorText(e));
@@ -295,8 +528,15 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       {!primaryAction && canBook && a.needs_scheduling_review &&
         <button className="btn compact soft" disabled={busy} onClick={() => void resolveReview()}>Dismiss review</button>}
       {available.length > 0 && (primaryAction
-        ? <button className="btn compact soft" disabled={busy} onClick={() => update(available[0][0])}>{available[0][1]}</button>
-        : <select aria-label={'Change status for ' + a.patient} className="compact action-select" disabled={busy} value=""
+        ? <>
+          <button className="btn compact soft" disabled={isDisabled} onClick={() => update(available[0][0])}>{available[0][1]}</button>
+          <select aria-label={'Move ' + a.patient} className="compact action-select board-move-select" disabled={isDisabled} value=""
+            onChange={e => { if (e.target.value) void update(e.target.value as Status); }}>
+            <option value="">Move…</option>
+            {available.map(([status, label]) => <option key={status} value={status}>{moveOptionLabel(a.status, status, label)}</option>)}
+          </select>
+        </>
+        : <select aria-label={'Change status for ' + a.patient} className="compact action-select" disabled={isDisabled} value=""
           onChange={e => { if (e.target.value) void update(e.target.value as Status); }}>
           <option value="">Change status</option>{available.map(([status, label]) => <option key={status} value={status}>{label}</option>)}</select>)}
       {!hasAnyAction && <small>—</small>}
@@ -316,7 +556,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         <label>{reschedule.provider_role === 'technician' ? 'Technician' : 'Provider'}
           <select name="provider_id" required defaultValue={reschedule.provider_id}>
             {!eligibleProviders.some(p => p.id === reschedule.provider_id) && (
-              <option value={reschedule.provider_id}>{reschedule.provider} (inactive)</option>
+              <option value={reschedule.provider_id}>{a.provider} (inactive)</option>
             )}
             {eligibleProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
@@ -326,7 +566,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
             <select name="technician_id" required={reschedule.requires_technician} defaultValue={reschedule.technician_id ?? ''}>
               <option value="">{reschedule.requires_technician ? 'Select a technician' : 'None'}</option>
               {reschedule.technician_id && !clinic.technicians.some(t => t.id === reschedule.technician_id) && (
-                <option value={reschedule.technician_id}>{reschedule.technician} (inactive)</option>
+                <option value={reschedule.technician_id}>{a.technician} (inactive)</option>
               )}
               {clinic.technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
