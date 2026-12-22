@@ -19,6 +19,8 @@ Open [http://localhost:3000](http://localhost:3000). The command starts PostgreS
 
 The REST API is under `/api/v1`; the route reference is at [http://localhost:3000/api/docs](http://localhost:3000/api/docs).
 
+When upgrading a demo database with duplicate microchips, the migration clears the disputed number from every affected active record without choosing an owner. The original values and patient IDs are retained in `registry.microchip_review`. Verify the chip against the patient before re-entering it.
+
 ## Tests
 
 ```sh

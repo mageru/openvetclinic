@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
@@ -17,7 +18,29 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     url.pathname = '/' + dbName;
     const port = process.env.TEST_PORT ?? '3001';
     const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1' };
-    execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+    const legacy = new pg.Client({ connectionString: url.href });
+    await legacy.connect();
+    try {
+      await legacy.query(await readFile(new URL('../database/001_foundation.sql', import.meta.url), 'utf8'));
+      await legacy.query(await readFile(new URL('../database/demo.sql', import.meta.url), 'utf8'));
+      await legacy.query(`
+        CREATE TABLE public.schema_migration (name text PRIMARY KEY);
+        INSERT INTO public.schema_migration VALUES ('001_foundation.sql');
+        UPDATE registry.patient SET microchip = CASE name WHEN 'Maple' THEN 'Legacy-Chip' ELSE ' legacy-chip ' END
+        WHERE name IN ('Maple', 'Fig');
+      `);
+      execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+      const { rows } = await legacy.query(`
+        SELECT p.name, p.microchip, q.original_microchip FROM registry.patient p
+        LEFT JOIN registry.microchip_review q ON q.tenant_id=p.tenant_id AND q.patient_id=p.id
+        WHERE p.name IN ('Fig', 'Juniper', 'Maple') ORDER BY p.name
+      `);
+      assert.deepEqual(rows, [
+        { name: 'Fig', microchip: '', original_microchip: ' legacy-chip ' },
+        { name: 'Juniper', microchip: '985141000000003', original_microchip: null },
+        { name: 'Maple', microchip: '', original_microchip: 'Legacy-Chip' },
+      ]);
+    } finally { await legacy.end(); }
     server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let logs = '';
     server.stdout.on('data', chunk => { logs += chunk; });
