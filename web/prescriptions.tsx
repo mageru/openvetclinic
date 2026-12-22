@@ -74,8 +74,11 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
   const confirmPatient = useConfirmPatient(id, patient);
   const base = { drug, ingredients, route, frequency };
   const duplicate = result?.range?.min === result?.range?.max;
+  function clearCalculation() {
+    setResult(undefined); setError('');
+  }
   async function calculate() {
-    setError(''); setResult(undefined); setBusy(true);
+    clearCalculation(); setBusy(true);
     try {
       setResult(await api<Calculation>(path + '/calculate', 'POST', { ...base, weight_kg: weight, rate_mg_kg: rate }));
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
@@ -98,7 +101,7 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
     onClose={() => { if (!busy) close(); }}>
     <form onSubmit={submit}>
       <fieldset disabled={busy} className="visit-vitals"><legend>Medication &amp; dosing safety</legend>
-        <div className="form-grid" onChange={() => { setResult(undefined); setError(''); }}>
+        <div className="form-grid" onChange={clearCalculation}>
           <label>Drug or product name<input required maxLength={100} value={drug} onChange={e => setDrug(e.target.value)} /></label>
           <label>Ingredients (include excipients of concern)<input required maxLength={160} value={ingredients}
             placeholder="Separate ingredients with commas" onChange={e => setIngredients(e.target.value)} /></label>
@@ -122,7 +125,7 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
         </div>}
       </fieldset>
       {writer && <fieldset disabled={busy} className="visit-vitals"><legend>Prescription directions</legend>
-        <div className="form-grid">
+        <div className="form-grid" onChange={clearCalculation}>
           <label>Strength<input name="strength" inputMode="decimal" required onBlur={e => { e.target.value = normalizeInput(e.target.value); }} /></label>
           <label>Strength unit<select name="strength_unit"><Options values={strengthUnits} /></select></label>
           <label>Dose per administration<input inputMode="decimal" required value={dose} onChange={e => setDose(e.target.value)}
