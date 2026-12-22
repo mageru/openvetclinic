@@ -1,8 +1,10 @@
-import { Body, ConflictException, Controller, Get, Param, Post, Put } from '@nestjs/common';
+import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { hasPermission } from '../shared/rbac.js';
 import { parseWeight, weightError } from '../shared/weight.js';
-import { actor, audit, scope, transaction } from './db.js';
+import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import { audit, scope, transaction } from './db.js';
 import { recordTransition } from './scheduling.js';
 import { found, id, parse, required, text, version } from './validation.js';
 
@@ -55,25 +57,30 @@ async function signedNote(db: PoolClient, visitId: string) {
 
 @Controller('appointments/:appointmentId')
 export class VisitsController {
+  @RequirePermission('clinical.read')
   @Get('visit')
-  getVisit(@Param('appointmentId') rawId: string) {
+  getVisit(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId);
       const { rows: [current] } = await db.query(`SELECT ${fields} FROM clinical.note
         WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3`, [...scope, visit.id]);
-      await audit(db, 'visit.viewed', visit.id);
+      await audit(db, user.id, 'visit.viewed', visit.id);
       return { note: current ?? null };
     });
   }
 
+  @RequirePermission('clinical.write')
   @Put('visit/note')
-  saveNote(@Param('appointmentId') rawId: string, @Body() raw: unknown) {
+  saveNote(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
     const n = parse(note, raw);
+    if (n.sign && !hasPermission(user.role, 'clinical.sign')) {
+      throw new ForbiddenException('Only veterinarians or admins can sign and lock SOAP notes.');
+    }
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId, true);
-      const values = [...scope, visit.id, n.subjective, n.objective, n.assessment, n.plan, n.weight_kg, actor, n.sign];
+      const values = [...scope, visit.id, n.subjective, n.objective, n.assessment, n.plan, n.weight_kg, user.id, n.sign];
       const { rows: [updated] } = n.version === 0
         ? await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,subjective,objective,assessment,plan,weight_kg,author_id,signed_at)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $10 THEN now() END)
@@ -83,11 +90,12 @@ export class VisitsController {
           WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3 AND signed_at IS NULL AND version=$11 RETURNING ${fields}`,
           [...values, n.version]);
       if (!updated) throw new ConflictException('This note has changed or is signed. Keep your text and reopen the current note before trying again.');
-      await audit(db, n.sign ? 'note.signed' : 'note.saved', visit.id);
+      await audit(db, user.id, n.sign ? 'note.signed' : 'note.saved', visit.id);
       return updated;
     });
   }
 
+  @RequirePermission('billing.read')
   @Get('checkout')
   getCheckout(@Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
@@ -97,8 +105,9 @@ export class VisitsController {
     });
   }
 
+  @RequirePermission('billing.write')
   @Post('checkout')
-  pay(@Param('appointmentId') rawId: string, @Body() raw: unknown) {
+  pay(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
     const input = parse(checkout, raw);
     return transaction(async (db) => {
@@ -122,8 +131,8 @@ export class VisitsController {
         [...scope, invoice.id, total, input.method]);
       await db.query("UPDATE scheduling.appointment SET status='checked_out',status_at=now(),version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id=$3",
         [...scope, appointmentId]);
-      await audit(db, 'payment.recorded', invoice.id);
-      await recordTransition(db, appointmentId, visit.version + 1, 'checked_out');
+      await audit(db, user.id, 'payment.recorded', invoice.id);
+      await recordTransition(db, user.id, appointmentId, visit.version + 1, 'checked_out');
       return receipt(db, visit.id);
     });
   }

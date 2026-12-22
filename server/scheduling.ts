@@ -1,8 +1,9 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Patch, Post, Query, Sse } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, Sse } from '@nestjs/common';
 import pg, { type PoolClient } from 'pg';
-import { BehaviorSubject, interval, map, merge, Subject } from 'rxjs';
+import { BehaviorSubject, filter, interval, map, merge, Subject, takeUntil, timer } from 'rxjs';
 import { z } from 'zod';
-import { actor, audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
+import { CurrentUser, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
+import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
 
 const transitions = {
@@ -85,10 +86,10 @@ export async function publishBoardChange(db: PoolClient) {
   await db.query("SELECT pg_notify('ovc_board', '')");
 }
 
-export async function recordTransition(db: PoolClient, appointmentId: string, revision: number, status: Status, reason?: string) {
+export async function recordTransition(db: PoolClient, actorId: string, appointmentId: string, revision: number, status: Status, reason?: string) {
   await db.query(`INSERT INTO scheduling.transition (tenant_id, location_id, appointment_id, version, actor_id, status, reason)
-    VALUES ($1,$2,$3,$4,$5,$6,$7)`, [...scope, appointmentId, revision, actor, status, reason]);
-  await audit(db, 'appointment.' + status, appointmentId);
+    VALUES ($1,$2,$3,$4,$5,$6,$7)`, [...scope, appointmentId, revision, actorId, status, reason]);
+  await audit(db, actorId, 'appointment.' + status, appointmentId);
   await publishBoardChange(db);
 }
 
@@ -101,12 +102,13 @@ export class SchedulingController {
         (now() AT TIME ZONE l.time_zone)::date::text AS today
         FROM identity.location l JOIN identity.tenant t ON t.id=l.tenant_id
         WHERE l.tenant_id=$1 AND l.id=$2`, scope),
-      pool.query("SELECT id, name FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND role='veterinarian' ORDER BY name", scope),
+      pool.query("SELECT id, name FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND role='veterinarian' AND active=true ORDER BY name", scope),
       pool.query('SELECT id, name, duration_minutes FROM scheduling.appointment_type WHERE tenant_id=$1 ORDER BY name', [tenant]),
     ]);
     return { ...found(clinic, 'Clinic'), providers, types };
   }
 
+  @RequirePermission('appointments.read')
   @Get('appointments')
   async list(@Query('date') rawDate?: string) {
     const day = parse(date.optional(), rawDate);
@@ -116,18 +118,32 @@ export class SchedulingController {
       ORDER BY a.starts_at, a.id`, [...scope, day])).rows;
   }
 
+  @RequirePermission('appointments.read')
   @Get('appointments/:appointmentId')
   async appointment(@Param('appointmentId') rawId: string) {
     return found((await pool.query(appointments + ' AND a.id=$3', [...scope, parse(id, rawId)])).rows[0], 'Appointment');
   }
 
+  @RequirePermission('appointments.read')
   @Sse('board/events')
-  events() {
-    return merge(changes, listenerHealthy, interval(15000)).pipe(map(() => ({
-      type: 'board', data: listenerHealthy.value ? 'live' : 'degraded',
-    })));
+  events(@Req() req: AuthedRequest) {
+    const tokenHash = req.sessionTokenHash;
+    const staffId = req.user?.id;
+    const ttlMs = Math.max(0, (req.sessionExpiresAt ?? Date.now()) - Date.now());
+    const revoked$ = sessionRevocations.pipe(
+      filter(ev =>
+        (Boolean(tokenHash) && ev.tokenHash === tokenHash)
+        || (Boolean(staffId) && ev.staffId === staffId && (!ev.keepTokenHash || ev.keepTokenHash !== tokenHash))),
+    );
+    return merge(changes, listenerHealthy, interval(15000)).pipe(
+      takeUntil(merge(revoked$, timer(ttlMs))),
+      map(() => ({
+        type: 'board', data: listenerHealthy.value ? 'live' : 'degraded',
+      })),
+    );
   }
 
+  @RequirePermission('appointments.read')
   @Get('board')
   async board() {
     return (await pool.query(appointments + `
@@ -141,8 +157,9 @@ export class SchedulingController {
       ORDER BY a.starts_at, a.id`, scope)).rows;
   }
 
+  @RequirePermission('appointments.book')
   @Post('appointments')
-  async book(@Body() raw: unknown) {
+  async book(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const entry = parse(booking, raw);
     return transaction(async (db) => {
         const start = await localStart(db, entry.date, entry.time);
@@ -152,18 +169,19 @@ export class SchedulingController {
             $6::timestamptz + make_interval(mins => t.duration_minutes), $7
           FROM identity.location l
           JOIN registry.patient p ON p.tenant_id=l.tenant_id AND p.id=$3
-          JOIN identity.staff s ON (s.tenant_id,s.location_id)=(l.tenant_id,l.id) AND s.id=$4 AND s.role='veterinarian'
+          JOIN identity.staff s ON (s.tenant_id,s.location_id)=(l.tenant_id,l.id) AND s.id=$4 AND s.role='veterinarian' AND s.active=true
           JOIN scheduling.appointment_type t ON t.tenant_id=l.tenant_id AND t.id=$5
           WHERE l.tenant_id=$1 AND l.id=$2 RETURNING id, status, version`,
           [...scope, entry.patient_id, entry.provider_id, entry.type_id, start, entry.reason]);
         const row = found(result, 'Patient, provider or appointment type');
-        await recordTransition(db, row.id, row.version, 'booked');
+        await recordTransition(db, user.id, row.id, row.version, 'booked');
         return row;
     }).catch(bookingConflict);
   }
 
+  @RequirePermission('appointments.book')
   @Patch('appointments/:appointmentId')
-  reschedule(@Param('appointmentId') rawId: string, @Body() raw: unknown) {
+  reschedule(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
     const input = parse(rescheduling, raw);
     return transaction(async db => {
@@ -175,15 +193,16 @@ export class SchedulingController {
       if (!updated) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
       }
-      await audit(db, 'appointment.rescheduled', appointmentId);
+      await audit(db, user.id, 'appointment.rescheduled', appointmentId);
       await publishBoardChange(db);
       return updated;
     }).catch(bookingConflict);
   }
 
+  @RequirePermission('appointments.status')
   @Post('appointments/:appointmentId/status')
   @HttpCode(200)
-  advance(@Param('appointmentId') rawId: string, @Body() raw: unknown) {
+  advance(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
     const next = parse(change, raw);
     return transaction(async (db) => {
@@ -207,7 +226,7 @@ export class SchedulingController {
         await db.query('INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id) VALUES ($1,$2,$3,$4)',
           [...values, row.patient_id]);
       }
-      await recordTransition(db, appointmentId, updated.version, next.status, next.reason);
+      await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason);
       return updated;
     });
   }

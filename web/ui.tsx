@@ -1,7 +1,8 @@
 import { useEffect, useRef } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { Appointment, Status } from './api.js';
+import type { Appointment, Role, Status } from './api.js';
 import { labels } from './api.js';
+import { ROLE_META } from '../shared/rbac.js';
 
 const icons = {
   home: 'M3 10.5 12 3l9 7.5V21H3z M9 21v-7h6v7',
@@ -19,6 +20,11 @@ const icons = {
   file: 'M6 3h8l4 4v14H6z M14 3v5h4m-9 4h6m-6 4h6',
   back: 'M19 12H4m6-6-6 6 6 6',
   trash: 'M4 7h16m-13 0 1 13h8l1-13M9 7V4h6v3',
+  shield: 'M12 3 4 6v6c0 5 3.4 8.5 8 9 4.6-.5 8-4 8-9V6l-8-3Z',
+  palette: 'M12 3a9 9 0 0 0 0 18h1.5a2.5 2.5 0 0 0 0-5H13a1.5 1.5 0 0 1 0-3h4a4 4 0 0 0 4-4 6 6 0 0 0-9-6Z M8 10h.01M12 7h.01M16 10h.01',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4 M16 17l5-5-5-5 M21 12H9',
+  lock: 'M5 11h14v10H5z M7 11V7a5 5 0 0 1 10 0v4',
+  upload: 'M12 16V4m-5 5 5-5 5 5 M4 20h16',
 };
 export function Icon({ name, size = 19 }: { name: keyof typeof icons; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -26,6 +32,9 @@ export function Icon({ name, size = 19 }: { name: keyof typeof icons; size?: num
 }
 export function Badge({ status }: { status: Status }) {
   return <span className={`badge badge-${status}`}><i />{labels[status]}</span>;
+}
+export function RoleBadge({ role }: { role: Role }) {
+  return <span className={`badge role-${role}`}><i />{ROLE_META[role].label}</span>;
 }
 export function PetIcon({ species }: { species: string }) {
   return <span className={`pet-icon pet-${species.toLowerCase()}`}><Icon name="paw" size={18} /></span>;
@@ -48,6 +57,9 @@ export function Dialog({ title, hint, onClose, children }: { title: string; hint
 export function formValues(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
   return Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
+}
+export function initials(name: string) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('') || 'OV';
 }
 export function PatientBanner({ appointment, weight }: { appointment: Appointment; weight?: number | null }) {
   return <div className={weight === undefined ? 'identity panel' : 'identity panel sticky-identity'}><PetIcon species={appointment.species} /><div>

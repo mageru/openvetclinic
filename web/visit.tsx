@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { parseWeight, weightError } from '../shared/weight.js';
-import { api, errorText, formatDay, formatTime, methods, money } from './api.js';
-import type { Appointment, Clinic, Note, Receipt } from './api.js';
+import { api, can, errorText, formatDay, formatTime, methods, money } from './api.js';
+import type { Appointment, AuthUser, Clinic, ClinicBranding, Note, Receipt } from './api.js';
 import { Alert, Dialog, Icon, PatientBanner } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 
@@ -13,8 +13,8 @@ const soap = [
 ] as const;
 const blank: Note = { version: 0, subjective: '', objective: '', assessment: '', plan: '', weight_kg: null, signed_at: null };
 
-export function VisitScreen({ id, clinic, mode, revision, onChange }: {
-  id: string; clinic: Clinic; mode: 'visit' | 'checkout'; revision: number; onChange: () => void;
+export function VisitScreen({ id, clinic, user, branding, mode, revision, onChange }: {
+  id: string; clinic: Clinic; user: AuthUser; branding?: ClinicBranding; mode: 'visit' | 'checkout'; revision: number; onChange: () => void;
 }) {
   const [appointment, setAppointment] = useState<Appointment>();
   const [error, setError] = useState('');
@@ -40,8 +40,8 @@ export function VisitScreen({ id, clinic, mode, revision, onChange }: {
     <Alert error={error} />
     {!appointment && !error && <p role="status">Loading visit…</p>}
     {appointment && <>
-      {mode === 'visit' ? <Notes appointment={appointment} />
-        : <><PatientBanner appointment={appointment} /><Checkout appointment={appointment} clinic={clinic}
+      {mode === 'visit' ? <Notes appointment={appointment} user={user} />
+        : <><PatientBanner appointment={appointment} /><Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
           revision={checkoutRevision + focused} onPaid={() => {
           setAppointment({ ...appointment, status: 'checked_out' }); onChange();
         }} /></>}
@@ -49,7 +49,7 @@ export function VisitScreen({ id, clinic, mode, revision, onChange }: {
   </>;
 }
 
-function Notes({ appointment }: { appointment: Appointment }) {
+function Notes({ appointment, user }: { appointment: Appointment; user: AuthUser }) {
   const [note, setNote] = useState<Note>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -58,14 +58,16 @@ function Notes({ appointment }: { appointment: Appointment }) {
   const [dirty, setDirty] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [conflict, setConflict] = useState('');
+  const canWrite = can(user, 'clinical.write');
+  const canSign = can(user, 'clinical.sign');
   const path = 'appointments/' + appointment.id + '/visit';
-  const draftKey = 'ovc:soap:' + appointment.id;
+  const draftKey = 'ovc:soap:' + user.id + ':' + appointment.id;
   useNavigationWarning(dirty, storageError
     ? 'Your SOAP edits could not be kept in this tab. Leave and lose them?'
     : 'Your SOAP edits are not saved to the visit record. Leave and keep them in this tab?');
   useEffect(() => {
     let current = true;
-    const local = readDraft<Note>(draftKey);
+    const local = canWrite ? readDraft<Note>(draftKey) : null;
     if (local) { setNote(local); setDirty(true); }
     api<{ note: Note | null }>(path).then(row => {
       if (!current) return;
@@ -77,13 +79,14 @@ function Notes({ appointment }: { appointment: Appointment }) {
     })
       .catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, [path, draftKey]);
+  }, [path, draftKey, canWrite]);
   function edit(next: Note) {
+    if (!canWrite) return;
     setMessage(''); setNote(next); setDirty(true);
     setStorageError(!writeDraft(draftKey, next));
   }
   async function save(sign: boolean) {
-    if (!note || conflict) return;
+    if (!note || conflict || !canWrite) return;
     const weight = note.weight_kg?.trim();
     if (weight && parseWeight(weight) === null) { setError(weightError); setConfirm(false); return; }
     setMessage(''); setError(''); setBusy(true);
@@ -95,16 +98,19 @@ function Notes({ appointment }: { appointment: Appointment }) {
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); setConfirm(false); }
   }
   if (!note) return error ? <Alert error={error} /> : <p role="status">Loading note…</p>;
+  const locked = Boolean(note.signed_at) || !canWrite;
   return <><PatientBanner appointment={appointment} weight={note.weight_kg ? parseWeight(note.weight_kg) : null} />
   <section className="panel detail-panel">
     <div className="panel-head"><div><h2>SOAP note</h2><p>Clinical observations, assessment and plan</p></div>
       <span className={'note-state' + (note.signed_at ? ' signed' : '')}>{note.signed_at ? 'Signed · locked' : note.version ? 'Draft' : 'New draft'}</span></div>
     <form className="detail-form" onSubmit={e => { e.preventDefault(); void save(false); }}>
+      {!canWrite && <p className="reconnecting" role="status">Read-only view. Your role can review clinical notes but cannot edit them.</p>}
+      {canWrite && !canSign && !note.signed_at && <p className="reconnecting" role="status">You can save drafts and vitals. Only veterinarians or admins can sign and lock SOAP notes.</p>}
       <label className="weight">Weight (kg)<input type="text" inputMode="decimal" maxLength={12}
-        value={note.weight_kg ?? ''} readOnly={Boolean(note.signed_at) || busy}
+        value={note.weight_kg ?? ''} readOnly={locked || busy}
         onChange={e => edit({ ...note, weight_kg: e.target.value || null })} /></label>
       <div className="soap-grid">{soap.map(([key, label, hint]) => <label key={key}>{label}<small>{hint}</small>
-        <textarea rows={4} maxLength={12000} value={note[key]} readOnly={Boolean(note.signed_at) || busy}
+        <textarea rows={4} maxLength={12000} value={note[key]} readOnly={locked || busy}
           onChange={e => edit({ ...note, [key]: e.target.value })} /></label>)}</div>
       <Alert error={conflict || error} />{message && <p className="success" role="status">{message}</p>}
       {dirty && !conflict && <p className="reconnecting" role="status">{storageError
@@ -113,9 +119,9 @@ function Notes({ appointment }: { appointment: Appointment }) {
       {conflict && <button className="btn" type="button" onClick={() => {
         if (window.confirm('Discard the local draft and reopen the saved note?')) { writeDraft(draftKey); location.reload(); }
       }}>Open saved note</button>}
-      {!note.signed_at && <div className="detail-actions"><button className="btn" disabled={busy || Boolean(conflict)}>Save draft</button>
-        <button className="btn primary" type="button" disabled={busy || Boolean(conflict) || !soap.some(([key]) => note[key].trim())}
-          onClick={e => { if (e.currentTarget.form?.reportValidity()) setConfirm(true); }}><Icon name="check" /> Sign note</button></div>}
+      {!note.signed_at && canWrite && <div className="detail-actions"><button className="btn" disabled={busy || Boolean(conflict)}>Save draft</button>
+        {canSign && <button className="btn primary" type="button" disabled={busy || Boolean(conflict) || !soap.some(([key]) => note[key].trim())}
+          onClick={e => { if (e.currentTarget.form?.reportValidity()) setConfirm(true); }}><Icon name="check" /> Sign note</button>}</div>}
     </form>
     {confirm && <Dialog title={'Sign ' + appointment.patient + '’s note?'} hint="Signing locks the note against further changes."
       onClose={() => { if (!busy) setConfirm(false); }}><div className="dialog-actions">
@@ -134,10 +140,11 @@ function minor(value: string) {
   return result <= 10000000 ? result : null;
 }
 
-function Checkout({ appointment, clinic, revision, onPaid }: {
-  appointment: Appointment; clinic: Clinic; revision: number; onPaid: () => void;
+function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
+  appointment: Appointment; clinic: Clinic; user: AuthUser; branding?: ClinicBranding; revision: number; onPaid: () => void;
 }) {
-  const draftKey = 'ovc:invoice:' + appointment.id;
+  const canWrite = can(user, 'billing.write');
+  const draftKey = 'ovc:invoice:' + user.id + ':' + appointment.id;
   const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods }>(draftKey)
     ?? { lines: [makeLine(1)], method: 'cash' as const });
   const { lines, method } = draft;
@@ -178,7 +185,7 @@ function Checkout({ appointment, clinic, revision, onPaid }: {
   const total = invoiceLines.length === lines.length
     ? invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0) : null;
   async function pay(acknowledgeUnsigned = false) {
-    if (total === null || total <= 0) return;
+    if (total === null || total <= 0 || !canWrite) return;
     if (!noteSigned && !acknowledgeUnsigned) { setConfirm(true); return; }
     setBusy(true); setError('');
     try {
@@ -191,15 +198,25 @@ function Checkout({ appointment, clinic, revision, onPaid }: {
   }
   if (receipt === undefined) return error ? <Alert error={error} /> : <p role="status">Loading invoice…</p>;
   if (receipt) return <section className="panel detail-panel">
-    <div className="panel-head"><div><h2>Invoice #{receipt.invoice_number}</h2>
-      <p>Payment recorded · {methods[receipt.method]}</p>
-      <p><time dateTime={receipt.recorded_at}>{formatDay(receipt.recorded_at, clinic.time_zone)} at {formatTime(receipt.recorded_at, clinic)}</time></p></div>
+    <div className="panel-head">
+      <div className="receipt-brand">
+        {branding?.logo_data_url && <img className="receipt-logo" src={branding.logo_data_url} alt="" />}
+        <div>
+          <div className="eyebrow" style={{ marginBottom: 4 }}>{branding?.clinic_name ?? clinic.name}</div>
+          <h2>Invoice #{receipt.invoice_number}</h2>
+          <p>Payment recorded · {methods[receipt.method]}</p>
+          <p><time dateTime={receipt.recorded_at}>{formatDay(receipt.recorded_at, clinic.time_zone)} at {formatTime(receipt.recorded_at, clinic)}</time></p>
+        </div>
+      </div>
       <span className="note-state signed"><Icon name="check" size={16} /> Paid</span></div>
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}</td><td>{line.quantity}</td>
         <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.total_minor, receipt.currency)}</td></tr>)}</tbody></table></div>
     <div className="invoice-total"><span>Total paid</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
   </section>;
+  if (!canWrite) {
+    return <p className="reconnecting" role="status">Read-only billing view. Only receptionists, practice managers, or admins can create invoices and record payments.</p>;
+  }
   if (appointment.status !== 'ready_for_checkout') {
     return <Alert error="Move this patient to Ready for checkout on the status board before recording payment." />;
   }

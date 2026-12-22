@@ -8,6 +8,10 @@ const fieldNames: Record<string, string> = {
   type_id: 'Appointment type', version: 'Record version', weight_kg: 'Weight', method: 'Payment method',
   subjective: 'Subjective', objective: 'Objective', assessment: 'Assessment', plan: 'Plan',
   lines: 'Invoice lines', description: 'Description', quantity: 'Quantity', unit_price_minor: 'Unit price',
+  password: 'Password', current_password: 'Current password', new_password: 'New password', role: 'Role',
+  clinic_name: 'Clinic name', location_name: 'Location name', tagline: 'Tagline',
+  logo_data_url: 'Clinic logo', theme_preset: 'Theme preset',
+  primary_color: 'Primary color', sidebar_color: 'Sidebar color', accent_color: 'Accent color',
 };
 
 function validationMessage(issue: z.core.$ZodIssue) {

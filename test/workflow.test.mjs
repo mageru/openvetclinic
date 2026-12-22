@@ -22,12 +22,20 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await legacy.connect();
     try {
       await legacy.query(await readFile(new URL('../database/001_foundation.sql', import.meta.url), 'utf8'));
-      await legacy.query(await readFile(new URL('../database/demo.sql', import.meta.url), 'utf8'));
       await legacy.query(`
+        INSERT INTO identity.tenant VALUES ('00000000-0000-4000-8000-000000000001', 'Willow Creek Veterinary');
+        INSERT INTO identity.location VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', 'Main Clinic', 'America/Chicago', 'USD');
+        INSERT INTO identity.staff VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000003', 'Dr. Maya Chen', 'veterinarian');
+        INSERT INTO registry.client (tenant_id, id, name, email, phone) VALUES
+          ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000011', 'Olivia Bennett', 'olivia@example.test', '(312) 555-0101'),
+          ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000012', 'Marcus Lee', 'marcus@example.test', '(312) 555-0102'),
+          ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000013', 'Sofia Patel', 'sofia@example.test', '(312) 555-0103');
+        INSERT INTO registry.patient (tenant_id, id, client_id, name, species, microchip) VALUES
+          ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000021', '00000000-0000-4000-8000-000000000011', 'Maple', 'Dog', 'Legacy-Chip'),
+          ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000022', '00000000-0000-4000-8000-000000000012', 'Fig', 'Cat', ' legacy-chip '),
+          ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000023', '00000000-0000-4000-8000-000000000013', 'Juniper', 'Dog', '985141000000003');
         CREATE TABLE public.schema_migration (name text PRIMARY KEY);
         INSERT INTO public.schema_migration VALUES ('001_foundation.sql');
-        UPDATE registry.patient SET microchip = CASE name WHEN 'Maple' THEN 'Legacy-Chip' ELSE ' legacy-chip ' END
-        WHERE name IN ('Maple', 'Fig');
       `);
       execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
       const { rows } = await legacy.query(`
@@ -46,16 +54,33 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     server.stdout.on('data', chunk => { logs += chunk; });
     server.stderr.on('data', chunk => { logs += chunk; });
     const base = 'http://127.0.0.1:' + port + '/api/v1/';
+    let cookie = '';
     const request = async (path, expected = 200, method = 'GET', body) => {
-      const response = await fetch(base + path, { method, ...(body && {
-        headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
-      }) });
+      const headers = {};
+      if (cookie) headers.cookie = cookie;
+      if (body !== undefined) headers['content-type'] = 'application/json';
+      const response = await fetch(base + path, {
+        method,
+        headers,
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      });
       const result = await response.json();
       assert.equal(response.status, expected, JSON.stringify(result));
       return result;
     };
     for (let i = 0; !logs.includes('Nest application successfully started') && i < 100 && server.exitCode === null; i++) await delay(50);
     assert.match(logs, /Nest application successfully started/);
+    await request('clinic', 401);
+    const branding = await request('branding', 200);
+    assert.equal(branding.clinic_name, 'Willow Creek Veterinary');
+    const loginRes = await fetch(base + 'auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'admin@willowcreek.vet', password: 'demo1234' }),
+    });
+    assert.equal(loginRes.status, 200);
+    cookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
+    assert.match(cookie, /^ovc_session=/);
     const { today, providers } = await request('clinic');
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
