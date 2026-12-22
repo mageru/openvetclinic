@@ -1,6 +1,57 @@
 # OpenVetClinic
 
-OpenVetClinic is a browser-based practice workspace for a single veterinary clinic. This demo takes one patient from booking to checkout.
+OpenVetClinic is an open-source, browser-based practice management workspace for a single veterinary clinic. It brings front-desk scheduling, live patient flow, clinical SOAP charting, boarding and kennel occupancy, staff shift planning, appointment reminders, and catalog-backed billing into one self-hosted web application.
+
+![Clinic overview showing daily metrics, navigation sidebar, and today's appointments](docs/screenshots/overview.png)
+
+## Features
+
+- **Clinic Overview & Live Status Board** — At-a-glance daily metrics and a real-time patient board (`Expected` → `Checked in` → `In care` → `Ready to pay` → `Checked out`) backed by PostgreSQL `LISTEN/NOTIFY` and Server-Sent Events (SSE), with drag-and-drop and keyboard lane moves, clinical alerts, and conflict handling.
+- **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
+- **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
+- **Clinical Visit Notes (SOAP)** — Versioned SOAP charting (Subjective, Objective, Assessment, Plan) with patient weight (`kg`), draft saving, and clinician signing that locks finalized notes.
+- **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, taxes, and frozen price snapshots; versioned treatment estimates with in-clinic client approval and variance review; visit checkout, receipts, and immutable end-of-day payment reconciliation.
+- **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
+- **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
+- **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
+- **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across six roles (`Admin`, `Practice Manager`, `Veterinarian (DVM)`, `Veterinary Technician`, `Receptionist / CSR`, and `Kennel / Boarding Staff`), staff account management, and customizable clinic name, tagline, logo, and theme color.
+
+## Screenshots
+
+### Live Status Board
+Track arrivals, active exams, and checkouts across the clinic in real time with drag-and-drop or keyboard moves.
+
+![Live status board with drag-and-drop workflow lanes](docs/screenshots/status-board.png)
+
+### Day Schedule
+Filter visits by doctors or technicians, switch between list and provider-column views, check shift availability, and inspect reminder status.
+
+![Daily appointment schedule view](docs/screenshots/schedule.png)
+
+### Visit Notes (SOAP)
+Record patient weight and structured SOAP notes, save versioned drafts, and sign to lock the clinical record.
+
+![SOAP visit notes editor for a patient encounter](docs/screenshots/visit-notes.png)
+
+### Checkout & Billing
+Record completed catalog work with frozen fee snapshots, compare against approved treatment estimates, and issue receipts.
+
+![Visit checkout screen with itemized catalog charges](docs/screenshots/checkout.png)
+
+### Boarding & Kennels
+View kennel availability across the week, book boarding stays, add cleaning or inpatient blocks, and record daily care logs.
+
+![Boarding schedule and kennel occupancy calendar](docs/screenshots/boarding.png)
+
+### Staff Roster
+Plan weekly shifts, breaks, and time off for doctors, technicians, and kennel staff with daily coverage indicators.
+
+![Weekly staff roster with shift blocks and coverage warnings](docs/screenshots/staff-roster.png)
+
+### Clients & Pets
+Search clients and patients by name, phone, or microchip, view clinical alerts, and jump straight into booking.
+
+![Clients and pets registry](docs/screenshots/clients-and-pets.png)
 
 ## Try the demo
 
@@ -19,6 +70,7 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 3. On the **Status board**, check the patient in, open **Visit notes**, and save or sign a SOAP note.
 4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
 5. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and record a payment already received. The receipt shows the frozen amounts and adjustments.
+6. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
 
 The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and effective-dated fees, or open **End-of-day reconciliation** from the catalog.
 
@@ -54,17 +106,20 @@ The integration tests use temporary PostgreSQL databases and start isolated APIs
 
 **Demo only.** The app is bound to loopback by default. Staff sign in with an email and password, and permissions are enforced by role. The seeded accounts use a shared demo password, so use fictional data and do not expose the app to an untrusted network. Authorized staff record client approval in-clinic, not through a client portal. Use an external processor's terminal or hosted payment interface for card payments and refunds. OpenVetClinic records only the result and an optional processor reference, never raw card data, and does not move money or attest to PCI compliance.
 
-This demo includes client/pet records and search, single-patient booking and rescheduling with overlap checks, a day schedule, appointment reminders, a live status board with drag-and-drop, versioned SOAP notes with weight and signing, staff management, and clinic branding. Billing includes versioned estimates, catalog-backed charges, invoicing, client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger. Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other P0 features, including provider shifts, room scheduling, multi-patient bookings, complete charts/vitals, offline workflows, addenda, OIDC, audit export, and service recalls, remain future work.
+Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
+
+Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, offline workflows, note addenda, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 
 | Document | Purpose |
 |---|---|
 | [GitHub Wiki](https://github.com/mageru/openvetclinic/wiki) · [Source pages](docs/wiki/Home.md) | Current user and developer guides |
-| [Product requirements](documentation/requirements.md) | Draft v0.3 requirements and release priorities |
+| [Product requirements](documentation/requirements.md) | Draft product requirements and release priorities |
+| [Requirements progress](documentation/progress.md) | Implementation status against each requirement |
 | [Architecture proposal](documentation/architecture.md) | System boundaries, data model, deployment, and trade-offs |
 
-**Implemented stack:** TypeScript, React + Vite, NestJS on Node.js, PostgreSQL, and server-sent events backed by PostgreSQL LISTEN/NOTIFY.
+**Implemented stack:** TypeScript, React + Vite, NestJS on Node.js, PostgreSQL, and Server-Sent Events backed by PostgreSQL `LISTEN/NOTIFY`.
 
 ## License
 

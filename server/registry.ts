@@ -1,7 +1,8 @@
-import { Body, ConflictException, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
+import { photoDataUrl } from '../shared/clinical.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
-import { audit, pool, tenant, transaction } from './db.js';
+import { audit, pool, scope, tenant, transaction } from './db.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const client = z.object({
@@ -16,15 +17,22 @@ const client = z.object({
 const patient = z.object({
   name: required(100), species: required(50), breed: text(80).default(''), sex: text(30).default('Unknown'),
   birth_date: date.nullish(), microchip: text(50).default(''), alerts: text(500).default(''), deceased: z.boolean().optional(),
-});
+  reproductive_status: z.enum(['Unknown', 'Intact', 'Spayed', 'Neutered']).optional(),
+  estimated_age_months: z.number().int().min(0).max(2400).nullish(),
+  markings: text(160).optional(), rabies_tag: text(50).optional(),
+  insurer: text(120).optional(), insurance_policy: text(100).optional(),
+  photo_data_url: z.string().max(350000).regex(photoDataUrl).nullish(),
+}).refine(p => !p.birth_date || p.estimated_age_months == null, { message: 'Enter a birth date or an estimated age, not both.' });
 const clientFields = 'id, name, email, phone, reminder_email, reminder_sms';
-const patientFields = 'id, client_id, name, species, breed, sex, birth_date::text, microchip, alerts, deceased';
+const patientDemographics = `id, client_id, name, species, breed, sex, birth_date::text, microchip, alerts, deceased,
+  reproductive_status, estimated_age_months, estimated_age_on::text, markings, rabies_tag`;
+export const patientFields = patientDemographics + ', insurer, insurance_policy';
 
 @Controller('clients')
 export class RegistryController {
   @RequirePermission('clients.read')
   @Get()
-  async list(@Query('q') raw?: string) {
+  async list(@CurrentUser() user: AuthUser, @Query('q') raw?: string) {
     const query = parse(text(100).default(''), raw);
     const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
     const digits = query.replace(/\D/g, '');
@@ -32,7 +40,8 @@ export class RegistryController {
     return (await pool.query(`
       SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms,
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
-          (SELECT ${patientFields} FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
+          (SELECT ${user.role === 'kennel' ? patientDemographics : patientFields}
+           FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
       FROM registry.client c WHERE c.tenant_id=$1 AND (
         c.name ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')
         OR EXISTS (SELECT FROM registry.patient p WHERE p.tenant_id=c.tenant_id AND p.client_id=c.id
@@ -105,15 +114,30 @@ export class RegistryController {
 
   private writePatient(actorId: string, rawId: string, raw: unknown, patientId?: string) {
     const p = parse(patient, raw);
-    const values = [tenant, parse(id, rawId), p.name, p.species, p.breed, p.sex, p.birth_date, p.microchip, p.alerts, p.deceased];
+    const values = [tenant, parse(id, rawId), p.name, p.species, p.breed, p.sex, p.birth_date, p.microchip, p.alerts, p.deceased,
+      p.reproductive_status, p.estimated_age_months, p.markings, p.rabies_tag, p.insurer, p.insurance_policy, p.photo_data_url];
     return transaction(async (db) => {
+      const { rows: [location] } = await db.query<{ today: string }>(
+        'SELECT (now() AT TIME ZONE time_zone)::date::text AS today FROM identity.location WHERE tenant_id=$1 AND id=$2', scope,
+      );
+      const { today } = found(location, 'Clinic location');
+      if (p.birth_date && p.birth_date > today) throw new BadRequestException('Birth date must not be in the future.');
       const { rows: [result] } = patientId
-        ? await db.query(`UPDATE registry.patient SET name=$3,species=$4,breed=$5,sex=$6,birth_date=$7,microchip=$8,alerts=$9,
-              deceased=COALESCE($10,deceased)
-            WHERE tenant_id=$1 AND client_id=$2 AND id=$11 RETURNING ${patientFields}`, [...values, patientId])
-        : await db.query(`INSERT INTO registry.patient (tenant_id,client_id,name,species,breed,sex,birth_date,microchip,alerts,deceased)
-            SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,false) FROM registry.client WHERE tenant_id=$1 AND id=$2
-            RETURNING ${patientFields}`, values);
+        ? await db.query(`UPDATE registry.patient SET name=$3,species=$4,breed=$5,sex=$6,birth_date=$7::date,microchip=$8,alerts=$9,
+              deceased=COALESCE($10,deceased),reproductive_status=COALESCE($11,reproductive_status),
+              estimated_age_months=CASE WHEN $7 IS NOT NULL OR $18 THEN $12::integer ELSE estimated_age_months END,
+              estimated_age_on=CASE WHEN $7 IS NOT NULL OR ($18 AND $12 IS NULL) THEN NULL
+                WHEN $18 AND $12 IS DISTINCT FROM estimated_age_months THEN $21::date ELSE estimated_age_on END,
+              markings=COALESCE($13,markings),rabies_tag=COALESCE($14,rabies_tag),insurer=COALESCE($15,insurer),
+              insurance_policy=COALESCE($16,insurance_policy),photo_data_url=CASE WHEN $19 THEN $17 ELSE photo_data_url END
+            WHERE tenant_id=$1 AND client_id=$2 AND id=$20 RETURNING ${patientFields}`,
+          [...values, p.estimated_age_months !== undefined, p.photo_data_url !== undefined, patientId, today])
+        : await db.query(`INSERT INTO registry.patient (tenant_id,client_id,name,species,breed,sex,birth_date,microchip,alerts,deceased,
+              reproductive_status,estimated_age_months,estimated_age_on,markings,rabies_tag,insurer,insurance_policy,photo_data_url)
+            SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,false),COALESCE($11,'Unknown'),$12::integer,
+              CASE WHEN $12 IS NOT NULL THEN $18::date END,COALESCE($13,''),COALESCE($14,''),COALESCE($15,''),COALESCE($16,''),$17
+            FROM registry.client WHERE tenant_id=$1 AND id=$2
+            RETURNING ${patientFields}`, [...values, today]);
       const row = found(result, patientId ? 'Patient' : 'Client');
       if (row.deceased && patientId) {
         await db.query(`UPDATE scheduling.reminder r SET status='suppressed', last_error='Patient marked deceased'
