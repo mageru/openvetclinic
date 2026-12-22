@@ -2,6 +2,8 @@
 
 OpenVetClinic is a browser workspace for a single veterinary clinic. Use the local demo to follow a patient from booking and arrival through SOAP notes, checkout, and receipt.
 
+For preventive care, use [Vaccines and recalls](Vaccines-and-Recalls) to review vaccination history, download signed certificates, and schedule or deliver follow-up.
+
 - **Clinic staff:** [Getting started](Getting-Started), [roles and permissions](Roles-and-Permissions), and the workflow pages in the sidebar.
 - **Developers:** [Development](Development), [architecture](Architecture), and [API reference](API).
 - **Source:** [mageru/openvetclinic](https://github.com/mageru/openvetclinic)

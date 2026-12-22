@@ -151,41 +151,55 @@ Start with reporting views over approved read models; use materialized views for
 
 ## 5. Key flow: wellness visit and checkout
 
-MVP starts with staff booking; both phases send appointment confirmations and reminders. In v1, mobile booking creates the appointment through the same scheduling command, and pre-visit forms populate the chart before arrival (AP-9, AP-10, CM-5). The shared flow below begins at check-in.
+MVP starts with staff booking; both phases send appointment confirmations and reminders. In v1, mobile booking creates the appointment through the same scheduling command, and pre-visit forms populate the chart before arrival (AP-9, AP-10, CM-5). The diagram shows the implemented preventive care flow within the broader proposed wellness visit. The integrated charge and stock workflow and electronic payment settlement remain proposals.
 
 ```mermaid
 sequenceDiagram
     actor CSR as Receptionist
-    actor DVM as Clinician
+    actor Staff as Clinic staff
+    actor DVM as Signing clinician
     participant API as Clinic API
     participant PG as PostgreSQL
-    participant W as Worker
-    participant PSP as Payment processor
+    participant W as Reminder worker
+    participant Comms as Email / SMS providers
+    participant PSP as Proposed payment processor
 
     CSR->>API: Check in appointment (version and request ID)
     API->>PG: Commit status and signal board revision
     DVM->>API: Save vitals and SOAP draft
-    DVM->>API: Record vaccine administration
-    API->>PG: Commit note entry, charge, stock movement, audit and outbox
-    PG-->>API: Commit
-    API-->>DVM: Refreshed chart and invoice preview
-    DVM->>API: Sign note
+    Staff->>API: Record vaccine administration in patient chart
+    API->>PG: Save vaccination, eligible rabies tag and recall if due date known
+    DVM->>API: Sign vaccination
+    API->>PG: Lock vaccination and save certificate details
+    Staff->>API: Download signed certificate
+    API->>PG: Read certificate snapshot
+    API-->>Staff: Render vaccine or rabies PDF
+    DVM->>API: Sign SOAP note
     API->>PG: Lock signed revision and append audit
-    CSR->>API: Review estimate variance and finalize invoice
-    API->>PG: Save invoice snapshot and payment attempt
-    CSR->>PSP: Pay via terminal or hosted fields
-    PSP->>API: Verified payment event
-    API->>PG: Persist incoming event and acknowledge receipt
-    W->>PG: Deduplicate, post allocation and queue receipt
-    W->>PG: Claim receipt, vaccine certificate and reminder jobs
+    CSR->>API: Review estimate variance and finalize checkout
+    API->>PG: Save invoice and qualifying recalls without duplicating vaccination follow-up
+    opt Proposed electronic settlement
+        API->>PG: Save payment attempt
+        CSR->>PSP: Pay via terminal or hosted fields
+        PSP->>API: Verified payment event
+        API->>PG: Persist event for deduplication and posting
+    end
     CSR->>API: Refresh checkout status and receipt link
     API-->>CSR: Posted payment and receipt when ready
+    W->>PG: Check due stage, consent and patient eligibility
+    opt Eligible email or SMS notice
+        W->>Comms: Send notice
+    end
+    W->>PG: Record delivery outcome by recall, stage and channel
+    Staff->>API: Export due postcards
+    API->>PG: Mark eligible rows exported once per recall and stage
+    API-->>Staff: Download postcard CSV
 ```
 
-- **One clinical action, one transaction (UX-7, BL-1, PS-4):** A coordinator writes the structured note entry, draft invoice line and any relevant stock movement using one idempotent command. The clinician confirms patient, quantity, and units. An administered vaccine or dispensed medication consumes stock; a service-only lab order can create a charge without stock, and an unfilled Rx does not deplete inventory. Correct via addenda and reversing entries, not edits to signed notes or posted invoices.
+- **Proposed integrated clinical action (UX-7, BL-1, PS-4):** A coordinator writes the structured note entry, draft invoice line and any relevant stock movement using one idempotent command. The clinician confirms patient, quantity, and units. An administered vaccine or dispensed medication would consume stock; a service-only lab order can create a charge without stock, and an unfilled Rx does not deplete inventory. Correct via addenda and reversing entries, not edits to signed notes or posted invoices. Today, recording a vaccination does not create an invoice line or move stock.
 - **Reconciliation (BL-12, v1):** Compare expected billable actions with their linked invoice lines and surface unmatched actions at checkout, including already-performed work documented without a charge. Distinguish a missing line from an intentional non-billable action or write-off with recorded reason and actor. Evaluate free-text-only actions separately from deterministic structured matches.
 - **External settlement (BL-5–BL-7, BL-13, NF-5):** Keep a durable local attempt before provider calls; never hold a database transaction open across the network. Verify webhook signatures with the provider library, dedupe deliveries and verify amount/currency and payment state before allocating funds. Do not infer settlement from a browser redirect or a terminal timeout. Reconcile uncertain attempts with the processor; record cash/check locally. Refunds and voids are permissioned reversals, not deletions. Hosted fields/terminals handle card data; store only needed provider references and allowed display metadata.
-- **Follow-through (PT-6, CM-1–CM-2):** Generate the signed certificate from the vaccine record; delivery and reminders retry independently. For MVP, support traceability from the administered vaccine; full lot inventory/expiry workflows and recall reporting are P1 (IN-3).
+- **Implemented follow-through (PT-6, CM-1–CM-2):** `clinical.vaccination` stores administration and certificate details; the PDF is rendered at download rather than generated by a worker or stored as an object. `scheduling.recall_rule` references a catalog item, `scheduling.patient_recall` stores patient due dates and status, and `scheduling.recall_delivery` tracks the outcome per stage and channel. The standalone reminder worker or a privileged API action can process due notices, rechecking eligibility and using the current clinic-local stage. Postcard export is a staff-initiated CSV download, not a postal service integration. Vaccine lot details support traceability; full stock and lot inventory/expiry workflows and recall reporting remain separate (IN-3).
 
 For surgery, approval and deposit precede admission; inpatient execution uses the same action API. A lab result attaches to the original order and enters the clinician's review queue (LB-1–LB-2), not a new billable action. For deceased patients, cancel applicable scheduled messages and suppress automated delivery even if a job was already queued (PT-4, CM-8, UX-32).
 

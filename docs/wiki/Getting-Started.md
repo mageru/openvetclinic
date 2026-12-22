@@ -13,6 +13,7 @@ Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Adm
 2. Use **Book** or go to [Schedule](Schedule) and select **Book appointment**. Book for the current clinic-local date so the appointment appears on the board.
 3. On the [Status board](Status-Board), choose **Check in**, then **Move to room** and **With doctor**. Open [Visit notes](Visit-Notes) to save or sign a SOAP note.
 4. Back on the board select **Ready for checkout**, then open [Checkout](Checkout). For the demo, record a fictional payment and review the receipt.
+5. Find **Maple** in **Clients & pets** and open **Chart → Vaccines & Recalls**. Sign the sample rabies vaccination and download its PDF. See [Vaccines and recalls](Vaccines-and-Recalls) to try the follow-up queue and postcard export.
 
 The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and the clinic's daily activity at a glance. Different [roles](Roles-and-Permissions) see different actions.
 

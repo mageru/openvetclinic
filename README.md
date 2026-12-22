@@ -14,6 +14,7 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
+- **Vaccines & Preventive Care Recalls** — Patient vaccination history and veterinarian-signed vaccine or rabies PDF certificates; catalog-linked follow-up rules, staged email/SMS notices with consent checks, delivery history, and deduplicated postcard CSV exports.
 - **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across six roles (`Admin`, `Practice Manager`, `Veterinarian (DVM)`, `Veterinary Technician`, `Receptionist / CSR`, and `Kennel / Boarding Staff`), staff account management, and customizable clinic name, tagline, logo, and theme color.
 
 ## Screenshots
@@ -53,6 +54,12 @@ Search clients and patients by name, phone, or microchip, view clinical alerts, 
 
 ![Clients and pets registry](docs/screenshots/clients-and-pets.png)
 
+### Vaccines & recalls
+
+Record and sign vaccinations in the patient chart, download certificates, and track open preventive care recalls.
+
+![Patient chart with a signed rabies vaccination, a PDF download action, and an open booster recall](docs/wiki/images/vaccines-and-recalls.png)
+
 ## Try the demo
 
 Install Node.js 22.12+ and Docker with Compose v2. From the project root:
@@ -88,7 +95,7 @@ Run the worker separately from the app. For a local demo with real delivery to M
 REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=reminders@example.test npm run reminders:work
 ```
 
-Use a fictional client, opt in to appointment messaging, and book a future appointment within 24 hours. Open [Mailpit](http://localhost:8025) for the email and check the worker terminal for the simulated SMS. In **Reminders**, an admin can enable booking confirmations per appointment type, configure each message and preview it. Confirmations are off by default; consent and preferred-channel routing apply to new bookings and reschedules.
+Use a fictional client, opt in to appointment messaging, and book a future appointment within 24 hours. Open [Mailpit](http://localhost:8025) for the email and check the worker terminal for the simulated SMS. In **Reminders & Recalls → Appointment reminders**, an admin can enable booking confirmations per appointment type, configure each message and preview it. Confirmations are off by default; consent and preferred-channel routing apply to new bookings and reschedules.
 
 For appointment action and email unsubscribe links, set `APPOINTMENT_MESSAGE_ORIGIN` (the exact public HTTPS origin, or `http://127.0.0.1:3000` for a local demo) and the same random `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes in both the API and worker environments before startup. For example, in a local shell export the origin and `APPOINTMENT_MESSAGE_KEY="$(openssl rand -hex 32)"`, run `npm run demo`, then start the worker from a shell with the same two settings. Keep the key private and keep message URLs out of request logs. Opening a link does not change anything until the client submits the form. Booking links expire at the appointment start and stop working after cancellation or rescheduling.
 
@@ -97,6 +104,14 @@ Set `APPOINTMENT_CLINIC_PHONE` and/or `APPOINTMENT_CLINIC_EMAIL` in both environ
 Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`. For live SMS, set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` on the worker and API. On the Twilio number, configure incoming messages to POST to `<origin>/api/v1/appointment-messages/twilio/inbound`; the worker supplies the status callback URL on each send. Keep the public URL and form unchanged through the reverse proxy so the API can verify the Twilio signature. Verify sender registration and provider opt-out handling before connecting a live number. A signed STOP disables appointment SMS; after START clears the number block, staff must record fresh consent before messages resume.
 
 Without provider configuration, each channel logs only a simulation and message ID; simulations are not replayed after switching providers. “Sent” means the provider accepted the message, not that it was delivered. A signed Twilio receipt can mark SMS “Delivered” or “Failed” in appointment history; generic SMTP does not report delivery to the app. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent.
+
+## Vaccines and preventive care recalls
+
+In **Clients & pets**, open a patient's **Chart → Vaccines & Recalls**. The demo includes an unsigned rabies vaccination and a booster recall for Maple. Sign the vaccination as Alex Rivera (Admin), then use **Download PDF**. To schedule follow-up when recording a new dose, choose a catalog item with an active recall rule or enter an explicit due date.
+
+Under **Reminders & Recalls**, use **Recall rules** to set intervals, notice timing, templates, and channels for catalog items. Recording a vaccination or finalizing checkout with a qualifying catalog charge can create a recall. In **Due recalls & delivery**, review delivery outcomes, process notices on demand, or export pending postcard rows. The standalone reminder worker also processes due email and SMS recalls, using the client's channel opt-ins and SMS block status. Run the API with the same provider settings as the worker if you want on-demand processing to use those providers.
+
+See the [Vaccines and recalls guide](docs/wiki/Vaccines-and-Recalls.md) for setup, delivery stages, and export limits.
 
 ## Daily reports
 
@@ -120,7 +135,7 @@ The integration tests use temporary PostgreSQL databases and start isolated APIs
 
 Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
 
-Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, offline workflows, note addenda, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, offline workflows, note addenda, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 

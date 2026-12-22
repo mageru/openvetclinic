@@ -397,11 +397,13 @@ This section summarizes published research and guidance on clinical software usa
 `Product`/`Service` → `PriceLevel` (effective-dated prices), `Bundle`, `StockItem` (location, lot, expiry)
 `Estimate` → `EstimateVersion` / `Approval` → `Invoice` → `InvoiceLine` (provider, catalog item, patient, charge source) → `Payment` / `Refund`
 `ReminderRule` → `Reminder` → `Message` (consent, delivery attempts and outcomes)
+`Patient` → `Vaccination` (administration details, signed certificate snapshot)
+`Product`/`Service` → `RecallRule` → `PatientRecall` → `RecallDelivery` (notice stage, channel, outcome)
 `AuditEvent`
 
 ## 8. Key workflows (acceptance-level)
 
-1. **Wellness visit:** client books online → confirmation SMS → reminder 24h before → client completes pre-visit form → CSR checks in (status board updates) → tech records vitals and history → DVM exam and SOAP note; vaccines given with lot numbers → charges added automatically → checkout: invoice, payment, receipt, vaccine certificate emailed → next reminders created.
+1. **Wellness visit:** client books online → confirmation SMS → reminder 24h before → client completes pre-visit form → CSR checks in (status board updates) → tech records vitals and history → DVM exam and SOAP note; vaccinations recorded with lot numbers → veterinarian signs the vaccination and staff download its PDF certificate → checkout: invoice, payment, receipt. Recording a vaccination with a due date or completing a catalog service with an active rule schedules preventive care follow-up. Online booking, pre-visit forms and automatic clinical charge capture are broader workflow goals.
 2. **Surgery day:** estimate approved and deposit taken → consent signed → admit with kennel assignment → anesthesia and surgery notes → treatment sheet for recovery → owner SMS updates → discharge instructions → invoice compared to estimate → pick-up and payment.
 3. **Sick walk-in:** added to triage queue → seen by available DVM → labs ordered to in-house analyzer → results flow into chart → diagnosis and Rx with dose calculator → label printed, inventory decremented → follow-up recheck booked.
 4. **Staff week:** manager builds roster from templates → coverage warnings resolved → provider availability opens booking slots → staff view schedules on phone → time-off request approved and blocks bookings.
@@ -412,6 +414,7 @@ This section summarizes published research and guidance on clinical software usa
 9. **Estimate and checkout:** staff prepare an estimate from catalog items → authorized client approves the exact low/high version → catalog pricing changes without changing the approval → completed services flow into the draft invoice once → staff review variance and finalize, then reconcile payment.
 10. **Appointment reminders:** staff book and then reschedule an appointment → the old reminder is suppressed and a new one is scheduled → SMS opt-out prevents the text → an eligible email can still send, with its outcome visible to staff.
 11. **Staff access and branding:** admin invites a receptionist → receptionist signs in and books an appointment but cannot grant roles or issue a refund → admin deactivates the account and the open session loses access. A manager previews and publishes the clinic logo and theme → the workspace and receipt show the new branding without changing clinical status cues → reset restores the defaults.
+12. **Preventive care recall:** admin sets a catalog-linked interval and notice stages → care creates the patient recall → due email/SMS notices check client opt-in and patient eligibility → staff review delivery outcomes or export eligible postcard rows once per recall and stage.
 
 ## 9. Suggested release plan
 
@@ -429,9 +432,9 @@ The **built** column describes the current local demo, not production readiness.
 |---|---|---|
 | 1. Secure the workspace | Seeded single clinic and fixed demo actor; basic write audit events | Staff sign-in, MFA and account lifecycle; default roles and server-side checks (including live board feeds); audit review and export; clinic logo and theme. Verify deactivation, denied actions and branding contrast (R-ROLE-1, R-ROLE-3, AD-4, AD-7) |
 | 2. Book and coordinate care | Client/pet registry and search, single-patient booking with overlap checks, day schedule and live board transitions | DVM/tech shifts, resource booking, multi-patient booking and calendar rescheduling; status-board drag-and-drop plus keyboard control. Verify conflict and concurrent-move handling (AP-1–AP-5, ST-2–ST-3, PS-8) |
-| 3. Document care and capture charges | Versioned SOAP draft, weight and signing | Patient chart, remaining vitals, templates, draft recovery, attachments, addenda and vaccine certificates; catalog and fee schedules, Rx, inventory and charge capture. Verify that a completed action records one charge and one applicable stock movement (PT-6, MR-1–MR-6, RX-1, IN-1–IN-2, BL-16) |
+| 3. Document care and capture charges | Versioned SOAP draft, weight and signing; vaccination history and signed vaccine/rabies PDF certificates (PT-6) | Remaining patient chart workflows, vitals, templates, draft recovery, attachments and addenda; catalog and fee schedules, Rx, inventory and charge capture. Verify that a completed action records one charge and one applicable stock movement (MR-1–MR-6, RX-1, IN-1–IN-2, BL-16) |
 | 4. Approve, collect and reconcile | Manual invoice lines, single full payment recorded and receipt; no funds moved by the app | Versioned, client-approved estimates and variance review; taxes, discounts, deposits, split payments, refunds and reconciliation. Verify approved prices survive catalog changes and totals reconcile across payment methods (MR-7, BL-1–BL-7, BL-13) |
-| 5. Automate follow-up | No automated reminders | Appointment and service reminders with templates, consent, retry and delivery visibility. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-1–CM-2, CM-9–CM-11) |
+| 5. Automate follow-up | Appointment messaging; catalog-linked preventive care rules, staged email/SMS notices with consent checks and delivery history, and postcard CSV exports (CM-1–CM-2) | Validate provider delivery and opt-outs before rollout. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-9–CM-11) |
 | 6. Validate pilot readiness | Local fictional-data demo and registry-to-checkout integration test | Core dashboard, accessibility, offline recovery, timed restore, compliance and end-to-end sign-off before using live clinic data. Rehearse imports and reconciliation before migrating an existing clinic; full PIMS import support is P1 (RP-1–RP-2, AD-3, AD-8, NF-3, NF-8–NF-9) |
 
 ## 10. Success metrics

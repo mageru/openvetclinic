@@ -12,3 +12,5 @@ Every role can view the schedule and status board, change appointment status, an
 | Kennel / Boarding Staff | — | — | — | — | — |
 
 The role alone does not make a status action available: the current appointment or note state also matters. Admins and practice managers can review the in-app permissions matrix in [Team & roles](Team-and-Roles).
+
+For [vaccines and recalls](Vaccines-and-Recalls), clinical read access includes vaccination history and signed PDF downloads. Clinical write access allows recording vaccinations and adding or resolving patient recalls. Veterinarians and Admins can sign vaccinations. Admins can also configure recall rules, process due notices, and export postcards from **Reminders & Recalls**.

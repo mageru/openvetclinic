@@ -9,4 +9,6 @@ When the visit is in **Ready to pay**, select **Checkout**. Only staff with bill
 
 An unsigned SOAP note prompts a reminder but does not block checkout. If the visit has already been paid, open the existing receipt instead of trying to record payment again.
 
+Finalizing checkout with a catalog item that has an active [recall rule](Vaccines-and-Recalls#set-up-catalog-linked-rules) can schedule preventive care follow-up. A qualifying vaccination already recorded for the visit can supply the recall instead of checkout creating a duplicate.
+
 ![A paid invoice and its recorded payment](images/checkout.jpg)

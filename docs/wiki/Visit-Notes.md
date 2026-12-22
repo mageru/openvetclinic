@@ -8,4 +8,6 @@ Open **Visit notes** on a checked-in appointment. Record **Subjective**, **Objec
 
 Checkout displays an advisory if a note is unsigned. See [Checkout](Checkout).
 
+Record vaccinations in the patient's **Chart → Vaccines & Recalls**, not in the SOAP editor. Signing a note does not sign the vaccination or make its certificate available; see [Vaccines and recalls](Vaccines-and-Recalls).
+
 ![A signed SOAP note with weight and read-only fields](images/visit-notes.jpg)
