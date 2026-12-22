@@ -96,25 +96,31 @@ async function deliver(job: Job, providers: ReminderProviders, asOf?: string): P
 }
 
 export async function processRecalls(providers: ReminderProviders, asOf?: string, actor: string | null = null) {
-  await transaction(async db => {
+  const retryBefore = await transaction(async db => {
     await db.query(`UPDATE scheduling.patient_recall r SET status='suppressed',status_reason=$3,resolved_at=now()
       FROM registry.patient p WHERE (r.tenant_id,r.location_id)=($1,$2)
         AND r.patient_id=p.id AND r.tenant_id=p.tenant_id AND p.deceased AND r.status='open'`, [...scope, deceasedReason]);
     await db.query(`UPDATE scheduling.recall_delivery SET status='failed',detail='Delivery outcome unknown after an interrupted attempt'
       WHERE (tenant_id,location_id)=($1,$2) AND status='queued' AND attempted_at < clock_timestamp() - interval '2 minutes'`, scope);
+    const { rows: [row] } = await db.query<{ cutoff: string }>('SELECT clock_timestamp()::text AS cutoff');
+    return row.cutoff;
   });
   const result = { sent: 0, failed: 0, suppressed: 0 };
   while (true) {
     const job = await transaction(async db => (await db.query<Job>(`
       WITH due AS (${due})
-      INSERT INTO scheduling.recall_delivery (tenant_id,location_id,recall_id,stage,channel,status)
+      INSERT INTO scheduling.recall_delivery AS delivery (tenant_id,location_id,recall_id,stage,channel,status)
       SELECT $1,$2,d.id,d.stage,ch.channel,'queued'
       FROM due d CROSS JOIN LATERAL (VALUES ('email',d.send_email),('sms',d.send_sms)) ch(channel,enabled)
       WHERE d.stage<>'upcoming' AND ch.enabled AND NOT EXISTS (
-        SELECT 1 FROM scheduling.recall_delivery h WHERE (h.tenant_id,h.location_id,h.recall_id,h.stage,h.channel)=($1,$2,d.id,d.stage,ch.channel))
+        SELECT 1 FROM scheduling.recall_delivery h
+        WHERE (h.tenant_id,h.location_id,h.recall_id,h.stage,h.channel)=($1,$2,d.id,d.stage,ch.channel)
+          AND (h.status<>'failed' OR h.attempted_at >= $4::timestamptz))
       ORDER BY d.due_on,d.id,ch.channel LIMIT 1
-      ON CONFLICT (tenant_id,location_id,recall_id,stage,channel) DO NOTHING
-      RETURNING id,recall_id,stage,channel`, [...scope, asOf ?? null])).rows[0]);
+      ON CONFLICT (tenant_id,location_id,recall_id,stage,channel) DO UPDATE
+        SET status='queued',recipient='',detail='',attempted_at=clock_timestamp()
+        WHERE delivery.status='failed' AND delivery.attempted_at < $4::timestamptz
+      RETURNING id,recall_id,stage,channel`, [...scope, asOf ?? null, retryBefore])).rows[0]);
     if (!job) break;
     const outcome = await deliver(job, providers, asOf);
     result[outcome]++;

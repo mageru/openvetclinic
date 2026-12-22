@@ -41,18 +41,29 @@ export async function activeRecallRule(db: PoolClient, itemId: string | null | u
 
 interface NewRecall {
   patientId: string; deceased: boolean; actor: string; title: string; dueOn: string;
-  ruleId?: string; itemId?: string | null; vaccinationId?: string; vaccineName?: string;
+  ruleId?: string; itemId?: string | null; vaccinationId?: string; vaccineName?: string; antigen?: string;
 }
 export async function createRecall(db: PoolClient, r: NewRecall) {
-  if (r.ruleId || r.itemId || r.vaccineName) {
-    const replaced = await db.query<{ id: string }>(`
-      UPDATE scheduling.patient_recall p SET status='completed',status_reason='Superseded by newer care',resolved_at=now()
-      WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND status='open'
-        AND (rule_id=$4 OR catalog_item_id=$5 OR (($5::uuid IS NULL OR p.catalog_item_id IS NULL) AND EXISTS (
-          SELECT 1 FROM clinical.vaccination v WHERE (v.tenant_id,v.location_id,v.id)=(p.tenant_id,p.location_id,p.vaccination_id)
-            AND lower(v.vaccine_name)=lower($6)))) RETURNING id`,
-    [...scope, r.patientId, r.ruleId ?? null, r.itemId ?? null, r.vaccineName ?? null]);
-    for (const row of replaced.rows) await audit(db, r.actor, 'recall.completed', row.id, { reason: 'Superseded by newer care' });
+  if (r.ruleId || r.itemId || r.vaccinationId) {
+    const matches = await db.query<{ id: string; due_on: string }>(`
+      SELECT p.id,p.due_on::text
+      FROM scheduling.patient_recall p
+      LEFT JOIN clinical.vaccination v
+        ON (v.tenant_id,v.location_id,v.id)=(p.tenant_id,p.location_id,p.vaccination_id)
+      WHERE (p.tenant_id,p.location_id,p.patient_id)=($1,$2,$3) AND p.status='open'
+        AND (p.catalog_item_id=$4 OR ($4::uuid IS NULL AND p.rule_id=$5)
+          OR (($4::uuid IS NULL OR p.catalog_item_id IS NULL) AND lower(v.vaccine_name)=lower($6))
+          OR lower(NULLIF(v.antigen,''))=lower($7))
+      FOR UPDATE OF p`,
+    [...scope, r.patientId, r.itemId ?? null, r.ruleId ?? null, r.vaccineName ?? null, r.antigen ?? null]);
+    if (matches.rows.some(row => row.due_on > r.dueOn)) return;
+    if (matches.rows.length) {
+      const replaced = await db.query<{ id: string }>(`
+        UPDATE scheduling.patient_recall SET status='completed',status_reason='Superseded by newer care',resolved_at=now()
+        WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) RETURNING id`,
+      [...scope, matches.rows.map(row => row.id)]);
+      for (const row of replaced.rows) await audit(db, r.actor, 'recall.completed', row.id, { reason: 'Superseded by newer care' });
+    }
   }
   const { rows: [row] } = await db.query(`
     INSERT INTO scheduling.patient_recall
@@ -73,9 +84,17 @@ export async function createInvoiceRecalls(db: PoolClient, actor: string, visit:
     const rule = await activeRecallRule(db, itemId, visit.visit_date);
     if (!rule) continue;
     const recorded = await db.query(`
-      SELECT 1 FROM clinical.vaccination
-      WHERE tenant_id=$1 AND location_id=$2 AND appointment_id=$3 AND catalog_item_id=$4 AND due_on IS NOT NULL`,
-    [...scope, appointmentId, itemId]);
+      SELECT 1 FROM clinical.vaccination v
+      JOIN billing.catalog_item i ON (i.tenant_id,i.location_id,i.id)=(v.tenant_id,v.location_id,$5)
+      LEFT JOIN scheduling.patient_recall p
+        ON (p.tenant_id,p.location_id,p.vaccination_id)=(v.tenant_id,v.location_id,v.id) AND p.status='open'
+      WHERE (v.tenant_id,v.location_id,v.patient_id)=($1,$2,$3) AND v.due_on IS NOT NULL
+        AND ((v.catalog_item_id=i.id AND (p.id IS NOT NULL OR v.appointment_id=$4))
+          OR (v.catalog_item_id IS NULL AND p.id IS NOT NULL
+            AND lower(v.vaccine_name) IN (lower(i.description),lower(i.code))
+            AND (v.appointment_id=$4 OR v.administered_on BETWEEN $6::date-1 AND $6::date+1)))
+      LIMIT 1`,
+    [...scope, visit.patient_id, appointmentId, itemId, visit.visit_date]);
     if (recorded.rowCount) continue;
     await createRecall(db, { patientId: visit.patient_id, deceased: patient.deceased, actor, title: rule.name,
       dueOn: rule.due_on, ruleId: rule.id, itemId });

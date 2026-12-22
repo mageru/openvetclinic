@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { execPath } from 'node:process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
@@ -50,7 +51,7 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
     const { today } = await json('clinic');
     const { id: rabiesItem } = (await json('catalog')).find(item => item.code === 'RABIES-1Y');
     const { id: dentalItem } = (await json('catalog')).find(item => item.code === 'DENTAL-CLEAN');
-    const [, fig, , clover] = (await db.query('SELECT id,client_id,name,species,breed,sex FROM registry.patient ORDER BY id')).rows;
+    const [, fig, , clover, biscuit] = (await db.query('SELECT id,client_id,name,species,breed,sex FROM registry.patient ORDER BY id')).rows;
     const figPath = 'patients/' + fig.id;
     const vaccines = figPath + '/vaccines';
     let current;
@@ -97,6 +98,36 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
       assert.equal((await json(figPath + '/chart/timeline?kind=recall')).length, 1);
     });
 
+    await t.test('backdated rabies records preserve the current tag and recall', async () => {
+      const recent = (await json('recalls?status=open&patient_id=' + fig.id))[0];
+      const backdated = await json(vaccines, 201, 'POST', {
+        vaccine_name: 'Historic vaccine', antigen: 'RABIES', catalog_item_id: rabiesItem,
+        administered_on: day(today, -120), due_on: day(today, -1), rabies_tag: 'HISTORIC-TAG',
+      }, tech);
+      const chart = await json(figPath + '/chart');
+      assert.ok(chart.vaccinations.some(row => row.id === backdated.id));
+      assert.equal(chart.patient.rabies_tag, 'TAG-1026');
+      assert.deepEqual(chart.recalls.map(row => row.id), [recent.id]);
+      await json(vaccines, 201, 'POST', {
+        vaccine_name: 'Rabies correction', administered_on: today, rabies_tag: 'SAME-DAY-TAG',
+      }, tech);
+      assert.equal((await json(figPath + '/chart')).patient.rabies_tag, 'SAME-DAY-TAG');
+    });
+
+    await t.test('switching rabies products completes the prior recall for the same antigen', async () => {
+      const vaccinePath = 'patients/' + biscuit.id + '/vaccines';
+      const { id: rabies3 } = (await json('catalog')).find(item => item.code === 'RABIES-3Y');
+      const first = await json(vaccinePath, 201, 'POST', {
+        vaccine_name: 'One-year formulation', antigen: 'Rabies', catalog_item_id: rabiesItem, administered_on: day(today, -3),
+      }, tech);
+      const renewal = await json(vaccinePath, 201, 'POST', {
+        vaccine_name: 'Three-year formulation', antigen: 'rabies', catalog_item_id: rabies3, administered_on: today,
+      }, tech);
+      const records = await json('recalls?patient_id=' + biscuit.id);
+      assert.equal(records.find(row => row.vaccination_id === first.id).status, 'completed');
+      assert.deepEqual(records.filter(row => row.status === 'open').map(row => row.vaccination_id), [renewal.id]);
+    });
+
     await t.test('catalog rule management and a completed dental checkout', async () => {
       const rules = await json('recall-rules');
       const dental = rules.find(row => row.catalog_item_id === dentalItem);
@@ -111,15 +142,49 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
       const path = 'appointments/' + visit.id;
       const charge = await json(path + '/charges', 201, 'POST', { item_id: dentalItem, level: 'standard', quantity: 1 });
       assert.deepEqual(await json('recalls?patient_id=' + visit.patient_id), []);
+      const vaccinePath = 'patients/' + visit.patient_id + '/vaccines';
+      const dhpp = (await json('catalog')).find(item => item.code === 'DHPP');
+      const preserved = await Promise.all([
+        json(vaccinePath, 201, 'POST', { vaccine_name: 'Rabies vaccine', antigen: 'Rabies', catalog_item_id: rabiesItem,
+          administered_on: day(today, -14), due_on: day(today, 100) }, tech),
+        json(vaccinePath, 201, 'POST', { vaccine_name: dhpp.description, antigen: 'DHPP',
+          administered_on: day(today, -1), due_on: day(today, 120) }, tech),
+      ]);
+      const vaccineCharges = await Promise.all([rabiesItem, dhpp.id].map(item_id =>
+        json(path + '/charges', 201, 'POST', { item_id, level: 'standard', quantity: 1 })));
       await json(path + '/checkout', 201, 'POST', {
-        version: visit.version, acknowledge_unsigned: true, charge_ids: [charge.id], method: 'cash',
+        version: visit.version, acknowledge_unsigned: true, charge_ids: [charge.id, ...vaccineCharges.map(row => row.id)], method: 'cash',
       });
-      const [recall] = await json('recalls?patient_id=' + visit.patient_id);
+      const recalls = await json('recalls?patient_id=' + visit.patient_id);
+      const recall = recalls.find(row => row.catalog_item_id === dentalItem);
       assert.equal(recall.title, 'Annual dental follow-up');
       const { rows: [{ expected }] } = await db.query(
         "SELECT ($1::date + interval '12 months')::date::text AS expected", [visit.local_date]);
       assert.equal(recall.due_on, expected);
       assert.equal(recall.rule_id, dental.id);
+      assert.equal(recalls.length, 3);
+      assert.deepEqual(recalls.filter(row => row.vaccination_id).map(row => [row.vaccination_id, row.status, row.due_on]),
+        preserved.map(row => [row.id, 'open', row.due_on]));
+    });
+
+    await t.test('reassigning a rule does not supersede recalls for its old product', async () => {
+      const catalog = await json('catalog');
+      const exam = catalog.find(item => item.code === 'EXAM');
+      const flea = catalog.find(item => item.code === 'FLEA');
+      const rule = (await json('recall-rules')).find(row => row.catalog_item_id === exam.id);
+      const rulePath = 'recall-rules/' + rule.id;
+      await json(rulePath, 200, 'PUT', { ...rule, active: true });
+      const vaccinePath = 'patients/' + biscuit.id + '/vaccines';
+      const first = await json(vaccinePath, 201, 'POST', {
+        vaccine_name: 'Test product A', catalog_item_id: exam.id, administered_on: today, due_on: day(today, 700),
+      }, tech);
+      await json(rulePath, 200, 'PUT', { ...rule, catalog_item_id: flea.id, active: true });
+      const second = await json(vaccinePath, 201, 'POST', {
+        vaccine_name: 'Test product B', catalog_item_id: flea.id, administered_on: today, due_on: day(today, 701),
+      }, tech);
+      const recalls = await json('recalls?status=open&patient_id=' + biscuit.id);
+      assert.ok(recalls.some(row => row.vaccination_id === first.id && row.catalog_item_id === exam.id));
+      assert.ok(recalls.some(row => row.vaccination_id === second.id && row.catalog_item_id === flea.id));
     });
 
     await t.test('staged delivery, consent, postcard export and deceased suppression', async () => {
@@ -135,9 +200,30 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
       await json('recalls/process', 400, 'POST', { as_of: 'not-a-date' });
       const findRecall = async () => (await json('recalls?status=open&patient_id=' + fig.id + '&due_within_days=28'))[0];
       assert.equal((await findRecall()).stage, 'first_notice');
+      execFileSync(execPath, ['--input-type=module', '-e', `
+        import assert from 'node:assert/strict';
+        import { pool } from './dist/server/db.js';
+        import { processRecalls } from './dist/server/recall-delivery.js';
+        import { DeliveryFailure } from './dist/server/reminder-worker.js';
+        let attempts = 0;
+        try {
+          const outcome = await processRecalls({
+            email: async () => { attempts++; throw new DeliveryFailure('Temporary rejection', true); },
+            sms: async () => assert.fail('SMS was not opted in'),
+          }, process.env.TEST_AS_OF);
+          assert.equal(outcome.failed, 1);
+          assert.equal(attempts, 1);
+        } finally { await pool.end(); }
+      `], { env: { ...env, TEST_AS_OF: today }, timeout: 5000 });
+      const failed = (await findRecall()).deliveries.find(row => row.channel === 'email');
+      assert.equal(failed.status, 'failed');
+      assert.equal(failed.detail, 'Temporary rejection');
       await process(today);
       await process(today);
       assert.equal((await findRecall()).deliveries.length, 2);
+      const retried = (await findRecall()).deliveries.find(row => row.channel === 'email');
+      assert.equal(retried.id, failed.id);
+      assert.equal(retried.status, 'sent');
       await process(day(due, -7));
       await process(day(due, 7));
       const notices = (await findRecall()).deliveries;

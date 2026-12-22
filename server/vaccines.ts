@@ -15,9 +15,8 @@ const vaccination = z.object({
   rabies_tag: text(60).default(''), notes: text(3000).default(''),
 }).refine(v => !v.due_on || v.due_on >= v.administered_on, 'Due date must be on or after administration.');
 
-function isRabies(name: string, antigen: string) {
-  return /\brabies\b/i.test(name + ' ' + antigen);
-}
+const rabiesWord = /(^|[^a-z0-9_])rabies([^a-z0-9_]|$)/i;
+const isRabies = (name: string, antigen: string) => rabiesWord.test(name + ' ' + antigen);
 
 export async function listVaccinations(db: PoolClient, patientId: string) {
   return (await db.query(`
@@ -82,9 +81,14 @@ export class VaccinesController {
         RETURNING id,patient_id,vaccine_name,antigen,administered_on::text,due_on::text,rabies_tag,signed_at`,
       [...scope, patientId, v.appointment_id ?? null, v.catalog_item_id ?? null, v.vaccine_name, v.antigen, v.manufacturer,
         v.lot_number, v.expiration_date ?? null, v.dose, v.route, v.site, v.administered_on, dueOn ?? null, v.rabies_tag, v.notes, user.id]);
-      if (v.rabies_tag) await db.query('UPDATE registry.patient SET rabies_tag=$3 WHERE (tenant_id,id)=($1,$2)', [tenant, patientId, v.rabies_tag]);
+      if (v.rabies_tag) await db.query(`
+        UPDATE registry.patient p SET rabies_tag=$3
+        WHERE (p.tenant_id,p.id)=($1,$2) AND NOT EXISTS (
+          SELECT 1 FROM clinical.vaccination v WHERE (v.tenant_id,v.patient_id)=(p.tenant_id,p.id)
+            AND v.administered_on>$4 AND concat_ws(' ',v.vaccine_name,v.antigen) ~* $5
+        )`, [tenant, patientId, v.rabies_tag, v.administered_on, rabiesWord.source]);
       if (dueOn) await createRecall(db, { patientId, deceased, actor: user.id, title: rule?.name ?? v.vaccine_name,
-        dueOn, ruleId: rule?.id, itemId: v.catalog_item_id, vaccinationId: row.id, vaccineName: v.vaccine_name });
+        dueOn, ruleId: rule?.id, itemId: v.catalog_item_id, vaccinationId: row.id, vaccineName: v.vaccine_name, antigen: v.antigen });
       await audit(db, user.id, 'vaccination.created', row.id, { metadata: { patient_id: patientId } });
       return row;
     });
