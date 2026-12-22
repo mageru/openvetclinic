@@ -63,6 +63,7 @@ export function Schedule({ rows, clinic, day, setDay, book, onChange }: {
 }
 
 export function Board({ rows, clinic, onChange }: { rows: Appointment[]; clinic: Clinic; onChange: () => void }) {
+  const today = formatDay(clinic.today);
   return <>
     <header className="page-head"><div><div className="eyebrow">CLINIC OPERATIONS</div><h1>Status board</h1>
       <p>Track arrivals, visits and checkout across the clinic today.</p></div>
@@ -71,14 +72,18 @@ export function Board({ rows, clinic, onChange }: { rows: Appointment[]; clinic:
       const entries = rows.filter(a => lane.statuses.includes(a.status));
       return <section className="lane" key={lane.name} aria-label={lane.name}>
         <h2><i className={'dot-' + lane.color} />{lane.name}<span>{entries.length}</span></h2>
-        {entries.map(a => <article className="panel board-card" key={a.id}>
-          <div className="table-patient"><PetIcon species={a.species} /><div><h3>{a.patient}</h3><small>{a.client}</small></div></div>
-          <p>{a.type} · {formatTime(a.starts_at, clinic)}</p>
-          <small>{a.provider}</small>
-          <p className="board-status"><Badge status={a.status} /></p>
-          {locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
-          <AppointmentActions appointment={a} onChange={onChange} primaryAction />
-        </article>)}
+        {entries.map(a => {
+          const appointmentDay = formatDay(a.starts_at, clinic.time_zone);
+          return <article className="panel board-card" key={a.id}>
+            <div className="table-patient"><PetIcon species={a.species} /><div><h3>{a.patient}</h3><small>{a.client}</small></div></div>
+            {appointmentDay !== today && <p><strong>{appointmentDay}</strong></p>}
+            <p>{a.type} · {formatTime(a.starts_at, clinic)}</p>
+            <small>{a.provider}</small>
+            <p className="board-status"><Badge status={a.status} /></p>
+            {locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
+            <AppointmentActions appointment={a} onChange={onChange} primaryAction />
+          </article>;
+        })}
         {!entries.length && <p className="lane-empty">No patients</p>}
       </section>;
     })}</div>

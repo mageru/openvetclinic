@@ -38,8 +38,8 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
   return result;
 }
 export const errorText = (error: unknown) => error instanceof Error ? error.message : 'Try again.';
-export const formatDay = (date: string) => new Intl.DateTimeFormat('en-US', {
-  weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+export const formatDay = (date: string, timeZone = 'UTC') => new Intl.DateTimeFormat('en-US', {
+  weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone,
 }).format(new Date(date));
 export const formatTime = (instant: string, clinic: Clinic) => new Intl.DateTimeFormat('en-US', {
   hour: 'numeric', minute: '2-digit', timeZone: clinic.time_zone,
