@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -17,7 +17,10 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await admin.query('CREATE DATABASE ' + dbName);
     url.pathname = '/' + dbName;
     const port = process.env.TEST_PORT ?? '3001';
-    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1' };
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
+      APPOINTMENT_MESSAGE_ORIGIN: 'http://127.0.0.1:' + port, APPOINTMENT_MESSAGE_KEY: randomBytes(32).toString('hex'),
+      TWILIO_AUTH_TOKEN: randomBytes(16).toString('hex'), TWILIO_ACCOUNT_SID: 'AC' + '1'.repeat(32),
+      TWILIO_FROM_NUMBER: '+13125550199' };
     const legacy = new pg.Client({ connectionString: url.href });
     await legacy.connect();
     try {
@@ -154,6 +157,87 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const pending = await request('appointments', 201, 'POST', { ...deliveryBooking, time: '17:30' });
     await request('clients/' + owner.id + '/patients/' + reminderPet.id, 200, 'PUT', { ...reminderPet, deceased: true });
     assert.equal((await request('appointments/' + pending.id + '/reminders'))[0].status, 'suppressed');
+    const commsRule = await request('reminder-settings/wellness', 200, 'PUT', {
+      ...rule, confirmation_email: true, confirmation_sms: true, confirmation_lead_minutes: 0,
+      confirmation_template: 'Booking notice from {clinic} for {date} at {time}.',
+    });
+    assert.equal(commsRule.confirmation_email, true);
+    const smsSid = 'SM' + '2'.repeat(32);
+    const contact = await request('clients', 201, 'POST', {
+      name: 'Confirmation Test', email: 'confirm@example.test', phone: '+13125550110', reminder_email: true, reminder_sms: true,
+    });
+    const commsPet = await request('clients/' + contact.id + '/patients', 201, 'POST', { name: 'Reed', species: 'Dog' });
+    const bookCommsVisit = time => request('appointments', 201, 'POST', { ...deliveryBooking, patient_id: commsPet.id, time });
+    const commsBooking = await bookCommsVisit('15:00');
+    const appointmentPath = 'appointments/' + commsBooking.id;
+    const getMessages = () => request(appointmentPath + '/reminders');
+    const notices = await getMessages();
+    assert.deepEqual(notices.map(({ kind, channel, status }) => [kind, channel, status]), [
+      ['confirmation', 'email', 'queued'], ['confirmation', 'sms', 'queued'],
+      ['reminder', 'email', 'queued'], ['reminder', 'sms', 'queued'],
+    ]);
+    assert.ok(Date.parse(notices[0].scheduled_at) < Date.parse(notices[2].scheduled_at));
+    const runConfirmations = () => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import { pool } from './dist/server/db.js';
+      import { deliverNext } from './dist/server/reminder-worker.js';
+      const messages = {};
+      const providers = {
+        email: async message => { messages.email = message; },
+        sms: async message => { messages.sms = message; return process.env.TEST_SMS_SID; },
+      };
+      try { while (await deliverNext(providers)) {} console.log(JSON.stringify(messages)); }
+      finally { await pool.end(); }
+    `], { env: { ...env, TEST_SMS_SID: smsSid } }));
+    const { email, sms } = runConfirmations();
+    assert.match(email.body, /Booking notice from Willow Creek Veterinary/);
+    assert.doesNotMatch(email.body, /Private detail/);
+    const action = (link, action) => fetch(link, { method: 'POST', body: new URLSearchParams({ action }) });
+    assert.equal((await fetch(email.manage)).status, 200);
+    assert.equal((await request(appointmentPath)).status, 'booked');
+    assert.equal((await action(email.manage.slice(0, -43) + 'x'.repeat(43), 'confirm')).status, 410);
+    assert.equal((await action(email.manage, 'confirm')).status, 200);
+    const confirmed = await request(appointmentPath);
+    assert.equal(confirmed.status, 'confirmed');
+    assert.equal((await action(email.manage, 'confirm')).status, 200);
+    assert.equal((await request(appointmentPath)).version, confirmed.version);
+    const hook = (path, fields, invalid = false) => {
+      const url = base + 'appointment-messages/twilio/' + path;
+      const form = { ...fields, AccountSid: env.TWILIO_ACCOUNT_SID };
+      const signature = createHmac('sha1', env.TWILIO_AUTH_TOKEN)
+        .update(url + Object.keys(form).sort().map(k => k + form[k]).join('')).digest('base64');
+      return fetch(url, { method: 'POST', headers: { 'X-Twilio-Signature': invalid ? 'invalid' : signature }, body: new URLSearchParams(form) });
+    };
+    const receipt = 'status/' + sms.id;
+    const delivered = { MessageSid: smsSid, MessageStatus: 'delivered' };
+    assert.equal((await hook(receipt, delivered, true)).status, 403);
+    assert.equal((await hook(receipt, { ...delivered, MessageSid: 'SM' + '3'.repeat(32) })).status, 204);
+    assert.equal((await getMessages()).find(row => row.id === sms.id).status, 'sent');
+    assert.equal((await hook(receipt, delivered)).status, 204);
+    assert.equal((await hook(receipt, { ...delivered, MessageStatus: 'undelivered' })).status, 204);
+    const deliveredMessage = (await getMessages()).find(row => row.id === sms.id);
+    assert.equal(deliveredMessage.status, 'delivered');
+    assert.ok(deliveredMessage.delivered_at);
+    const commsMoved = await request(appointmentPath, 200, 'PATCH', { date: futureDay, time: '15:30', version: confirmed.version });
+    assert.equal((await fetch(email.manage)).status, 410);
+    assert.equal((await action(email.manage, 'cancel')).status, 410);
+    assert.equal((await request(appointmentPath)).version, commsMoved.version);
+    const stop = { From: contact.phone, To: env.TWILIO_FROM_NUMBER, Body: 'STOP', MessageSid: 'SM' + '4'.repeat(32) };
+    assert.equal((await hook('inbound', stop, true)).status, 403);
+    const getContact = async () => (await request('clients?q=Confirmation%20Test'))[0];
+    assert.equal((await getContact()).reminder_sms, true);
+    assert.equal((await hook('inbound', stop)).status, 200);
+    assert.equal((await hook('inbound', stop)).status, 200);
+    assert.equal((await getContact()).reminder_sms, false);
+    await request('clients/' + contact.id, 409, 'PUT', { ...contact, reminder_sms: true });
+    assert.ok((await getMessages()).filter(row => row.channel === 'sms').every(row => !['queued', 'sending'].includes(row.status)));
+    const fresh = runConfirmations().email;
+    assert.equal((await action(fresh.manage, 'cancel')).status, 200);
+    assert.equal((await request(appointmentPath)).status, 'cancelled');
+    assert.equal((await action(fresh.manage, 'cancel')).status, 410);
+    assert.equal((await fetch(fresh.unsubscribe)).status, 200);
+    assert.equal((await getContact()).reminder_email, true);
+    assert.equal((await action(fresh.unsubscribe, '')).status, 200);
+    assert.equal((await getContact()).reminder_email, false);
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
     const seeded = await request('appointments?date=' + today);

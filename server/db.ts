@@ -25,7 +25,7 @@ export async function transaction<T>(operation: (db: PoolClient) => Promise<T>) 
   }
 }
 
-export async function audit(db: PoolClient, actorId: string, action: string, id: string) {
+export async function audit(db: PoolClient, actorId: string | null, action: string, id: string) {
   await db.query('INSERT INTO audit.event (tenant_id, location_id, actor_id, action, subject_id) VALUES ($1,$2,$3,$4,$5)',
     [...scope, actorId, action, id]);
 }
