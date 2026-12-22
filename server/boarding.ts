@@ -201,7 +201,10 @@ export class BoardingController {
         JOIN boarding.kennel k ON (k.tenant_id, k.location_id, k.id) = (r.tenant_id, r.location_id, r.kennel_id)
         LEFT JOIN identity.staff s ON (s.tenant_id, s.location_id, s.id) = (r.tenant_id, r.location_id, r.assigned_staff_id)
         WHERE r.tenant_id=$1 AND r.location_id=$2
-          AND r.check_in_date < $4::date AND r.check_out_date > $3::date
+          AND (
+            (r.check_in_date < $4::date AND r.check_out_date > $3::date)
+            OR (r.status = 'checked_in' AND r.check_in_date < $4::date AND r.check_out_date >= $3::date)
+          )
         ORDER BY r.check_in_date, k.code`, [...scope, start, end]),
       pool.query(`
         SELECT b.id, b.kennel_id, b.starts_on::text AS starts_on, b.ends_on::text AS ends_on,
