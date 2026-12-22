@@ -18,6 +18,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
 import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import { Subject } from 'rxjs';
 import { z } from 'zod';
 import { hasPermission, permissionsForRole, type Permission, type Role } from '../shared/rbac.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
@@ -40,9 +41,18 @@ export interface AuthUser {
   permissions: readonly Permission[];
 }
 
+export interface SessionRevocation {
+  staffId?: string;
+  tokenHash?: string;
+  keepTokenHash?: string;
+}
+
+export const sessionRevocations = new Subject<SessionRevocation>();
+
 export interface AuthedRequest extends Request {
   user?: AuthUser;
   sessionTokenHash?: string;
+  sessionExpiresAt?: number;
 }
 
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
@@ -130,8 +140,9 @@ export class AuthGuard implements CanActivate {
       name: string;
       email: string;
       role: Role;
+      expires_at: string;
     }>(`
-      SELECT st.id, st.tenant_id, st.location_id, st.name, st.email, st.role
+      SELECT st.id, st.tenant_id, st.location_id, st.name, st.email, st.role, se.expires_at
       FROM identity.session se
       JOIN identity.staff st
         ON (st.tenant_id, st.location_id, st.id) = (se.tenant_id, se.location_id, se.staff_id)
@@ -145,12 +156,14 @@ export class AuthGuard implements CanActivate {
 
     if (!row) throw new UnauthorizedException('Your session expired. Sign in again.');
 
+    const { expires_at, ...staffRow } = row;
     const user: AuthUser = {
-      ...row,
-      permissions: permissionsForRole(row.role),
+      ...staffRow,
+      permissions: permissionsForRole(staffRow.role),
     };
     req.user = user;
     req.sessionTokenHash = tokenHash;
+    req.sessionExpiresAt = new Date(expires_at).getTime();
 
     const required = this.reflector.getAllAndOverride<Permission[] | undefined>(PERMISSIONS_KEY, targets);
     if (required && required.length > 0) {
@@ -238,6 +251,7 @@ export class AuthController {
         await db.query('UPDATE identity.session SET revoked_at = now() WHERE token_hash = $1', [req.sessionTokenHash]);
         await audit(db, user.id, 'auth.logout', user.id);
       });
+      sessionRevocations.next({ tokenHash: req.sessionTokenHash });
     }
     clearSessionCookie(req, res);
     return { ok: true };
@@ -278,6 +292,7 @@ export class AuthController {
       );
       await audit(db, user.id, 'auth.password_changed', user.id);
     });
+    sessionRevocations.next({ staffId: user.id, keepTokenHash: req.sessionTokenHash });
     return { ok: true };
   }
 }

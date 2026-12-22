@@ -20,7 +20,7 @@ import {
   type ClinicBranding,
 } from '../shared/branding.js';
 import { ROLES, type Role } from '../shared/rbac.js';
-import { CurrentUser, hashPassword, Public, RequirePermission, type AuthUser } from './auth.js';
+import { CurrentUser, hashPassword, Public, RequirePermission, sessionRevocations, type AuthUser } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { found, id, parse, required, text } from './validation.js';
 
@@ -191,7 +191,7 @@ export class AdminController {
     const staffId = parse(id, rawId);
     const input = parse(updateStaffSchema, raw);
     const newPassword = input.password && input.password.length > 0 ? await hashPassword(input.password) : null;
-    return transaction(async (db) => {
+    const result = await transaction(async (db) => {
       const { rows: [existing] } = await db.query<{ id: string; role: Role; active: boolean }>(
         'SELECT id, role, active FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [...scope, staffId],
@@ -235,5 +235,9 @@ export class AdminController {
       await audit(db, user.id, 'staff.updated', staffId);
       return updated;
     }).catch(handleStaffError);
+    if (!input.active || newPassword !== null) {
+      sessionRevocations.next({ staffId });
+    }
+    return result;
   }
 }

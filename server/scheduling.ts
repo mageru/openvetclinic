@@ -1,8 +1,8 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Patch, Post, Query, Sse } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, Sse } from '@nestjs/common';
 import pg, { type PoolClient } from 'pg';
-import { BehaviorSubject, interval, map, merge, Subject } from 'rxjs';
+import { BehaviorSubject, filter, interval, map, merge, Subject, takeUntil, timer } from 'rxjs';
 import { z } from 'zod';
-import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import { CurrentUser, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
 
@@ -126,10 +126,21 @@ export class SchedulingController {
 
   @RequirePermission('appointments.read')
   @Sse('board/events')
-  events() {
-    return merge(changes, listenerHealthy, interval(15000)).pipe(map(() => ({
-      type: 'board', data: listenerHealthy.value ? 'live' : 'degraded',
-    })));
+  events(@Req() req: AuthedRequest) {
+    const tokenHash = req.sessionTokenHash;
+    const staffId = req.user?.id;
+    const ttlMs = Math.max(0, (req.sessionExpiresAt ?? Date.now()) - Date.now());
+    const revoked$ = sessionRevocations.pipe(
+      filter(ev =>
+        (Boolean(tokenHash) && ev.tokenHash === tokenHash)
+        || (Boolean(staffId) && ev.staffId === staffId && (!ev.keepTokenHash || ev.keepTokenHash !== tokenHash))),
+    );
+    return merge(changes, listenerHealthy, interval(15000)).pipe(
+      takeUntil(merge(revoked$, timer(ttlMs))),
+      map(() => ({
+        type: 'board', data: listenerHealthy.value ? 'live' : 'degraded',
+      })),
+    );
   }
 
   @RequirePermission('appointments.read')
