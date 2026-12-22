@@ -17,7 +17,10 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 1. Open **Clients & pets**, add or find a client, and add or update their pet.
 2. Use **Book** on the pet or **Book appointment** on the schedule. Choose an unoccupied clinic-local time.
 3. On the **Status board**, check the patient in, open **Visit notes**, and save or sign a SOAP note.
-4. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Add invoice lines, record a payment already received, and review the receipt.
+4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
+5. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and record a payment already received. The receipt shows the frozen amounts and adjustments.
+
+The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and effective-dated fees, or open **End-of-day reconciliation** from the catalog.
 
 The REST API is under `/api/v1`; the route reference is at [http://localhost:3000/api/docs](http://localhost:3000/api/docs).
 
@@ -49,9 +52,9 @@ The integration tests use temporary PostgreSQL databases and start isolated APIs
 
 ## Scope and safety
 
-**Demo only.** The app is bound to loopback by default. Staff sign in with an email and password, and permissions are enforced by role. The seeded accounts use a shared demo password, so use fictional data and do not expose the app to an untrusted network. The payment screen records cash, check, or a payment already completed on an external card terminal; it does not collect card data or move money.
+**Demo only.** The app is bound to loopback by default. Staff sign in with an email and password, and permissions are enforced by role. The seeded accounts use a shared demo password, so use fictional data and do not expose the app to an untrusted network. Authorized staff record client approval in-clinic, not through a client portal. The payment screen records cash, check, or a payment already completed on an external card terminal; it does not collect card data or move money.
 
-This slice includes client/pet records and search, single-patient booking and rescheduling with overlap checks, a day schedule, appointment reminders, a live status board with drag-and-drop, versioned SOAP notes with weight and signing, invoicing and full payment, staff management, and clinic branding. It does not implement the full P0 release: provider shifts, room scheduling, multi-patient bookings, complete charts/vitals, offline workflows, addenda, prescriptions/stock, tax/deposits/splits/refunds, reconciliation, OIDC, audit export, or service recalls.
+This demo includes client/pet records and search, single-patient booking and rescheduling with overlap checks, a day schedule, appointment reminders, a live status board with drag-and-drop, versioned SOAP notes with weight and signing, staff management, and clinic branding. Billing includes versioned estimates, catalog-backed charges, invoicing and full payment, and basic reconciliation. Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other P0 features, including provider shifts, room scheduling, multi-patient bookings, complete charts/vitals, offline workflows, addenda, invoice deposits, split payments, refunds, OIDC, audit export, and service recalls, remain future work.
 
 ## Documentation
 

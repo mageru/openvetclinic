@@ -4,6 +4,7 @@ import { ROLE_META } from '../shared/rbac.js';
 import { ApiError, api, applyBranding, can, errorText, formatDay } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Patient, Permission } from './api.js';
 import { BrandingScreen, PasswordDialog, TeamScreen } from './admin.js';
+import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
 import { LoginScreen } from './login.js';
 import { Registry } from './registry.js';
@@ -13,11 +14,12 @@ import { Alert, Icon, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
 import './style.css';
 
-const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'users' | 'shield' | 'palette' | 'clock', Permission?][] = [
+const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'users' | 'shield' | 'palette' | 'receipt' | 'clock', Permission?][] = [
   ['overview', 'Overview', 'home'],
   ['schedule', 'Schedule', 'calendar', 'appointments.read'],
   ['board', 'Status board', 'board', 'appointments.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
+  ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
   ['team', 'Team & roles', 'shield', 'staff.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
   ['reminders', 'Reminders', 'clock', 'reminders.manage'],
@@ -38,7 +40,8 @@ function App() {
   const [clinicError, setClinicError] = useState('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'degraded' | 'reconnecting'>('connecting');
   const refresh = () => setRevision(v => v + 1);
-  const activePage = page === 'visit' || page === 'checkout' ? 'board' : page;
+  const appointmentDetail = ['visit', 'checkout', 'estimate'].includes(page);
+  const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page;
   const scheduleDay = day || clinic?.today;
   const visibleDay = page === 'schedule' ? scheduleDay : clinic?.today;
   const appointmentPath = user && can(user, 'appointments.read')
@@ -183,7 +186,8 @@ function App() {
     <div className="workspace">
       <header className="topbar">
         <span><strong>Workspace</strong><span className="slash">/</span>
-          {page === 'visit' ? 'Visit notes' : page === 'checkout' ? 'Checkout' : nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
+          {({ visit: 'Visit notes', checkout: 'Checkout', estimate: 'Treatment estimate', reconciliation: 'Reconciliation' } as Record<string, string>)[page]
+            ?? nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
         <div className="topbar-right">
           <RoleBadge role={user.role} />
           <button type="button" className="btn compact topbar-password" onClick={() => setPasswordModal(true)}>
@@ -211,6 +215,9 @@ function App() {
           {page === 'clients' && (can(user, 'clients.read')
             ? <Registry user={user} book={patient => setBooking({ patient })} />
             : <AccessDenied />)}
+          {page === 'catalog' && (can(user, 'catalog.read') ? <CatalogScreen user={user} clinic={clinic} /> : <AccessDenied />)}
+          {page === 'reconciliation' && (can(user, 'billing.reconcile') ? <ReconciliationScreen clinic={clinic} /> : <AccessDenied />)}
+          {page === 'estimate' && id && (can(user, 'estimate.read') ? <EstimateScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'team' && (can(user, 'staff.read') ? <TeamScreen user={user} onSelfUpdated={() => {
             api<{ user: AuthUser }>('auth/me').then(({ user: me }) => setUser(me)).catch(() => {});
           }} /> : <AccessDenied />)}
@@ -228,7 +235,7 @@ function App() {
                   revision={revision} onChange={refresh} />
               : <AccessDenied />
           )}
-          {!nav.some(([key]) => key === page) && !((page === 'visit' || page === 'checkout') && id) &&
+          {!nav.some(([key]) => key === page) && !(appointmentDetail && id) && page !== 'reconciliation' &&
             <p>Page not found. <a href="#overview">Back to overview</a></p>}
           {booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today} patient={booking.patient} onClose={() => setBooking(undefined)}
             onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}

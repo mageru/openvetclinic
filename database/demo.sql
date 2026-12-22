@@ -7,6 +7,27 @@ INSERT INTO identity.location VALUES (
 INSERT INTO identity.branding (tenant_id)
 VALUES ('00000000-0000-4000-8000-000000000001')
 ON CONFLICT DO NOTHING;
+INSERT INTO billing.catalog_item (tenant_id,location_id,code,description,kind,category,unit)
+SELECT l.tenant_id,l.id,s.code,s.description,s.kind,s.category,s.unit
+FROM identity.location l CROSS JOIN (VALUES
+  ('EXAM', 'Wellness examination', 'service', 'Preventive care', 'visit'),
+  ('LAB-CBC', 'Complete blood count', 'service', 'Diagnostics', 'test'),
+  ('FLEA', 'Flea prevention', 'product', 'Pharmacy', 'dose')
+) s(code,description,kind,category,unit)
+WHERE l.id='00000000-0000-4000-8000-000000000002'
+ON CONFLICT DO NOTHING;
+INSERT INTO billing.fee (tenant_id,location_id,item_id,level,effective_on,unit_price_minor,minimum_minor,dispensing_minor,discount_bps,tax_bps)
+SELECT i.tenant_id,i.location_id,i.id,s.level,DATE '2025-01-01',s.price,0,s.dispensing,s.discount,s.tax
+FROM billing.catalog_item i JOIN (VALUES
+  ('EXAM','standard',6500,0,0,0),
+  ('EXAM','after_hours',9000,0,0,0),
+  ('EXAM','shelter',6500,0,1000,0),
+  ('LAB-CBC','standard',4200,0,0,0),
+  ('FLEA','standard',2400,300,0,750)
+) s(code,level,price,dispensing,discount,tax) USING (code)
+WHERE i.tenant_id='00000000-0000-4000-8000-000000000001'
+  AND i.location_id='00000000-0000-4000-8000-000000000002'
+ON CONFLICT DO NOTHING;
 INSERT INTO identity.staff (tenant_id, location_id, id, name, role, email, password_hash)
 SELECT l.tenant_id, l.id, ('00000000-0000-4000-8000-00000000000' || n)::uuid, s.name, s.role, s.email,
   'scrypt$6f76632d64656d6f2d73616c742d3031$80d03f3bef897d72a39ae1477a060d5a2b3abacf3c2ec066ec9ac4e42d859045df56fe8af85075fb022fdde18dfeba57cf40f900eabcff8ea07605d435295483'

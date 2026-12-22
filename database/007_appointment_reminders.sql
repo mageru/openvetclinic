@@ -1,12 +1,12 @@
 ALTER TABLE registry.client
-  ADD COLUMN reminder_email boolean NOT NULL DEFAULT false,
-  ADD COLUMN reminder_sms boolean NOT NULL DEFAULT false,
-  ADD COLUMN reminder_email_changed_at timestamptz,
-  ADD COLUMN reminder_sms_changed_at timestamptz;
+  ADD COLUMN IF NOT EXISTS reminder_email boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS reminder_sms boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS reminder_email_changed_at timestamptz,
+  ADD COLUMN IF NOT EXISTS reminder_sms_changed_at timestamptz;
 
-ALTER TABLE registry.patient ADD COLUMN deceased boolean NOT NULL DEFAULT false;
+ALTER TABLE registry.patient ADD COLUMN IF NOT EXISTS deceased boolean NOT NULL DEFAULT false;
 
-CREATE TABLE scheduling.reminder_rule (
+CREATE TABLE IF NOT EXISTS scheduling.reminder_rule (
   tenant_id uuid,
   location_id uuid,
   type_id text,
@@ -19,7 +19,7 @@ CREATE TABLE scheduling.reminder_rule (
   FOREIGN KEY (tenant_id, type_id) REFERENCES scheduling.appointment_type
 );
 
-CREATE TABLE scheduling.reminder (
+CREATE TABLE IF NOT EXISTS scheduling.reminder (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   tenant_id uuid NOT NULL,
   location_id uuid NOT NULL,
@@ -39,5 +39,5 @@ CREATE TABLE scheduling.reminder (
   UNIQUE (tenant_id, location_id, appointment_id, booking_version, channel)
 );
 
-CREATE INDEX reminder_due ON scheduling.reminder (next_attempt_at, id) WHERE status = 'queued';
-CREATE INDEX reminder_claimed ON scheduling.reminder (claimed_at) WHERE status = 'sending';
+CREATE INDEX IF NOT EXISTS reminder_due ON scheduling.reminder (next_attempt_at, id) WHERE status = 'queued';
+CREATE INDEX IF NOT EXISTS reminder_claimed ON scheduling.reminder (claimed_at) WHERE status = 'sending';
