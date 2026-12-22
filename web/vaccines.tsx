@@ -76,6 +76,9 @@ function PreventiveCareEditor({ kind, path, today, onClose, onSaved }: {
   const [catalog, setCatalog] = useState<RecallCatalogItem[]>([]);
   const [catalogError, setCatalogError] = useState('');
   const [name, setName] = useState('');
+  const [selected, setSelected] = useState('');
+  const [lots, setLots] = useState<{ id: string; lot_number: string; expires_on: string | null }[]>([]);
+  const tracked = catalog.some(item => item.id === selected && item.track_stock);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   useEffect(() => {
@@ -86,6 +89,15 @@ function PreventiveCareEditor({ kind, path, today, onClose, onSaved }: {
     }).catch(e => { if (active) setCatalogError(errorText(e)); });
     return () => { active = false; };
   }, [kind]);
+  useEffect(() => {
+    setLots([]);
+    if (!tracked) return;
+    let current = true;
+    api<typeof lots>('inventory/clinical-lots?item_id=' + selected).then(rows => {
+      if (current) setLots(rows);
+    }).catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, [selected, tracked]);
   async function submit(event: FormEvent<HTMLFormElement>) {
     const form = formValues(event);
     setSaving(true); setError('');
@@ -93,7 +105,7 @@ function PreventiveCareEditor({ kind, path, today, onClose, onSaved }: {
       const data = form;
       if (kind === 'vaccine') {
         await api(path + '/vaccines', 'POST', { ...data, catalog_item_id: data.catalog_item_id || null,
-          expiration_date: data.expiration_date || null, due_on: data.due_on || null });
+          stock_lot_id: data.stock_lot_id || null, expiration_date: data.expiration_date || null, due_on: data.due_on || null });
       } else await api(path + '/recalls', 'POST', data);
       onSaved();
     } catch (e) { setError(errorText(e)); } finally { setSaving(false); }
@@ -104,13 +116,18 @@ function PreventiveCareEditor({ kind, path, today, onClose, onSaved }: {
       <div className="form-grid">
         {kind === 'vaccine' ? <>
           <label>Catalog item<select name="catalog_item_id" onChange={e => {
+            setSelected(e.target.value);
             const item = catalog.find(row => row.id === e.target.value);
             if (item) setName(item.description);
           }}><option value="">No catalog item</option>{catalog.map(item =>
             <option key={item.id} value={item.id}>{item.code} · {item.description}</option>)}</select></label>
           <label>Vaccine name<input name="vaccine_name" required maxLength={160} value={name} onChange={e => setName(e.target.value)} /></label>
-          {vaccineFields.map(([field, label, max]) => <label key={field}>{label}<input name={field} maxLength={max} /></label>)}
-          <label>Expiration date<input type="date" name="expiration_date" /></label>
+          {vaccineFields.filter(([field]) => !tracked || field !== 'lot_number').map(([field, label, max]) =>
+            <label key={field}>{label}<input name={field} maxLength={max} /></label>)}
+          {tracked ? <label>Stock lot<select name="stock_lot_id" key={selected} required>
+            <option value="">{lots.length ? 'Select a lot' : 'No available lots'}</option>
+            {lots.map(lot => <option key={lot.id} value={lot.id}>{lot.lot_number} · {lot.expires_on ?? 'No expiry'}</option>)}
+          </select></label> : <label>Expiration date<input type="date" name="expiration_date" /></label>}
           <label>Administered on<input type="date" name="administered_on" required defaultValue={today} /></label>
         </> : <label>Recall title<input name="title" required maxLength={160} /></label>}
         <label>Due date<input name="due_on" type="date" required={kind === 'recall'} />

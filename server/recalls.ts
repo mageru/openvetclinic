@@ -158,7 +158,7 @@ export class RecallRulesController {
   @Get('catalog-items')
   catalogItems() {
     return transaction(async db => (await db.query(
-      'SELECT id,code,description,active FROM billing.catalog_item WHERE (tenant_id,location_id)=($1,$2) ORDER BY code', scope)).rows);
+      'SELECT id,code,description,active,track_stock FROM billing.catalog_item WHERE (tenant_id,location_id)=($1,$2) ORDER BY code', scope)).rows);
   }
 
   @RequirePermission('reminders.manage')

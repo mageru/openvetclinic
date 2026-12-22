@@ -281,10 +281,16 @@ export class VisitsController {
       }
       if (review?.overage && !input.acknowledge_variance) throw new ConflictException('Review and acknowledge the estimate overage before recording payment.');
       const posted = [
-        ...draft.map(row => ({ id: row.id, price: row.price, quantity: row.quantity, description: row.price.description,
-          unit_price_minor: row.price.unit_price_minor, override_reason: row.price.override_reason ?? null,
-          ...amount(row.price, row.quantity, { taxExempt: tax_exempt }) })),
-        ...input.lines.map(row => ({ ...row, id: null, price: null, fee_minor: 0, discount_minor: 0, tax_minor: 0,
+        ...draft.flatMap(row => {
+          const parts = row.price.components ?? [{ price: row.price, quantity: 1 }];
+          return parts.map((part, index) => {
+            const quantity = row.quantity * part.quantity;
+            return { id: row.id, component: index, price: part.price, quantity, description: part.price.description,
+              unit_price_minor: part.price.unit_price_minor, override_reason: part.price.override_reason ?? null,
+              ...amount(part.price, quantity, { taxExempt: tax_exempt }) };
+          });
+        }),
+        ...input.lines.map(row => ({ ...row, id: null, component: 0, price: null, fee_minor: 0, discount_minor: 0, tax_minor: 0,
           total_minor: row.quantity * row.unit_price_minor })),
       ];
       const total = posted.reduce((sum, row) => sum + row.total_minor, 0);
@@ -292,6 +298,7 @@ export class VisitsController {
         throw new ConflictException('The invoice total changed. Review the current checkout before recording payment.');
       }
       if (!posted.length) throw new ConflictException('Add at least one invoice line before checkout.');
+      if (posted.length > 50) throw new ConflictException('An invoice can have up to 50 lines after bundles are expanded.');
       if (total > 0 && !input.method && !input.payments) throw new ConflictException('Select a payment method before checkout.');
       const payments = input.payments ?? (input.method && total > 0 ? [{ method: input.method, amount_minor: total }] : []);
       const { rows: [invoice] } = await db.query(`
@@ -300,13 +307,14 @@ export class VisitsController {
       for (const [index, line] of posted.entries()) {
         await db.query(`INSERT INTO billing.invoice_line
           (tenant_id,location_id,invoice_id,position,description,quantity,unit_price_minor,charge_id,price_snapshot,
-            override_reason,fee_minor,discount_minor,tax_minor,report_category)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,(
+            override_reason,fee_minor,discount_minor,tax_minor,report_category,charge_component)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14,(
             SELECT i.category FROM billing.charge c JOIN billing.catalog_item i
               ON (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.item_id)
             WHERE (c.tenant_id,c.location_id,c.id)=($1,$2,$8)
-          ))`, [...scope, invoice.id, index + 1, line.description,
-          line.quantity, line.unit_price_minor, line.id, line.price, line.override_reason, line.fee_minor, line.discount_minor, line.tax_minor]);
+          )),$15)`, [...scope, invoice.id, index + 1, line.description,
+          line.quantity, line.unit_price_minor, line.id, line.price, line.override_reason, line.fee_minor, line.discount_minor,
+          line.tax_minor, line.price?.category, line.component]);
       }
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);

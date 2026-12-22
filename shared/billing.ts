@@ -15,13 +15,24 @@ export interface Fee {
 export interface CatalogItem {
   id: string; code: string; description: string; kind: typeof catalogKinds[number];
   category: string; unit: string; active: boolean; fees: Fee[]; tax_category: TaxCategory;
+  barcode: string | null; purchase_unit: string | null; units_per_purchase: number;
+  purchase_cost_minor: number; markup_bps: number | null; track_stock: boolean;
+  components: { item_id: string; quantity: number }[];
 }
 
 export interface Price extends Fee {
-  code: string; description: string; override_reason?: string; catalog_unit_price_minor?: number; tax_category?: TaxCategory;
+  code: string; description: string; category?: string; override_reason?: string; catalog_unit_price_minor?: number; tax_category?: TaxCategory;
+  components?: { item_id: string; quantity: number; price: Price }[];
 }
 
-export function amount(price: Price, quantity: number, opts?: { taxExempt?: boolean }) {
+export function amount(price: Price, quantity: number, opts?: { taxExempt?: boolean }): {
+  fee_minor: number; discount_minor: number; tax_minor: number; total_minor: number;
+} {
+  if (price.components?.length) return price.components.reduce((total, line) => {
+    const row = amount(line.price, quantity * line.quantity, opts);
+    return { fee_minor: total.fee_minor + row.fee_minor, discount_minor: total.discount_minor + row.discount_minor,
+      tax_minor: total.tax_minor + row.tax_minor, total_minor: total.total_minor + row.total_minor };
+  }, { fee_minor: 0, discount_minor: 0, tax_minor: 0, total_minor: 0 });
   if (!quantity) return { fee_minor: 0, discount_minor: 0, tax_minor: 0, total_minor: 0 };
   const base = price.unit_price_minor * quantity;
   const fee_minor = price.dispensing_minor + Math.max(0, price.minimum_minor - base - price.dispensing_minor);

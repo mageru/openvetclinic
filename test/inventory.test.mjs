@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+const offset = (day, days) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
+
+test('per-location stock, lot traceability, bundle checkout and inventory reports', { timeout: 30000 }, async () => {
+  const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
+  const name = 'ovc_inventory_' + randomUUID().replaceAll('-', '');
+  const admin = new pg.Client({ connectionString: url.href });
+  await admin.connect();
+  let server;
+  let db;
+  try {
+    await admin.query('CREATE DATABASE ' + name);
+    url.pathname = '/' + name;
+    const port = Number(process.env.TEST_PORT ?? 3001) + 7;
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: String(port), HOST: '127.0.0.1' };
+    execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+    db = new pg.Client({ connectionString: url.href });
+    await db.connect();
+    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let logs = '';
+    server.stdout.on('data', chunk => { logs += chunk; });
+    server.stderr.on('data', chunk => { logs += chunk; });
+    for (let i = 0; !logs.includes('Nest application successfully started') && i < 100 && server.exitCode === null; i++) await delay(50);
+    assert.match(logs, /Nest application successfully started/);
+    async function request(path, status = 200, method = 'GET', body, cookie = session) {
+      const response = await fetch('http://127.0.0.1:' + port + '/api/v1/' + path, {
+        method, headers: { cookie, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await response.json();
+      assert.equal(response.status, status, path + ': ' + JSON.stringify(data) + (response.status === 500 ? '\n' + logs : ''));
+      return path === 'auth/login' ? response.headers.get('set-cookie').split(';')[0] : data;
+    }
+    const login = name => request('auth/login', 200, 'POST', { email: name + '@willowcreek.vet', password: 'demo1234' }, '');
+    const session = await login('admin');
+    const vet = await login('maya');
+    const { location: { id: main, today } } = await request('inventory');
+    const annex = randomUUID();
+    await db.query(`INSERT INTO identity.location (tenant_id,id,name,time_zone,currency)
+      SELECT tenant_id,$2,'Annex',time_zone,currency FROM identity.location WHERE id=$1`, [main,annex]);
+    const product = { code: 'TRACK-VAC', description: 'Tracked vaccine', kind: 'product', category: 'Vaccines', unit: 'dose',
+      track_stock: true, barcode: '100001', purchase_unit: 'box', units_per_purchase: 10, purchase_cost_minor: 2000, markup_bps: 5000 };
+    const { id: item } = await request('catalog', 201, 'POST', product);
+    await request('catalog', 409, 'POST', { ...product, code: 'DUP' });
+    assert.equal((await request('catalog')).find(row => row.id === item).purchase_unit, 'box');
+    const move = (body, status = 201, cookie = session) => request('inventory/movements', status, 'POST',
+      { location_id: main, reason: 'Inventory check', ...body }, cookie);
+    const receive = { kind: 'receive', item_id: item, lot_number: 'SOON', expires_on: offset(today, 10), quantity: 1 };
+    await move(receive, 403, vet);
+    await move({ ...receive, expires_on: offset(today, -1) }, 400);
+    await move(receive);
+    await move({ ...receive, lot_number: 'LATER', expires_on: offset(today, 75) });
+    await move({ ...receive, expires_on: offset(today, 11) }, 409);
+    const stock = async (place = main) => (await request('inventory?location_id=' + place)).lots;
+    const [soon, later] = await stock();
+    assert.deepEqual([soon.on_hand, later.on_hand], [10, 10]);
+    await move({ kind: 'transfer', lot_id: soon.id, destination_id: annex, quantity: 3 });
+    await move({ kind: 'count', lot_id: soon.id, quantity: 6 });
+    await move({ kind: 'adjust', lot_id: soon.id, quantity: -1 });
+    await move({ kind: 'adjust', lot_id: soon.id, quantity: -6 }, 409);
+    assert.equal((await stock(annex))[0].on_hand, 3);
+
+    const { rows: [visit] } = await db.query("SELECT id,version,patient_id FROM scheduling.appointment WHERE status='ready_for_checkout' LIMIT 1");
+    const vaccines = 'patients/' + visit.patient_id + '/vaccines';
+    const vaccination = { catalog_item_id: item, appointment_id: visit.id, stock_lot_id: later.id, vaccine_name: 'Tracked vaccine',
+      lot_number: 'Not the recorded lot', administered_on: today };
+    await request(vaccines, 400, 'POST', { ...vaccination, stock_lot_id: null }, vet);
+    await request(vaccines, 409, 'POST', { ...vaccination, stock_lot_id: soon.id, administered_on: offset(today, 11) }, vet);
+    const administered = await request(vaccines, 201, 'POST', vaccination, vet);
+    const recorded = (await request(vaccines, 200, 'GET', undefined, vet)).find(row => row.id === administered.id);
+    assert.equal(recorded.stock_lot_id, later.id);
+    assert.equal(recorded.lot_number, 'LATER');
+    assert.equal((await stock())[1].on_hand, 9);
+
+    const service = (await request('catalog')).find(row => row.kind === 'service' && row.fees.some(fee => fee.level === 'standard'));
+    const kit = { code: 'CARE-KIT', description: 'Care kit', kind: 'bundle', category: 'Kits', unit: 'kit',
+      components: [{ item_id: item, quantity: 2 }, { item_id: service.id, quantity: 1 }] };
+    const { id: bundle } = await request('catalog', 201, 'POST', kit);
+    await request('catalog', 400, 'POST', { ...kit, code: 'NESTED', components: [{ item_id: bundle, quantity: 1 }] });
+    const path = 'appointments/' + visit.id;
+    const estimate = await request(path + '/estimates', 201, 'POST', { version: 0, expires_on: today, level: 'standard',
+      lines: [{ item_id: bundle, optional: false, low_quantity: 1, high_quantity: 2 }] });
+    assert.equal(estimate.lines[0].price.components.find(part => part.item_id === item).price.unit_price_minor, 300);
+    await request(path + '/estimates/decision', 201, 'POST', { version: 1, status: 'approved', signer: 'Test', signature: 'Test',
+      selected_optional: [], authorized: true });
+    const input = { item_id: item, quantity: 1, level: 'standard', source_action: randomUUID() };
+    const charge = await request(path + '/charges', 201, 'POST', input);
+    assert.deepEqual(await request(path + '/charges', 201, 'POST', input), charge);
+    assert.equal((await stock())[0].on_hand, 4);
+    await request(path + '/charges/' + charge.id + '/exclude', 201, 'POST', { reason: 'Incorrect entry' });
+    assert.equal((await stock())[0].on_hand, 5);
+    await request(path + '/charges', 409, 'POST', { ...input, quantity: 15, source_action: randomUUID() });
+    assert.equal((await stock())[0].on_hand, 5);
+    await request('catalog/' + bundle, 200, 'PUT', { ...kit, active: true, components: [{ item_id: service.id, quantity: 2 }] });
+    const [converted] = await request(path + '/charges/convert', 201, 'POST', { version: 1, lines: [{ item_id: bundle, quantity: 2 }] });
+    assert.equal(converted.price.components.length, 2);
+    assert.equal((await stock())[0].on_hand, 1);
+    const receipt = await request(path + '/checkout', 201, 'POST', { version: visit.version, method: 'cash', acknowledge_unsigned: true,
+      charge_ids: [converted.id], estimate_version: 1 });
+    assert.equal(receipt.lines.length, 2);
+    assert.equal(receipt.lines.find(row => row.description === product.description).quantity, 4);
+    assert.equal((await stock())[0].on_hand, 1);
+
+    const reportPath = 'inventory/report?from=' + today + '&to=' + today;
+    await request(reportPath, 403, 'GET', undefined, vet);
+    const report = await request(reportPath);
+    const row = report.rows.find(row => row.item_id === item);
+    assert.deepEqual([row.opening, row.closing, row.net_used, row.turnover, row.value_minor, row.shrinkage, row.shrinkage_minor],
+      [0, 10, 5, 1, 2000, 2, 400]);
+    assert.deepEqual(report.expiring.map(row => [row.lot_number,row.on_hand]), [['SOON',1]]);
+    assert.equal((await request(reportPath + '&location_id=' + annex)).rows.find(row => row.item_id === item).closing, 3);
+    assert.equal((await request(reportPath)).rows.find(row => row.item_id === item).closing, 10);
+  } finally {
+    if (server?.exitCode === null) {
+      const exited = once(server, 'exit');
+      server.kill();
+      await exited;
+    }
+    if (db) await db.end();
+    await admin.query('DROP DATABASE IF EXISTS ' + name + ' WITH (FORCE)');
+    await admin.end();
+  }
+});

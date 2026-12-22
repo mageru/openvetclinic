@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { catalogKinds, estimateLines, feeLevels, paymentMethods, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
+import { lockStock, reverseChargeStock, useStock } from './inventory.js';
 import { date, found, id, noRawCardData, parse, required, version } from './validation.js';
 
 const level = z.enum(feeLevels);
@@ -14,6 +15,11 @@ const catalogItem = z.object({
   code: z.string().trim().min(1).max(32).toUpperCase().regex(/^[A-Z0-9][A-Z0-9._-]*$/),
   description: required(160), kind: z.enum(catalogKinds), category: required(60), unit: required(40),
   tax_category: z.enum(taxCategories).optional(),
+  barcode: required(80).nullish(), purchase_unit: required(40).nullish(),
+  units_per_purchase: z.number().int().min(1).max(10000).optional(),
+  purchase_cost_minor: minor.optional(), markup_bps: z.number().int().min(0).max(100000).nullish(),
+  track_stock: z.boolean().optional(),
+  components: z.array(z.object({ item_id: id, quantity })).max(20).optional(),
 });
 const fee = z.object({
   level, effective_on: date, unit_price_minor: minor, minimum_minor: minor, dispensing_minor: minor,
@@ -55,19 +61,54 @@ async function appointment(db: PoolClient, appointmentId: string, lock = false) 
 }
 
 async function pricing(db: PoolClient, itemId: string, feeLevel: FeeLevel, today: string) {
-  const price = (await db.query<Price>(`
-    SELECT f.id,f.level,f.effective_on::text,f.unit_price_minor,f.minimum_minor,f.dispensing_minor,
-      f.discount_bps,f.tax_bps,i.code,i.description,i.tax_category
-    FROM billing.catalog_item i JOIN billing.fee f ON (f.tenant_id,f.location_id,f.item_id)=(i.tenant_id,i.location_id,i.id)
-    WHERE i.tenant_id=$1 AND i.location_id=$2 AND i.id=$3 AND i.active AND f.level=$4 AND f.effective_on <= $5
-    ORDER BY f.effective_on DESC LIMIT 1`, [...scope, itemId, feeLevel, today])).rows[0];
+  const price = (await db.query<Price & { kind: string }>(`
+    SELECT COALESCE(f.id,i.id) AS id,$4::text AS level,COALESCE(f.effective_on,$5)::text AS effective_on,
+      COALESCE(f.unit_price_minor,round(i.purchase_cost_minor::numeric / i.units_per_purchase * (1 + i.markup_bps / 10000.0))::int,0)
+        AS unit_price_minor,COALESCE(f.minimum_minor,0) AS minimum_minor,COALESCE(f.dispensing_minor,0) AS dispensing_minor,
+      COALESCE(f.discount_bps,0) AS discount_bps,
+      COALESCE(f.tax_bps,0) AS tax_bps,i.code,i.description,i.category,i.kind,i.tax_category
+    FROM billing.catalog_item i LEFT JOIN LATERAL (
+      SELECT * FROM billing.fee f WHERE (f.tenant_id,f.location_id,f.item_id)=(i.tenant_id,i.location_id,i.id)
+        AND f.level=$4 AND f.effective_on <= $5 ORDER BY f.effective_on DESC LIMIT 1
+    ) f ON true
+    WHERE i.tenant_id=$1 AND i.location_id=$2 AND i.id=$3 AND i.active
+      AND (f.id IS NOT NULL OR (i.kind='product' AND i.markup_bps IS NOT NULL AND $4='standard') OR i.kind='bundle')`,
+  [...scope, itemId, feeLevel, today])).rows[0];
   if (!price) throw new BadRequestException('Select an active item with a current fee at this price level.');
-  return price;
+  const { kind, ...snapshot } = price;
+  if (kind === 'bundle') {
+    const components = (await db.query<{ item_id: string; quantity: number }>(`
+      SELECT b.item_id,b.quantity FROM billing.bundle_component b JOIN billing.catalog_item i
+        ON (i.tenant_id,i.location_id,i.id)=(b.tenant_id,b.location_id,b.item_id)
+      WHERE (b.tenant_id,b.location_id,b.bundle_id)=($1,$2,$3) ORDER BY i.code`, [...scope,itemId])).rows;
+    if (!components.length) throw new BadRequestException('Configure the bundle components before using this item.');
+    snapshot.components = [];
+    for (const part of components) {
+      snapshot.components.push({ ...part, price: await pricing(db, part.item_id, feeLevel, today) });
+    }
+  }
+  return snapshot;
 }
 
 function duplicate(error: unknown, message: string): never {
+  if ((error as { constraint?: string }).constraint === 'catalog_barcode') throw new ConflictException('That barcode already exists.');
   if ((error as { code?: string }).code === '23505') throw new ConflictException(message);
   throw error;
+}
+
+async function setComponents(db: PoolClient, item: string, kind: string, components: z.infer<typeof catalogItem>['components']) {
+  if (components === undefined) return;
+  const ids = components.map(part => part.item_id);
+  if ((kind !== 'bundle' && ids.length) || new Set(ids).size !== ids.length || ids.includes(item)) {
+    throw new BadRequestException('Use distinct components on bundles only.');
+  }
+  const eligible = await db.query(`SELECT id FROM billing.catalog_item WHERE (tenant_id,location_id)=($1,$2)
+    AND id=ANY($3::uuid[]) AND active AND kind<>'bundle'`, [...scope, ids]);
+  if (eligible.rowCount !== ids.length) throw new BadRequestException('Bundle components must be active products or services.');
+  await db.query('DELETE FROM billing.bundle_component WHERE (tenant_id,location_id,bundle_id)=($1,$2,$3)', [...scope,item]);
+  for (const part of components) await db.query(`
+    INSERT INTO billing.bundle_component (tenant_id,location_id,bundle_id,item_id,quantity) VALUES ($1,$2,$3,$4,$5)`,
+  [...scope,item,part.item_id,part.quantity]);
 }
 
 @Controller('catalog')
@@ -76,7 +117,13 @@ export class CatalogController {
   @Get()
   async list() {
     return (await pool.query<CatalogItem>(`
-      SELECT i.id,i.code,i.description,i.kind,i.category,i.unit,i.active,i.tax_category,COALESCE((
+      SELECT i.id,i.code,i.description,i.kind,i.category,i.unit,i.active,i.tax_category,i.barcode,i.purchase_unit,
+        i.units_per_purchase,i.purchase_cost_minor,i.markup_bps,i.track_stock,COALESCE((
+          SELECT jsonb_agg(jsonb_build_object('item_id',b.item_id,'quantity',b.quantity) ORDER BY p.code)
+          FROM billing.bundle_component b JOIN billing.catalog_item p
+            ON (p.tenant_id,p.location_id,p.id)=(b.tenant_id,b.location_id,b.item_id)
+          WHERE (b.tenant_id,b.location_id,b.bundle_id)=(i.tenant_id,i.location_id,i.id)
+        ),'[]') AS components,COALESCE((
         SELECT jsonb_agg(to_jsonb(f) - 'tenant_id' - 'location_id' - 'item_id' ORDER BY f.effective_on DESC, f.level)
         FROM billing.fee f WHERE (f.tenant_id,f.location_id,f.item_id)=(i.tenant_id,i.location_id,i.id)
       ),'[]') AS fees FROM billing.catalog_item i WHERE i.tenant_id=$1 AND i.location_id=$2 ORDER BY i.code`, scope)).rows;
@@ -86,11 +133,16 @@ export class CatalogController {
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const input = parse(catalogItem, raw);
+    if (input.track_stock && input.kind !== 'product') throw new BadRequestException('Only products can track stock.');
     return transaction(async db => {
+      await lockStock(db);
       const { rows: [row] } = await db.query(`
-        INSERT INTO billing.catalog_item (tenant_id,location_id,code,description,kind,category,unit,tax_category)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-      [...scope, input.code, input.description, input.kind, input.category, input.unit, input.tax_category ?? 'standard']);
+        INSERT INTO billing.catalog_item (tenant_id,location_id,code,description,kind,category,unit,tax_category,
+          barcode,purchase_unit,units_per_purchase,purchase_cost_minor,markup_bps,track_stock)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+      [...scope, input.code, input.description, input.kind, input.category, input.unit, input.tax_category ?? 'standard',
+        input.barcode, input.purchase_unit, input.units_per_purchase ?? 1, input.purchase_cost_minor ?? 0, input.markup_bps, input.track_stock ?? false]);
+      await setComponents(db, row.id, input.kind, input.components);
       await audit(db, user.id, 'catalog.created', row.id);
       return row;
     }).catch(error => duplicate(error, 'That catalog code already exists.'));
@@ -102,13 +154,33 @@ export class CatalogController {
     const itemId = parse(id, rawId);
     const input = parse(catalogItem.omit({ code: true }).extend({ active: z.boolean() }), raw);
     return transaction(async db => {
+      await lockStock(db);
+      const before = found((await db.query<CatalogItem>('SELECT * FROM billing.catalog_item WHERE (tenant_id,location_id,id)=($1,$2,$3)',
+        [...scope,itemId])).rows[0], 'Catalog item');
+      const track = input.track_stock ?? before.track_stock;
+      if (track && input.kind !== 'product') throw new BadRequestException('Only products can track stock.');
+      if (before.kind !== input.kind) {
+        const used = await db.query(`SELECT 1 FROM billing.bundle_component WHERE (tenant_id,location_id)=($1,$2)
+          AND (bundle_id=$3 OR item_id=$3)`, [...scope,itemId]);
+        if (used.rowCount) throw new ConflictException('Remove bundle references before changing the item kind.');
+      }
+      if (before.track_stock && (!track || before.unit !== input.unit)) {
+        const used = await db.query('SELECT 1 FROM inventory.lot WHERE (tenant_id,catalog_location_id,item_id)=($1,$2,$3) LIMIT 1',
+          [...scope,itemId]);
+        if (used.rowCount) throw new ConflictException('Retire the product instead of removing its stock tracking or changing its dispense unit.');
+      }
       const row = found((await db.query(`
-        UPDATE billing.catalog_item SET description=$4,kind=$5,category=$6,unit=$7,active=$8,tax_category=COALESCE($9,tax_category)
+        UPDATE billing.catalog_item SET description=$4,kind=$5,category=$6,unit=$7,active=$8,tax_category=COALESCE($9,tax_category),
+          barcode=$10,purchase_unit=$11,units_per_purchase=$12,purchase_cost_minor=$13,markup_bps=$14,track_stock=$15
         WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id`,
-      [...scope, itemId, input.description, input.kind, input.category, input.unit, input.active, input.tax_category])).rows[0], 'Catalog item');
+      [...scope, itemId, input.description, input.kind, input.category, input.unit, input.active, input.tax_category,
+        input.barcode === undefined ? before.barcode : input.barcode, input.purchase_unit === undefined ? before.purchase_unit : input.purchase_unit,
+        input.units_per_purchase ?? before.units_per_purchase, input.purchase_cost_minor ?? before.purchase_cost_minor,
+        input.markup_bps === undefined ? before.markup_bps : input.markup_bps, track])).rows[0], 'Catalog item');
+      await setComponents(db, itemId, input.kind, input.components);
       await audit(db, user.id, input.active ? 'catalog.updated' : 'catalog.retired', itemId);
       return row;
-    });
+    }).catch(error => duplicate(error, 'That catalog code already exists.'));
   }
 
   @RequirePermission('catalog.manage')
@@ -151,13 +223,20 @@ export async function charges(db: PoolClient, appointmentId: string) {
 }
 
 async function insertCharge(db: PoolClient, appointmentId: string, itemId: string, qty: number, price: Price,
-  estimateVersion: number | null, source: string | null) {
-  return (await db.query<Charge>(`
+  estimateVersion: number | null, source: string | null, actor: string, today: string) {
+  if (price.components?.some(part => part.quantity * qty > 999)) {
+    throw new BadRequestException('Each expanded bundle line can contain at most 999 units.');
+  }
+  const row = (await db.query<Charge>(`
     INSERT INTO billing.charge (tenant_id,location_id,appointment_id,item_id,quantity,price,estimate_version,source_action)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
     ON CONFLICT (tenant_id,location_id,appointment_id,source_action) DO NOTHING
     RETURNING id,item_id,quantity,price,estimate_version`,
   [...scope, appointmentId, itemId, qty, price, estimateVersion, source])).rows[0];
+  if (price.components?.length) {
+    for (const part of price.components) await useStock(db, part.item_id, part.quantity * qty, today, { actor, charge: row.id });
+  } else await useStock(db, itemId, qty, today, { actor, charge: row.id });
+  return row;
 }
 
 @Controller('appointments/:appointmentId')
@@ -176,12 +255,12 @@ export class EstimateController {
     const input = parse(revision, raw);
     return transaction(async db => {
       const { today, currency, tax_exempt } = await appointment(db, appointmentId, true);
+      await lockStock(db);
       const [previous] = await estimates(db, appointmentId, today);
       if ((previous?.version ?? 0) !== input.version) throw new ConflictException('Open the latest estimate before revising it.');
       if (input.expires_on < today) throw new BadRequestException('Expiry must be today or later.');
-      const lines = await Promise.all(input.lines.map(async line => ({
-        ...line, price: await pricing(db, line.item_id, input.level, today),
-      })));
+      const lines = [];
+      for (const line of input.lines) lines.push({ ...line, price: await pricing(db, line.item_id, input.level, today) });
       await db.query(`INSERT INTO billing.estimate_revision (tenant_id,location_id,appointment_id,version,currency,expires_on,lines,tax_exempt)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [...scope, appointmentId, input.version + 1, currency, input.expires_on, JSON.stringify(lines), tax_exempt]);
       await audit(db, user.id, 'estimate.revised', appointmentId);
@@ -248,13 +327,15 @@ export class EstimateController {
           return existing;
         }
       }
+      await lockStock(db);
       const price = await pricing(db, input.item_id, input.level, today);
       if (input.override) {
+        if (price.components?.length) throw new BadRequestException('Price overrides apply to individual items, not bundles.');
         price.catalog_unit_price_minor = price.unit_price_minor;
         price.unit_price_minor = input.override.unit_price_minor;
         price.override_reason = input.override.reason;
       }
-      const row = await insertCharge(db, appointmentId, input.item_id, input.quantity, price, null, input.source_action ?? null);
+      const row = await insertCharge(db, appointmentId, input.item_id, input.quantity, price, null, input.source_action ?? null, user.id, today);
       await audit(db, user.id, input.override ? 'charge.price_overridden' : 'charge.completed', row.id);
       return row;
     });
@@ -276,7 +357,7 @@ export class EstimateController {
         const estimate = included.find(row => row.item_id === line.item_id);
         if (!estimate) throw new BadRequestException('Convert only approved lines.');
         if (existing.has(line.item_id)) continue;
-        const row = await insertCharge(db, appointmentId, line.item_id, line.quantity, estimate.price, approved.version, null);
+        const row = await insertCharge(db, appointmentId, line.item_id, line.quantity, estimate.price, approved.version, null, user.id, today);
         await audit(db, user.id, 'charge.estimate_converted', row.id);
       }
       return charges(db, appointmentId);
@@ -297,6 +378,7 @@ export class EstimateController {
         WHERE tenant_id=$1 AND location_id=$2 AND appointment_id=$3 AND id=$4 AND excluded_at IS NULL`,
       [...scope, appointmentId, chargeId, reason]);
       if (!rowCount) throw new ConflictException('This charge is no longer included.');
+      await reverseChargeStock(db, chargeId, user.id, reason);
       await audit(db, user.id, 'charge.excluded', chargeId);
       return { excluded: true };
     });
