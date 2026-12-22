@@ -141,6 +141,11 @@ test('issuing prescriptions, dose checks and witnessed controlled drug ledger', 
         receipt_reference: 'RCPT-1', registrant_name: 'Example Clinic', registrant_address: 'Example clinic address', registrant_number: 'TEST REGISTRANT' };
       await json(path, 403, 'POST', payload, tech);
       const { id: bottle } = await json(path, 201, 'POST', payload);
+      const refillable = { ...rx, drug: payload.drug, ingredients: 'hydromorphone', strength: payload.strength,
+        strength_unit: payload.strength_unit, dose_unit: 'mL', quantity_unit: 'mL', refills: 1 };
+      assert.match((await json(rxPath(dog.id), 400, 'POST', refillable)).message, /Schedule II prescriptions cannot authorize refills/);
+      assert.match((await json(rxPath(dog.id), 400, 'POST', { ...refillable, drug: 'Unstocked product', schedule: 'II' })).message,
+        /Schedule II prescriptions cannot authorize refills/);
       const bottlePath = path + '/' + bottle;
       const ledger = bottlePath + '/entries';
       const movement = (body, status = 201) => json(ledger, status, 'POST', body, tech);

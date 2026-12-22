@@ -17,6 +17,7 @@ const prescription = medication.extend({
   dose: positiveAmount, dose_unit: z.enum(doseUnits), weight_kg: positiveAmount.optional(),
   duration_days: z.number().int().min(1).max(3650),
   quantity: positiveAmount, quantity_unit: z.enum(quantityUnits),
+  schedule: z.enum(['II', 'III', 'IV', 'V']).optional(),
   refills: z.number().int().min(0).max(99), review_warnings: z.boolean().default(false),
 });
 
@@ -149,6 +150,13 @@ export class PrescriptionsController {
       const rate = input.weight_kg && mass !== undefined ? mass / Number(input.weight_kg) : undefined;
       const safety = await assess(db, patientId, p, input, rate);
       if (safety.blocks.length) throw new ConflictException(safety.blocks.join(' '));
+      if (input.refills > 0) {
+        const { rowCount } = await db.query(`
+          SELECT 1 FROM clinical.controlled_bottle WHERE (tenant_id,location_id)=($1,$2)
+            AND lower(drug) IN (lower($3),lower($4)) AND strength=$5 AND strength_unit=$6 AND schedule='II' LIMIT 1`,
+        [...scope, drugDisplay(input.drug), drugDisplay(input.ingredients), input.strength, input.strength_unit]);
+        if (input.schedule === 'II' || rowCount) throw new BadRequestException('Schedule II prescriptions cannot authorize refills.');
+      }
       if (safety.warnings.length && !input.review_warnings) throw new BadRequestException(safety.warnings.join(' ') + ' Review these warnings before issuing.');
       const { rows: [row] } = await db.query(`
         INSERT INTO clinical.prescription (tenant_id,location_id,patient_id,drug,ingredients,strength,strength_unit,dose,
@@ -157,7 +165,7 @@ export class PrescriptionsController {
       [...scope, patientId, drugDisplay(input.drug), drugDisplay(input.ingredients), input.strength, input.strength_unit,
         input.dose, input.dose_unit, input.route, input.frequency, input.duration_days, input.quantity, input.quantity_unit,
         input.refills, user.id, user.name, { ...safety, weight_kg: input.weight_kg ?? null, rate_mg_kg: rate ?? null }]);
-      await audit(db, user.id, 'prescription.issued', row.id, { metadata: { patient_id: patientId } });
+      await audit(db, user.id, 'prescription.issued', row.id, { metadata: { patient_id: patientId, schedule: input.schedule } });
       return row;
     });
   }

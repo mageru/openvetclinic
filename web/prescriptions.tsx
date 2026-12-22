@@ -89,7 +89,8 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
       if (!confirmPatient('issue a prescription')) return;
       await api(path, 'POST', { ...base, strength: values.strength, strength_unit: values.strength_unit, dose, dose_unit: doseUnit,
         weight_kg: weight || undefined, duration_days: Number(values.duration_days), quantity: values.quantity,
-        quantity_unit: values.quantity_unit, refills: Number(values.refills), review_warnings: values.review_warnings === 'on' });
+        quantity_unit: values.quantity_unit, schedule: values.schedule || undefined,
+        refills: Number(values.refills), review_warnings: values.review_warnings === 'on' });
       saved();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
@@ -131,6 +132,7 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
           <label>Refills<input name="refills" type="number" min="0" max="99" defaultValue="0" required /></label>
           <label>Quantity to dispense<input name="quantity" inputMode="decimal" required onBlur={e => { e.target.value = normalizeInput(e.target.value); }} /></label>
           <label>Quantity unit<select name="quantity_unit"><Options values={quantityUnits} /></select></label>
+          <label>Controlled substance schedule<select name="schedule"><option value="">Not controlled</option><Options values={['II', 'III', 'IV', 'V']} /></select></label>
         </div>
         <label className="checkbox-label"><input type="checkbox" name="review_warnings" />
           <span>I checked the final dose, ingredients and applicable warnings against a current veterinary reference.</span></label>
