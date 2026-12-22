@@ -116,7 +116,9 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, au
         setNote(next);
       } else {
         persist();
-        setNote(updated);
+        setNote(updated.signed_at ? updated : {
+          ...attempt.note, version: updated.version, updated_at: updated.updated_at, draft_write_id: updated.draft_write_id,
+        });
       }
       setMessage(attempt.sign ? 'Note signed and locked.' : mode === 'manual' ? 'Draft saved.' : 'Draft autosaved.');
       onSaved.current();
