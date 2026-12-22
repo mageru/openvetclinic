@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 import { createServer } from 'vite';
+import { defaultExam } from '../dist/shared/clinical.js';
 import { isWeightWarning, kgToLb } from '../dist/shared/weight.js';
 
 const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
@@ -102,6 +103,19 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
         { name: 'Juniper', microchip: '985141000000003', original_microchip: null },
         { name: 'Maple', microchip: '', original_microchip: 'Legacy-Chip' },
       ]);
+      const { rows: [legacyNote] } = await legacy.query(`SELECT n.author_id,n.signer_name,v.appointment_id
+        FROM clinical.note n JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(n.tenant_id,n.location_id,n.visit_id)
+        WHERE n.signed_at IS NOT NULL ORDER BY n.signed_at LIMIT 1`);
+      assert.equal(legacyNote.signer_name, 'Dr. Maya Chen');
+      await legacy.query('UPDATE identity.staff SET name=$2 WHERE id=$1', [legacyNote.author_id, 'Dr. Maya Renamed']);
+      try {
+        assert.equal((await legacy.query('SELECT signer_name FROM clinical.note WHERE author_id=$1 LIMIT 1',
+          [legacyNote.author_id])).rows[0].signer_name, 'Dr. Maya Chen');
+        await assert.rejects(legacy.query('UPDATE clinical.note SET signer_name=$2 WHERE author_id=$1',
+          [legacyNote.author_id, 'Dr. Maya Renamed']), /Signed notes cannot be changed/);
+      } finally {
+        await legacy.query('UPDATE identity.staff SET name=$2 WHERE id=$1', [legacyNote.author_id, 'Dr. Maya Chen']);
+      }
     } finally { await legacy.end(); }
     server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let logs = '';
@@ -547,22 +561,92 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.match((await status(moved.version, 'checked_in', 409)).message, /changed.*Refresh/);
     assert.equal((await request(path)).has_visit, true);
     assert.deepEqual(await request(path + '/visit'), { note: null });
+    const stockTemplate = await request(path + '/visit/template');
+    assert.match(stockTemplate.subjective, /Wellness exam/);
+    const customTemplate = { subjective: 'Wellness history: diet and activity', objective: '', assessment: '', plan: '' };
+    assert.deepEqual(await request(path + '/visit/template', 200, 'PUT', customTemplate), customTemplate);
+    assert.deepEqual(await request(earlyPath + '/visit/template'), customTemplate);
+    const otherType = seeded.find(appointment => appointment.has_visit && appointment.type_id !== booking.type_id);
+    assert.ok(otherType);
+    assert.notDeepEqual(await request('appointments/' + otherType.id + '/visit/template'), customTemplate);
+    await request(path + '/visit/addenda', 409, 'POST', { body: 'Cannot amend an unsigned note.' });
     const note = { version: 0, subjective: 'Eating well.', objective: 'Bright and alert.', assessment: 'Healthy cat', plan: 'Annual follow-up', weight_kg: '27,5' };
     const vitals = { temperature_c: 38.4, heart_rate: 120, respiratory_rate: 28, mucous_membranes: 'Pink and moist',
       crt_seconds: 1.5, pain_score: 0, body_condition_score: 5 };
     assert.match((await request(path + '/visit/note', 400, 'PUT', { ...note, weight_kg: '2,7.5' })).message, /Enter a weight/);
     await request(path + '/visit/note', 400, 'PUT', { ...note, vitals: { ...vitals, body_condition_score: 10 } });
-    const draft = await request(path + '/visit/note', 200, 'PUT', { ...note, vitals });
+    const exam = { ...defaultExam, skin_coat: 'abnormal', neurologic: 'not_examined' };
+    await request(path + '/visit/note', 400, 'PUT', { ...note, exam: { ...exam, skin_coat: 'unrecognized' } });
+    const draftInput = { ...note, vitals, exam, draft_write_id: randomUUID() };
+    const examOnly = { version: 0, subjective: '', objective: '', assessment: '', plan: '', weight_kg: null, sign: true };
+    const examPath = 'appointments/' + otherType.id + '/visit/note';
+    await request(examPath, 400, 'PUT', { ...examOnly, exam: defaultExam });
+    const signedExam = await request(examPath, 200, 'PUT', { ...examOnly, exam });
+    assert.ok(signedExam.signed_at);
+    assert.deepEqual(signedExam.exam, exam);
+    const draft = await request(path + '/visit/note', 200, 'PUT', draftInput);
+    assert.deepEqual(await request(path + '/visit/note', 200, 'PUT', draftInput), draft);
+    assert.deepEqual(draft.exam, exam);
     assert.deepEqual(draft.vitals, vitals);
     await request(path + '/visit/note', 409, 'PUT', note);
     assert.equal(draft.weight_kg, '27.500');
     const leadingDecimal = await request(path + '/visit/note', 200, 'PUT', { ...note, version: draft.version, weight_kg: '.5' });
     assert.equal(leadingDecimal.weight_kg, '0.500');
+    const doctorLogin = await fetch(base + 'auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'maya@willowcreek.vet', password: 'demo1234' }),
+    });
+    assert.equal(doctorLogin.status, 200);
+    const wrongAccountCookie = doctorLogin.headers.get('set-cookie').split(';')[0];
+    const signingCookie = cookie;
+    cookie = wrongAccountCookie;
+    for (const sign of [false, true]) {
+      assert.match((await request(path + '/visit/note', 403, 'PUT', {
+        ...note, sign, version: leadingDecimal.version, expected_author_id: actor.id,
+      })).message, /signed-in account changed/);
+    }
+    cookie = signingCookie;
     const signed = await request(path + '/visit/note', 200, 'PUT', { ...note, version: leadingDecimal.version, sign: true });
     assert.ok(signed.signed_at);
+    assert.equal(signed.signer_name, actor.name);
+    assert.deepEqual(signed.exam, exam);
     assert.deepEqual(signed.vitals, vitals);
     await request(path + '/visit/note', 409, 'PUT', { ...note, version: signed.version });
     assert.equal((await request(path + '/visit')).note.weight_kg, '27.500');
+    const techLogin = await fetch(base + 'auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'jamie@willowcreek.vet', password: 'demo1234' }),
+    });
+    assert.equal(techLogin.status, 200);
+    const adminCookie = cookie;
+    cookie = techLogin.headers.get('set-cookie').split(';')[0];
+    await request(path + '/visit/template', 403, 'PUT', customTemplate);
+    await request(path + '/visit/addenda', 403, 'POST', { body: 'Unauthorized correction.' });
+    cookie = adminCookie;
+    await request(path + '/visit/addenda', 400, 'POST', { body: '  ' });
+    const correction = { id: randomUUID(), body: 'Correction: skin finding was on the left flank.' };
+    cookie = wrongAccountCookie;
+    assert.match((await request(path + '/visit/addenda', 403, 'POST', {
+      ...correction, expected_author_id: actor.id,
+    })).message, /signed-in account changed/);
+    cookie = signingCookie;
+    const amendment = await request(path + '/visit/addenda', 201, 'POST', correction);
+    assert.equal(amendment.author_id, actor.id);
+    assert.equal(amendment.author_name, actor.name);
+    assert.ok(Date.parse(amendment.signed_at) >= Date.parse(signed.signed_at));
+    assert.deepEqual(await request(path + '/visit/addenda', 201, 'POST', correction), amendment);
+    await request(path + '/visit/addenda', 409, 'POST', { ...correction, body: 'Different correction.' });
+    assert.deepEqual((await request(path + '/visit')).addenda, [amendment]);
+    assert.deepEqual((await request(path + '/visit')).note, signed);
+    const legalDb = new pg.Client({ connectionString: url.href });
+    await legalDb.connect();
+    try {
+      await assert.rejects(legalDb.query("UPDATE clinical.note_addendum SET body='changed' WHERE id=$1", [amendment.id]), /Posted records cannot be changed/);
+      await assert.rejects(legalDb.query('DELETE FROM clinical.note_addendum WHERE id=$1', [amendment.id]), /Posted records cannot be changed/);
+      const { rows } = await legalDb.query(`SELECT action, actor_id FROM audit.event
+        WHERE subject_id=$1 AND action='note.addendum_signed'`, [amendment.id]);
+      assert.deepEqual(rows, [{ action: 'note.addendum_signed', actor_id: actor.id }]);
+    } finally { await legalDb.end(); }
     const doctor = await status(arrived.version, 'with_doctor');
     const ready = await status(doctor.version, 'ready_for_checkout');
     assert.deepEqual(await request(path + '/checkout'), { receipt: null, note_signed: true });
