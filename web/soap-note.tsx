@@ -209,7 +209,7 @@ function TemplateDialog({ path, type, template, onClose, onSaved }: {
   </Dialog>;
 }
 
-type AddendumDraft = { id: string; body: string };
+type AddendumDraft = { id: string; body: string; submitted?: boolean };
 
 function Addenda({ path, draftKey, clinic, appointment, initial, authorId, canSign }: {
   path: string; draftKey: string; clinic: Clinic; appointment: Appointment; initial: NoteAddendum[]; authorId: string; canSign: boolean;
@@ -251,14 +251,16 @@ function Addenda({ path, draftKey, clinic, appointment, initial, authorId, canSi
       <form className="billing-stack" onSubmit={async e => {
         e.preventDefault(); setBusy(true); setError('');
         const stored = readDraft<AddendumDraft>(editor.key, true);
-        const submission = stored && stored.body !== editor.draft.body ? newDraft(editor.draft.body) : editor;
-        if (submission !== editor) {
-          setEditor(submission);
+        const selected = !editor.draft.submitted && stored && stored.body !== editor.draft.body
+          ? newDraft(editor.draft.body) : editor;
+        const submission = { ...selected, draft: { ...selected.draft, submitted: true } };
+        setEditor(submission);
+        if (selected !== editor || !stored || stored.body === submission.draft.body) {
           setStorageError(!writeDraft(submission.key, submission.draft, true));
         }
         try {
           const entry = await api<NoteAddendum>(path + '/addenda', 'POST', {
-            ...submission.draft, expected_author_id: authorId,
+            id: submission.draft.id, body: submission.draft.body, expected_author_id: authorId,
           }, { signal: AbortSignal.timeout(12000) });
           setPosted(all => [...all, entry]);
           if (readDraft<AddendumDraft>(submission.key, true)?.body === submission.draft.body) {
@@ -271,7 +273,7 @@ function Addenda({ path, draftKey, clinic, appointment, initial, authorId, canSi
           onChange={e => {
             const body = e.target.value;
             const stored = readDraft<AddendumDraft>(editor.key, true);
-            const next = (stored?.body ?? '') !== editor.draft.body
+            const next = editor.draft.submitted || stored?.submitted || (stored?.body ?? '') !== editor.draft.body
               ? newDraft(body) : { ...editor, draft: { ...editor.draft, body } };
             setEditor(next); setStorageError(!writeDraft(next.key, body ? next.draft : undefined, true) && Boolean(body));
           }} /></label>
