@@ -237,8 +237,8 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       if ((e.target as HTMLElement).closest('button, a, select, input, textarea, label')) return;
     } else {
       e.stopPropagation();
+      if (e.pointerType !== 'touch') e.preventDefault();
     }
-    if (e.pointerType !== 'touch') e.preventDefault();
     const cardEl = (e.currentTarget as HTMLElement).closest('article') ?? (e.currentTarget as HTMLElement);
     const rect = cardEl.getBoundingClientRect();
     const next: DragState = {
