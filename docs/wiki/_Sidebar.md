@@ -1,0 +1,23 @@
+**OpenVetClinic**
+
+- [Home](Home)
+- [Getting started](Getting-Started)
+- [Roles and permissions](Roles-and-Permissions)
+
+**User guide**
+
+- [Signing in](Signing-In)
+- [Clients & pets](Clients-and-Pets)
+- [Schedule](Schedule)
+- [Status board](Status-Board)
+- [Visit notes](Visit-Notes)
+- [Checkout](Checkout)
+- [Team & roles](Team-and-Roles)
+- [Branding](Branding)
+- [Account](Account)
+
+**Developer guide**
+
+- [Development](Development)
+- [Architecture](Architecture)
+- [API](API)
