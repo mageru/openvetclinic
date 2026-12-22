@@ -156,7 +156,9 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
       version: estimate.version, status: 'approved', signer: 'Test client', signature: 'Test client',
       authorized: true, selected_optional: [],
     });
-    const { result: charge } = await call(admin.cookie, path + '/charges', 201, 'POST', input);
+    const { result: [charge] } = await call(admin.cookie, path + '/charges/convert', 201, 'POST', {
+      version: estimate.version, lines: [{ item_id: input.item_id, quantity: input.quantity }],
+    });
     assert.equal((await call(receptionist.cookie, path + '/charges')).result.approved.version, estimate.version);
     assert.equal((await call(receptionist.cookie, path)).result.tax_exempt, false);
     await call(admin.cookie, 'staff/' + receptionist.user.id + '/grants', 200, 'PUT', {
@@ -164,6 +166,7 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     });
     const { result: prepared } = await call(receptionist.cookie, path + '/charges');
     assert.ok(prepared.charges.some(item => item.id === charge.id));
+    assert.equal(prepared.charges.find(item => item.id === charge.id).estimate_version, estimate.version);
     assert.equal(prepared.approved, null);
     const { result: checkout } = await call(receptionist.cookie, path + '/checkout');
     assert.equal(checkout.estimate_version, estimate.version);
@@ -171,9 +174,13 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     assert.equal(accountCheckout.estimate_version, estimate.version);
     assert.equal(accountCheckout.tax_exempt, false);
     await call(receptionist.cookie, path + '/charges', 403, 'POST', input);
+    await call(receptionist.cookie, path + '/checkout', 409, 'POST', {
+      version: ready.version, method: 'cash', acknowledge_unsigned: true, charge_ids: prepared.charges.map(item => item.id),
+      estimate_version: null,
+    });
     await call(receptionist.cookie, path + '/checkout', 201, 'POST', {
       version: ready.version, method: 'cash', acknowledge_unsigned: true, charge_ids: prepared.charges.map(item => item.id),
-      estimate_version: checkout.estimate_version,
+      estimate_version: accountCheckout.estimate_version,
     });
     const { result } = await call(accountant.cookie, path + '/checkout');
     assert.ok(result.receipt?.invoice_number);

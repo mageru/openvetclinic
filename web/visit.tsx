@@ -245,7 +245,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       if (!current) return;
       setReceipt(result.receipt); setNoteSigned(result.note_signed);
       setTaxExempt(result.tax_exempt); setAvailableCredit(Number(result.available_credit_minor));
-undefined
+      setEstimateVersion(result.estimate_version ?? null);
       if (result.receipt) writeDraft(draftKey);
     })
       .catch(e => { if (current) setError(errorText(e)); });
