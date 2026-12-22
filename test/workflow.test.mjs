@@ -6,7 +6,6 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
-import { createServer } from 'vite';
 
 test('confirmation and reminder emails include branded HTML and a plain-text fallback', async () => {
   const { appointmentMessageEmail } = await import('../dist/server/appointment-message-email.js');
@@ -282,7 +281,8 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal((await hook('inbound', stop)).status, 200);
     assert.equal((await hook('inbound', stop)).status, 200);
     assert.equal((await getContact()).reminder_sms, false);
-    await request('clients/' + contact.id, 409, 'PUT', { ...contact, reminder_sms: true });
+    const blockedSms = await request('clients/' + contact.id, 409, 'PUT', { ...await getContact(), reminder_sms: true });
+    assert.match(blockedSms.message, /opted out by SMS/);
     assert.ok((await getMessages()).filter(row => row.channel === 'sms').every(row => !['queued', 'sending'].includes(row.status)));
     const fresh = runConfirmations().email;
     await publicPage(await action(fresh.manage, 'cancel'), 200, 'Appointment cancelled.');
@@ -294,21 +294,38 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await publicPage(await action(fresh.unsubscribe, ''), 200, 'You’re unsubscribed.');
     await publicPage(await fetch(fresh.unsubscribe), 410, 'This unsubscribe link is no longer available.', false);
     assert.equal((await getContact()).reminder_email, false);
-    const vite = await createServer({
-      configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false },
+    const staleConsent = await request('clients/' + contact.id, 409, 'PUT', {
+      ...editorSnapshot, name: 'Updated contact name',
     });
-    try {
-      const { clientEditorPayload } = await vite.ssrLoadModule('/web/registry.tsx');
-      const values = { name: 'Updated contact name', email: editorSnapshot.email, phone: editorSnapshot.phone,
-        appointment_contact: editorSnapshot.appointment_contact };
-      const updated = await request('clients/' + contact.id, 200, 'PUT',
-        clientEditorPayload(values, editorSnapshot, editorSnapshot.reminder_email, editorSnapshot.reminder_sms));
-      assert.equal(updated.name, values.name);
-      assert.equal(updated.reminder_email, false, 'Unrelated staff edit must not restore stale email consent');
-      const optedIn = await request('clients/' + contact.id, 200, 'PUT',
-        clientEditorPayload(values, updated, true, updated.reminder_sms));
-      assert.equal(optedIn.reminder_email, true, 'Staff can still explicitly record email consent');
-    } finally { await vite.close(); }
+    assert.match(staleConsent.message, /reload/i);
+    const unsubscribed = await getContact();
+    assert.equal(unsubscribed.name, editorSnapshot.name);
+    assert.equal(unsubscribed.reminder_email, false, 'Unrelated staff edit must not restore stale email consent');
+    const optedIn = await request('clients/' + contact.id, 200, 'PUT', { ...unsubscribed, reminder_email: true });
+    assert.equal(optedIn.reminder_email, true, 'Staff can still explicitly record email consent');
+
+    const otherStaffClient = await request('clients', 201, 'POST', {
+      name: 'Concurrent Contact', email: 'old@example.test', reminder_email: true,
+    });
+    const otherStaffPet = await request('clients/' + otherStaffClient.id + '/patients', 201, 'POST', {
+      name: 'Basil', species: 'Dog',
+    });
+    const otherBooking = await request('appointments', 201, 'POST', {
+      ...deliveryBooking, patient_id: otherStaffPet.id, time: '17:00',
+    });
+    await request('clients/' + otherStaffClient.id, 200, 'PUT', {
+      ...otherStaffClient, email: 'current@example.test',
+    });
+    const conflict = await request('clients/' + otherStaffClient.id, 409, 'PUT', {
+      ...otherStaffClient, name: 'Unrelated edit', reminder_email: undefined,
+    });
+    assert.match(conflict.message, /reload/i);
+    const [current] = await request('clients?q=Concurrent%20Contact');
+    assert.equal(current.name, otherStaffClient.name);
+    assert.equal(current.email, 'current@example.test');
+    assert.equal(current.reminder_email, true);
+    const queued = await request('appointments/' + otherBooking.id + '/reminders');
+    assert.ok(queued.length && queued.every(message => message.status === 'queued'));
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
     const seeded = await request('appointments?date=' + today);

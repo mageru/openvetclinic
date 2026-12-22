@@ -19,7 +19,8 @@ const patient = z.object({
   name: required(100), species: required(50), breed: text(80).default(''), sex: text(30).default('Unknown'),
   birth_date: date.nullish(), microchip: text(50).default(''), alerts: text(500).default(''), deceased: z.boolean().optional(),
 });
-const clientFields = 'id, name, email, phone, reminder_email, reminder_sms, appointment_contact';
+const clientUpdate = client.safeExtend({ version: z.int().min(1) });
+const clientFields = 'id, name, email, phone, reminder_email, reminder_sms, appointment_contact, version';
 const patientFields = 'id, client_id, name, species, breed, sex, birth_date::text, microchip, alerts, deceased';
 
 async function ensureSmsAvailable(db: PoolClient, phone: string) {
@@ -37,7 +38,7 @@ export class RegistryController {
     const digits = query.replace(/\D/g, '');
     const phone = /^[\d()+ .-]+$/.test(query) ? digits : '';
     return (await pool.query(`
-      SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms, c.appointment_contact,
+      SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms, c.appointment_contact, c.version,
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
           (SELECT ${patientFields} FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
       FROM registry.client c WHERE c.tenant_id=$1 AND (
@@ -69,8 +70,14 @@ export class RegistryController {
   @RequirePermission('clients.write')
   @Put(':clientId')
   update(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Body() raw: unknown) {
-    const { name, email, phone, reminder_email, reminder_sms, appointment_contact } = parse(client, raw);
+    const { name, email, phone, reminder_email, reminder_sms, appointment_contact, version } = parse(clientUpdate, raw);
+    const clientId = parse(id, rawId);
     return transaction(async (db) => {
+      const { rows: [current] } = await db.query<{ version: number }>(
+        'SELECT version FROM registry.client WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, clientId]);
+      if (found(current, 'Client').version !== version) {
+        throw new ConflictException('This client record changed. Reload the page and reopen the client before saving.');
+      }
       const { rows: [result] } = await db.query(`
         WITH next AS (SELECT id, appointment_contact, COALESCE($6, reminder_email AND email=$4) AS email_ok,
           COALESCE($7, reminder_sms AND phone=$5) AS sms_ok,
@@ -78,15 +85,16 @@ export class RegistryController {
             OR (COALESCE($6,false) AND email<>$4) AS email_changed,
           ($7 IS NOT NULL AND reminder_sms_changed_at IS NULL) OR reminder_sms<>COALESCE($7, reminder_sms AND phone=$5)
             OR (COALESCE($7,false) AND phone<>$5) AS sms_changed
-          FROM registry.client WHERE tenant_id=$1 AND id=$2 FOR UPDATE)
+          FROM registry.client WHERE tenant_id=$1 AND id=$2)
         UPDATE registry.client c SET name=$3,email=$4,phone=$5,reminder_email=next.email_ok,reminder_sms=next.sms_ok,
+          version=c.version+1,
           appointment_contact=COALESCE($8,c.appointment_contact),
           reminder_email_changed_at=CASE WHEN next.email_changed THEN now() ELSE c.reminder_email_changed_at END,
           reminder_sms_changed_at=CASE WHEN next.sms_changed THEN now() ELSE c.reminder_sms_changed_at END
         FROM next WHERE c.tenant_id=$1 AND c.id=next.id
-        RETURNING c.id,c.name,c.email,c.phone,c.reminder_email,c.reminder_sms,c.appointment_contact,
+        RETURNING c.id,c.name,c.email,c.phone,c.reminder_email,c.reminder_sms,c.appointment_contact,c.version,
           next.email_changed,next.sms_changed,c.appointment_contact<>next.appointment_contact AS preference_changed`,
-      [tenant, parse(id, rawId), name, email, phone, reminder_email, reminder_sms, appointment_contact]);
+      [tenant, clientId, name, email, phone, reminder_email, reminder_sms, appointment_contact]);
       const { email_changed, sms_changed, preference_changed, ...row } = found(result, 'Client');
       if (row.reminder_sms) await ensureSmsAvailable(db, row.phone);
       if (email_changed) await audit(db, user.id, consentAction('email', row.reminder_email), row.id);

@@ -52,6 +52,7 @@ export interface Patient {
 }
 export interface Client {
   id: string; name: string; phone: string; email: string; patients: Patient[];
+  version: number;
   reminder_email: boolean; reminder_sms: boolean;
   appointment_contact: 'any' | 'email' | 'sms';
 }

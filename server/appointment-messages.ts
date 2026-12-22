@@ -106,7 +106,7 @@ export class AppointmentMessagesController {
     const applied = await transaction(async db => {
       const client = await eligibleUnsubscribe(db, token, true);
       if (!client) return;
-      await db.query('UPDATE registry.client SET reminder_email=false,reminder_email_changed_at=now() WHERE tenant_id=$1 AND id=$2',
+      await db.query('UPDATE registry.client SET reminder_email=false,reminder_email_changed_at=now(),version=version+1 WHERE tenant_id=$1 AND id=$2',
         [tenant, client.id]);
       await suppressClientChannel(db, client.id, 'email', 'Client unsubscribed from appointment emails');
       await audit(db, null, 'client.reminder_email.opt_out.email_link', client.id);
@@ -133,7 +133,7 @@ export class AppointmentMessagesController {
           return;
         }
         await db.query('SELECT id FROM registry.client WHERE tenant_id=$1 AND phone=$2 ORDER BY id FOR UPDATE', [tenant, form.From]);
-        const { rows } = await db.query(`UPDATE registry.client SET reminder_sms=false,reminder_sms_changed_at=now()
+        const { rows } = await db.query(`UPDATE registry.client SET reminder_sms=false,reminder_sms_changed_at=now(),version=version+1
           WHERE tenant_id=$1 AND phone=$2 AND reminder_sms RETURNING id`, [tenant, form.From]);
         await db.query('INSERT INTO scheduling.sms_opt_out VALUES ($1,$2) ON CONFLICT DO NOTHING', [tenant, form.From]);
         for (const client of rows) {
