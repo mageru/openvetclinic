@@ -322,11 +322,19 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal((await hook(receipt, delivered, true)).status, 403);
     assert.equal((await hook(receipt, { ...delivered, MessageSid: 'SM' + '3'.repeat(32) })).status, 204);
     assert.equal((await getMessages()).find(row => row.id === sms.id).status, 'sent');
+    const chartCommunications = () => request('patients/' + commsPet.id + '/chart/timeline?kind=communication');
+    assert.deepEqual(new Set((await chartCommunications()).map(row => row.id)), new Set([email.id, sms.id]));
+    assert.equal((await hook(receipt, { ...delivered, MessageStatus: 'undelivered' })).status, 204);
+    assert.equal((await getMessages()).find(row => row.id === sms.id).status, 'failed');
+    const failedCommunication = (await chartCommunications()).find(row => row.id === sms.id);
     assert.equal((await hook(receipt, delivered)).status, 204);
     assert.equal((await hook(receipt, { ...delivered, MessageStatus: 'undelivered' })).status, 204);
     const deliveredMessage = (await getMessages()).find(row => row.id === sms.id);
     assert.equal(deliveredMessage.status, 'delivered');
     assert.ok(deliveredMessage.delivered_at);
+    assert.deepEqual(new Set((await chartCommunications()).map(row => row.id)), new Set([email.id, sms.id]),
+      'A delivery receipt must not remove the SMS from the chart');
+    assert.equal(failedCommunication?.title, 'SMS delivery failed');
     const commsMoved = await request(appointmentPath, 200, 'PATCH', { date: futureDay, time: '15:30', version: confirmed.version });
     await publicPage(await fetch(email.manage), 410, 'This appointment link is no longer available.', false);
     assert.equal((await action(email.manage, 'cancel')).status, 410);
