@@ -1,4 +1,4 @@
-import { Body, ConflictException, Controller, Get, HttpCode, Param, Post, Query, Sse } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Post, Query, Sse } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { interval, map, merge, Subject } from 'rxjs';
 import { z } from 'zod';
@@ -108,16 +108,24 @@ export class SchedulingController {
     const entry = parse(booking, raw);
     try {
       return await transaction(async (db) => {
+        const { rows: [slot] } = await db.query<{ starts_at: Date; valid: boolean }>(`
+          SELECT local_time AT TIME ZONE time_zone AS starts_at,
+            (local_time AT TIME ZONE time_zone) AT TIME ZONE time_zone = local_time AS valid
+          FROM identity.location CROSS JOIN (SELECT $3::date + $4::time AS local_time) slot
+          WHERE tenant_id=$1 AND id=$2`, [...scope, entry.date, entry.time]);
+        if (!found(slot, 'Clinic location').valid) {
+          throw new BadRequestException('This local time is skipped when the clocks change. Choose another time.');
+        }
         const { rows: [result] } = await db.query(`
           INSERT INTO scheduling.appointment (tenant_id,location_id,client_id,patient_id,provider_id,type_id,starts_at,ends_at,reason)
-          SELECT $1,$2,p.client_id,p.id,s.id,t.id, ($6::date + $7::time) AT TIME ZONE l.time_zone,
-            (($6::date + $7::time) AT TIME ZONE l.time_zone) + make_interval(mins => t.duration_minutes), $8
+          SELECT $1,$2,p.client_id,p.id,s.id,t.id, $6::timestamptz,
+            $6::timestamptz + make_interval(mins => t.duration_minutes), $7
           FROM identity.location l
           JOIN registry.patient p ON p.tenant_id=l.tenant_id AND p.id=$3
           JOIN identity.staff s ON (s.tenant_id,s.location_id)=(l.tenant_id,l.id) AND s.id=$4 AND s.role='veterinarian'
           JOIN scheduling.appointment_type t ON t.tenant_id=l.tenant_id AND t.id=$5
           WHERE l.tenant_id=$1 AND l.id=$2 RETURNING id, status, version`,
-          [...scope, entry.patient_id, entry.provider_id, entry.type_id, entry.date, entry.time, entry.reason]);
+          [...scope, entry.patient_id, entry.provider_id, entry.type_id, slot.starts_at, entry.reason]);
         const row = found(result, 'Patient, provider or appointment type');
         await recordTransition(db, row.id, row.version, 'booked');
         return row;

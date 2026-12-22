@@ -55,6 +55,10 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     }
     const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
     const booking = { patient_id: pet.id, provider_id: providers[0].id, type_id: 'wellness', date: yesterday, time: '16:15', reason: 'Wellness exam' };
+    const skipped = await request('appointments', 400, 'POST', { ...booking, date: '2027-03-14', time: '02:30' });
+    assert.match(skipped.message, /skipped when the clocks change/);
+    const validTime = await request('appointments', 201, 'POST', { ...booking, date: '2027-03-14', time: '03:30' });
+    assert.equal((await request('appointments/' + validTime.id)).starts_at, '2027-03-14T08:30:00.000Z');
     const { id, version } = await request('appointments', 201, 'POST', booking);
     await request('appointments', 409, 'POST', booking);
     const path = 'appointments/' + id;
