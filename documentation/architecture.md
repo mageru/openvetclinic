@@ -138,6 +138,22 @@ Normalize phones, microchips and invoice identifiers into indexed lookup fields.
 
 Start with reporting views over approved read models; use materialized views for heavier aggregates with explicit freshness timestamps. Keep cash-drawer and payment reconciliation on current transactional data. Export large reports via the worker; if measured report load competes with clinic queries, move latency-tolerant reads to a replica. Benchmark search <300 ms p95, page loads <1.5 s p95 and a 15-provider calendar <1 s at 50 concurrent users with realistic clinic history (NF-2, NF-11).
 
+#### Shipped daily reporting
+
+The following describes the current implementation (RP-1–RP-4, RP-6), not the proposed materialized views and queued exports above. **Overview** and **Reports** use the same clinic-scoped daily metrics. REST report reads and on-demand CSV exports query PostgreSQL directly in a repeatable-read transaction. Live patient counts, receivables aging, and unsigned records are current-state reads; period-based metrics use clinic-local dates.
+
+```mermaid
+flowchart LR
+    Web["Overview and Reports"] -->|"Read, export or manage own schedule"| API["NestJS reporting API"]
+    API -->|"Permission-filtered JSON or CSV"| Web
+    API -->|"Query metrics and store schedules"| DB[("PostgreSQL")]
+    Worker["Reminder worker"] -->|"Claim due schedules, recheck access and query metrics"| DB
+    Worker -->|"Send CSV attachment"| SMTP["SMTP"]
+    SMTP --> Staff["Staff email"]
+```
+
+Migration `021_reporting.sql` adds personal subscriptions keyed by clinic location, staff member and report kind, records reminder responses by appointment booking revision, and adds the invoice-line category snapshot. The separate `npm run reminders:work` process claims scheduled reports in clinic time once SMTP is configured. It generates each attachment with the recipient's current permissions, omits patient-level clinical rows, and records the outcome. Clinical report views, CSV downloads, and schedule changes are also audited. See the [wiki reporting API](../docs/wiki/API.md#reporting) and [local report email setup](../docs/wiki/Development.md#local-report-email).
+
 ### State and history
 
 | Record | Transition and concurrency rule |

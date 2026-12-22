@@ -43,6 +43,18 @@ The Node test runner covers board rendering, a booking-to-payment workflow (incl
 
 Follow the existing controller pattern for [API](API) changes: validate input with Zod and gate protected actions with the shared permission keys. Use a new numbered SQL migration for schema changes rather than altering one already applied. See [Architecture](Architecture) for current implementation boundaries.
 
+## Local report email
+
+With the demo and Compose services running, start the worker in a separate terminal:
+
+```sh
+REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=reminders@example.test npm run reminders:work
+```
+
+Sign in with a fictional staff account with export access, schedule a report for an upcoming clinic-local time, and check [Mailpit](http://localhost:8025) for the CSV attachment. Without both SMTP settings, report schedules are not processed.
+
+`server/reports.ts` serves the reporting API, `server/reporting.ts` builds report responses and serializes CSVs, and `server/report-metrics.ts` queries the underlying data. The reminder process invokes `server/report-worker.ts` to deliver schedules defined by `database/021_reporting.sql`. The reporting suite `test/reporting.test.mjs` exercises metrics, access, exports and email processing, and uses an isolated API on `TEST_PORT + 5` (3006 by default).
+
 ## Editing the wiki
 
 Change pages and images in `docs/wiki/` through a pull request. The **Publish wiki** workflow mirrors that directory into GitHub's wiki repository after the changes reach `main`, including deletions. Direct wiki edits are overwritten on the next sync.

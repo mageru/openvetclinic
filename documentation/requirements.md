@@ -247,6 +247,10 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | RP-5 | Inventory: stock value, turnover, expiring stock, shrinkage | P1 |
 | RP-6 | Export any report to CSV; scheduled email reports | P1 |
 
+**Current implementation:** The [Reports guide](../docs/wiki/Reports.md) describes the four available reports. RP-1 covers clinic-local activity and live on-site patients, including boarding; overdue tasks are not yet tracked. RP-2 and RP-3 provide financial and operations reports with date filters. RP-4 covers reminder responses and current records unsigned for more than 24 hours; vaccine compliance and controlled-drug totals are not yet tracked. RP-5 inventory reporting is not part of this implementation.
+
+RP-6 provides on-demand CSV and one daily email schedule per accessible report per staff member, with separate export permission. Daily dashboard email captures the day of sending; the other reports cover the previous clinic day, with current-state balances and unsigned-record counts. Clinical email omits patient-level details. The SMTP worker rechecks the recipient's access before sending. The requirements above remain the product targets.
+
 ### 4.12 Administration and multi-location
 
 | ID | Requirement | Pri |

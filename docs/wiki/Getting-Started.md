@@ -14,6 +14,6 @@ Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Adm
 3. On the [Status board](Status-Board), choose **Check in**, then **Move to room** and **With doctor**. Open [Visit notes](Visit-Notes) to save or sign a SOAP note.
 4. Back on the board select **Ready for checkout**, then open [Checkout](Checkout). For the demo, record a fictional payment and review the receipt.
 
-The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and the clinic's daily activity at a glance. Different [roles](Roles-and-Permissions) see different actions.
+The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and permission-filtered metrics. Open [Reports](Reports) to see the clinic's daily snapshot, review a date range on another tab, or try **Export CSV** as the demo Admin. Different [roles](Roles-and-Permissions) see different reports and actions.
 
 Press Ctrl+C in the terminal to stop the app and run `docker compose stop` to stop PostgreSQL without deleting the demo data. See [Development](Development) for separate setup and test commands.

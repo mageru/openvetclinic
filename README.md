@@ -2,7 +2,9 @@
 
 OpenVetClinic is an open-source, browser-based practice management workspace for a single veterinary clinic. It brings front-desk scheduling, live patient flow, clinical SOAP charting, boarding and kennel occupancy, staff shift planning, appointment reminders, and catalog-backed billing into one self-hosted web application.
 
-![Clinic overview showing daily metrics, navigation sidebar, and today's appointments](docs/screenshots/overview.png)
+![Earlier clinic overview showing the navigation sidebar and today's appointments](docs/screenshots/overview.png)
+
+This Overview screenshot predates the reporting update. For the current dashboard and Reports screens, see the [reporting screenshots](#daily-reports).
 
 ## Features
 
@@ -100,9 +102,13 @@ Without provider configuration, each channel logs only a simulation and message 
 
 ## Daily reports
 
-Open **Reports** to switch between the daily dashboard, financial, operational, and clinical reports and export the current view to CSV. Date ranges use clinic time. The dashboard's on-site count, financial AR aging, and clinical unsigned-record list reflect current state.
+**Overview** shows today's clinic-local metrics: appointments, no-shows, patients on site (including boarding), ready for checkout, checked out, and net revenue. Appointment counts and revenue are shown only to staff with the corresponding permissions.
 
-Use **Schedule daily email** on a report to send a CSV to your staff account at a clinic-local time. The dashboard email covers the day it is sent; other emails cover the previous clinic day. Patient-level clinical details are available only in the signed-in workspace and its on-demand export. Run the same `npm run reminders:work` process with SMTP configured as above to send scheduled reports. The worker checks report access before sending; without SMTP, report schedules are not processed.
+Open **Reports** for **Daily overview**, **Financial** (sales, payments, and receivables), **Operations** (appointments, provider utilization, and client activity), or **Clinical & compliance** (reminder responses and unsigned records). Non-daily tabs accept inclusive clinic-local date ranges. The on-site count, receivables aging, and unsigned-record list reflect current state rather than a historical snapshot. Overdue tasks, vaccine compliance, and controlled-drug totals show **Not yet tracked**.
+
+With report access and export permission, select **Export CSV** to download the selected report, or **Schedule daily email** to send a CSV to your own staff address at a clinic-local time. The dashboard email covers the day it is sent; other emails cover the previous clinic day. Patient-level clinical details are available only in the signed-in workspace and its on-demand export. The same `npm run reminders:work` process must be running with SMTP configured as above. It checks the recipient's current report access before sending; without SMTP, report schedules are not processed.
+
+See the [Reports guide](docs/wiki/Reports.md) and [screenshots in PR #17](https://github.com/mageru/openvetclinic/pull/17).
 
 ## Tests
 

@@ -7,3 +7,5 @@ Admins and practice managers can open **Team & roles** to review the staff direc
 - Only Admins can manage Admin accounts or assign the Admin role. You cannot deactivate your own account while signed in, or deactivate or demote the last active Admin.
 
 See [Roles and permissions](Roles-and-Permissions) for the capabilities that come with each role.
+
+In the permissions matrix and staff grants, look under **Reporting** for financial, operational, and clinical report access and the separate export/scheduling permission. Daily appointment metrics use the appointment read permission; daily revenue uses financial report access.

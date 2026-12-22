@@ -12,6 +12,7 @@
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
 - [Checkout](Checkout)
+- [Reports](Reports)
 - [Team & roles](Team-and-Roles)
 - [Branding](Branding)
 - [Account](Account)
