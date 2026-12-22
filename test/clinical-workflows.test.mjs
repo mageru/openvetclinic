@@ -83,7 +83,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       const { res, data: pdf } = await request(formPath + '/archive.pdf', tech);
       assert.equal(res.headers.get('content-type'), 'application/pdf');
       assert.match(res.headers.get('content-disposition'), /signed-consent.pdf/);
-      const { text } = await extractText(pdf, { mergePages: true });
+      const { text } = await extractText(pdf.slice(), { mergePages: true });
       assert.match(text, /routine dental extraction/);
       assert.match(text, /牙科手术。/);
       assert.match(text, /Signed by: Мария 王/);
