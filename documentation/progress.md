@@ -1,0 +1,293 @@
+# Requirements progress
+
+Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
+
+**Summary:** 165 requirements — **7 Done**, **63 Partial**, **84 Missing**, **11 In open PR**.
+
+**Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
+
+**How to keep this updated:** In each feature PR, update affected rows and the summary counts, cite the implementation and test or PR, and state any remaining gap. After merge, reassess each affected row against the full requirement before marking it Done.
+
+## 3. Users and roles
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| R-ROLE-1 | Server RBAC and scoped grants | Partial | `server/auth.ts`, `shared/rbac.ts`, `test/rbac-branding.test.mjs`: server and live-feed gates; fixed roles, no configurable grants, accounting role, or household portal permissions. |
+| R-ROLE-2 | Per-location staff membership and roles | Missing | `server/db.ts` fixes one active clinic/location; no multi-location role selection. |
+| R-ROLE-3 | Named staff accounts and managed identity | Partial | `server/auth.ts`, `server/admin.ts`, `scripts/database.mjs`: local accounts, first admin, deactivation/revocation and last-admin protection; no OIDC, MFA, invitation/recovery or inactivity timer. |
+
+## 4. Functional requirements
+
+### 4.1 Clients
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| CL-1 | Client contact and communication preferences | Partial | `server/registry.ts`, `web/registry.tsx`: one phone/email and appointment opt-ins; no multi-contact, addresses, notes, preferred method or marketing consent. |
+| CL-2 | Household members and delegated roles | Missing | `database/001_foundation.sql`: single client owner, no household memberships. |
+| CL-3 | Search clients, pets and invoices | Partial | `server/registry.ts`: name, phone digits, pet and chip; not invoice number. |
+| CL-4 | Client balances, credit, deposits and payment history | Missing | `web/registry.tsx` shows contacts/pets; `web/visit.tsx` shows visit receipts, not client accounts. |
+| CL-5 | Audited merge of duplicate clients and patients | Missing | `server/registry.ts` has create/edit and chip conflict handling, not record merge. |
+| CL-6 | Referral source and referring practice | Missing | No referral fields in `server/registry.ts`. |
+| CL-7 | Client tags and flags | Missing | `server/registry.ts` supports patient alerts, not client tags or flags. |
+
+### 4.2 Patients
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| PT-1 | Patient demographics and identifiers | Partial | `server/registry.ts`: name, species, breed, sex, DOB and microchip; no reproductive status, markings, rabies tag, photo, insurer or estimated age input. |
+| PT-2 | Weight history, chart and kg/lb conversion | Partial | `web/visit.tsx`, `shared/weight.ts`: per-visit kg only; no history graph or conversion. |
+| PT-3 | Prominent allergies, problems, medications and alerts | Partial | `web/ui.tsx`, `web/schedule.tsx`: free-text alerts on some screens; no structured clinical lists or universal display. |
+| PT-4 | Patient lifecycle and deceased suppression | Partial | `database/007_appointment_reminders.sql`, `server/registry.ts`: deceased flag suppresses reminders; no date/cause, inactive/transferred states or marketing workflow. |
+| PT-5 | Transfer ownership and retain history | Missing | `server/registry.ts` has no transfer action or ownership history. |
+| PT-6 | Vaccination history and signed certificates | Missing | No vaccine records or certificate workflow in `server/visits.ts`. |
+| PT-7 | Configurable species and breed lists | Partial | `web/registry.tsx`: exotic species suggestions and free text; no managed lists. |
+| PT-8 | Wellness plan enrollment and benefits | Missing | `server/billing.ts` has catalog and fee levels, not memberships or benefit redemption. |
+
+### 4.3 Medical appointments
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| AP-1 | Calendar by day, week, provider, resource and location | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds provider columns to the day view; week, room/resource and location views remain. |
+| AP-2 | Appointment type defaults and required resources | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds role, color and technician rules; room/equipment requirements remain. |
+| AP-3 | Provider booking with one or more pets | Partial | `server/scheduling.ts`, `web/schedule.tsx`: one patient and linked owner per booking; no multi-pet booking. |
+| AP-4 | Reschedule/resize and enforce availability | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds shift checks and audited overrides to form rescheduling; resize, rooms, equipment and closures remain. |
+| AP-5 | Full appointment status lifecycle | Done | `server/scheduling.ts`, `server/visits.ts`, `web/schedule.tsx`, `test/workflow.test.mjs`: statuses, transition checks, cancellation reason and checkout. |
+| AP-6 | Recurring appointments | Missing | `server/scheduling.ts` books one slot per request; no recurrence model. |
+| AP-7 | Waitlist and earlier-slot SMS offers | Missing | No waitlist in `server/scheduling.ts`; the worker sends booked-visit reminders only. |
+| AP-8 | Procedure drop-off, pickup and pre-op messages | Missing | `server/scheduling.ts` has one start/end window and no procedure-specific workflow. |
+| AP-9 | Rule-driven online client booking | Missing | Booking is staff-only in `server/scheduling.ts` and `web/app.tsx`. |
+| AP-10 | Automated confirmation/reminder and scoped action links | Partial | [Merged #6](https://github.com/mageru/openvetclinic/pull/6), `server/reminders.ts`: email/SMS reminders shipped; booking confirmations and client confirm/cancel links did not. |
+| AP-11 | Walk-in emergency triage queue | Missing | `web/schedule.tsx` has appointment statuses, not a priority triage queue. |
+| AP-12 | Telemedicine appointment and video link | Missing | No video link model or telemedicine workflow in `server/scheduling.ts`. |
+| AP-13 | Client no-show/late-cancel tracking and fee | Partial | `server/scheduling.ts` records no-show and cancellation; no client history, late-window rule or fee. |
+
+### 4.4 Staff scheduling
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| ST-1 | Staff credentials, license expiry, DEA and skills | Partial | `server/admin.ts`, `database/004_auth_rbac_branding.sql`: staff identity/role only; no credential or skills records. |
+| ST-2 | Weekly roster, shift templates and availability blocks | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds weekly roster, weekday templates, shifts, breaks and leave; multi-week rotation not shown. |
+| ST-3 | Eligible doctor and technician assignment | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds both roles and affected-booking review; no room/equipment availability. |
+| ST-4 | Time-off requests, approvals and calendar | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds visible time-off blocks, not request/approval flow. |
+| ST-5 | Configurable coverage rules and alerts | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds basic DVM/tech warnings; configurable thresholds and skill coverage remain. |
+| ST-6 | Shift swaps and manager approval | Missing | [#8](https://github.com/mageru/openvetclinic/pull/8) edits shifts but has no swap request workflow. |
+| ST-7 | Time clock and payroll export | Missing | [#8](https://github.com/mageru/openvetclinic/pull/8) stores scheduled time, not time worked or exports. |
+| ST-8 | On-call and emergency rota | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) has roster `on_call` blocks; no separate emergency rotation workflow shown. |
+| ST-9 | License and CE expiry notifications | Missing | `server/admin.ts` has no license/CE dates or reminders. |
+| ST-10 | View own roster on mobile and receive change notices | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds a roster staff can read; no dedicated personal view or change notifications. |
+
+### 4.5 Visit workflow and clinical records
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| MR-1 | Filterable longitudinal patient chart | Partial | `server/visits.ts`, `web/visit.tsx`: separate visit notes and checkout, not a consolidated history. |
+| MR-2 | SOAP editor with templates, macros and exam checklist | Partial | `web/visit.tsx`, `server/visits.ts`: free-text SOAP fields; no templates, macros or body-system checklist. |
+| MR-3 | Full vitals capture | Partial | `server/visits.ts` saves weight; the other specified vitals are absent. |
+| MR-4 | Diagnoses and coded problem list | Missing | `server/visits.ts` has free-text assessment, not coded diagnoses. |
+| MR-5 | Signed locked notes and addenda | Partial | `database/001_foundation.sql`, `server/visits.ts`: signed notes cannot be overwritten; no addendum workflow. |
+| MR-6 | Clinical attachments and tablet camera capture | Missing | No attachment model or file routes in `server/visits.ts`; branding upload is unrelated. |
+| MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: ranges, revisions, expiry, signature and charge conversion; no remote decision flow, clinical orders or multi-item bundle expansion. |
+| MR-8 | Consent form templates and e-signatures | Missing | `server/billing.ts` captures estimate decisions only, not clinical consent forms. |
+| MR-9 | Species-specific dental chart | Missing | `web/visit.tsx` has no tooth chart. |
+| MR-10 | Anesthesia and timed monitoring record | Missing | `server/visits.ts` has no anesthetic dosing/monitoring workflow. |
+| MR-11 | Templated discharge instructions with delivery | Missing | `server/reminder-settings.ts` configures appointment reminders only; no discharge or portal workflow. |
+| MR-12 | Patient/visit communication log | Partial | `server/scheduling.ts`, `web/reminders.tsx`: appointment reminder history, not a log of calls and other correspondence. |
+| MR-13 | Internal notes and assigned tasks with due dates | Missing | `web/visit.tsx` has SOAP text only; no task workflow. |
+| MR-14 | Clinician-reviewed AI note drafting | Missing | `web/visit.tsx` has manual note entry only. |
+| MR-15 | PDF and structured clinical record sharing | Missing | No patient-history export or sharing routes in `server/visits.ts`. |
+
+### 4.6 Patient tracking and inpatient care
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| PS-1 | Live status board with location, staff and elapsed time | In open PR | `web/schedule.tsx`, `server/scheduling.ts`: live status/stage, provider and elapsed time on main; [#8](https://github.com/mageru/openvetclinic/pull/8) adds technician assignment and boarding separately, not unified physical-location tracking. |
+| PS-2 | Inpatient admission, cage, estimate and deposit | Missing | [#8](https://github.com/mageru/openvetclinic/pull/8) reserves inpatient blocks, not admission or deposit workflow. |
+| PS-3 | Hourly inpatient treatment flowsheet | Missing | [#8](https://github.com/mageru/openvetclinic/pull/8) logs boarding care, not scheduled inpatient treatments. |
+| PS-4 | Auto-charge completed treatments | Missing | `server/billing.ts` records manual completed work; there is no treatment-sheet trigger. |
+| PS-5 | Owner SMS updates on patient status | Missing | `server/reminders.ts` sends lead-time appointment messages, not clinical status updates. |
+| PS-6 | Boarding reservations, occupancy and care | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds reservations, kennel blocks, check-in/out, intake fields and care logs; automated patient-size matching is not shown. |
+| PS-7 | Wall-mounted TV board view | Partial | `web/schedule.tsx` is live; no dedicated wall/TV view. |
+| PS-8 | Safe pointer, touch and keyboard board moves | Done | `web/board-dnd.ts`, `web/schedule.tsx`, `server/scheduling.ts`, `test/board.test.mjs`: supported moves, acknowledgments, conflict handling and standard audited transition path. |
+| PS-9 | Separate grooming booking and workflow | Missing | `server/scheduling.ts` has no grooming-specific workflow. |
+
+### 4.7 Prescriptions, pharmacy and inventory
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| RX-1 | Prescriptions and labels | Missing | No prescription schema, API or label workflow in `database/` and `server/`. |
+| RX-2 | Species- and allergy-aware dose calculator | Missing | `shared/weight.ts` validates weight only; no dosing rules. |
+| RX-3 | Portal refills and DVM approval queue | Missing | No client portal or prescription workflow in `web/app.tsx`. |
+| RX-4 | Controlled-substance witnessed log and reports | Missing | `database/001_foundation.sql` has general audits, not a controlled-drug ledger. |
+| RX-5 | Online pharmacy integrations | Missing | No pharmacy adapters in `server/`. |
+| IN-1 | Shared service/product catalog | Partial | `database/005_catalog_estimates.sql`, `server/billing.ts`: codes, categories, descriptions, units and retirement; no barcode, cost/markup or unit conversion. |
+| IN-2 | Per-location inventory and automatic decrement | Missing | `database/005_catalog_estimates.sql` stores catalog/prices, not stock balances or movements. |
+| IN-3 | Lots, expiry and recall traceability | Missing | No stock lot or vaccination administration tables in `database/`. |
+| IN-4 | Reordering, purchasing and vendors | Missing | No purchase or receiving module in `server/`. |
+| IN-5 | Stock counts, adjustments and transfers | Missing | No inventory movement/count model in `database/`. |
+| IN-6 | Expandable bundles and kits | Partial | `server/billing.ts` has a bundle catalog kind, but no components or line expansion. |
+
+### 4.8 Billing and payments
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| BL-1 | Invoice from visit charges and permitted manual lines | Partial | `server/visits.ts`, `web/visit.tsx`: draft/catalog and manual lines; no Rx, stock or expanded kit feeds. |
+| BL-2 | Effective-dated fees and frozen prices | Done | `server/billing.ts`, `shared/billing.ts`, `server/visits.ts`: levels, effective dates, minimums, fees, discounts, override reasons and stored snapshots. |
+| BL-3 | Tax categories, exemptions and consistent totals | Partial | `shared/billing.ts`, `web/billing.tsx`, `web/visit.tsx`: fee-level tax rates, rounding and itemized charges; no categories, exemptions or refund treatment. |
+| BL-4 | Convert approved estimates and review overages | Done | `server/billing.ts`, `shared/billing.ts`, `server/visits.ts`, `test/workflow.test.mjs`: version linking, source deduplication, variance and audited acknowledgment. |
+| BL-5 | Card, cash, check, credit and split payments | Partial | `server/visits.ts`, `web/visit.tsx`: one cash/check/external-terminal record; no integrated cards, gift/account credit, split or multiple payers. |
+| BL-6 | Deposits and prepayments applied to invoices | Missing | `server/billing.ts` records bank deposit totals for reconciliation, not client prepayment or invoice allocation. |
+| BL-7 | Refunds, voids and credit notes | Missing | `server/visits.ts` finalizes payment; no correction or refund routes. |
+| BL-8 | AR aging, statements and collections | Missing | No accounts-receivable ledger or collections workflow in `server/billing.ts`. |
+| BL-9 | Tokenized text-to-pay and saved cards | Missing | No processor or payment links in `server/visits.ts`. |
+| BL-10 | Insurance claims and direct pay | Missing | No policy/claims model in `database/`. |
+| BL-11 | Checkout financing | Missing | No financing integration in `server/visits.ts`. |
+| BL-12 | Catch charted treatments without charges | Missing | `server/visits.ts` compares estimates with actual charges, not clinical notes/treatments with charges. |
+| BL-13 | Reconcile payment methods, cash and bank deposits | Done | `server/billing.ts`, `web/billing.tsx`, `database/005_catalog_estimates.sql`: dated method totals, cash/bank counts and immutable reconciliation. |
+| BL-14 | Per-line provider production attribution | Missing | `database/005_catalog_estimates.sql` links charges to appointments, not to an individual line provider. |
+| BL-15 | QuickBooks and Xero export/sync | Missing | No accounting exports or adapters in `server/`. |
+| BL-16 | Idempotent clinical-action charge capture and review | Partial | `server/billing.ts`: optional source IDs, deduplication and audited exclusions; no clinical orders/actions to validate, line provider attribution or missing-mapping reconciliation. |
+
+### 4.9 Reminders and client communication
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| CM-1 | Product/service-triggered recall rules | Missing | `server/reminder-settings.ts` rules are appointment-type based, not tied to clinical services. |
+| CM-2 | Service recall escalation and postcard export | Missing | `server/reminder-providers.ts` supplies appointment email/SMS transport, but no service recall delivery, escalation or postcard export exists. |
+| CM-3 | Shared two-way SMS inbox | Missing | `server/reminder-providers.ts` only sends outbound SMS. |
+| CM-4 | Client self-service portal | Missing | `web/app.tsx` provides the staff workspace only. |
+| CM-5 | Pre-visit forms in the clinical record | Missing | No client forms or intake submission routes in `server/`. |
+| CM-6 | Post-visit surveys and review requests | Missing | `server/reminders.ts` only schedules pre-appointment reminders. |
+| CM-7 | Consent-aware segmented marketing | Missing | `server/registry.ts` records appointment opt-ins, not marketing choices or campaigns. |
+| CM-8 | Bereavement suppression and sympathy workflow | Partial | `server/registry.ts` suppresses queued reminders on deceased status; appointments are not cancelled and there is no sympathy action. |
+| CM-9 | Appointment confirmation/reminder templates and preview | Partial | [Merged #6](https://github.com/mageru/openvetclinic/pull/6), `web/reminders.tsx`: per-type reminder channels, offsets and preview; no confirmation template or send. |
+| CM-10 | Channel preference, opt-out intake and send-time checks | Partial | [Merged #6](https://github.com/mageru/openvetclinic/pull/6), `server/registry.ts`, `server/reminder-worker.ts`: staff-recorded consents and send-time suppression; no preferred channel, inbound STOP or email unsubscribe. |
+| CM-11 | Reminder history, retries and delivery outcomes | Partial | [Merged #6](https://github.com/mageru/openvetclinic/pull/6), `server/reminder-worker.ts`, `web/reminders.tsx`: history, safe retries and failure reasons; no provider delivery receipt ingestion. |
+
+### 4.10 Labs, imaging and devices
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| LB-1 | Lab orders, returned results and trends | Missing | No lab model, routes or analyzer adapters in `server/`. |
+| LB-2 | Doctor results queue and client communication | Missing | No pending lab results workflow in `web/app.tsx`. |
+| LB-3 | DICOM worklist and PACS integration | Missing | No imaging module or viewer in `server/` or `web/`. |
+| LB-4 | Printer, scanner, terminal and scale integration | Missing | `web/visit.tsx` displays receipts, manually records external card payments and takes typed weights; no device integration. |
+
+### 4.11 Reporting and analytics
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` shows appointments and patients on site; no revenue, no-show or overdue-task KPI. |
+| RP-2 | Financial reports and AR aging | Partial | `server/billing.ts` totals daily payment methods; no broader revenue breakdowns, transaction averages, discount report or aging. |
+| RP-3 | Appointment, client and patient operational metrics | Missing | `web/app.tsx` shows same-day counts only; no utilization, lead-time, retention or no-show rates. |
+| RP-4 | Clinical and compliance reporting | Missing | No vaccine/recall, unsigned-note aging or drug report routes in `server/`. |
+| RP-5 | Stock value, turnover, expiry and shrinkage | Missing | No stock records or reports in `database/`. |
+| RP-6 | CSV export and scheduled reports | Missing | No report exporter or report delivery jobs in `server/`. |
+
+### 4.12 Administration and multi-location
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| AD-1 | Clinic operational and financial settings | Partial | `server/admin.ts`, `server/billing.ts`, `server/reminder-settings.ts`: branding, fee/tax rates and reminder rules; no management of opening hours, holidays, rooms/resources or appointment types. |
+| AD-2 | Multi-location operation and roll-ups | Missing | `database/001_foundation.sql` is location-aware but `server/db.ts` uses fixed scope. |
+| AD-3 | Validated migration/import and cutover | Missing | `scripts/database.mjs` applies schema and demo seed, not data imports or dry runs. |
+| AD-4 | Append-only, reviewable audit and export | Partial | `database/001_foundation.sql`, `server/db.ts`, `server/auth.ts`: append-only audit and selected events; no audit UI/export, comprehensive clinical reads or structured outcome/diff. |
+| AD-5 | Public integration API and webhooks | Partial | `server/main.ts`: versioned staff REST and Swagger; no external API credentials, scopes or webhooks. |
+| AD-6 | Localized formats, units and languages | Partial | `web/api.ts` and `server/scheduling.ts` handle currency and clinic time zone; US English and kg-only inputs, no locale settings. |
+| AD-7 | Accessible clinic branding and logo | Partial | `server/admin.ts`, `web/admin.tsx`, `web/app.tsx`, `web/visit.tsx`, `server/reminder-providers.ts`: logo type/size, theme preview/save/reset, staff theme, receipts and outbound SMTP; custom colors are checked for hex syntax, not accessible contrast. |
+| AD-8 | Compliance checklist, legal holds and incident review | Missing | `documentation/architecture.md` has design notes, not an operational checklist or implemented controls. |
+
+## 5.2 UI/UX requirements
+
+### Patient identification and safety
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-1 | Persistent and comprehensive patient banner | Partial | `web/ui.tsx`, `web/visit.tsx`: banner on visit/checkout; missing photo, age, dated weight and several identifiers. |
+| UX-2 | Confirm recent patient switches | Partial | `web/visit.tsx` names the patient at signing; no switch timing, multi-chart visual cue or corresponding charge safeguard. |
+| UX-3 | Species-aware dose and normal-range warnings | Missing | No prescribing or species-specific clinical range logic in `server/`. |
+| UX-4 | ISMP medication notation and units | Missing | No medication entry/display workflow in `web/`. |
+| UX-5 | kg units and prior-visit weight deviation | Partial | `shared/weight.ts`, `web/visit.tsx`: validated kg; no comparison or >10% warning. |
+
+### Reducing documentation burden
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-6 | Normal exam defaults and smart phrases | Missing | `web/visit.tsx` is free text without structured exam defaults or macros. |
+| UX-7 | One-step notes, charge and stock actions | Missing | `web/visit.tsx` and `web/billing.tsx` separate charting and charges; no stock movements. |
+| UX-8 | Autosave and lossless draft recovery | Partial | `web/drafts.ts`, `web/visit.tsx`: local tab drafts and conflict safeguards; no durable continuous autosave across tab closure/timeouts. |
+| UX-9 | Dictation and reviewed AI drafts | Missing | No built-in dictation or scribe in `web/visit.tsx`. |
+| UX-10 | Measure top workflows against three clicks | Missing | No click/time measurement artifacts or release checks in `test/`. |
+
+### Alerts that are trusted
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-11 | Consistent alert tiers and override reasons | Partial | `web/ui.tsx`, `web/visit.tsx`: inline notices and confirmation dialogs; no shared clinical severity/override model. |
+| UX-12 | Actionable alerts with one-click corrections | Partial | `server/validation.ts` gives plain validation guidance; no standardized why/impact or one-click clinical fix. |
+| UX-13 | Override audit and rate monitoring | Partial | `server/billing.ts` audits pricing overrides, but there is no overall alert analytics or tuning workflow. |
+
+### Information display
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-14 | Patient summary with one-click drill-down | Missing | `web/visit.tsx` opens an individual visit, not a longitudinal summary; registry cards are demographics only. |
+| UX-15 | Lab reference ranges, flags and trends | Missing | No lab results UI in `web/`. |
+| UX-16 | Consistent unambiguous dates and relative times | Partial | `web/api.ts` formats clinic times and `web/schedule.tsx` shows elapsed status; other screens use separate formats. |
+| UX-17 | Consistent accessible statuses and non-color cues | Partial | `web/ui.tsx`, `web/style.css` pair badges and labels; no app-wide semantic/contrast audit shown. |
+
+### Speed and efficiency
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-18 | Global keyboard search or command palette | Partial | `web/registry.tsx`, `server/registry.ts`: registry search only, no Ctrl+K, invoices or commands. |
+| UX-19 | Discoverable shortcuts across staff actions | Partial | `web/schedule.tsx` has keyboard board moves; no cross-workflow shortcuts and tooltips. |
+| UX-20 | Optimistic updates, skeletons and speed budgets | Partial | `web/app.tsx`, `web/schedule.tsx`: loading and live refresh states; no broad optimistic path, skeletons or performance verification. |
+
+### Context of use
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-21 | Tablet-first touch targets and orientation | Partial | `web/style.css` is responsive and `web/schedule.tsx` supports touch moves; no verified 44 px targets or glove/orientation testing. |
+| UX-22 | Wall-readable live board | Partial | `web/schedule.tsx` and `server/scheduling.ts` auto-refresh; no wall mode or 3 m readability check. |
+| UX-23 | Park and resume front-desk tasks | Partial | `web/drafts.ts`, `web/visit.tsx` preserve some drafts in-tab; no explicit task parking/resumption. |
+| UX-24 | Optional overnight dark mode | Missing | `shared/branding.ts` offers brand palettes, not a dark workspace mode. |
+
+### Error prevention and recovery
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-25 | Inputs and constraints that prevent mistakes | Partial | `web/schedule.tsx`, `shared/weight.ts`, `server/validation.ts` supply pickers/ranges; overlap and other issues can still surface only after submission. |
+| UX-26 | Undo and patient-named destructive confirmation | Partial | `web/schedule.tsx`, `web/visit.tsx` name patients in selected confirmations; no general undo or full destructive-action coverage. |
+| UX-27 | Actionable errors that preserve input | Partial | `server/validation.ts`, `web/visit.tsx` preserve drafts and explain validation/conflicts on some flows; not verified across screens. |
+
+### Learnability and onboarding
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-28 | Working day-one defaults | Done | `database/demo.sql`, `README.md`, `test/workflow.test.mjs`: seeded clinic can book, chart and check out without extra configuration. |
+| UX-29 | In-app role tours and contextual onboarding | Missing | `web/login.tsx` offers demo accounts and role summaries, not guided workflow tours or training evidence. |
+| UX-30 | Reusable design and veterinary terminology | Done | `web/ui.tsx`, `web/style.css`, `web/app.tsx`: shared controls, spacing/theme and clinic terms across implemented workspace screens. |
+
+### Client-facing UX
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| UX-31 | Mobile-first guest client booking | Missing | No client portal or magic-link booking in `web/app.tsx`. |
+| UX-32 | Compassionate sensitive workflows and message suppression | Partial | `server/registry.ts`, `server/reminder-worker.ts`: deceased reminder suppression only; no euthanasia-sensitive templates or broader compassionate flows. |
+
+## 6. Non-functional requirements
+
+| ID | Requirement | Status | Evidence / remaining gap |
+|---|---|---|---|
+| NF-1 | Tablet-friendly web app on current major browsers | Partial | `web/style.css`, `index.html`: responsive web app; no current Chrome/Edge/Safari compatibility matrix verified. |
+| NF-2 | Search, page and calendar performance budgets | Missing | `documentation/architecture.md` proposes benchmarks; no reproducible benchmark results in `test/`. |
+| NF-3 | Availability, offline reading and queued check-in | Missing | `web/app.tsx` reconnects online streams; no service worker/offline schedule or uptime evidence. |
+| NF-4 | Secure transport/storage and strong staff identity | Partial | `server/auth.ts`, `shared/rbac.ts`: session expiry, secure-cookie support and roles; no deployed TLS/encryption evidence or MFA/SSO. |
+| NF-5 | Processor separation and no stored raw card data | Partial | `README.md`, `server/visits.ts`: external-terminal references only, no raw card fields; hosted processing and PCI scope not verified. |
+| NF-6 | Configurable medical and controlled-drug retention | Missing | No policy enforcement or controlled-drug data lifecycle in `database/`. |
+| NF-7 | Privacy requests, exports/deletion and legal exceptions | Missing | No rights request or subject-data export/deletion workflow in `server/`. |
+| NF-8 | Backups, PITR and measured recovery drills | Missing | `compose.yaml` has a persistent volume only; no backup/restore automation or recovery evidence. |
+| NF-9 | WCAG 2.1 AA staff and client UI | Partial | `web/ui.tsx`, `web/style.css`, `test/board.test.mjs` cover selected keyboard/focus behavior; no AA audit or client-facing UI. |
+| NF-10 | At most three screens and full front-desk shortcuts | Partial | `web/schedule.tsx`, `web/visit.tsx`: compact flows and board keyboard moves; no task measurement or comprehensive shortcuts. |
+| NF-11 | Location-aware model and measured clinic capacity | Partial | `database/001_foundation.sql`: location-scoped keys; 15 vets/50 users not validated. |
+| NF-12 | Immutable clinical, billing and controlled-drug audit | Partial | `database/001_foundation.sql`, `database/005_catalog_estimates.sql`: immutable signed notes, invoices and audit events; no controlled-drug ledger. |
