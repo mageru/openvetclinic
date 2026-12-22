@@ -148,17 +148,19 @@ export async function operationalMetrics(db: PoolClient, scope: string[], ctx: R
         - COALESCE(range_agg(hours) FILTER (WHERE kind IN ('break','time_off')),'{}'::tstzmultirange) AS hours
       FROM shift_ranges GROUP BY staff_id
     ), booked AS (
-      SELECT a.provider_id, range_agg(tstzrange(a.starts_at,a.ends_at)) AS hours
-      FROM scheduling.appointment a WHERE (a.tenant_id,a.location_id)=($1,$2)
+      SELECT assigned.staff_id, range_agg(tstzrange(a.starts_at,a.ends_at)) AS hours
+      FROM scheduling.appointment a
+      CROSS JOIN LATERAL (VALUES (a.provider_id),(a.technician_id)) assigned(staff_id)
+      WHERE (a.tenant_id,a.location_id)=($1,$2) AND assigned.staff_id IS NOT NULL
         AND a.status NOT IN ('no_show','cancelled')
         AND a.starts_at < ($4::date + 1)::timestamp AT TIME ZONE $5
-        AND a.ends_at > $3::date::timestamp AT TIME ZONE $5 GROUP BY a.provider_id
+        AND a.ends_at > $3::date::timestamp AT TIME ZONE $5 GROUP BY assigned.staff_id
     ), provider_minutes AS (
       SELECT s.id, s.name AS provider,
         (SELECT sum(EXTRACT(EPOCH FROM upper(r)-lower(r))/60) FROM unnest(v.hours) r) AS available,
         (SELECT sum(EXTRACT(EPOCH FROM upper(r)-lower(r))/60) FROM unnest(v.hours * b.hours) r) AS used
-      FROM identity.staff s LEFT JOIN availability v ON s.id=v.staff_id LEFT JOIN booked b ON s.id=b.provider_id
-      WHERE (s.tenant_id,s.location_id)=($1,$2) AND (b.provider_id IS NOT NULL OR
+      FROM identity.staff s LEFT JOIN availability v ON s.id=v.staff_id LEFT JOIN booked b ON s.id=b.staff_id
+      WHERE (s.tenant_id,s.location_id)=($1,$2) AND (b.staff_id IS NOT NULL OR
         (v.staff_id IS NOT NULL AND s.role IN ('veterinarian','technician')))
     )
     SELECT provider, round(COALESCE(available,0),1)::float AS available,
@@ -200,7 +202,7 @@ export async function operationalMetrics(db: PoolClient, scope: string[], ctx: R
       columns: [{ key: 'lead_hours', label: 'Average booking lead time (hours)', format: 'decimal' },
         { key: 'no_shows', label: 'No-shows' }, { key: 'outcomes', label: 'Known outcomes' }, percent('rate', 'No-show rate')],
       rows: [{ ...appointments, rate: appointments.outcomes ? 100 * appointments.no_shows / appointments.outcomes : null }] },
-    { title: 'Provider utilization', description: 'Minutes booked within scheduled shifts, excluding breaks, time off, cancellations and no-shows.',
+    { title: 'Provider utilization', description: 'Minutes booked as primary provider or assisting technician within scheduled shifts, excluding breaks, time off, cancellations and no-shows.',
       columns: [{ key: 'provider', label: 'Provider' }, { key: 'available', label: 'Available minutes', format: 'decimal' },
         { key: 'booked', label: 'Booked minutes', format: 'decimal' }, percent('utilization', 'Utilization')], rows: providers },
     { title: 'Clients & patients', description: 'New and returning clients are distinct households with a visit opened in the period. Active patients are living patients seen in the preceding 18 months, through the earlier of today and the period end.',

@@ -117,6 +117,12 @@ test('daily, financial, operational and clinical reporting, CSV and scheduled de
     assert.deepEqual(rows(operations, 'Clients & patients'), [{ new_clients: 2, returning_clients: 1, active_patients: 3 }]);
     assert.match(await csv('operational'), /"No-show rate","25","%"/);
 
+    await db.query(`UPDATE scheduling.appointment a SET technician_id=s.id
+      FROM identity.staff s WHERE (a.tenant_id,a.location_id)=(s.tenant_id,s.location_id)
+        AND a.reason='Annual wellness exam' AND s.email='jamie@willowcreek.vet'`);
+    assert.deepEqual(rows(await report('operational'), 'Provider utilization').find(row => row.provider === 'Jamie Rivera'),
+      { provider: 'Jamie Rivera', available: 600, booked: 30, utilization: 5 });
+
     assert.deepEqual(rows(await report('clinical'), 'Reminder response'), [{ sent: 1, responses: 0, rate: 0 }]);
     const { rows: [reminder] } = await db.query(`SELECT id,appointment_start FROM scheduling.reminder WHERE channel='email'`);
     const { appointmentMessageLinks } = await import('../dist/server/appointment-message-links.js');
