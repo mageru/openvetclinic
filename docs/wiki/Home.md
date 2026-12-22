@@ -6,4 +6,4 @@ OpenVetClinic is a browser workspace for a single veterinary clinic. Use the loc
 - **Developers:** [Development](Development), [architecture](Architecture), and [API reference](API).
 - **Source:** [mageru/openvetclinic](https://github.com/mageru/openvetclinic)
 
-This is a demo. Use fictional data and keep it on a trusted local machine. Checkout records payments already received; it does not process cards or move money.
+This is a demo. Use fictional data and keep it on a trusted local machine. The [client ledger](Clients-and-Pets#account--ledger) and [checkout](Checkout) track deposits, payments, and corrections. OpenVetClinic does not process cards or move money.

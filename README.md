@@ -8,13 +8,13 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 
 - **Clinic Overview & Live Status Board** — At-a-glance daily metrics and a real-time patient board (`Expected` → `Checked in` → `In care` → `Ready to pay` → `Checked out`) backed by PostgreSQL `LISTEN/NOTIFY` and Server-Sent Events (SSE), with drag-and-drop and keyboard lane moves, clinical alerts, and conflict handling.
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
-- **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
+- **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, deceased-patient reminder suppression, and a client ledger with balances, deposits, available credit, and tax status.
 - **Clinical Visit Notes (SOAP)** — Versioned SOAP charting (Subjective, Objective, Assessment, Plan) with patient weight (`kg`), draft saving, and clinician signing that locks finalized notes.
-- **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, taxes, and frozen price snapshots; versioned treatment estimates with in-clinic client approval and variance review; visit checkout, receipts, and immutable end-of-day payment reconciliation.
+- **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, tax categories, and frozen price snapshots; versioned treatment estimates with in-clinic approval and variance review; split payments, account credit, and auditable receipt corrections and end-of-day reconciliation.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
-- **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across six roles (`Admin`, `Practice Manager`, `Veterinarian (DVM)`, `Veterinary Technician`, `Receptionist / CSR`, and `Kennel / Boarding Staff`), staff account management, and customizable clinic name, tagline, logo, and theme color.
+- **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across seven roles, including read-only Accounting and separate permissions for payment recording, billing overrides, refunds, and reconciliation; staff account management and customizable clinic branding.
 
 ## Screenshots
 
@@ -34,9 +34,9 @@ Record patient weight and structured SOAP notes, save versioned drafts, and sign
 ![SOAP visit notes editor for a patient encounter](docs/screenshots/visit-notes.png)
 
 ### Checkout & Billing
-Record completed catalog work with frozen fee snapshots, compare against approved treatment estimates, and issue receipts.
+Record completed catalog work, compare it against approved estimates, and review the invoice and its payment entries on the receipt.
 
-![Visit checkout screen with itemized catalog charges](docs/screenshots/checkout.png)
+![Checkout receipt showing an itemized invoice and split payments](docs/wiki/images/checkout.jpg)
 
 ### Boarding & Kennels
 View kennel availability across the week, book boarding stays, add cleaning or inpatient blocks, and record daily care logs.
@@ -49,9 +49,9 @@ Plan weekly shifts, breaks, and time off for doctors, technicians, and kennel st
 ![Weekly staff roster with shift blocks and coverage warnings](docs/screenshots/staff-roster.png)
 
 ### Clients & Pets
-Search clients and patients by name, phone, or microchip, view clinical alerts, and jump straight into booking.
+Search clients and patients by name, phone, or microchip, view clinical alerts, and jump straight into booking. Open **Account & Ledger** to review the client's deposits, available credit, and invoices.
 
-![Clients and pets registry](docs/screenshots/clients-and-pets.png)
+![Client account ledger with a deposit, available credit, and an outstanding invoice balance](docs/wiki/images/clients-and-pets.jpg)
 
 ## Try the demo
 
@@ -69,10 +69,11 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 2. Use **Book** on the pet or **Book appointment** on the schedule. Choose an unoccupied clinic-local time.
 3. On the **Status board**, check the patient in, open **Visit notes**, and save or sign a SOAP note.
 4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
-5. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and record a payment already received. The receipt shows the frozen amounts and adjustments.
-6. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
+5. In **Clients & pets**, open the client's **Account & Ledger** and record a fictional deposit.
+6. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and select **Apply credit** to use the deposit. Use **Add payment** to record any other fictional payment already received, or leave a balance due. Open **Receipt** later to review the ledger or record another payment.
+7. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
 
-The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and effective-dated fees, or open **End-of-day reconciliation** from the catalog.
+The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and effective-dated fees, or open **End-of-day reconciliation** from the catalog to compare payments, client deposits, and refunds by method with external receipts and the cash drawer.
 
 The REST API is under `/api/v1`; the route reference is at [http://localhost:3000/api/docs](http://localhost:3000/api/docs).
 
@@ -106,13 +107,13 @@ npm run build
 npm test
 ```
 
-The integration tests use temporary PostgreSQL databases and start isolated APIs on ports 3001 and 3002. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` overrides the first port; the second is one higher. Run `npm run db:migrate` separately to apply migrations without seeding.
+The integration tests, including the payment ledger suite, use temporary PostgreSQL databases and start isolated APIs on ports 3001 through 3005. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` sets the first port. Run `npm run db:migrate` separately to apply migrations without seeding.
 
 ## Scope and safety
 
 **Demo only.** The app is bound to loopback by default. Staff sign in with an email and password, and permissions are enforced by role. The seeded accounts use a shared demo password, so use fictional data and do not expose the app to an untrusted network. Authorized staff record client approval in-clinic, not through a client portal. Use an external processor's terminal or hosted payment interface for card payments and refunds. OpenVetClinic records only the result and an optional processor reference, never raw card data, and does not move money or attest to PCI compliance.
 
-Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
+Posting an invoice checks out the visit even if the client still owes a balance. A refund reverses a payment without reducing the invoice total and can leave a balance due. A credit note reduces the amount due first, then issues any excess as account credit. A void closes the invoice without deleting its ledger and requires any remaining net payment to be refunded first.
 
 Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, offline workflows, note addenda, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 

@@ -27,7 +27,7 @@ npm run build
 npm test
 ```
 
-The Node test runner covers board rendering, a booking-to-payment workflow (including conflicts), and authentication, roles, staff, and branding. Integration suites create temporary PostgreSQL databases and launch isolated APIs on ports 3001 and 3002. `TEST_PORT` changes the first port; the second is one higher. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
+The Node test runner covers board rendering, checkout, and other clinic workflows. `test/payment-ledger.test.mjs` covers deposits, split payments and credit limits, tax and corrections, reconciliation, permissions, and immutable ledger records. Integration suites create temporary PostgreSQL databases and launch isolated APIs on ports 3001 through 3005; `TEST_PORT` sets the first port. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
 
 ## Where to work
 

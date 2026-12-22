@@ -151,6 +151,35 @@ Start with reporting views over approved read models; use materialized views for
 
 ## 5. Key flow: wellness visit and checkout
 
+### Implemented checkout: local payment ledger
+
+The current app records external payments and refunds; it does not initiate processor calls. Client deposits add available account credit, which can be applied as one tender at checkout. Estimate revisions and posted invoices snapshot client tax exemption. See the [Checkout guide](../docs/wiki/Checkout.md) for staff actions.
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant API as Clinic API
+    participant PG as PostgreSQL
+
+    opt Deposit received
+        Staff->>API: Record client deposit
+        API->>PG: Lock client; append deposit and audit
+    end
+    Staff->>API: Post invoice with zero or more payment entries
+    API->>PG: Lock appointment and client; validate balance and credit
+    API->>PG: Commit invoice snapshot, payments, checkout status, and audit
+    API-->>Staff: Receipt and balance due
+    opt Authorized follow-up on posted invoice
+        Staff->>API: Record payment, refund, credit note, or void
+        API->>PG: Lock client; validate and append entry and audit
+        Staff->>API: Reload receipt with current ledger and balance
+    end
+```
+
+The `billing.invoice_account` view derives invoice balances from the posted invoice and its immutable ledger. Refunds reverse payment entries; credit notes reduce the adjusted amount due and apply any excess to client credit. A void closes the invoice after any remaining net payment is returned, without removing history. End-of-day reconciliation groups payments, client deposits, and refunds by method and clinic-local business date.
+
+### Proposed wellness flow with processor integration
+
 MVP starts with staff booking; both phases send appointment confirmations and reminders. In v1, mobile booking creates the appointment through the same scheduling command, and pre-visit forms populate the chart before arrival (AP-9, AP-10, CM-5). The shared flow below begins at check-in.
 
 ```mermaid

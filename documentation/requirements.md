@@ -192,6 +192,8 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 
 ### 4.8 Billing and payments
 
+**Current implementation (PR #13):** The client account shows balances, deposits, available credit, and payment history (CL-4). Checkout records payments, including split tenders and partial payments, and applies account credit. Authorized staff can record refunds, issue credit notes, void invoices, and reconcile daily totals by method (BL-5–BL-7, BL-13). Estimates and invoices snapshot the client's tax exemption (BL-3). Terminal and hosted card entries record transactions completed externally; they are not processor integrations or a claim of PCI DSS compliance (NF-5). The requirements below describe the intended scope.
+
 | ID | Requirement | Pri |
 |---|---|---|
 | BL-1 | Invoice built automatically from charges entered during the visit (services, treatments, Rx, inventory, bundles); manual line add/edit with permissions | P0 |
