@@ -156,7 +156,7 @@ function StaffEditor({ user, editor, onClose, onSaved }: {
           name: values.name,
           email: values.email,
           role: values.role as Role,
-          active: values.active === 'true',
+          active: member.id === user.id ? true : values.active === 'true',
           ...(values.password ? { password: values.password } : {}),
         });
       } else {
