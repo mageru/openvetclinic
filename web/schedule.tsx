@@ -139,6 +139,36 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       }
       return null;
     }
+    let rafId = 0;
+    function stopAutoScroll() {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }
+    function tickAutoScroll() {
+      rafId = 0;
+      const current = dragRef.current;
+      const scroller = lanesRef.current;
+      if (!current?.active || !scroller) return;
+      const rect = scroller.getBoundingClientRect();
+      if (current.y < rect.top || current.y > rect.bottom) return;
+      let delta = 0;
+      if (current.x >= rect.left && current.x < rect.left + 56) delta = -10;
+      else if (current.x <= rect.right && current.x > rect.right - 56) delta = 10;
+      if (delta === 0) return;
+      const prev = scroller.scrollLeft;
+      scroller.scrollLeft += delta;
+      if (scroller.scrollLeft !== prev) {
+        const hoverLaneId = findLaneAt(current.x, current.y);
+        if (hoverLaneId !== current.hoverLaneId) {
+          const updated: DragState = { ...current, hoverLaneId };
+          dragRef.current = updated;
+          setDrag(updated);
+        }
+        rafId = window.requestAnimationFrame(tickAutoScroll);
+      }
+    }
     function onPointerMove(e: PointerEvent) {
       const current = dragRef.current;
       if (!current || e.pointerId !== current.pointerId) return;
@@ -146,21 +176,17 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       const threshold = current.fromHandle ? 4 : 6;
       if (!current.active && dist < threshold) return;
       if (e.cancelable) e.preventDefault();
-      const scroller = lanesRef.current;
-      if (scroller) {
-        const rect = scroller.getBoundingClientRect();
-        if (e.clientX < rect.left + 56) scroller.scrollLeft -= 14;
-        else if (e.clientX > rect.right - 56) scroller.scrollLeft += 14;
-      }
       const next: DragState = {
         ...current, active: true, x: e.clientX, y: e.clientY, hoverLaneId: findLaneAt(e.clientX, e.clientY),
       };
       dragRef.current = next;
       setDrag(next);
+      if (!rafId) rafId = window.requestAnimationFrame(tickAutoScroll);
     }
     function onPointerUp(e: PointerEvent) {
       const current = dragRef.current;
       if (!current || e.pointerId !== current.pointerId) return;
+      stopAutoScroll();
       dragRef.current = null;
       setDrag(null);
       if (!current.active) return;
@@ -177,12 +203,14 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
     }
     function onPointerCancel(e: PointerEvent) {
       if (dragRef.current?.pointerId === e.pointerId) {
+        stopAutoScroll();
         dragRef.current = null;
         setDrag(null);
       }
     }
     function onKeyDown(e: KeyboardEvent) {
       if (e.key === 'Escape' && dragRef.current) {
+        stopAutoScroll();
         dragRef.current = null;
         setDrag(null);
       }
@@ -192,6 +220,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
     window.addEventListener('pointercancel', onPointerCancel);
     window.addEventListener('keydown', onKeyDown);
     return () => {
+      stopAutoScroll();
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerCancel);
