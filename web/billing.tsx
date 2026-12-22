@@ -173,6 +173,12 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
       setEditing(false);
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
+  function recordDecision(form: HTMLFormElement | null, version: number, status: 'approved' | 'declined') {
+    if (busy || !form?.reportValidity()) return;
+    const data = new FormData(form);
+    void save('/decision', { version, status, signer: data.get('signer'), signature: data.get('signature'),
+      authorized: data.has('authorized'), selected_optional: data.getAll('optional') });
+  }
   return <div className="billing-stack">
     <a className="back-link" href="#board">← Back to status board</a>
     <header className="page-head"><div><div className="eyebrow">BILLING</div><h1>Treatment estimate</h1>
@@ -214,20 +220,17 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
           {history.map(row => <option key={row.version} value={row.version}>Version {row.version} · {row.status}</option>)}</select></label>}</div>
       <EstimateTable estimate={show} />
       {!closed && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' &&
-        <form key={show.version} className="detail-form billing-stack" onSubmit={e => {
-          const data = formData(e);
-          const submitter = (e.nativeEvent as SubmitEvent).submitter as HTMLButtonElement | null;
-          void save('/decision', { version: show.version, status: submitter?.value || 'approved',
-            signer: data.get('signer'), signature: data.get('signature'), authorized: data.has('authorized'), selected_optional: data.getAll('optional') });
-        }}>
+        <form key={show.version} className="detail-form billing-stack" onSubmit={e => e.preventDefault()}>
           <h3>Record the client’s decision</h3>
           {show.lines.filter(row => row.optional).map(row => <label className="billing-check" key={row.item_id}>
             <input type="checkbox" name="optional" value={row.item_id} /> Include {row.price.description}</label>)}
           <div className="billing-fields"><label>Authorized signer<input name="signer" maxLength={120} required /></label>
             <label>Client’s typed signature<input name="signature" maxLength={120} required /></label></div>
           <label className="billing-check"><input type="checkbox" name="authorized" required /> I verified the signer is authorized for this patient.</label>
-          <div className="detail-actions"><button className="btn" value="declined" disabled={busy}>Record decline</button>
-            <button className="btn primary" value="approved" disabled={busy}>Record approval</button></div>
+          <div className="detail-actions"><button type="button" className="btn" disabled={busy}
+            onClick={e => recordDecision(e.currentTarget.form, show.version, 'declined')}>Record decline</button>
+            <button type="button" className="btn primary" disabled={busy}
+              onClick={e => recordDecision(e.currentTarget.form, show.version, 'approved')}>Record approval</button></div>
         </form>}
     </section>}
   </div>;
