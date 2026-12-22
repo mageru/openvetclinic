@@ -81,6 +81,8 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     assert.equal((await stock())[1].on_hand, 9);
 
     const service = (await request('catalog')).find(row => row.kind === 'service' && row.fees.some(fee => fee.level === 'standard'));
+    await request('recall-rules', 201, 'POST', { catalog_item_id: item, name: 'Tracked vaccine follow-up',
+      interval_months: 12, template: 'Please contact the clinic to book.' });
     const kit = { code: 'CARE-KIT', description: 'Care kit', kind: 'bundle', category: 'Kits', unit: 'kit',
       components: [{ item_id: item, quantity: 2 }, { item_id: service.id, quantity: 1 }] };
     const { id: bundle } = await request('catalog', 201, 'POST', kit);
@@ -134,6 +136,8 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     assert.equal(receipt.lines.length, 2);
     assert.equal(receipt.lines.find(row => row.description === product.description).quantity, 4);
     assert.equal((await stock())[0].on_hand, 1);
+    const recalls = await request('recalls?patient_id=' + visit.patient_id);
+    assert.equal(recalls.filter(row => row.catalog_item_id === item && row.title === 'Tracked vaccine follow-up').length, 1);
 
     const reportPath = 'inventory/report?from=' + today + '&to=' + today;
     await request(reportPath, 403, 'GET', undefined, vet);

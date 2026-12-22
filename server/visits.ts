@@ -319,7 +319,8 @@ export class VisitsController {
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
       await recordPayments(db, user.id, invoice.id, visit.client_id, total, payments);
-      await createInvoiceRecalls(db, user.id, visit, appointmentId, draft.map(line => line.item_id));
+      await createInvoiceRecalls(db, user.id, visit, appointmentId,
+        draft.flatMap(line => [line.item_id, ...(line.price.components?.map(part => part.item_id) ?? [])]));
       await db.query("UPDATE scheduling.appointment SET status='checked_out',status_at=now(),version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id=$3",
         [...scope, appointmentId]);
       await audit(db, user.id, total > 0 ? 'invoice.posted' : 'invoice.closed_no_payment', invoice.id);
