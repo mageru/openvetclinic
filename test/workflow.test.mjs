@@ -20,7 +20,9 @@ test('confirmation and reminder emails include branded HTML and a plain-text fal
     assert.match(email.html, /Willow &amp; Creek/);
     assert.match(email.html, /A &lt;visit&gt; at 3 pm/);
     assert.match(email.html, /bgcolor="#eeeeee"[\s\S]*color:#000000[^"]*">Manage your appointment/);
-    assert.match(email.html, /first=1&amp;second=2/);
+    assert.ok(email.html.includes(
+      'href="https://clinic.example.test/visit?first=1&amp;second=2" target="_blank" rel="noopener noreferrer"'));
+    assert.ok(email.html.includes(`href="${unsubscribe}" target="_blank" rel="noopener noreferrer"`));
     assert.ok(email.text.includes(manage) && email.text.includes(unsubscribe) && email.text.includes('A <visit>'));
   }
 });
