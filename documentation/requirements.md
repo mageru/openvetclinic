@@ -1,6 +1,6 @@
 # OpenVetClinic: Product Requirements
 
-**Status:** Draft v0.3 · **Date:** 2026-12-22 · **Target repo:** mageru/openvetclinic
+**Status:** Draft v0.4 · **Date:** 2026-12-22 · **Target repo:** mageru/openvetclinic
 
 ## 1. Purpose and scope
 
@@ -44,13 +44,39 @@ OpenVetClinic is a practice information management system (PIMS) for a single sm
 | Veterinarian (DVM) | Examine, diagnose, prescribe, write SOAP notes, approve treatment plans, sign records |
 | Veterinary technician / nurse | Triage, vitals, treatments, anesthesia monitoring, lab sample collection, inpatient care |
 | Receptionist / CSR | Book appointments, check-in/out, take payments, answer calls/texts, manage waitlist |
-| Practice manager | Staff schedules, inventory, pricing, reports, user access, clinic settings |
-| Owner / admin | Clinic settings, financial reporting, permissions, integrations |
-| Kennel / boarding staff | Boarding/grooming check-in, feeding and medication logs |
+| Practice manager | Staff schedules, inventory, pricing, refunds, reporting and day-to-day clinic settings |
+| Owner / admin | Full clinic access, including users, roles, integrations and all operational permissions |
+| Kennel / boarding staff | Boarding check-in/out, assigned animals, feeding and medication logs |
+| Accounting / read-only | Financial reports, invoices, payments, reconciliation records and approved exports; no operational edits |
 | Pet owner (client) | Book online, view records and vaccine certificates, pay, message clinic, request refills |
 
-**R-ROLE-1** Role-based access control with configurable roles and per-permission toggles (e.g. void invoice, edit signed record, dispense controlled drugs, view financial reports).
+**R-ROLE-1** (P0) Enforce role-based access at the server for reads, writes, exports and live feeds. Deny access by default. Start with the clinic roles below and allow admins to tailor non-admin roles and grant narrowly scoped permissions (e.g. refund, sign an addendum, dispense controlled drugs, export financial reports). Keep staff and client permissions separate: portal users can access only records and actions explicitly authorized for their household (CL-2, CM-4).
+
 **R-ROLE-2** (P2, with multi-location) Users can belong to multiple locations, with role per location.
+
+**R-ROLE-3** (P0) Give each staff member a named account and sign-in via the staff identity provider (OIDC with MFA, optional Google/Microsoft SSO). Support first-admin setup, invitation, account recovery through the identity provider, sign-out, inactivity timeout and deactivation. Deactivation revokes active sessions; role changes take effect without waiting for the user to sign in again. Audit account and grant changes (AD-4); prevent removing or deactivating the last active admin.
+
+**Default staff permissions**
+
+| Capability | Admin | DVM | Technician | Reception / CSR | Kennel / boarding | Practice manager | Accounting |
+|---|---|---|---|---|---|---|---|
+| Manage staff accounts, role grants and integrations | Manage | — | — | — | — | — | — |
+| Configure clinic settings, branding and reminder rules | Manage | — | — | — | — | Manage | — |
+| Manage staff rosters and booking overrides | Manage | View own | View own | View availability | View own | Manage | — |
+| Book appointments and update assigned clinical or front-desk board statuses | Manage | Care statuses | Care statuses | Booking and front-desk statuses | — | Support | — |
+| Manage boarding reservations, run assignments and boarding statuses | Manage | View | View | Manage | Manage | Manage | — |
+| View or edit client and patient records | Manage | Manage | View care records | Edit demographics and contacts | View boarding essentials only | View demographics and contacts | Billing contacts only |
+| Chart visits, record vitals and fulfill treatment orders | Manage | Manage | Chart and fulfill authorized orders | — | Log authorized boarding care | — | — |
+| Diagnose, prescribe, sign records and sign addenda | Full permission, credentials required | Manage | — | — | — | — | — |
+| Maintain price catalog, tax and discount rules | Manage | — | — | — | — | Manage | View |
+| Build and present estimates | Manage | Manage | Draft | Prepare and present | — | Manage | View |
+| Finalize invoices, record payments and reconcile | Manage | View visit charges | View visit charges | Invoice and take payment | — | Manage | View |
+| Refund, void and issue credits | Manage | — | — | — | — | Manage | View |
+| Manage inventory or record ordinary stock usage | Manage | Record usage | Record usage | Record retail sales | — | Manage | — |
+| View and export clinic-wide financial reports | Manage | — | — | — | — | Manage | View and export |
+| Review the clinic audit log | View and export | — | — | — | — | — | — |
+
+“Manage” grants the listed actions; “Support” permits the same ordinary board moves as the clinic team, not a workflow bypass; “—” means no default access. Admin can perform all clinic functions, but no role bypasses credential or witness requirements, record locking, required checkout steps or audit logging. Signed clinical records are corrected with addenda, not overwritten (MR-5).
 
 ## 4. Functional requirements
 
@@ -79,7 +105,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | PT-5 | Patient can be transferred between owners keeping full history | P1 |
 | PT-6 | Vaccination history and generated vaccine/rabies certificates (PDF, signed) | P0 |
 | PT-7 | Configurable species/breed lists; support for exotics (avian, reptile, small mammal) | P1 |
-| PT-8 | Wellness plan / membership enrollment and usage tracking | P2 |
+| PT-8 | Wellness plans/memberships: define prices, term, renewal/cancellation rules and included services or discounts; enroll an eligible patient with owner consent; show remaining benefits and apply them at checkout without double redemption. Track plan payments, usage and refunds separately; distinguish a wellness plan from insurance | P2 |
 
 ### 4.3 Medical appointments
 
@@ -88,13 +114,13 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | AP-1 | Calendar views by day/week, by provider column, by room/resource column, and by location | P0 |
 | AP-2 | Appointment types with default duration, color, required resources (room, equipment, tech), and allowed providers (e.g. surgery, dental, wellness, sick visit, recheck, euthanasia, tech appointment, grooming) | P0 |
 | AP-3 | Book with client + one or more patients + provider + reason; multi-pet appointments | P0 |
-| AP-4 | Drag-and-drop reschedule and resize; conflict and double-booking warnings; booking only within provider's scheduled hours unless overridden | P0 |
+| AP-4 | Drag-and-drop or form-based reschedule and resize. Check DVM and technician shifts, existing bookings, required room/equipment and clinic closures on save. Block conflicts unless the conflict is overridable and an authorized user supplies an audited reason | P0 |
 | AP-5 | Appointment statuses: booked, confirmed, checked in, in room, with doctor, ready for checkout, checked out, no-show, cancelled (with reason) | P0 |
 | AP-6 | Recurring appointments (e.g. weekly allergy injections) | P1 |
 | AP-7 | Waitlist and "call me if earlier slot opens" with automatic offer by SMS | P1 |
 | AP-8 | Surgery/procedure scheduling with drop-off and pick-up times, pre-op instructions sent automatically, and fasting reminders | P1 |
 | AP-9 | Online booking for clients with clinic-controlled rules (which types, which providers, lead time, new-client restrictions, deposit required) | P1 |
-| AP-10 | Automated confirmations and reminders by SMS/email with confirm/cancel links | P0 |
+| AP-10 | Send automated appointment confirmations and reminders by SMS/email using clinic-configured rules (CM-9–CM-11). Confirm/cancel links affect only the intended appointment and are invalid after cancellation or rescheduling | P0 |
 | AP-11 | Walk-in / emergency queue with triage priority (critical, urgent, stable) | P1 |
 | AP-12 | Telemedicine appointment type with video link | P2 |
 | AP-13 | No-show and late-cancel tracking per client, with optional fee | P1 |
@@ -104,8 +130,8 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | ID | Requirement | Pri |
 |---|---|---|
 | ST-1 | Staff profiles: role, credentials and license numbers with expiry, DEA number, skills (e.g. dental, ultrasound, exotics) | P0 |
-| ST-2 | Shift templates and rotating schedules; weekly roster grid for the clinic | P0 |
-| ST-3 | Provider schedules drive bookable appointment availability (blocks for surgery, appointments, admin, lunch) | P0 |
+| ST-2 | Shift templates and rotating schedules; weekly roster grid for doctors and technicians, with one-off shifts, breaks and leave blocks that update booking availability | P0 |
+| ST-3 | Assign an eligible DVM for doctor-led visits and an eligible technician for technician-led visits; reserve both for types requiring both. Show available staff alongside room/equipment availability. Scheduling changes that affect an existing booking flag it for staff resolution instead of silently cancelling it | P0 |
 | ST-4 | Time-off requests with approval flow and calendar visibility | P1 |
 | ST-5 | Coverage rules and warnings (e.g. at least 1 DVM and 2 techs on shift; surgery days need anesthesia tech) | P1 |
 | ST-6 | Shift swap requests between staff, manager approval | P2 |
@@ -124,7 +150,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | MR-4 | Problem list and diagnoses with standard coding (VeNom codes; SNOMED-CT veterinary extension optional) | P1 |
 | MR-5 | Record signing and locking; edits after signing create addenda with author and timestamp (legal medical record requirement) | P0 |
 | MR-6 | Attachments: photos, PDFs, lab reports, radiographs (via integration), consent forms; capture from tablet camera | P0 |
-| MR-7 | Treatment plans / estimates with low-high ranges, client approval by e-signature (in clinic or remotely), convert to orders and invoice | P0 |
+| MR-7 | Draft an itemized treatment estimate from catalog services, products and bundles. Display quantities, low/high lines and totals, applicable tax and discounts, optional items and expiry. Share in clinic or remotely; record approved, declined or expired status. Capture authorized approver, signature, time and exact approved version; edits create a revision and require fresh approval before treating it as approved. Convert approved lines to orders and actual charges (BL-4) | P0 |
 | MR-8 | Consent forms (anesthesia, euthanasia, surgery) with templates and e-signature | P1 |
 | MR-9 | Dental chart (tooth-by-tooth, species-specific) | P2 |
 | MR-10 | Anesthesia record (drugs, doses, monitoring intervals) | P2 |
@@ -143,8 +169,10 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | PS-3 | Treatment sheet / flowsheet: scheduled meds, fluids, feeding, walks and vitals on an hourly grid; techs mark done/skipped with notes; overdue items highlighted | P1 |
 | PS-4 | Treatments marked done auto-charge to the patient's invoice | P1 |
 | PS-5 | Patient status updates to owner by SMS (e.g. "Bella is out of surgery and waking up") | P1 |
-| PS-6 | Boarding and grooming: reservations by run size, check-in/out, feeding and medication logs, belongings | P2 |
+| PS-6 | Boarding calendar: book by patient, dates and compatible kennel/run size; show upcoming reservations, actual occupancy and blocks for cleaning/maintenance. Prevent double assignment of a run, including conflicts with inpatient use. Track check-in/out, belongings, emergency contact, vaccine requirements and feeding/medication instructions and completion | P1 |
 | PS-7 | Whiteboard view optimized for wall-mounted TV display | P1 |
+| PS-8 | Drag status-board cards between allowed columns with pointer or touch; offer an equivalent keyboard-accessible move control. Show valid destinations and collect any required reason. Use the same authorization, transition and revision checks as other moves; only broadcast confirmed moves, and restore current state with an actionable message after rejection or a concurrent update. Log moves and do not bypass checkout or required clinical acknowledgments | P0 |
+| PS-9 | Grooming reservations and service workflow, separate from boarding | P2 |
 
 ### 4.7 Prescriptions, pharmacy and inventory
 
@@ -155,7 +183,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | RX-3 | Refill requests from client portal routed to DVM approval queue | P1 |
 | RX-4 | Controlled substance log: per-bottle running balance, dispensing and waste with witness, DEA-compliant reports, discrepancy alerts | P1 |
 | RX-5 | Online pharmacy integration (e.g. Vetsource, Chewy Pharmacy, Covetrus Vetsource) for home delivery scripts | P2 |
-| IN-1 | Product catalog: medications, supplies, retail items, services; SKU, barcode, units (buy vs dispense units, e.g. box of 100 tabs), cost, markup rules | P0 |
+| IN-1 | Shared catalog for estimates, clinical charges and invoices: stable service codes and product SKUs, category, description, barcode, units (buy vs dispense), cost and markup rules. Retire rather than delete referenced items | P0 |
 | IN-2 | Stock levels per location, automatic decrement when dispensed/used/sold | P0 |
 | IN-3 | Lot numbers and expiry dates; expiry alerts; lot recorded on vaccine administration for recalls | P1 |
 | IN-4 | Reorder points, purchase orders, receiving, vendor catalogs | P1 |
@@ -167,9 +195,9 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | ID | Requirement | Pri |
 |---|---|---|
 | BL-1 | Invoice built automatically from charges entered during the visit (services, treatments, Rx, inventory, bundles); manual line add/edit with permissions | P0 |
-| BL-2 | Fee schedules with multiple price levels (standard, after-hours, staff, shelter/rescue), dispensing fees, minimum charges, and discounts with reason codes | P0 |
-| BL-3 | Taxes: per-item tax categories, multiple tax rates per jurisdiction, tax-exempt clients | P0 |
-| BL-4 | Estimates convert to invoices; show variance vs approved estimate | P0 |
+| BL-2 | Effective-dated fee schedules by price level (standard, after-hours, staff, shelter/rescue), dispensing fees and minimum charges. Show the price source and apply configured discounts consistently; restrict manual overrides and require reasons. Freeze unit price, discounts and taxes when an estimate is approved or an invoice finalized; catalog changes do not reprice them | P0 |
+| BL-3 | Configure tax categories, rates and exemptions. Use consistent tax and rounding rules across estimates, invoices, refunds and reconciliation; show itemized adjustments and totals on invoices and receipts | P0 |
+| BL-4 | Convert approved estimates to draft invoices without duplicating existing charges. Retain the estimate version link and compare actual quantities, line amounts and totals with the approved range at checkout; flag overages for staff review before finalization | P0 |
 | BL-5 | Payments: card (card-present terminal and card-not-present), cash, check, gift card, account credit; split payments across methods and across household members | P0 |
 | BL-6 | Deposits and prepayments applied to invoices | P0 |
 | BL-7 | Refunds, voids and credit notes with permissions and audit log | P0 |
@@ -181,6 +209,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | BL-13 | End-of-day reconciliation: payments by method, cash drawer count, deposits | P0 |
 | BL-14 | Provider production attribution per line (for DVM compensation reports) | P1 |
 | BL-15 | Accounting export / sync to QuickBooks Online and Xero | P1 |
+| BL-16 | Capture billable completed clinical actions as draft charges once, linked to patient, visit, provider, catalog code and source action. An unperformed or cancelled order must not become a final charge; reconcile missing mappings, excluded charges and duplicates at checkout and audit corrections | P0 |
 
 ### 4.9 Reminders and client communication
 
@@ -194,6 +223,9 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | CM-6 | Post-visit surveys and review requests (Google) | P2 |
 | CM-7 | Bulk/marketing messages with segmentation, respecting consent and excluding deceased patients | P2 |
 | CM-8 | Bereavement workflow: on deceased status, cancel reminders/appointments and optionally send sympathy card | P1 |
+| CM-9 | Configure appointment confirmation and reminder templates, offsets and channels by appointment type (e.g. 24h before in clinic-local time); preview changes. Include only the details needed by the recipient | P0 |
+| CM-10 | Record channel-specific opt-in, opt-out and contact preference with source and timestamp; honor SMS STOP and email unsubscribe as applicable, keeping appointment messages separate from marketing. Check consent, appointment state and contact eligibility immediately before sending. Rescheduling replaces pending reminders; cancellation or deceased status suppresses them | P0 |
+| CM-11 | Show reminder history on the appointment: queued, sent, delivered when reported, failed or suppressed with reason. Retry transient failures without duplicate sends; surface unresolved failures for staff follow-up | P0 |
 
 ### 4.10 Labs, imaging and devices
 
@@ -221,10 +253,12 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 |---|---|---|
 | AD-1 | Clinic settings: hours, holidays, rooms, resources, appointment types, templates, fee schedules, tax, branding | P0 |
 | AD-2 | Multi-location (deferred): shared client/patient records across locations; per-location inventory, schedules, pricing and reporting; group roll-up reports | P2 |
-| AD-3 | Data import from common PIMS (Cornerstone, AVImark, ezyVet, CSV) for clients, patients, history, reminders, balances | P1 |
-| AD-4 | Full audit log of record views/edits, financial changes and permission changes | P0 |
+| AD-3 | Data import from common PIMS (Cornerstone, AVImark, ezyVet, CSV) for clients, patients, medical history and attachments, appointments, reminders, catalog and balances. Dry-run with field/ID mapping, validation, duplicate and rejected-row reports; reconcile record counts and opening balances before sign-off. Keep source IDs and provenance, support safe reruns and define a cutover rollback or recovery plan | P1 |
+| AD-4 | Append-only audit log of access to clinical records and exports, record changes, sign-ins, permission changes and financial actions. Record actor, action, subject, timestamp, outcome and change or reason where relevant without copying unnecessary sensitive data. Allow authorized review and export; do not expose audit modification through any clinic role | P0 |
 | AD-5 | Public REST API and webhooks for integrations | P1 |
 | AD-6 | Localization: currency, date/time formats, units, languages; US first | P2 |
+| AD-7 | Let authorized staff upload or remove the clinic logo and select theme colors. Validate upload type/size and accessible color contrast; preview, publish or reset to defaults. Apply branding to the staff workspace, receipts and outbound email, and to the client portal as it ships. Preserve clinical status colors and non-color cues | P0 |
+| AD-8 | Provide a pre-go-live compliance checklist for the clinic's jurisdiction covering medical record retention, controlled-substance logs, consent, access and data handling. Support legal holds, record requests and documented review of privacy/security incidents; retain required records even when other client data is deleted (NF-6–NF-8) | P0 |
 
 ## 5. UI/UX best practices for medical applications
 
@@ -347,7 +381,7 @@ This section summarizes published research and guidance on clinical software usa
 | NF-5 | **Payments:** PCI DSS scope minimized by using a processor's hosted fields/terminals; never store raw card data |
 | NF-6 | **Data retention:** medical records retained per state rules (commonly 3-7 years after last visit; configurable); controlled drug logs ≥ 2 years (DEA) |
 | NF-7 | **Privacy:** client data handled per applicable law (CCPA, GDPR where relevant); data export and deletion on request, except records legally required to keep |
-| NF-8 | **Backups:** automated daily backups, point-in-time recovery, tested restores; RPO ≤ 15 min, RTO ≤ 4 h |
+| NF-8 | **Backups:** automated daily backups and point-in-time recovery, with coordinated recovery of database and attachments. Measure data loss and elapsed recovery in a restore drill; verify chart, audit and billing integrity before reopening access, and prevent duplicate reminder sends or charges after recovery. RPO ≤ 15 min, RTO ≤ 4 h |
 | NF-9 | **Accessibility:** WCAG 2.1 AA for staff and client-facing UI |
 | NF-10 | **Usability:** common tasks (book appointment, check in, check out with payment) in ≤ 3 screens; full keyboard shortcuts for front desk |
 | NF-11 | **Scalability:** support a clinic of up to 15 vets and 50 concurrent users; keep the data model location-aware so multi-location can be added later |
@@ -355,13 +389,14 @@ This section summarizes published research and guidance on clinical software usa
 
 ## 7. Core data model (summary)
 
-`Tenant` → `Location` → `Room`/`Resource`, `Staff` (roles, credentials, shifts)
+`Tenant` → `Location` → `Room`/`Resource`, `Staff` (account, role grants, credentials, shifts)
 `Client` (household members) → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, lab, treatment) / `Attachment`
-`Appointment` (patients, provider, resources, type, status)
+`Appointment` (patients, DVM and/or technician, resources, type, status, transitions)
 `Hospitalization` → `TreatmentSheetItem`
-`Product`/`Service` → `PriceLevel`, `Bundle`, `StockItem` (location, lot, expiry)
-`Estimate` → `Invoice` → `InvoiceLine` (provider, product, patient) → `Payment` / `Refund`
-`ReminderRule` → `Reminder` → `Message`
+`BoardingReservation` → `RunAssignment` / `CareLog`
+`Product`/`Service` → `PriceLevel` (effective-dated prices), `Bundle`, `StockItem` (location, lot, expiry)
+`Estimate` → `EstimateVersion` / `Approval` → `Invoice` → `InvoiceLine` (provider, catalog item, patient, charge source) → `Payment` / `Refund`
+`ReminderRule` → `Reminder` → `Message` (consent, delivery attempts and outcomes)
 `AuditEvent`
 
 ## 8. Key workflows (acceptance-level)
@@ -372,14 +407,32 @@ This section summarizes published research and guidance on clinical software usa
 4. **Staff week:** manager builds roster from templates → coverage warnings resolved → provider availability opens booking slots → staff view schedules on phone → time-off request approved and blocks bookings.
 5. **End of day:** reconcile payments and cash drawer → unsigned records report → pending lab results reviewed → AR follow-ups.
 6. **Euthanasia / deceased:** consent signed → patient marked deceased → all reminders and future appointments cancelled → optional sympathy card and cremation tracking.
+7. **Boarding:** CSR books a compatible run → overlapping reservation is rejected → kennel staff verify admission requirements and check in → record feeding and medications as performed → check out, free the run and retain the care log.
+8. **Status board:** authorized tech drags a patient into an allowed care column → another station sees the move → a stale move is rejected and displays the current status → the tech can complete the same action with the keyboard.
+9. **Estimate and checkout:** staff prepare an estimate from catalog items → authorized client approves the exact low/high version → catalog pricing changes without changing the approval → completed services flow into the draft invoice once → staff review variance and finalize, then reconcile payment.
+10. **Appointment reminders:** staff book and then reschedule an appointment → the old reminder is suppressed and a new one is scheduled → SMS opt-out prevents the text → an eligible email can still send, with its outcome visible to staff.
+11. **Staff access and branding:** admin invites a receptionist → receptionist signs in and books an appointment but cannot grant roles or issue a refund → admin deactivates the account and the open session loses access. A manager previews and publishes the clinic logo and theme → the workspace and receipt show the new branding without changing clinical status cues → reset restores the defaults.
 
 ## 9. Suggested release plan
 
 | Phase | Scope |
 |---|---|
-| **MVP (P0)** | Clients, patients, calendar and appointment types, provider schedules, SOAP notes with templates and signing, vitals, status board, Rx basics, product catalog and stock decrement, invoicing, payments, deposits, taxes, EOD reconciliation, reminders (SMS/email), RBAC, audit log, core dashboard |
-| **v1 (P1)** | Online booking, waitlist, staff roster and time-off, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
-| **Later (P2)** | Telemedicine, insurance claims, financing, dental and anesthesia charts, boarding/grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
+| **MVP (P0)** | Staff login, RBAC, audit log and clinic branding; clients and patients, calendar and appointment types, DVM/tech rosters and availability, status board with drag-and-drop; SOAP with templates and signing, vitals, Rx basics; catalog, charge capture, stock decrement, estimates, invoicing, payments, deposits, taxes and EOD reconciliation; appointment and service reminders, core dashboard and pilot readiness |
+| **v1 (P1)** | Online booking, waitlist, time-off approvals and roster coverage, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
+| **Later (P2)** | Telemedicine, insurance claims, financing, dental and anesthesia charts, grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
+
+### MVP build slices
+
+The **built** column describes the current local demo, not production readiness. Work through the **next** column in order; the demo uses fictional data and a fixed staff actor until real access controls are in place. Boarding is the next-release extension of staff scheduling and the status board: it builds on resource availability and adds overnight occupancy and care logs without blocking the core visit MVP.
+
+| Slice | Built in demo | Next to build and verify |
+|---|---|---|
+| 1. Secure the workspace | Seeded single clinic and fixed demo actor; basic write audit events | Staff sign-in, MFA and account lifecycle; default roles and server-side checks (including live board feeds); audit review and export; clinic logo and theme. Verify deactivation, denied actions and branding contrast (R-ROLE-1, R-ROLE-3, AD-4, AD-7) |
+| 2. Book and coordinate care | Client/pet registry and search, single-patient booking with overlap checks, day schedule and live board transitions | DVM/tech shifts, resource booking, multi-patient booking and calendar rescheduling; status-board drag-and-drop plus keyboard control. Verify conflict and concurrent-move handling (AP-1–AP-5, ST-2–ST-3, PS-8) |
+| 3. Document care and capture charges | Versioned SOAP draft, weight and signing | Patient chart, remaining vitals, templates, draft recovery, attachments, addenda and vaccine certificates; catalog and fee schedules, Rx, inventory and charge capture. Verify that a completed action records one charge and one applicable stock movement (PT-6, MR-1–MR-6, RX-1, IN-1–IN-2, BL-16) |
+| 4. Approve, collect and reconcile | Manual invoice lines, single full payment recorded and receipt; no funds moved by the app | Versioned, client-approved estimates and variance review; taxes, discounts, deposits, split payments, refunds and reconciliation. Verify approved prices survive catalog changes and totals reconcile across payment methods (MR-7, BL-1–BL-7, BL-13) |
+| 5. Automate follow-up | No automated reminders | Appointment and service reminders with templates, consent, retry and delivery visibility. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-1–CM-2, CM-9–CM-11) |
+| 6. Validate pilot readiness | Local fictional-data demo and registry-to-checkout integration test | Core dashboard, accessibility, offline recovery, timed restore, compliance and end-to-end sign-off before using live clinic data. Rehearse imports and reconciliation before migrating an existing clinic; full PIMS import support is P1 (RP-1–RP-2, AD-3, AD-8, NF-3, NF-8–NF-9) |
 
 ## 10. Success metrics
 
