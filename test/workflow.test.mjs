@@ -214,7 +214,8 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
         }
         const localEstimate = await request(petPath, 200, 'PUT', { ...pet, birth_date: null, estimated_age_months: 61 });
         assert.equal(localEstimate.estimated_age_on, clinicDay);
-        const newEstimate = await request('clients/' + client.id + '/patients', 201, 'POST',
+        const dateTestClient = await request('clients', 201, 'POST', { name: 'Date Boundary Test' });
+        const newEstimate = await request('clients/' + dateTestClient.id + '/patients', 201, 'POST',
           { name: 'Dated Estimate', species: 'Cat', estimated_age_months: 12 });
         assert.equal(newEstimate.estimated_age_on, clinicDay);
       } finally {
