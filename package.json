@@ -7,6 +7,7 @@
   "scripts": {
     "build": "tsc && vite build",
     "start": "node dist/server/main.js",
+    "reminders:work": "node dist/server/run-reminders.js",
     "db:migrate": "node scripts/database.mjs",
     "db:seed": "node scripts/database.mjs --seed",
     "demo": "docker compose up -d --wait && npm run db:migrate && npm run db:seed && npm run build && npm start",
@@ -17,6 +18,7 @@
     "@nestjs/core": "^11.1.0",
     "@nestjs/platform-express": "^11.1.0",
     "@nestjs/swagger": "^11.2.0",
+    "nodemailer": "^11.1.0",
     "pg": "^8.16.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
@@ -27,6 +29,7 @@
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",

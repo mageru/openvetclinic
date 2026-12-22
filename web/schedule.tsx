@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiError, can, errorText, formatDay, formatTime } from './api.js';
 import type { Appointment, AuthUser, Client, Clinic, Patient, Status } from './api.js';
+import { ReminderHistory } from './reminders.js';
 import { Alert, Badge, Dialog, Empty, Icon, PetIcon, formValues } from './ui.js';
 
 const flow: Partial<Record<Status, [Status, string][]>> = {
@@ -26,17 +27,22 @@ const boardLanes: { name: string; statuses: Status[]; color: string }[] = [
 export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
 }) {
+  const [reminder, setReminder] = useState<Appointment>();
   if (!rows.length) return <Empty>No appointments for this day.</Empty>;
-  return <div className="table-scroll"><table>
+  return <><div className="table-scroll"><table>
     <thead><tr><th>Time</th><th>Patient / client</th><th>Visit type / provider</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>{rows.map(a => <tr key={a.id}>
       <td className="time">{formatTime(a.starts_at, clinic)}</td>
       <td><div className="table-patient"><PetIcon species={a.species} /><div><strong>{a.patient}</strong><small>{a.client}</small>
         {a.alerts && <small className="patient-alert">Alert: {a.alerts}</small>}</div></div></td>
-      <td><strong>{a.type}</strong><small>{a.provider}</small></td><td><Badge status={a.status} /></td>
+      <td><strong>{a.type}</strong><small>{a.provider}</small></td><td><Badge status={a.status} />
+        {can(user, 'appointments.read') && <button className="btn compact link-btn" onClick={() => setReminder(a)}>
+          Reminders<span className="sr-only"> for {a.patient}</span>
+        </button>}</td>
       <td><AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={onRescheduled} /></td>
     </tr>)}</tbody>
-  </table></div>;
+  </table></div>{reminder && <ReminderHistory id={reminder.id} patient={reminder.patient}
+    timeZone={clinic.time_zone} onClose={() => setReminder(undefined)} />}</>;
 }
 
 export function Schedule({ rows, clinic, user, day, setDay, book, onChange }: {

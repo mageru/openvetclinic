@@ -8,11 +8,12 @@ import { fileURLToPath } from 'node:url';
 import { AdminController } from './admin.js';
 import { AuthController, AuthGuard } from './auth.js';
 import { RegistryController } from './registry.js';
+import { ReminderSettingsController } from './reminder-settings.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { VisitsController } from './visits.js';
 
 @Module({
-  controllers: [AuthController, AdminController, RegistryController, SchedulingController, VisitsController],
+  controllers: [AuthController, AdminController, RegistryController, ReminderSettingsController, SchedulingController, VisitsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

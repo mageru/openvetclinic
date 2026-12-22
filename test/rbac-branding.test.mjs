@@ -87,6 +87,7 @@ test('login, RBAC across all clinic roles, staff management, and custom branding
     await call(kennel.cookie, 'appointments/' + readyForCheckout.id + '/checkout', 403);
     await call(kennel.cookie, 'staff', 403);
     await call(kennel.cookie, 'branding', 403, 'PUT', { ...publicBranding, clinic_name: 'Nope' });
+    await call(kennel.cookie, 'reminder-settings', 403);
 
     // Receptionist: can create clients & view checkout, cannot view/edit clinical SOAP notes or manage staff/branding
     const { result: newClient } = await call(receptionist.cookie, 'clients', 201, 'POST', { name: 'Front Desk Client' });
@@ -95,6 +96,9 @@ test('login, RBAC across all clinic roles, staff management, and custom branding
     await call(receptionist.cookie, 'appointments/' + readyForCheckout.id + '/checkout', 200);
     await call(receptionist.cookie, 'staff', 403);
     await call(receptionist.cookie, 'branding', 403, 'PUT', { ...publicBranding, clinic_name: 'Nope' });
+    await call(receptionist.cookie, 'reminder-settings/wellness', 403, 'PUT', {
+      email: true, sms: true, lead_minutes: 60, template: 'Reminder',
+    });
 
     // Technician: can draft SOAP note, CANNOT sign SOAP note, CANNOT book or access checkout
     await call(tech.cookie, 'appointments', 403, 'POST', {

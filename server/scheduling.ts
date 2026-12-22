@@ -4,6 +4,7 @@ import { BehaviorSubject, filter, interval, map, merge, Subject, takeUntil, time
 import { z } from 'zod';
 import { CurrentUser, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
+import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
 
 const transitions = {
@@ -125,6 +126,19 @@ export class SchedulingController {
   }
 
   @RequirePermission('appointments.read')
+  @Get('appointments/:appointmentId/reminders')
+  async reminders(@Param('appointmentId') rawId: string) {
+    const { rows: [row] } = await pool.query(`
+      SELECT COALESCE((SELECT json_agg(r ORDER BY r.booking_version DESC, r.channel)
+        FROM (SELECT id, channel, status, scheduled_at, sent_at, attempts, last_error, booking_version
+          FROM scheduling.reminder
+          WHERE (tenant_id,location_id,appointment_id)=(a.tenant_id,a.location_id,a.id)) r), '[]') AS reminders
+      FROM scheduling.appointment a WHERE (tenant_id,location_id,id)=($1,$2,$3)`,
+    [...scope, parse(id, rawId)]);
+    return found(row, 'Appointment').reminders;
+  }
+
+  @RequirePermission('appointments.read')
   @Sse('board/events')
   events(@Req() req: AuthedRequest) {
     const tokenHash = req.sessionTokenHash;
@@ -174,6 +188,7 @@ export class SchedulingController {
           WHERE l.tenant_id=$1 AND l.id=$2 RETURNING id, status, version`,
           [...scope, entry.patient_id, entry.provider_id, entry.type_id, start, entry.reason]);
         const row = found(result, 'Patient, provider or appointment type');
+        await queueReminders(db, row.id);
         await recordTransition(db, user.id, row.id, row.version, 'booked');
         return row;
     }).catch(bookingConflict);
@@ -194,6 +209,8 @@ export class SchedulingController {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
       }
       await audit(db, user.id, 'appointment.rescheduled', appointmentId);
+      await suppressReminders(db, appointmentId, 'Appointment rescheduled');
+      await queueReminders(db, appointmentId);
       await publishBoardChange(db);
       return updated;
     }).catch(bookingConflict);
@@ -226,6 +243,7 @@ export class SchedulingController {
         await db.query('INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id) VALUES ($1,$2,$3,$4)',
           [...values, row.patient_id]);
       }
+      if (next.status !== 'confirmed') await suppressReminders(db, appointmentId, 'Appointment is no longer upcoming');
       await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason);
       return updated;
     });

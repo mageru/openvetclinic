@@ -82,6 +82,74 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     cookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
     assert.match(cookie, /^ovc_session=/);
     const { today, providers } = await request('clinic');
+    const futureDay = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0, 10);
+    const settings = await request('reminder-settings');
+    const wellnessRule = settings.find(rule => rule.type_id === 'wellness');
+    assert.equal(wellnessRule.lead_minutes, 1440);
+    const rule = await request('reminder-settings/wellness', 200, 'PUT', { ...wellnessRule, lead_minutes: 60 });
+    assert.equal(rule.lead_minutes, 60);
+    const owner = await request('clients', 201, 'POST', {
+      name: 'Reminder Test', email: 'reminder@example.test', phone: '+13125550100', reminder_email: true, reminder_sms: true,
+    });
+    const reminderPet = await request('clients/' + owner.id + '/patients', 201, 'POST', { name: 'Fern', species: 'Dog' });
+    const scheduled = await request('appointments', 201, 'POST', {
+      date: futureDay, time: '15:00', patient_id: reminderPet.id, provider_id: providers[0].id, type_id: 'wellness', reason: 'Private detail',
+    });
+    const reminderPath = 'appointments/' + scheduled.id;
+    const history = () => request(reminderPath + '/reminders');
+    const initial = await history();
+    assert.deepEqual(initial.map(row => [row.channel, row.status]).sort(), [['email', 'queued'], ['sms', 'queued']]);
+    const appointment = await request(reminderPath);
+    assert.equal(Date.parse(appointment.starts_at) - Date.parse(initial[0].scheduled_at), 3600000);
+    const latest = await request(reminderPath, 200, 'PATCH', { date: futureDay, time: '15:30', version: scheduled.version });
+    const movedHistory = await history();
+    assert.equal(movedHistory.filter(row => row.status === 'suppressed').length, 2);
+    assert.equal(movedHistory.filter(row => row.status === 'queued').length, 2);
+    assert.ok(movedHistory.filter(row => row.status === 'queued').every(row =>
+      Date.parse(row.scheduled_at) - Date.parse(initial[0].scheduled_at) === 30 * 60000));
+    await request('clients/' + owner.id, 200, 'PUT', { ...owner, reminder_sms: false });
+    assert.equal((await history()).filter(row => row.status === 'queued' && row.channel === 'sms').length, 0);
+    await request(reminderPath + '/status', 200, 'POST', { version: latest.version, status: 'cancelled', reason: 'Test' });
+    assert.equal((await history()).filter(row => row.status === 'queued').length, 0);
+    const deliveryBooking = { date: futureDay, time: '16:30', patient_id: reminderPet.id,
+      provider_id: providers[0].id, type_id: 'wellness', reason: 'Private detail' };
+    const delivery = await request('appointments', 201, 'POST', deliveryBooking);
+    const deliveryPath = 'appointments/' + delivery.id;
+    assert.deepEqual((await request(deliveryPath + '/reminders')).map(row => row.channel), ['email']);
+    await request(deliveryPath + '/status', 200, 'POST', { version: delivery.version, status: 'confirmed' });
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { pool } from './dist/server/db.js';
+      import { deliverNext, DeliveryFailure } from './dist/server/reminder-worker.js';
+      const makeDue = () => pool.query("UPDATE scheduling.reminder SET next_attempt_at=now() WHERE appointment_id=$1",
+        [process.env.TEST_APPOINTMENT_ID]);
+      try {
+        await makeDue();
+        const providers = {
+          email: async () => { throw new DeliveryFailure('Temporary rejection', true); },
+          sms: async () => assert.fail('SMS was not opted in'),
+        };
+        assert.equal(await deliverNext(providers), true);
+        assert.equal(await deliverNext(providers), false);
+        await makeDue();
+        let sends = 0;
+        providers.email = async message => {
+          sends++;
+          assert.equal(message.to, 'reminder@example.test');
+          assert.match(message.body, /Willow Creek Veterinary/);
+          assert.doesNotMatch(message.body, /Private detail/);
+        };
+        assert.deepEqual((await Promise.all([deliverNext(providers), deliverNext(providers)])).sort(), [false, true]);
+        assert.equal(sends, 1);
+      } finally { await pool.end(); }
+    `], { env: { ...env, TEST_APPOINTMENT_ID: delivery.id } });
+    const [sent] = await request(deliveryPath + '/reminders');
+    assert.equal(sent.status, 'sent');
+    assert.equal(sent.attempts, 2);
+    assert.ok(sent.sent_at);
+    const pending = await request('appointments', 201, 'POST', { ...deliveryBooking, time: '17:30' });
+    await request('clients/' + owner.id + '/patients/' + reminderPet.id, 200, 'PUT', { ...reminderPet, deceased: true });
+    assert.equal((await request('appointments/' + pending.id + '/reminders'))[0].status, 'suppressed');
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
     const seeded = await request('appointments?date=' + today);

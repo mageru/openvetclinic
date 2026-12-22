@@ -23,6 +23,7 @@ export const PERMISSIONS = [
   'staff.read',
   'staff.manage',
   'branding.manage',
+  'reminders.manage',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -138,6 +139,7 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
       { key: 'staff.read', label: 'View staff & roles' },
       { key: 'staff.manage', label: 'Manage staff accounts' },
       { key: 'branding.manage', label: 'Customize logo & theme' },
+      { key: 'reminders.manage', label: 'Configure appointment reminders' },
     ],
   },
 ];
