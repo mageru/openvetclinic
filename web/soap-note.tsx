@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { defaultExam, examSystems, examStatuses, vitalsFields, type ExamStatus, type NoteAddendum, type SoapText, type VitalKey, type Vitals } from '../shared/clinical.js';
 import { isWeightWarning, parseWeight, weightDeviation } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type Appointment, type AuthUser, type Clinic, type Note } from './api.js';
-import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
+import { draftKeys, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 import { usePatientWorkspace } from './patient-context.js';
 import { useSoapDraft } from './soap-draft.js';
 import { Alert, Dialog, Icon, type WeightReading } from './ui.js';
@@ -208,51 +208,75 @@ function TemplateDialog({ path, type, template, onClose, onSaved }: {
   </Dialog>;
 }
 
+type AddendumDraft = { id: string; body: string };
+
 function Addenda({ path, draftKey, clinic, appointment, initial, authorId, canSign }: {
   path: string; draftKey: string; clinic: Clinic; appointment: Appointment; initial: NoteAddendum[]; authorId: string; canSign: boolean;
 }) {
   const [posted, setPosted] = useState<NoteAddendum[]>([]);
   const addenda = [...initial, ...posted.filter(item => !initial.some(entry => entry.id === item.id))];
-  const [draft, setDraft] = useState(() => (canSign ? readDraft<{ id: string; body: string }>(draftKey, true) : undefined)
-    ?? { id: crypto.randomUUID(), body: '' });
-  const [visible, setVisible] = useState(false);
+  const [editor, setEditor] = useState<{ key: string; draft: AddendumDraft }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [storageError, setStorageError] = useState(false);
-  useNavigationWarning(storageError && Boolean(draft.body), 'Your addendum could not be kept in this browser. Leave and lose it?');
-  const restored = draft.body && !addenda.some(entry => entry.id === draft.id);
+  useNavigationWarning(storageError, 'Your addendum could not be kept in this browser. Leave and lose it?');
+  const recovered = canSign ? [...draftKeys(draftKey + ':', true), draftKey].flatMap(key => {
+    const draft = readDraft<AddendumDraft>(key, true);
+    return draft?.body && !addenda.some(entry => entry.id === draft.id) ? [{ key, draft }] : [];
+  }) : [];
+  function newDraft(body = '') {
+    const id = crypto.randomUUID();
+    return { key: draftKey + ':' + id, draft: { id, body } };
+  }
+  function open(value: { key: string; draft: AddendumDraft }) {
+    setError('');
+    setEditor(value);
+  }
   return <div className="detail-form billing-stack">
     <h3>Legal addenda</h3>
     {addenda.length ? addenda.map(entry => <article className="visit-vitals" key={entry.id}>
       <strong>{entry.author_name}</strong> · <RecordTime value={entry.signed_at} clinic={clinic} />
       <p className="addendum-body">{entry.body}</p>
     </article>) : <p className="muted">No addenda have been signed.</p>}
-    {canSign && <div><button className="btn" onClick={() => {
-      if (!restored) setDraft({ id: crypto.randomUUID(), body: '' });
-      setVisible(true);
-    }}>{restored ? 'Resume addendum draft' : 'Add addendum'}</button></div>}
-    {visible && <Dialog title={'Add an addendum to ' + appointment.patient + '’s note'}
+    {canSign && <div className="billing-inline">
+      <button className="btn" onClick={() => open(newDraft())}>Add addendum</button>
+      {recovered.map((value, index) => <button className="btn" key={value.key} onClick={() => open(value)}>
+        Resume addendum draft{recovered.length > 1 && ' ' + (index + 1)}
+      </button>)}
+    </div>}
+    {editor && <Dialog title={'Add an addendum to ' + appointment.patient + '’s note'}
       hint="Signing appends this correction to the legal record without changing the original note."
-      onClose={() => { if (!busy) setVisible(false); }}>
+      onClose={() => { if (!busy && !storageError) setEditor(undefined); }}>
       <form className="billing-stack" onSubmit={async e => {
         e.preventDefault(); setBusy(true); setError('');
+        const stored = readDraft<AddendumDraft>(editor.key, true);
+        const submission = stored && stored.body !== editor.draft.body ? newDraft(editor.draft.body) : editor;
+        if (submission !== editor) {
+          setEditor(submission);
+          setStorageError(!writeDraft(submission.key, submission.draft, true));
+        }
         try {
           const entry = await api<NoteAddendum>(path + '/addenda', 'POST', {
-            ...draft, expected_author_id: authorId,
+            ...submission.draft, expected_author_id: authorId,
           }, { signal: AbortSignal.timeout(12000) });
           setPosted(all => [...all, entry]);
-          writeDraft(draftKey, undefined, true);
-          setDraft({ id: crypto.randomUUID(), body: '' }); setVisible(false);
+          if (readDraft<AddendumDraft>(submission.key, true)?.body === submission.draft.body) {
+            writeDraft(submission.key, undefined, true);
+          }
+          setEditor(undefined); setStorageError(false);
         } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
       }}>
-        <label>Addendum<textarea rows={5} required maxLength={12000} readOnly={busy} value={draft.body}
+        <label>Addendum<textarea rows={5} required maxLength={12000} readOnly={busy} value={editor.draft.body}
           onChange={e => {
-            const next = { ...draft, body: e.target.value };
-            setDraft(next); setStorageError(!writeDraft(draftKey, next.body ? next : undefined, true));
+            const body = e.target.value;
+            const stored = readDraft<AddendumDraft>(editor.key, true);
+            const next = (stored?.body ?? '') !== editor.draft.body
+              ? newDraft(body) : { ...editor, draft: { ...editor.draft, body } };
+            setEditor(next); setStorageError(!writeDraft(next.key, body ? next.draft : undefined, true) && Boolean(body));
           }} /></label>
         <Alert error={error || (storageError ? 'This browser could not keep the addendum draft.' : '')} />
-        <div className="dialog-actions"><button type="button" className="btn" disabled={busy} onClick={() => setVisible(false)}>Close</button>
-          <button className="btn primary" disabled={busy || !draft.body.trim()}>Sign addendum</button></div>
+        <div className="dialog-actions"><button type="button" className="btn" disabled={busy || storageError} onClick={() => setEditor(undefined)}>Close</button>
+          <button className="btn primary" disabled={busy || !editor.draft.body.trim()}>Sign addendum</button></div>
       </form>
     </Dialog>}
   </div>;
