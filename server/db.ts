@@ -8,6 +8,7 @@ export const scope = [tenant, location];
 export const pool = new pg.Pool({
   connectionString: process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic',
 });
+pool.on('error', (error) => console.error('Idle database connection lost:', error.message));
 
 export async function transaction<T>(operation: (db: PoolClient) => Promise<T>) {
   const db = await pool.connect();

@@ -84,6 +84,15 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await request(path + '/checkout', 409, 'POST', charge);
     assert.equal((await request(path)).status, 'checked_out');
     assert.deepEqual((await request(path + '/checkout')).receipt, paid);
+
+    const disconnected = await admin.query(
+      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND state='idle' AND query NOT LIKE 'LISTEN %'",
+      [dbName],
+    );
+    assert.ok(disconnected.rowCount > 0);
+    for (let i = 0; !logs.includes('Idle database connection lost:') && i < 100 && server.exitCode === null; i++) await delay(50);
+    assert.match(logs, /Idle database connection lost:/);
+    assert.equal((await request(path)).status, 'checked_out');
   } finally {
     if (server && server.exitCode === null && server.signalCode === null) {
       const exited = once(server, 'exit');
