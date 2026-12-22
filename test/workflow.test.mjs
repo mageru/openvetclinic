@@ -123,7 +123,10 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.match((await request(path + '/visit/note', 400, 'PUT', { ...note, weight_kg: '2,7.5' })).message, /Enter a weight/);
     const draft = await request(path + '/visit/note', 200, 'PUT', note);
     await request(path + '/visit/note', 409, 'PUT', note);
-    const signed = await request(path + '/visit/note', 200, 'PUT', { ...note, version: draft.version, sign: true });
+    assert.equal(draft.weight_kg, '27.500');
+    const leadingDecimal = await request(path + '/visit/note', 200, 'PUT', { ...note, version: draft.version, weight_kg: '.5' });
+    assert.equal(leadingDecimal.weight_kg, '0.500');
+    const signed = await request(path + '/visit/note', 200, 'PUT', { ...note, version: leadingDecimal.version, sign: true });
     assert.ok(signed.signed_at);
     await request(path + '/visit/note', 409, 'PUT', { ...note, version: signed.version });
     assert.equal((await request(path + '/visit')).note.weight_kg, '27.500');
