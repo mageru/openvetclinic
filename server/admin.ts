@@ -173,12 +173,13 @@ export class AdminController {
     if (input.role === 'admin' && user.role !== 'admin') {
       throw new ForbiddenException('Only an Admin can assign the Admin role.');
     }
+    const passwordHash = await hashPassword(input.password);
     return transaction(async (db) => {
       const { rows: [created] } = await db.query(`
         INSERT INTO identity.staff (tenant_id, location_id, name, email, role, password_hash)
         VALUES ($1, $2, $3, $4, $5, $6)
         RETURNING ${staffFields}
-      `, [...scope, input.name, input.email.toLowerCase(), input.role, hashPassword(input.password)]);
+      `, [...scope, input.name, input.email.toLowerCase(), input.role, passwordHash]);
       await audit(db, user.id, 'staff.created', created.id);
       return created;
     }).catch(handleStaffError);
@@ -189,6 +190,7 @@ export class AdminController {
   async updateStaff(@CurrentUser() user: AuthUser, @Param('staffId') rawId: string, @Body() raw: unknown) {
     const staffId = parse(id, rawId);
     const input = parse(updateStaffSchema, raw);
+    const newPassword = input.password && input.password.length > 0 ? await hashPassword(input.password) : null;
     return transaction(async (db) => {
       const { rows: [existing] } = await db.query<{ id: string; role: Role; active: boolean }>(
         'SELECT id, role, active FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
@@ -215,7 +217,6 @@ export class AdminController {
         throw new BadRequestException('You cannot deactivate your own account while signed in.');
       }
 
-      const newPassword = input.password && input.password.length > 0 ? hashPassword(input.password) : null;
       const { rows: [updated] } = await db.query(`
         UPDATE identity.staff
         SET name=$4, email=$5, role=$6, active=$7,

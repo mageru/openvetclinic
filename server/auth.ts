@@ -16,11 +16,14 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request, Response } from 'express';
-import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 import { z } from 'zod';
 import { hasPermission, permissionsForRole, type Permission, type Role } from '../shared/rbac.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { parse } from './validation.js';
+
+const scrypt = promisify(scryptCallback);
 
 export const SESSION_COOKIE = 'ovc_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24;
@@ -51,19 +54,19 @@ export const CurrentUser = createParamDecorator((_data: unknown, ctx: ExecutionC
   return req.user;
 });
 
-export function hashPassword(password: string): string {
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString('hex');
-  const hash = scryptSync(password, salt, 64).toString('hex');
+  const hash = (await scrypt(password, salt, 64) as Buffer).toString('hex');
   return `scrypt$${salt}$${hash}`;
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const parts = stored.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const [, salt, expectedHex] = parts;
   if (!salt || !expectedHex) return false;
   const expected = Buffer.from(expectedHex, 'hex');
-  const actual = scryptSync(password, salt, expected.length);
+  const actual = await scrypt(password, salt, expected.length) as Buffer;
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
@@ -193,13 +196,20 @@ export class AuthController {
       WHERE tenant_id = $1 AND location_id = $2 AND lower(email) = lower($3)
     `, [...scope, email]);
 
-    if (!staff || !staff.active || !verifyPassword(password, staff.password_hash)) {
+    if (!staff || !staff.active || !(await verifyPassword(password, staff.password_hash))) {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
     const token = randomBytes(32).toString('base64url');
     const tokenHash = hashToken(token);
     await transaction(async (db) => {
+      const { rows: [current] } = await db.query<{ active: boolean; password_hash: string }>(
+        'SELECT active, password_hash FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+        [tenant, staff.location_id, staff.id],
+      );
+      if (!current || !current.active || current.password_hash !== staff.password_hash) {
+        throw new UnauthorizedException('Invalid email or password.');
+      }
       await db.query(`
         INSERT INTO identity.session (token_hash, tenant_id, location_id, staff_id, expires_at)
         VALUES ($1, $2, $3, $4, now() + ($5 || ' seconds')::interval)
@@ -242,17 +252,25 @@ export class AuthController {
   @HttpCode(200)
   async changePassword(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest, @Body() raw: unknown) {
     const { current_password, new_password } = parse(changePasswordSchema, raw);
+    const { rows: [initial] } = await pool.query<{ password_hash: string }>(
+      'SELECT password_hash FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3',
+      [...scope, user.id],
+    );
+    if (!initial || !(await verifyPassword(current_password, initial.password_hash))) {
+      throw new UnauthorizedException('Current password is incorrect.');
+    }
+    const nextHash = await hashPassword(new_password);
     await transaction(async (db) => {
       const { rows: [staff] } = await db.query<{ password_hash: string }>(
-        'SELECT password_hash FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3',
+        'SELECT password_hash FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [...scope, user.id],
       );
-      if (!staff || !verifyPassword(current_password, staff.password_hash)) {
+      if (!staff || staff.password_hash !== initial.password_hash) {
         throw new UnauthorizedException('Current password is incorrect.');
       }
       await db.query(
         'UPDATE identity.staff SET password_hash=$4 WHERE tenant_id=$1 AND location_id=$2 AND id=$3',
-        [...scope, user.id, hashPassword(new_password)],
+        [...scope, user.id, nextHash],
       );
       await db.query(
         'UPDATE identity.session SET revoked_at=now() WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 AND revoked_at IS NULL AND token_hash <> $4',
