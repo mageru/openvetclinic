@@ -396,6 +396,12 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.ok(!(await request(identityPath)).safety.some(row => row.kind === 'allergy'));
     assert.ok((await request(chartPath + '/timeline?kind=allergy'))[0].resolved_at);
 
+    await request(followUpPath + '/visit/note', 200, 'PUT', { ...note, weight_kg: '40' });
+    const reopened = await request(earlyPath + '/visit');
+    assert.equal(reopened.note.weight_kg, '30.251');
+    assert.deepEqual(reopened.previous_weight, { weight_kg: '40.000', date: today });
+    assert.equal(isWeightWarning(28, Number(reopened.previous_weight.weight_kg)), true);
+
     const { id: itemId } = await request('catalog', 201, 'POST', {
       code: 'DRESS', description: 'Wound dressing', kind: 'product', category: 'Treatment', unit: 'each',
     });
@@ -496,7 +502,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(withAcknowledgment.lines[1].total_minor, '0');
 
     const disconnected = await admin.query(
-      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND state='idle' AND query NOT LIKE 'LISTEN %'",
+      "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname=$1 AND state='idle' AND query NOT LIKE 'LISTEN %'",
       [dbName],
     );
     assert.ok(disconnected.rowCount > 0);

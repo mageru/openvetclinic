@@ -86,10 +86,6 @@ export class VisitsController {
       const previousWeight = (await db.query(`SELECT n.weight_kg,
           (COALESCE(n.weight_recorded_at,prior_slot.starts_at) AT TIME ZONE l.time_zone)::date::text AS date
         FROM clinical.visit current_visit
-        JOIN scheduling.appointment current_slot ON (current_slot.tenant_id,current_slot.location_id,current_slot.id)=
-          (current_visit.tenant_id,current_visit.location_id,current_visit.appointment_id)
-        LEFT JOIN clinical.note current_note ON (current_note.tenant_id,current_note.location_id,current_note.visit_id)=
-          (current_visit.tenant_id,current_visit.location_id,current_visit.id)
         JOIN clinical.visit prior ON (prior.tenant_id,prior.location_id,prior.patient_id)=
           (current_visit.tenant_id,current_visit.location_id,current_visit.patient_id) AND prior.id<>current_visit.id
         JOIN scheduling.appointment prior_slot ON (prior_slot.tenant_id,prior_slot.location_id,prior_slot.id)=
@@ -97,8 +93,6 @@ export class VisitsController {
         JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(prior.tenant_id,prior.location_id,prior.id)
         JOIN identity.location l ON (l.tenant_id,l.id)=(prior.tenant_id,prior.location_id)
         WHERE current_visit.tenant_id=$1 AND current_visit.location_id=$2 AND current_visit.id=$3 AND n.weight_kg IS NOT NULL
-          AND COALESCE(n.weight_recorded_at,prior_slot.starts_at) < COALESCE(current_note.weight_recorded_at,
-            CASE WHEN current_note.weight_kg IS NOT NULL THEN current_slot.starts_at END,now())
         ORDER BY COALESCE(n.weight_recorded_at,prior_slot.starts_at) DESC,prior_slot.id DESC LIMIT 1`, [...scope, visit.id])).rows[0] ?? null;
       return { note: current ?? null, ...(previousWeight && { previous_weight: previousWeight }) };
     });
