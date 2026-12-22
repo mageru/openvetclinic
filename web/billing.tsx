@@ -281,7 +281,8 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
     <Alert error={error} />
     {!!charges.length && <div className="table-scroll"><table><thead><tr><th>Charge / source</th><th>Quantity</th><th>Amount</th>{editable && <th>Correction</th>}</tr></thead>
       <tbody>{charges.map(row => <tr key={row.id}><td>{row.price.description}<PriceSource price={row.price} />
-        {row.estimate_version && <small className="price-source">Estimate v{row.estimate_version}{row.estimate_version !== approved?.version && ' · No longer current'}</small>}</td>
+        {row.estimate_version && <small className="price-source">Estimate v{row.estimate_version}
+          {can(user, 'estimate.read') && row.estimate_version !== approved?.version && ' · No longer current'}</small>}</td>
         <td>{row.quantity}</td><td>{money(amount(row.price, row.quantity).total_minor, clinic.currency)}
           <Adjustment price={row.price} quantity={row.quantity} currency={clinic.currency} /></td>
         {editable && <td><form className="billing-inline" onSubmit={e => {

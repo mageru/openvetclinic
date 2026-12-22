@@ -128,6 +128,10 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     await call(admin.cookie, staffPath + '/grants', 200, 'PUT', { grants: delegates });
     const { result: withPatients } = await call(accountant.cookie, 'clients');
     assert.ok(withPatients.some(contact => contact.patients.length > 0));
+    const byEmail = withPatients.find(contact => contact.email && contact.patients.length > 0);
+    assert.ok(byEmail);
+    const { result: matches } = await call(accountant.cookie, 'clients?q=' + encodeURIComponent(byEmail.email));
+    assert.ok(matches.some(contact => contact.id === byEmail.id && contact.patients.length > 0));
     const delegatedInput = { name: 'Delegated Account', email: 'delegated@example.test', role: 'manager' };
     await call(accountant.cookie, 'staff', 403, 'POST', delegatedInput);
     await call(accountant.cookie, staffPath, 403, 'PUT', { name: staff.name, email, role: 'manager', active: true });
@@ -143,18 +147,45 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     const path = 'appointments/' + ready.id;
     const { result: catalog } = await call(admin.cookie, 'catalog');
     const input = { item_id: catalog[0].id, level: 'standard', quantity: 1 };
+    const { result: clinic } = await call(admin.cookie, 'clinic');
+    const { result: estimate } = await call(admin.cookie, path + '/estimates', 201, 'POST', {
+      version: 0, expires_on: clinic.today, level: 'standard',
+      lines: [{ item_id: input.item_id, low_quantity: 1, high_quantity: 1, optional: false }],
+    });
+    await call(admin.cookie, path + '/estimates/decision', 201, 'POST', {
+      version: estimate.version, status: 'approved', signer: 'Test client', signature: 'Test client',
+      authorized: true, selected_optional: [],
+    });
     const { result: charge } = await call(admin.cookie, path + '/charges', 201, 'POST', input);
+    assert.equal((await call(receptionist.cookie, path + '/charges')).result.approved.version, estimate.version);
     await call(admin.cookie, 'staff/' + receptionist.user.id + '/grants', 200, 'PUT', {
-      grants: [{ permission: 'charges.write', effect: 'revoke' }],
+      grants: [{ permission: 'charges.write', effect: 'revoke' }, { permission: 'estimate.read', effect: 'revoke' }],
     });
     const { result: prepared } = await call(receptionist.cookie, path + '/charges');
     assert.ok(prepared.charges.some(item => item.id === charge.id));
+    assert.equal(prepared.approved, null);
+    const { result: checkout } = await call(receptionist.cookie, path + '/checkout');
+    assert.equal(checkout.estimate_version, estimate.version);
     await call(receptionist.cookie, path + '/charges', 403, 'POST', input);
     await call(receptionist.cookie, path + '/checkout', 201, 'POST', {
       version: ready.version, method: 'cash', acknowledge_unsigned: true, charge_ids: prepared.charges.map(item => item.id),
+      estimate_version: checkout.estimate_version,
     });
     const { result } = await call(accountant.cookie, path + '/checkout');
     assert.ok(result.receipt?.invoice_number);
+  });
+
+  await t.test('a staff self-edit preserves the actor identity that authorized it', async () => {
+    const path = 'staff/' + manager.user.id;
+    await call(manager.cookie, path, 200, 'PUT', {
+      name: 'New Manager Name', email: 'new-manager@example.test', role: 'accounting', active: true,
+    });
+    const { result } = await call(admin.cookie, 'audit?action=staff.updated&subject_id=' + manager.user.id);
+    assert.equal(result.total, 1);
+    assert.equal(result.items[0].actor_name, manager.user.name);
+    assert.equal(result.items[0].actor_email, manager.user.email);
+    assert.equal(result.items[0].actor_role, 'manager');
+    assert.equal(result.items[0].metadata.after.role, 'accounting');
   });
 
   await t.test('recovery and both session revocation controls revoke existing sessions', async () => {

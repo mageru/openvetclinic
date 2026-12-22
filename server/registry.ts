@@ -41,7 +41,7 @@ export class RegistryController {
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
           (SELECT ${patientFields} FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
       FROM registry.client c WHERE c.tenant_id=$1 AND (
-        c.name ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')
+        c.name ILIKE $2 OR c.email ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')
         OR EXISTS (SELECT FROM registry.patient p WHERE p.tenant_id=c.tenant_id AND p.client_id=c.id
           AND (p.name ILIKE $2 OR p.microchip ILIKE $2)))
       ORDER BY c.name, c.id LIMIT 100`, [tenant, pattern, phone])).rows;

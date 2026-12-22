@@ -27,15 +27,19 @@ export async function transaction<T>(operation: (db: PoolClient) => Promise<T>) 
 
 export async function audit(db: PoolClient | pg.Pool, actorId: string | null, action: string, subjectId: string, details: {
   outcome?: 'success' | 'denied' | 'failure'; subjectType?: string; reason?: string; metadata?: Record<string, unknown>;
+  actor?: { name: string; email: string; role: string };
 } = {}) {
   const { rows: [{ id }] } = await db.query<{ id: string }>(`INSERT INTO audit.event
     (tenant_id, location_id, actor_id, action, subject_id, outcome, subject_type, reason, metadata,
       actor_name, actor_email, actor_role)
-    SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,s.name,s.email,s.role
+    SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,
+      COALESCE($10,s.name),COALESCE($11,s.email),COALESCE($12,s.role)
     FROM (VALUES (1)) AS event_row(n)
     LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=($1,$2,$3)
     RETURNING id`,
   [...scope, actorId, action, subjectId, details.outcome ?? 'success',
-    details.subjectType ?? null, details.reason ?? null, details.metadata ?? {}]);
+    details.subjectType ?? null, details.reason ?? null, details.metadata ?? {},
+    actorId ? details.actor?.name ?? null : null, actorId ? details.actor?.email ?? null : null,
+    actorId ? details.actor?.role ?? null : null]);
   return id;
 }

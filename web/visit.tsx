@@ -180,6 +180,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const { method } = draft;
   const [receipt, setReceipt] = useState<Receipt | null>();
   const [noteSigned, setNoteSigned] = useState(false);
+  const [estimateVersion, setEstimateVersion] = useState<number | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -190,9 +191,10 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   useEffect(() => {
     if (busy) return;
     let current = true;
-    api<{ receipt: Receipt | null; note_signed: boolean }>(path, 'GET', undefined, { passive: true }).then(result => {
+    api<{ receipt: Receipt | null; note_signed: boolean; estimate_version?: number | null }>(path, 'GET', undefined, { passive: true }).then(result => {
       if (!current) return;
       setReceipt(result.receipt); setNoteSigned(result.note_signed);
+      setEstimateVersion(result.estimate_version ?? null);
       if (result.receipt) writeDraft(draftKey);
     })
       .catch(e => { if (current) setError(errorText(e)); });
@@ -217,7 +219,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const customTotal = invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
   const review = approved ? variance(approved, charges, invoiceLines) : null;
   const reviewKey = JSON.stringify([approved?.version, charges.map(row => row.id), invoiceLines]);
-  const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== approved?.version);
+  const currentEstimateVersion = can(user, 'estimate.read') ? approved?.version ?? null : estimateVersion;
+  const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== currentEstimateVersion);
   const total = recorded && invoiceLines.length === lines.length
     ? charges.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, customTotal) : null;
   const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || charges.length + lines.length > 50
@@ -229,7 +232,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     try {
       setReceipt(await api<Receipt>(path, 'POST', {
         version: appointment.version, method: total === 0 ? undefined : method, lines: invoiceLines, acknowledge_unsigned: acknowledgeUnsigned,
-        charge_ids: charges.map(row => row.id), estimate_version: approved?.version ?? null,
+        charge_ids: charges.map(row => row.id), estimate_version: currentEstimateVersion,
         acknowledge_variance: acceptedReview === reviewKey,
       }));
       writeDraft(draftKey);

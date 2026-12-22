@@ -213,11 +213,12 @@ export class EstimateController {
 
   @RequireAnyPermission('billing.read', 'billing.write', 'charges.write')
   @Get('charges')
-  listCharges(@Param('appointmentId') rawId: string) {
+  listCharges(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
       const { today } = await appointment(db, appointmentId);
-      return { charges: await charges(db, appointmentId), approved: await currentEstimate(db, appointmentId, today) };
+      return { charges: await charges(db, appointmentId),
+        approved: user.permissions.includes('estimate.read') ? await currentEstimate(db, appointmentId, today) : null };
     });
   }
 

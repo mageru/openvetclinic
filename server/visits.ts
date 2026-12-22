@@ -104,11 +104,15 @@ export class VisitsController {
 
   @RequireAnyPermission('billing.read', 'billing.write')
   @Get('checkout')
-  getCheckout(@Param('appointmentId') rawId: string) {
+  getCheckout(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId);
-      return { receipt: await receipt(db, visit.id), note_signed: await signedNote(db, visit.id) };
+      const currentReceipt = await receipt(db, visit.id);
+      const needsEstimateVersion = !currentReceipt && user.permissions.includes('billing.write') &&
+        !user.permissions.includes('estimate.read');
+      return { receipt: currentReceipt, note_signed: await signedNote(db, visit.id),
+        ...(needsEstimateVersion ? { estimate_version: (await currentEstimate(db, appointmentId, visit.today))?.version ?? null } : {}) };
     });
   }
 
@@ -140,6 +144,9 @@ export class VisitsController {
         throw new ConflictException('Exclude converted lines from the superseded or expired estimate before recording payment.');
       }
       const review = approved ? variance(approved, draft, input.lines) : null;
+      if (review?.overage && !user.permissions.includes('estimate.read')) {
+        throw new ConflictException('This payment requires estimate review. Ask a staff member with estimate access to complete checkout.');
+      }
       if (review?.overage && !input.acknowledge_variance) throw new ConflictException('Review and acknowledge the estimate overage before recording payment.');
       const posted = [
         ...draft.map(row => ({ id: row.id, price: row.price, quantity: row.quantity, description: row.price.description,

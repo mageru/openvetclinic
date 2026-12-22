@@ -277,10 +277,14 @@ export class AdminController {
         await db.query('DELETE FROM identity.staff_permission_grant WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3',
           [...scope, staffId]);
       }
-      await audit(db, user.id, 'staff.updated', staffId, { subjectType: 'staff', metadata: {
-        before: { role: target.role, active: target.active }, after: { role: updated.role, active: updated.active },
-        password_changed: newPassword !== null,
-      } });
+      await audit(db, user.id, 'staff.updated', staffId, {
+        subjectType: 'staff',
+        actor: { name: user.name, email: user.email, role: user.role },
+        metadata: {
+          before: { role: target.role, active: target.active }, after: { role: updated.role, active: updated.active },
+          password_changed: newPassword !== null,
+        },
+      });
       return updated;
     }).catch(handleStaffError);
     sessionRevocations.next({ staffId });

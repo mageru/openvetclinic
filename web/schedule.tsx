@@ -465,7 +465,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const canBook = can(user, 'appointments.book');
   const canStatus = can(user, 'appointments.status');
   const canVisit = can(user, 'clinical.read');
-  const canBilling = can(user, 'billing.read');
+  const canBilling = can(user, 'billing.read') || can(user, 'billing.write');
   const canEstimate = can(user, 'estimate.read') && !['cancelled', 'no_show'].includes(a.status);
   const available = canStatus ? (flow[a.status] ?? []) : [];
   const isDisabled = busy || disabled;
