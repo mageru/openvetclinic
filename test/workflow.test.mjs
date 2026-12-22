@@ -205,6 +205,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(identity.photo_data_url, photo);
     assert.equal(identity.insurance_policy, undefined);
     assert.equal(identity.latest_weight, null);
+    await assertViewAudit('chart.identity.viewed', pet.id);
     const otherClient = await request('clients', 201, 'POST', { name: 'Other owner' });
     const duplicate = await request('clients/' + otherClient.id + '/patients', 409, 'POST',
       { name: 'Other cat', species: 'Cat', microchip: ' 123456 ' });

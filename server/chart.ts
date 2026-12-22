@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { entryKinds, photoDataUrl, safetyKinds } from '../shared/clinical.js';
 import { hasPermission } from '../shared/rbac.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
-import { audit, pool, scope, transaction } from './db.js';
+import { audit, scope, transaction } from './db.js';
 import { patientFields } from './registry.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
@@ -35,17 +35,19 @@ const weights = `SELECT n.weight_kg, (a.starts_at AT TIME ZONE l.time_zone)::dat
 export class PatientChartController {
   @RequirePermission('clients.read')
   @Get('identity')
-  async identity(@Param('patientId') raw: string) {
-    const args = [...scope, parse(id, raw)];
-    const patient = found((await pool.query(patientQuery, args)).rows[0], 'Patient');
-    const [weight, safety] = await Promise.all([
-      pool.query(weights + ' LIMIT 1', args),
-      pool.query(`SELECT id,kind,title FROM clinical.chart_entry
+  async identity(@CurrentUser() user: AuthUser, @Param('patientId') raw: string) {
+    const patientId = parse(id, raw);
+    const args = [...scope, patientId];
+    return transaction(async db => {
+      const patient = found((await db.query(patientQuery, args)).rows[0], 'Patient');
+      const weight = await db.query(weights + ' LIMIT 1', args);
+      const safety = await db.query(`SELECT id,kind,title FROM clinical.chart_entry
         WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND kind=ANY($4::text[]) AND resolved_at IS NULL
-        ORDER BY kind,occurred_on DESC,created_at DESC,id`, [...args, safetyKinds]),
-    ]);
-    const { insurer: _insurer, insurance_policy: _policy, ...identity } = patient;
-    return { ...identity, latest_weight: weight.rows[0] ?? null, safety: safety.rows };
+        ORDER BY kind,occurred_on DESC,created_at DESC,id`, [...args, safetyKinds]);
+      await audit(db, user.id, 'chart.identity.viewed', patientId);
+      const { insurer: _insurer, insurance_policy: _policy, ...identity } = patient;
+      return { ...identity, latest_weight: weight.rows[0] ?? null, safety: safety.rows };
+    });
   }
 
   @RequirePermission('clinical.read')
