@@ -6,6 +6,17 @@ import { Alert, Dialog, Empty, Icon, PetIcon, formValues } from './ui.js';
 
 type Editor = { kind: 'client'; client?: Client } | { kind: 'patient'; owner: Client; patient?: Patient };
 
+export function clientEditorPayload(values: ReturnType<typeof formValues>, client: Client | undefined,
+  emailOptIn: boolean, smsOptIn: boolean) {
+  return {
+    ...values,
+    reminder_email: !client || emailOptIn !== client.reminder_email || (emailOptIn && values.email !== client.email)
+      ? emailOptIn : undefined,
+    reminder_sms: !client || smsOptIn !== client.reminder_sms || (smsOptIn && values.phone !== client.phone)
+      ? smsOptIn : undefined,
+  };
+}
+
 export function Registry({ book, user }: { book: (patient: Patient) => void; user?: AuthUser }) {
   const [query, setQuery] = useState('');
   const [clients, setClients] = useState<Client[]>([]);
@@ -72,7 +83,7 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
     try {
       if (editor.kind === 'client') {
         await api(client ? 'clients/' + client.id : 'clients', client ? 'PUT' : 'POST',
-          { ...values, reminder_email: emailOptIn, reminder_sms: smsOptIn });
+          clientEditorPayload(values, client, emailOptIn, smsOptIn));
       } else {
         await api('clients/' + editor.owner.id + '/patients' + (patient ? '/' + patient.id : ''),
           patient ? 'PUT' : 'POST', { ...values, birth_date: values.birth_date || null, deceased: values.deceased === 'on' });

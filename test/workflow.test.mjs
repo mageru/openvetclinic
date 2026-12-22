@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { createServer } from 'vite';
 
 test('confirmation and reminder emails include branded HTML and a plain-text fallback', async () => {
   const { appointmentMessageEmail } = await import('../dist/server/appointment-message-email.js');
@@ -272,10 +273,26 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal((await request(appointmentPath)).status, 'cancelled');
     assert.equal((await action(fresh.manage, 'cancel')).status, 410);
     await publicPage(await fetch(fresh.unsubscribe), 200, 'Unsubscribe from appointment emails');
-    assert.equal((await getContact()).reminder_email, true);
+    const editorSnapshot = await getContact();
+    assert.equal(editorSnapshot.reminder_email, true);
     await publicPage(await action(fresh.unsubscribe, ''), 200, 'You’re unsubscribed.');
     await publicPage(await fetch(fresh.unsubscribe), 410, 'This unsubscribe link is no longer available.', false);
     assert.equal((await getContact()).reminder_email, false);
+    const vite = await createServer({
+      configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false },
+    });
+    try {
+      const { clientEditorPayload } = await vite.ssrLoadModule('/web/registry.tsx');
+      const values = { name: 'Updated contact name', email: editorSnapshot.email, phone: editorSnapshot.phone,
+        appointment_contact: editorSnapshot.appointment_contact };
+      const updated = await request('clients/' + contact.id, 200, 'PUT',
+        clientEditorPayload(values, editorSnapshot, editorSnapshot.reminder_email, editorSnapshot.reminder_sms));
+      assert.equal(updated.name, values.name);
+      assert.equal(updated.reminder_email, false, 'Unrelated staff edit must not restore stale email consent');
+      const optedIn = await request('clients/' + contact.id, 200, 'PUT',
+        clientEditorPayload(values, updated, true, updated.reminder_sms));
+      assert.equal(optedIn.reminder_email, true, 'Staff can still explicitly record email consent');
+    } finally { await vite.close(); }
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
     const seeded = await request('appointments?date=' + today);
