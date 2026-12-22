@@ -34,6 +34,8 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     for (let i = 0; !logs.includes('Nest application successfully started') && i < 100 && server.exitCode === null; i++) await delay(50);
     assert.match(logs, /Nest application successfully started/);
     const { today, providers } = await request('clinic');
+    const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
+    assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
     const seeded = await request('appointments?date=' + today);
     assert.ok(seeded.length > 0);
     for (const appointment of seeded) {
@@ -46,6 +48,10 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await request('clients/' + client.id, 200, 'PUT', { ...client, name: 'Taylor Updated' });
     const pet = await request('clients/' + client.id + '/patients', 201, 'POST',
       { name: 'Miso', species: 'Cat', microchip: '123456', birth_date: '2021-06-14' });
+    const otherClient = await request('clients', 201, 'POST', { name: 'Other owner' });
+    const duplicate = await request('clients/' + otherClient.id + '/patients', 409, 'POST',
+      { name: 'Other cat', species: 'Cat', microchip: ' 123456 ' });
+    assert.match(duplicate.message, /already registered to another patient/);
     await request('clients/' + client.id + '/patients/' + pet.id, 200, 'PUT', { ...pet, breed: 'Siamese' });
     for (const search of ['Taylor Updated', 'miso', '(555) 0123', '123456']) {
       const [found] = await request('clients?q=' + encodeURIComponent(search));
@@ -62,25 +68,44 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const { id, version } = await request('appointments', 201, 'POST', booking);
     await request('appointments', 409, 'POST', booking);
     const path = 'appointments/' + id;
+    const reschedule = { version, date: yesterday, time: '16:45' };
+    const moved = await request(path, 200, 'PATCH', reschedule);
+    assert.equal((await request(path)).local_time, '16:45');
+    assert.equal(Date.parse(moved.ends_at) - Date.parse(moved.starts_at), 30 * 60000);
+    assert.match((await request(path, 409, 'PATCH', reschedule)).message, /Refresh the schedule/);
+    const nextDay = new Date(Date.parse(today) + 86400000).toISOString().slice(0, 10);
+    const early = await request('appointments', 201, 'POST', { ...booking, date: nextDay });
+    const earlyPath = 'appointments/' + early.id;
+    const checkEarly = { version: early.version, status: 'checked_in' };
+    assert.match((await request(earlyPath + '/status', 409, 'POST', checkEarly)).message, /Confirm early check-in/);
+    const earlyArrival = await request(earlyPath + '/status', 200, 'POST', { ...checkEarly, acknowledge_future: true });
+    const earlyDoctor = await request(earlyPath + '/status', 200, 'POST', { version: earlyArrival.version, status: 'with_doctor' });
+    const earlyReady = await request(earlyPath + '/status', 200, 'POST', { version: earlyDoctor.version, status: 'ready_for_checkout' });
+    const unsignedPayment = { version: earlyReady.version, method: 'cash', lines: [{ description: 'Exam', quantity: 1, unit_price_minor: 5500 }] };
+    assert.match((await request(earlyPath + '/checkout', 409, 'POST', unsignedPayment)).message, /SOAP note is unsigned/);
+    assert.equal((await request(earlyPath + '/checkout')).receipt, null);
+    const acknowledged = await request(earlyPath + '/checkout', 201, 'POST', { ...unsignedPayment, acknowledge_unsigned: true });
+    assert.ok(Number.isFinite(Date.parse(acknowledged.recorded_at)));
     const status = (version, status, expected = 200) => request(path + '/status', expected, 'POST', { version, status });
-    await status(version, 'ready_for_checkout', 409);
+    await status(moved.version, 'ready_for_checkout', 409);
     assert.ok(!(await request('board')).some(row => row.id === id));
-    const arrived = await status(version, 'checked_in');
+    const arrived = await status(moved.version, 'checked_in');
     assert.ok((await request('board')).some(row => row.id === id && row.status === 'checked_in'));
     assert.ok(!(await request('appointments?date=' + today)).some(row => row.id === id));
-    await status(version, 'checked_in', 409);
+    assert.match((await status(moved.version, 'checked_in', 409)).message, /changed.*Refresh/);
     assert.equal((await request(path)).has_visit, true);
     assert.deepEqual(await request(path + '/visit'), { note: null });
-    const note = { version: 0, subjective: 'Eating well.', objective: 'Bright and alert.', assessment: 'Healthy cat', plan: 'Annual follow-up', weight_kg: 4.375 };
+    const note = { version: 0, subjective: 'Eating well.', objective: 'Bright and alert.', assessment: 'Healthy cat', plan: 'Annual follow-up', weight_kg: '27,5' };
+    assert.match((await request(path + '/visit/note', 400, 'PUT', { ...note, weight_kg: '2,7.5' })).message, /Enter a weight/);
     const draft = await request(path + '/visit/note', 200, 'PUT', note);
     await request(path + '/visit/note', 409, 'PUT', note);
     const signed = await request(path + '/visit/note', 200, 'PUT', { ...note, version: draft.version, sign: true });
     assert.ok(signed.signed_at);
     await request(path + '/visit/note', 409, 'PUT', { ...note, version: signed.version });
-    assert.equal((await request(path + '/visit')).note.weight_kg, '4.375');
+    assert.equal((await request(path + '/visit')).note.weight_kg, '27.500');
     const doctor = await status(arrived.version, 'with_doctor');
     const ready = await status(doctor.version, 'ready_for_checkout');
-    assert.deepEqual(await request(path + '/checkout'), { receipt: null });
+    assert.deepEqual(await request(path + '/checkout'), { receipt: null, note_signed: true });
     const charge = { version: ready.version, method: 'cash', lines: [
       { description: 'Wellness exam', quantity: 1, unit_price_minor: 6500 },
       { description: 'Nail trim', quantity: 2, unit_price_minor: 1050 },

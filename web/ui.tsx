@@ -49,10 +49,11 @@ export function formValues(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
   return Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
 }
-export function PatientBanner({ appointment }: { appointment: Appointment }) {
-  return <div className="identity panel"><PetIcon species={appointment.species} /><div>
+export function PatientBanner({ appointment, weight }: { appointment: Appointment; weight?: number | null }) {
+  return <div className={weight === undefined ? 'identity panel' : 'identity panel sticky-identity'}><PetIcon species={appointment.species} /><div>
     <strong>{appointment.patient}</strong> <span>{appointment.species}{appointment.breed && ' · ' + appointment.breed}</span>
     <p>Client: {appointment.client} · {appointment.provider}</p>
+    {weight !== undefined && <p className="identity-weight">{weight === null ? 'Weight not recorded' : `${weight} kg`}</p>}
     {appointment.alerts && <p className="patient-alert">Alert: {appointment.alerts}</p>}
   </div><Badge status={appointment.status} /></div>;
 }

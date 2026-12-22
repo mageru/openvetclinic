@@ -1,6 +1,7 @@
 import { Body, ConflictException, Controller, Get, Param, Post, Put } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { parseWeight, weightError } from '../shared/weight.js';
 import { actor, audit, scope, transaction } from './db.js';
 import { recordTransition } from './scheduling.js';
 import { found, id, parse, required, text, version } from './validation.js';
@@ -8,12 +9,17 @@ import { found, id, parse, required, text, version } from './validation.js';
 const fields = 'version, subjective, objective, assessment, plan, weight_kg, signed_at, updated_at';
 const note = z.object({
   version, subjective: text(12000), objective: text(12000), assessment: text(12000), plan: text(12000),
-  weight_kg: z.number().positive().max(9999).nullable(), sign: z.boolean().default(false),
+  weight_kg: z.union([z.string(), z.number()]).transform((value, ctx) => {
+    const weight = parseWeight(value);
+    if (weight !== null) return weight;
+    ctx.addIssue({ code: 'custom', message: weightError });
+    return z.NEVER;
+  }).nullable(), sign: z.boolean().default(false),
 }).refine(n => !n.sign || [n.subjective, n.objective, n.assessment, n.plan].some(Boolean),
   { message: 'Enter some clinical notes before signing.' });
 
 const checkout = z.object({
-  version, method: z.enum(['cash', 'check', 'external_card']),
+  version, method: z.enum(['cash', 'check', 'external_card']), acknowledge_unsigned: z.boolean().default(false),
   lines: z.array(z.object({
     description: required(160), quantity: z.number().int().min(1).max(999),
     unit_price_minor: z.number().int().min(0).max(10000000),
@@ -39,6 +45,12 @@ async function receipt(db: PoolClient, visitId: string) {
     FROM billing.invoice i JOIN billing.payment p
       ON (p.tenant_id,p.location_id,p.invoice_id)=(i.tenant_id,i.location_id,i.id)
     WHERE i.tenant_id=$1 AND i.location_id=$2 AND i.visit_id=$3`, [...scope, visitId])).rows[0] ?? null;
+}
+
+async function signedNote(db: PoolClient, visitId: string) {
+  const { rowCount } = await db.query(`SELECT FROM clinical.note
+    WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3 AND signed_at IS NOT NULL`, [...scope, visitId]);
+  return Boolean(rowCount);
 }
 
 @Controller('appointments/:appointmentId')
@@ -79,7 +91,10 @@ export class VisitsController {
   @Get('checkout')
   getCheckout(@Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
-    return transaction(async (db) => ({ receipt: await receipt(db, (await findVisit(db, appointmentId)).id) }));
+    return transaction(async (db) => {
+      const visit = await findVisit(db, appointmentId);
+      return { receipt: await receipt(db, visit.id), note_signed: await signedNote(db, visit.id) };
+    });
   }
 
   @Post('checkout')
@@ -90,6 +105,9 @@ export class VisitsController {
       const visit = await findVisit(db, appointmentId, true);
       if (visit.status !== 'ready_for_checkout' || visit.version !== input.version) {
         throw new ConflictException('The appointment changed or is not ready for checkout. Open its current status before recording payment.');
+      }
+      if (!input.acknowledge_unsigned && !await signedNote(db, visit.id)) {
+        throw new ConflictException('The SOAP note is unsigned. Confirm checkout without a signed note or return to Visit notes.');
       }
       const total = input.lines.reduce((sum, line) => sum + BigInt(line.quantity) * BigInt(line.unit_price_minor), 0n).toString();
       const { rows: [invoice] } = await db.query(`

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api, errorText, formatDay } from './api.js';
+import { confirmNavigation } from './drafts.js';
 import type { Appointment, Clinic, Patient } from './api.js';
 import { Registry } from './registry.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
@@ -25,7 +26,7 @@ function App() {
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [clinicError, setClinicError] = useState('');
-  const [liveError, setLiveError] = useState('');
+  const [connection, setConnection] = useState<'connecting' | 'live' | 'degraded' | 'reconnecting'>('connecting');
   const refresh = () => setRevision(v => v + 1);
   const activePage = page === 'visit' || page === 'checkout' ? 'board' : page;
   const scheduleDay = day || clinic?.today;
@@ -33,12 +34,17 @@ function App() {
   const appointmentPath = page === 'board' ? 'board' : visibleDay && ['overview', 'schedule'].includes(page)
     ? 'appointments?date=' + visibleDay : undefined;
   useEffect(() => {
-    const hashChange = () => { setRoute(route()); window.scrollTo(0, 0); };
+    const hashChange = (event: HashChangeEvent) => {
+      if (!confirmNavigation()) { history.replaceState(history.state, '', event.oldURL); return; }
+      setRoute(route()); window.scrollTo(0, 0);
+    };
     window.addEventListener('hashchange', hashChange);
     const events = new EventSource('/api/v1/board/events');
-    events.onopen = () => { setLiveError(''); refresh(); };
-    events.addEventListener('board', refresh);
-    events.onerror = () => setLiveError('Live connection interrupted. Reconnecting…');
+    events.addEventListener('board', event => {
+      setConnection(event.data === 'degraded' ? 'degraded' : 'live');
+      refresh();
+    });
+    events.onerror = () => setConnection('reconnecting');
     return () => { window.removeEventListener('hashchange', hashChange); events.close(); };
   }, []);
   useEffect(() => {
@@ -73,14 +79,17 @@ function App() {
         <span className="demo"><i /> Demo clinic</span></header>
       <main>
         <Alert error={clinicError || error} />
-        {liveError && ['board', 'schedule'].includes(page) && <p className="reconnecting" role="status">{liveError}</p>}
+        {connection === 'reconnecting' && page === 'schedule' &&
+          <p className="reconnecting" role="status">Live connection interrupted. Reconnecting…</p>}
         {!clinic && !clinicError && <p role="status">Loading workspace…</p>}
         {clinic && <>
           {page === 'overview' && <Overview clinic={clinic} rows={rows} book={() => setBooking({})} onChange={refresh} />}
           {page === 'schedule' && <Schedule clinic={clinic} rows={rows} day={day || clinic.today} setDay={setDay} book={() => setBooking({})} onChange={refresh} />}
-          {page === 'board' && <Board clinic={clinic} rows={rows} onChange={refresh} />}
+          {page === 'board' && <Board clinic={clinic} rows={rows} onChange={refresh} connection={connection}
+            pending={appointments?.path !== appointmentPath && !error} showSnapshot={appointments?.path === appointmentPath} />}
           {page === 'clients' && <Registry book={patient => setBooking({ patient })} />}
-          {(page === 'visit' || page === 'checkout') && id && <VisitScreen key={page + id} id={id} clinic={clinic} mode={page} onChange={refresh} />}
+          {(page === 'visit' || page === 'checkout') && id && <VisitScreen key={page + id} id={id} clinic={clinic} mode={page}
+            revision={revision} onChange={refresh} />}
           {!nav.some(([key]) => key === page) && !((page === 'visit' || page === 'checkout') && id) &&
             <p>Page not found. <a href="#overview">Back to overview</a></p>}
           {booking && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today} patient={booking.patient} onClose={() => setBooking(undefined)}
