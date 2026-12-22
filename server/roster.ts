@@ -226,8 +226,8 @@ export class RosterController {
     const shiftId = parse(id, rawId);
     const input = parse(updateShiftSchema, raw);
     return transaction(async db => {
-      const { rows: [existing] } = await db.query<{ id: string; staff_id: string; shift_date: string; name: string; role: string }>(
-        `SELECT sh.id, sh.staff_id, sh.shift_date::text AS shift_date, s.name, s.role
+      const { rows: [existing] } = await db.query<{ id: string; staff_id: string; shift_date: string; kind: string; name: string; role: string }>(
+        `SELECT sh.id, sh.staff_id, sh.shift_date::text AS shift_date, sh.kind, s.name, s.role
          FROM scheduling.staff_shift sh
          JOIN identity.staff s ON (s.tenant_id, s.location_id, s.id) = (sh.tenant_id, sh.location_id, sh.staff_id)
          WHERE sh.tenant_id=$1 AND sh.location_id=$2 AND sh.id=$3 FOR UPDATE OF sh, s`,
@@ -243,10 +243,15 @@ export class RosterController {
           to_char(end_time, 'HH24:MI') AS end_time, kind, notes`,
         [...scope, shiftId, input.shift_date, input.start_time, input.end_time, input.kind, input.notes]);
       await audit(db, user.id, 'staff_shift.updated', shiftId);
+      const wasWorkingShift = current.kind === 'shift' || current.kind === 'on_call';
+      const movedOrNonWorking = input.shift_date !== current.shift_date || (input.kind !== 'shift' && input.kind !== 'on_call');
       const datesToCheck = new Set([current.shift_date, input.shift_date]);
       const flagged_appointments = [];
       for (const d of datesToCheck) {
-        flagged_appointments.push(...await flagAffectedAppointments(db, current.staff_id, current.name, d, user.id));
+        const fallback = (d === current.shift_date && wasWorkingShift && movedOrNonWorking)
+          ? `${current.name}'s shift on ${current.shift_date} was moved or changed; verify coverage.`
+          : undefined;
+        flagged_appointments.push(...await flagAffectedAppointments(db, current.staff_id, current.name, d, user.id, fallback));
       }
       return { ...updated, staff_name: current.name, staff_role: current.role, flagged_appointments };
     }).catch(shiftConflict);
