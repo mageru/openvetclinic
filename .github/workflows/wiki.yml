@@ -1,0 +1,53 @@
+name: Publish wiki
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docs/wiki/**'
+      - '.github/workflows/wiki.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Mirror the wiki source
+        env:
+          WIKI_TOKEN: ${{ secrets.WIKI_TOKEN || github.token }}
+        run: |
+          set -euo pipefail
+          auth=$(printf 'x-access-token:%s' "$WIKI_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.${GITHUB_SERVER_URL}/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth"
+
+          wiki_dir="$RUNNER_TEMP/wiki"
+          if ! git clone "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.wiki.git" "$wiki_dir"; then
+            echo "::error::Could not clone the wiki. Enable it and save its first page in GitHub, then check the workflow token's wiki write access."
+            exit 1
+          fi
+          test -f docs/wiki/Home.md
+          rsync -a --delete --exclude='/.git' docs/wiki/ "$wiki_dir/"
+          git -C "$wiki_dir" add -A
+          if ! git -C "$wiki_dir" diff --cached --quiet; then
+            git -C "$wiki_dir" -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Sync wiki from $GITHUB_SHA"
+            if ! git -C "$wiki_dir" push; then
+              echo "::error::Could not write to the wiki. If GitHub rejects GITHUB_TOKEN, configure the repository's WIKI_TOKEN secret with a maintainer token that can write to the wiki."
+              exit 1
+            fi
+          fi
