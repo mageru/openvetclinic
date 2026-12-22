@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **7 Done**, **63 Partial**, **84 Missing**, **11 In open PR**.
+**Summary:** 165 requirements — **7 Done**, **55 Partial**, **82 Missing**, **21 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -34,9 +34,9 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| PT-1 | Patient demographics and identifiers | Partial | `server/registry.ts`: name, species, breed, sex, DOB and microchip; no reproductive status, markings, rabies tag, photo, insurer or estimated age input. |
-| PT-2 | Weight history, chart and kg/lb conversion | Partial | `web/visit.tsx`, `shared/weight.ts`: per-visit kg only; no history graph or conversion. |
-| PT-3 | Prominent allergies, problems, medications and alerts | Partial | `web/ui.tsx`, `web/schedule.tsx`: free-text alerts on some screens; no structured clinical lists or universal display. |
+| PT-1 | Patient demographics and identifiers | In open PR | `server/registry.ts`, `web/registry.tsx`, `web/chart.tsx`: reproductive status, DOB or dated estimated age, markings, rabies tag, photo and policy details; `test/workflow.test.mjs`. |
+| PT-2 | Weight history, chart and kg/lb conversion | In open PR | `server/chart.ts`, `web/chart.tsx`, `shared/weight.ts`: dated encounter weights with a trend graph, history table and kg/lb display; `test/workflow.test.mjs`. |
+| PT-3 | Prominent allergies, problems, medications and alerts | In open PR | `server/chart.ts`, `web/ui.tsx`: structured active lists and legacy alerts in the sticky banner on chart, note, estimate, checkout, patient editing and boarding care details; resolved entries remain in history; `test/workflow.test.mjs`. |
 | PT-4 | Patient lifecycle and deceased suppression | Partial | `database/007_appointment_reminders.sql`, `server/registry.ts`: deceased flag suppresses reminders; no date/cause, inactive/transferred states or marketing workflow. |
 | PT-5 | Transfer ownership and retain history | Missing | `server/registry.ts` has no transfer action or ownership history. |
 | PT-6 | Vaccination history and signed certificates | Missing | No vaccine records or certificate workflow in `server/visits.ts`. |
@@ -80,10 +80,10 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| MR-1 | Filterable longitudinal patient chart | Partial | `server/visits.ts`, `web/visit.tsx`: separate visit notes and checkout, not a consolidated history. |
+| MR-1 | Filterable longitudinal patient chart | In open PR | `server/chart.ts`, `web/chart.tsx`: filterable timeline with visits, SOAP notes, invoices, reminders and manually entered clinical records, including uploaded images; external lab/imaging and prescribing workflows remain separate requirements; `test/workflow.test.mjs`. |
 | MR-2 | SOAP editor with templates, macros and exam checklist | Partial | `web/visit.tsx`, `server/visits.ts`: free-text SOAP fields; no templates, macros or body-system checklist. |
-| MR-3 | Full vitals capture | Partial | `server/visits.ts` saves weight; the other specified vitals are absent. |
-| MR-4 | Diagnoses and coded problem list | Missing | `server/visits.ts` has free-text assessment, not coded diagnoses. |
+| MR-3 | Full vitals capture | In open PR | `server/visits.ts`, `web/visit.tsx`: all eight vitals in versioned drafts and signed notes; `test/workflow.test.mjs`. |
+| MR-4 | Diagnoses and coded problem list | In open PR | `server/chart.ts`, `web/chart.tsx`: coded active problems and visit-linked diagnoses; staff enter the VeNom code from their reference list (no local terminology catalog); `test/workflow.test.mjs`. |
 | MR-5 | Signed locked notes and addenda | Partial | `database/001_foundation.sql`, `server/visits.ts`: signed notes cannot be overwritten; no addendum workflow. |
 | MR-6 | Clinical attachments and tablet camera capture | Missing | No attachment model or file routes in `server/visits.ts`; branding upload is unrelated. |
 | MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: ranges, revisions, expiry, signature and charge conversion; no remote decision flow, clinical orders or multi-item bundle expansion. |
@@ -190,7 +190,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | AD-1 | Clinic operational and financial settings | Partial | `server/admin.ts`, `server/billing.ts`, `server/reminder-settings.ts`: branding, fee/tax rates and reminder rules; no management of opening hours, holidays, rooms/resources or appointment types. |
 | AD-2 | Multi-location operation and roll-ups | Missing | `database/001_foundation.sql` is location-aware but `server/db.ts` uses fixed scope. |
 | AD-3 | Validated migration/import and cutover | Missing | `scripts/database.mjs` applies schema and demo seed, not data imports or dry runs. |
-| AD-4 | Append-only, reviewable audit and export | Partial | `database/009_identity_audit_controls.sql`, `server/audit.ts`, `web/audit.tsx`, `test/identity-audit.test.mjs`: append-only events with structured outcomes and changes, clinical visit reads, denied permissions, sign-ins, filtered review and audited CSV export. Coverage beyond implemented clinical views and workflows is not verified. |
+| AD-4 | Append-only, reviewable audit and export | Partial | `database/012_identity_audit_controls.sql`, `server/audit.ts`, `web/audit.tsx`, `test/identity-audit.test.mjs`: append-only events with structured outcomes and changes, clinical visit reads, denied permissions, sign-ins, filtered review and audited CSV export. Coverage beyond implemented clinical views and workflows is not verified. |
 | AD-5 | Public integration API and webhooks | Partial | `server/main.ts`: versioned staff REST and Swagger; no external API credentials, scopes or webhooks. |
 | AD-6 | Localized formats, units and languages | Partial | `web/api.ts` and `server/scheduling.ts` handle currency and clinic time zone; US English and kg-only inputs, no locale settings. |
 | AD-7 | Accessible clinic branding and logo | Partial | `server/admin.ts`, `web/admin.tsx`, `web/app.tsx`, `web/visit.tsx`, `server/reminder-providers.ts`: logo type/size, theme preview/save/reset, staff theme, receipts and outbound SMTP; custom colors are checked for hex syntax, not accessible contrast. |
@@ -202,11 +202,11 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| UX-1 | Persistent and comprehensive patient banner | Partial | `web/ui.tsx`, `web/visit.tsx`: banner on visit/checkout; missing photo, age, dated weight and several identifiers. |
-| UX-2 | Confirm recent patient switches | Partial | `web/visit.tsx` names the patient at signing; no switch timing, multi-chart visual cue or corresponding charge safeguard. |
+| UX-1 | Persistent and comprehensive patient banner | In open PR | `web/ui.tsx`: sticky identity and safety banner with photo, age, dated weight, sex/reproductive status and owner; `test/workflow.test.mjs` covers the identity payload. |
+| UX-2 | Confirm recent patient switches | In open PR | `web/patient-context.tsx`, `web/visit.tsx`, `web/billing.tsx`, `web/chart.tsx`: named, color-coded open charts and a 60-second switch safeguard for signing, recording prescription history and charging; no prescription issuance workflow yet. |
 | UX-3 | Species-aware dose and normal-range warnings | Missing | No prescribing or species-specific clinical range logic in `server/`. |
 | UX-4 | ISMP medication notation and units | Missing | No medication entry/display workflow in `web/`. |
-| UX-5 | kg units and prior-visit weight deviation | Partial | `shared/weight.ts`, `web/visit.tsx`: validated kg; no comparison or >10% warning. |
+| UX-5 | kg units and prior-visit weight deviation | In open PR | `shared/weight.ts`, `web/visit.tsx`: kg-only capture and strictly >10% warning against the most recent prior-visit weight; `test/workflow.test.mjs`. |
 
 ### Reducing documentation burden
 
@@ -230,7 +230,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| UX-14 | Patient summary with one-click drill-down | Missing | `web/visit.tsx` opens an individual visit, not a longitudinal summary; registry cards are demographics only. |
+| UX-14 | Patient summary with one-click drill-down | In open PR | `web/chart.tsx`: summary opens by default with active lists, last visit, due reminders, recent labs and weight trend; one-click details; `test/workflow.test.mjs` covers the summary payload. |
 | UX-15 | Lab reference ranges, flags and trends | Missing | No lab results UI in `web/`. |
 | UX-16 | Consistent unambiguous dates and relative times | Partial | `web/api.ts` formats clinic times and `web/schedule.tsx` shows elapsed status; other screens use separate formats. |
 | UX-17 | Consistent accessible statuses and non-color cues | Partial | `web/ui.tsx`, `web/style.css` pair badges and labels; no app-wide semantic/contrast audit shown. |

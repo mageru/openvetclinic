@@ -7,8 +7,10 @@ import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './ad
 import { AuditScreen } from './audit.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
+import { ChartScreen } from './chart.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
 import { LoginScreen, TokenScreen } from './login.js';
+import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
 import { RosterScreen } from './roster.js';
@@ -49,7 +51,7 @@ function App() {
   const [connection, setConnection] = useState<'connecting' | 'live' | 'degraded' | 'reconnecting'>('connecting');
   const refresh = () => setRevision(v => v + 1);
   const appointmentDetail = ['visit', 'checkout', 'estimate'].includes(page);
-  const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page;
+  const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page === 'chart' ? 'clients' : page;
   const scheduleDay = day || clinic?.today;
   const visibleDay = page === 'schedule' ? scheduleDay : clinic?.today;
   const appointmentPath = user && can(user, 'appointments.read')
@@ -205,7 +207,7 @@ function App() {
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
 
-  return <div className="shell">
+  return <PatientWorkspace key={user.id}><div className="shell">
     <aside className="sidebar">
       <a className="brand" href="#overview">
         <img className="brand-logo" src={branding?.logo_data_url ?? '/clinic.svg'} alt="" />
@@ -242,7 +244,7 @@ function App() {
     <div className="workspace">
       <header className="topbar">
         <span><strong>Workspace</strong><span className="slash">/</span>
-          {({ visit: 'Visit notes', checkout: 'Checkout', estimate: 'Treatment estimate', reconciliation: 'Reconciliation' } as Record<string, string>)[page]
+          {({ chart: 'Patient chart', visit: 'Visit notes', checkout: 'Checkout', estimate: 'Treatment estimate', reconciliation: 'Reconciliation' } as Record<string, string>)[page]
             ?? nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
         <div className="topbar-right">
           <RoleBadge role={user.role} />
@@ -256,6 +258,7 @@ function App() {
         </div>
       </header>
       <main>
+        <OpenCharts active={page === 'chart' ? id : undefined} />
         <Alert error={clinicError || error} />
         {connection === 'reconnecting' && page === 'schedule' &&
           <p className="reconnecting" role="status">Live connection interrupted. Reconnecting…</p>}
@@ -278,6 +281,8 @@ function App() {
           {page === 'clients' && (can(user, 'clients.read')
             ? <Registry user={user} book={patient => setBooking({ patient })} />
             : <AccessDenied />)}
+          {page === 'chart' && id && (can(user, 'clinical.read')
+            ? <ChartScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'catalog' && (can(user, 'catalog.read') ? <CatalogScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'reconciliation' && (can(user, 'billing.reconcile') ? <ReconciliationScreen clinic={clinic} /> : <AccessDenied />)}
           {page === 'estimate' && id && (can(user, 'estimate.read') ? <EstimateScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
@@ -299,7 +304,7 @@ function App() {
                   revision={revision} onChange={refresh} />
               : <AccessDenied />
           )}
-          {!nav.some(([key]) => key === page) && !(appointmentDetail && id) && page !== 'reconciliation' &&
+          {!nav.some(([key]) => key === page) && !((appointmentDetail || page === 'chart') && id) && page !== 'reconciliation' &&
             <p>Page not found. <a href="#overview">Back to overview</a></p>}
           {booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today} patient={booking.patient} onClose={() => setBooking(undefined)}
             onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}
@@ -308,7 +313,7 @@ function App() {
         {sessionsModal && <SessionsDialog onClose={() => setSessionsModal(false)} />}
       </main>
     </div>
-  </div>;
+  </div></PatientWorkspace>;
 }
 
 function AccessDenied() {

@@ -173,6 +173,27 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     });
     const { result } = await call(accountant.cookie, path + '/checkout');
     assert.ok(result.receipt?.invoice_number);
+    const { rows: [patient] } = await db.query('SELECT patient_id FROM scheduling.appointment WHERE id=$1', [ready.id]);
+    const patientPath = 'patients/' + patient.patient_id;
+    await call(accountant.cookie, patientPath + '/identity', 403);
+    const veterinarian = await login('maya@willowcreek.vet');
+    const invoices = patientPath + '/chart/timeline?kind=invoice';
+    assert.ok((await call(veterinarian.cookie, invoices)).result.length > 0);
+    await call(admin.cookie, 'staff/' + veterinarian.user.id + '/grants', 200, 'PUT', {
+      grants: [{ permission: 'billing.read', effect: 'revoke' }, { permission: 'clinical.sign', effect: 'revoke' }],
+    });
+    assert.deepEqual((await call(veterinarian.cookie, invoices)).result, []);
+    await call(veterinarian.cookie, patientPath + '/chart/entries', 403, 'POST', {
+      kind: 'prescription', title: 'Prescription history', occurred_on: clinic.today,
+    });
+    const technician = await login('jamie@willowcreek.vet');
+    await call(admin.cookie, 'staff/' + technician.user.id + '/grants', 200, 'PUT', {
+      grants: [{ permission: 'clinical.sign', effect: 'grant' }],
+    });
+    const { result: prescription } = await call(technician.cookie, patientPath + '/chart/entries', 201, 'POST', {
+      kind: 'prescription', title: 'Prescription history', occurred_on: clinic.today,
+    });
+    assert.equal(prescription.kind, 'prescription');
   });
 
   await t.test('a staff self-edit preserves the actor identity that authorized it', async () => {

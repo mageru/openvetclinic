@@ -1,8 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { Appointment, Role, Status } from './api.js';
-import { labels } from './api.js';
+import type { Patient, Role, Status } from './api.js';
+import { api, errorText, formatDay, labels } from './api.js';
+import { entryKinds, type EntryKind } from '../shared/clinical.js';
 import { ROLE_META } from '../shared/rbac.js';
+import { usePatientWorkspace } from './patient-context.js';
 
 const icons = {
   home: 'M3 10.5 12 3l9 7.5V21H3z M9 21v-7h6v7',
@@ -63,11 +65,60 @@ export function formValues(event: FormEvent<HTMLFormElement>) {
 export function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]?.toUpperCase() ?? '').join('') || 'OV';
 }
-export function PatientBanner({ appointment, weight }: { appointment: Appointment; weight?: number | null }) {
-  return <div className={weight === undefined ? 'identity panel' : 'identity panel sticky-identity'}><PetIcon species={appointment.species} /><div>
-    <strong>{appointment.patient}</strong> <span>{appointment.species}{appointment.breed && ' · ' + appointment.breed}</span>
-    <p>Client: {appointment.client} · {appointment.provider}</p>
-    {weight !== undefined && <p className="identity-weight">{weight === null ? 'Weight not recorded' : `${weight} kg`}</p>}
-    {appointment.alerts && <p className="patient-alert">Alert: {appointment.alerts}</p>}
-  </div><Badge status={appointment.status} /></div>;
+export type WeightReading = { weight_kg: string; date: string };
+export type PatientIdentity = Omit<Patient, 'insurer' | 'insurance_policy'> & {
+  client: string; photo_data_url: string | null; latest_weight: WeightReading | null;
+  safety: { id: string; title: string; kind: EntryKind }[];
+};
+
+function monthsSince(date: string) {
+  const [year, month, day] = date.split('-').map(Number);
+  const now = new Date();
+  return Math.max(0, (now.getFullYear() - year) * 12 + now.getMonth() + 1 - month - Number(now.getDate() < day));
+}
+
+function patientAge(patient: PatientIdentity) {
+  const months = patient.birth_date ? monthsSince(patient.birth_date)
+    : patient.estimated_age_months !== null && patient.estimated_age_on
+      ? patient.estimated_age_months + monthsSince(patient.estimated_age_on) : null;
+  if (months === null) return 'Age unknown';
+  const years = Math.floor(months / 12);
+  return (patient.birth_date ? '' : 'Est. ') + (years ? `${years} yr ${months % 12} mo` : `${months} mo`);
+}
+
+export function PatientBanner({ id, name, species, status, revision = 0, onChart = false, chartLink = false, showDetails = true }: {
+  id: string; name: string; species: string; status?: Status; revision?: number; onChart?: boolean; chartLink?: boolean; showDetails?: boolean;
+}) {
+  const [identity, setIdentity] = useState<PatientIdentity>();
+  const [error, setError] = useState('');
+  const { charts, select } = usePatientWorkspace();
+  const color = charts.length > 1 ? charts.find(chart => chart.id === id)?.color : undefined;
+  useLayoutEffect(() => { select(id, name, onChart); }, [id, name, onChart, select]);
+  useEffect(() => {
+    if (!showDetails) return;
+    let current = true;
+    api<PatientIdentity>('patients/' + id + '/identity').then(row => {
+      if (current) { setIdentity(row); setError(''); }
+    }).catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, [id, revision, showDetails]);
+  const p = showDetails && identity?.id === id ? identity : undefined;
+  return <section aria-label="Patient identity and safety" className="identity panel sticky-identity" style={{ borderTopColor: color, borderTopWidth: color ? 5 : undefined }}>
+    {p?.photo_data_url ? <img className="patient-photo" src={p.photo_data_url} alt={name} /> : <PetIcon species={species} />}
+    <div className="patient-identity-details">
+      <strong>{name}</strong> <span>{species}{p?.breed && ' · ' + p.breed}</span>
+      {p && <>
+        <p>{patientAge(p)} · {p.sex} / {p.reproductive_status} · Owner: {p.client}</p>
+        <p className="identity-weight">{p.latest_weight ? `${Number(p.latest_weight.weight_kg)} kg · ${formatDay(p.latest_weight.date)}` : 'Weight not recorded'}</p>
+        {p.deceased && <p className="patient-alert">Deceased</p>}
+        {p.alerts && <p className="patient-alert">Alert: {p.alerts}</p>}
+        {!!p.safety.length && <ul className="safety-chips">{p.safety.map(item => <li key={item.id} className={item.kind === 'allergy' || item.kind === 'alert' ? 'critical' : ''}>
+          <b>{entryKinds[item.kind]}:</b> {item.title}</li>)}</ul>}
+      </>}
+      {showDetails && error && <p className="patient-alert" role="alert">Patient safety details unavailable: {error}</p>}
+      {showDetails && !p && !error && <p role="status">Loading patient safety details…</p>}
+    </div>
+    <div className="identity-actions">{status && <Badge status={status} />}
+      {chartLink && <a className="btn compact" href={'#chart/' + id}>Patient chart</a>}</div>
+  </section>;
 }

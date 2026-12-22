@@ -1,0 +1,251 @@
+import { useEffect, useState } from 'react';
+import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
+import { kgToLb } from '../shared/weight.js';
+import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient } from './api.js';
+import { useConfirmPatient } from './patient-context.js';
+import { photoTypes, readPhoto } from './photo.js';
+import { Alert, Dialog, Icon, PatientBanner, formValues, type WeightReading } from './ui.js';
+
+const timelineLabels = {
+  visit: 'Visit', note: 'SOAP note', ...entryKinds, invoice: 'Invoice',
+} as const;
+type TimelineKind = keyof typeof timelineLabels;
+type TimelineEntry = {
+  id: string; kind: TimelineKind; title: string; detail: string; venom_code: string | null;
+  occurred_on: string; appointment_id: string | null; resolved_at: string | null;
+};
+type Chart = {
+  patient: Patient & { client: string };
+  visits: { appointment_id: string; reason: string; starts_at: string }[];
+  reminders: { id: string; channel: string; scheduled_at: string; starts_at: string; reason: string }[];
+  entries: TimelineEntry[];
+  weights: WeightReading[];
+};
+type ChartSection = 'summary' | 'timeline' | 'weights' | 'reminders' | 'identity';
+const sections: Record<ChartSection, string> = {
+  summary: 'Summary', timeline: 'Timeline', weights: 'Weight history', reminders: 'Reminders', identity: 'Demographics',
+};
+const categories = [
+  ['allergy', 'Allergies'], ['problem', 'Active problems'], ['medication', 'Current medications'], ['alert', 'Safety alerts'],
+] as const;
+
+export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; user: AuthUser }) {
+  const [chart, setChart] = useState<Chart>();
+  const [section, setSection] = useState<ChartSection>('summary');
+  const [filter, setFilter] = useState<TimelineKind | ''>('');
+  const [timeline, setTimeline] = useState<{ filter: string; rows: TimelineEntry[] }>();
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState('');
+  const [timelineError, setTimelineError] = useState('');
+  const [editor, setEditor] = useState<EntryKind>();
+  const [resolve, setResolve] = useState<TimelineEntry>();
+  const [image, setImage] = useState<{ title: string; url: string }>();
+  const [actionError, setActionError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const canWrite = can(user, 'clinical.write');
+  const path = 'patients/' + id + '/chart';
+  useEffect(() => {
+    let active = true;
+    api<Chart>(path).then(value => { if (active) { setChart(value); setError(''); } })
+      .catch(e => { if (active) setError(errorText(e)); });
+    return () => { active = false; };
+  }, [path, revision]);
+  useEffect(() => {
+    if (section !== 'timeline') return;
+    let active = true;
+    api<TimelineEntry[]>(path + '/timeline' + (filter ? '?kind=' + filter : '')).then(rows => {
+      if (active) { setTimeline({ filter, rows }); setTimelineError(''); }
+    }).catch(e => { if (active) setTimelineError(errorText(e)); });
+    return () => { active = false; };
+  }, [path, section, filter, revision]);
+  const drill = (kind: TimelineKind | '' = '') => { setFilter(kind); setSection('timeline'); };
+  async function resolveEntry(row: TimelineEntry) {
+    setBusy(true); setActionError('');
+    try {
+      await api(path + '/entries/' + row.id + '/resolve', 'PATCH', {});
+      setRevision(value => value + 1);
+      setResolve(undefined);
+    } catch (e) { setActionError(errorText(e)); } finally { setBusy(false); }
+  }
+  async function openImage(row: TimelineEntry) {
+    setActionError('');
+    try {
+      const { image_data_url } = await api<{ image_data_url: string | null }>(path + '/images/' + row.id);
+      if (image_data_url) setImage({ title: row.title, url: image_data_url });
+      else setActionError('No image is attached to this imaging record.');
+    } catch (e) { setActionError(errorText(e)); }
+  }
+  const instant = (value: string) => formatDay(value, clinic.time_zone) + ', ' + formatTime(value, clinic);
+  const lastVisit = chart?.visits[0];
+  return <>
+    <a className="back-link" href="#clients"><Icon name="back" size={17} /> Back to clients &amp; pets</a>
+    <header className="page-head"><div><div className="eyebrow">CLINICAL RECORD</div>
+      <h1>Patient chart</h1><p>Review the patient summary and longitudinal health record.</p></div>
+      {chart && canWrite && <button className="btn primary" onClick={() => setEditor(filter && filter in entryKinds ? filter as EntryKind : 'allergy')}>
+        <Icon name="plus" /> Add chart entry</button>}</header>
+    <Alert error={error} />
+    {!chart && !error && <p role="status">Loading chart…</p>}
+    {chart && <>
+      <PatientBanner id={id} name={chart.patient.name} species={chart.patient.species} revision={revision} onChart />
+      <nav className="chart-sections" aria-label="Chart sections">{(Object.keys(sections) as ChartSection[]).map(key =>
+        <button className="btn" type="button" key={key} aria-current={section === key ? 'page' : undefined} onClick={() => {
+          if (key === 'timeline') drill(); else setSection(key);
+        }}>{sections[key]}</button>)}</nav>
+      {section === 'summary' && <div className="chart-summary">
+        <div className="chart-safety-grid">{categories.map(([kind, label]) => <section className="panel chart-card" key={kind}>
+          <header><h2>{label}</h2><button className="btn compact" onClick={() => drill(kind)}>View {label.toLowerCase()}</button></header>
+          <ChartItems rows={chart.entries.filter(row => row.kind === kind)} empty="None recorded." />
+        </section>)}</div>
+        <div className="chart-summary-grid">
+          <section className="panel chart-card">
+            <header><h2>Last visit</h2>{lastVisit && <a className="btn compact" href={'#visit/' + lastVisit.appointment_id}>Open visit</a>}</header>
+            {lastVisit ? <><p><strong>{lastVisit.reason}</strong></p><p className="muted">{instant(lastVisit.starts_at)}</p></> : <p className="muted">No visits yet.</p>}
+          </section>
+          <section className="panel chart-card">
+            <header><h2>Due reminders</h2><button className="btn compact" onClick={() => setSection('reminders')}>View reminders</button></header>
+            <Reminders rows={chart.reminders.slice(0, 3)} instant={instant} />
+          </section>
+          <section className="panel chart-card">
+            <header><h2>Recent labs</h2><button className="btn compact" onClick={() => drill('lab')}>View lab results</button></header>
+            <ChartItems rows={chart.entries.filter(row => row.kind === 'lab')} empty="No lab results yet." />
+          </section>
+          <section className="panel chart-card">
+            <header><h2>Weight trend</h2><button className="btn compact" onClick={() => setSection('weights')}>View weight history</button></header>
+            <WeightHistory weights={chart.weights.slice(0, 8)} />
+          </section>
+        </div>
+      </div>}
+      {section === 'timeline' && <section className="panel chart-card">
+        <header><h2>Patient timeline</h2><label className="chart-filter">Filter by type<select value={filter} onChange={e => {
+          setTimelineError(''); setFilter(e.target.value as TimelineKind | '');
+        }}><option value="">All record types</option>{(Object.entries(timelineLabels) as [TimelineKind, string][])
+          .filter(([kind]) => kind !== 'invoice' || can(user, 'billing.read'))
+          .map(([kind, title]) => <option key={kind} value={kind}>{title}</option>)}</select></label></header>
+        <Alert error={timelineError || (!resolve ? actionError : '')} />
+        {timeline?.filter === filter ? timeline.rows.length ? <ol className="timeline">{timeline.rows.map(row =>
+          <li key={row.kind + row.id}>
+            <div className="timeline-meta"><time dateTime={row.occurred_on}>{formatDay(row.occurred_on)}</time>
+              <span className="note-state">{timelineLabels[row.kind]}</span>{row.resolved_at && <span className="note-state">Resolved</span>}</div>
+            <h3>{row.title}{row.venom_code && <small> · VeNom {row.venom_code}</small>}</h3>
+            {row.detail && <p>{row.detail}</p>}
+            <div className="chart-entry-actions">
+              {row.appointment_id && <a href={`#${row.kind === 'invoice' ? 'checkout' : 'visit'}/${row.appointment_id}`}
+                className="btn compact">{row.kind === 'invoice' ? 'Open invoice' : row.kind === 'note' ? 'Open SOAP note' : 'Open visit'}</a>}
+              {row.kind === 'image' && <button className="btn compact" onClick={() => void openImage(row)}>View image</button>}
+              {canWrite && !row.resolved_at && safetyKinds.some(kind => kind === row.kind) &&
+                <button className="btn compact" onClick={() => { setResolve(row); setActionError(''); }}>Mark resolved</button>}
+            </div>
+          </li>)} </ol> : <p className="muted">No timeline entries for this filter.</p> : !timelineError && <p role="status">Loading timeline…</p>}
+      </section>}
+      {section === 'weights' && <section className="panel chart-card"><h2>Weight history</h2><WeightHistory weights={chart.weights} detail /></section>}
+      {section === 'reminders' && <section className="panel chart-card"><h2>Due reminders</h2><Reminders rows={chart.reminders} instant={instant} /></section>}
+      {section === 'identity' && <section className="panel chart-card"><h2>Demographics and identifiers</h2>
+        <dl className="chart-demographics">{([
+          ['Birth date', chart.patient.birth_date && formatDay(chart.patient.birth_date)],
+          ['Estimated age at entry', chart.patient.estimated_age_months === null ? null : `${chart.patient.estimated_age_months} months`],
+          ['Color / markings', chart.patient.markings], ['Microchip', chart.patient.microchip], ['Rabies tag', chart.patient.rabies_tag],
+          ['Insurer', chart.patient.insurer], ['Insurance policy', chart.patient.insurance_policy],
+        ] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not recorded'}</dd></div>)}</dl></section>}
+      {editor && <EntryEditor initial={editor} chart={chart} clinic={clinic} user={user} path={path}
+        onClose={() => setEditor(undefined)} onSave={kind => {
+          setEditor(undefined); setRevision(value => value + 1); drill(kind);
+        }} />}
+      {resolve && <Dialog title={`Resolve ${resolve.title}?`} hint="This removes it from the active summary and safety banner; it stays in the timeline."
+        onClose={() => { if (!busy) { setResolve(undefined); setActionError(''); } }}>
+        <Alert error={actionError} /><div className="dialog-actions">
+          <button className="btn" disabled={busy} onClick={() => { setResolve(undefined); setActionError(''); }}>Cancel</button>
+          <button className="btn primary" disabled={busy} onClick={() => void resolveEntry(resolve)}>Resolve entry</button></div>
+      </Dialog>}
+      {image && <Dialog title={image.title} onClose={() => setImage(undefined)}><img className="chart-image" src={image.url} alt={image.title} /></Dialog>}
+    </>}
+  </>;
+}
+
+function ChartItems({ rows, empty }: { rows: TimelineEntry[]; empty: string }) {
+  return rows.length ? <ul className="chart-items">{rows.map(row => <li key={row.id}><strong>{row.title}</strong>
+    {row.venom_code && <small>VeNom {row.venom_code}</small>}
+    {row.kind === 'lab' && <small>{formatDay(row.occurred_on)}</small>}</li>)}</ul> : <p className="muted">{empty}</p>;
+}
+
+function Reminders({ rows, instant }: { rows: Chart['reminders']; instant: (time: string) => string }) {
+  return rows.length ? <ul className="chart-items">{rows.map(row => <li key={row.id}><strong>{row.reason}</strong>
+    <small>{row.channel.toUpperCase()} · {instant(row.scheduled_at)}</small></li>)}</ul> : <p className="muted">No reminders due.</p>;
+}
+
+function WeightHistory({ weights, detail }: { weights: WeightReading[]; detail?: boolean }) {
+  const [unit, setUnit] = useState<'kg' | 'lb'>('kg');
+  if (!weights.length) return <p className="muted">No weights recorded yet.</p>;
+  const data = [...weights].reverse().map(row => ({
+    ...row, value: unit === 'kg' ? Number(row.weight_kg) : kgToLb(Number(row.weight_kg)), time: Date.parse(row.date),
+  }));
+  const firstTime = data[0].time;
+  const endTime = data.at(-1)!.time;
+  const values = data.map(row => row.value);
+  const min = Math.min(...values), max = Math.max(...values);
+  const points = data.map((row, i) => [
+    12 + 336 * (endTime !== firstTime ? (row.time - firstTime) / (endTime - firstTime) : data.length > 1 ? i / (data.length - 1) : 0.5),
+    max === min ? 52 : 88 - 72 * (row.value - min) / (max - min),
+  ]);
+  const format = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 3 });
+  return <div className="weight-history">
+    <div className="chart-weight-head"><strong>{format(values.at(-1)!)} {unit}</strong><label>Units <select value={unit}
+      onChange={e => setUnit(e.target.value as 'kg' | 'lb')}><option value="kg">kg</option><option value="lb">lb</option></select></label></div>
+    <svg className="weight-plot" viewBox="0 0 360 104" role="img" aria-label={`Weight trend in ${unit}, ${points.length} measurement(s), latest ${format(values.at(-1)!)} ${unit}`}>
+      <path d="M12 16H348 M12 52H348 M12 88H348" fill="none" stroke="var(--line)" />
+      <polyline points={points.map(point => point.join(',')).join(' ')} fill="none" stroke="var(--forest)" strokeWidth="2.5" />
+      {points.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="4" fill="var(--forest)"><title>{data[i].date}: {format(values[i])} {unit}</title></circle>)}
+    </svg>
+    <div className="chart-weight-range"><time>{data[0].date}</time><time>{data.at(-1)!.date}</time></div>
+    {detail && <table><thead><tr><th>Date</th><th>Weight ({unit})</th></tr></thead>
+      <tbody>{data.reverse().map((row, i) => <tr key={i}><td>{formatDay(row.date)}</td><td>{format(row.value)} {unit}</td></tr>)}</tbody></table>}
+  </div>;
+}
+
+function EntryEditor({ initial, chart, clinic, user, path, onClose, onSave }: {
+  initial: EntryKind; chart: Chart; clinic: Clinic; user: AuthUser; path: string; onClose: () => void; onSave: (kind: EntryKind) => void;
+}) {
+  const canDiagnose = can(user, 'clinical.sign');
+  const kindChoices = (Object.keys(entryKinds) as EntryKind[]).filter(kind =>
+    canDiagnose || (kind !== 'diagnosis' && kind !== 'prescription'));
+  const [kind, setKind] = useState(kindChoices.includes(initial) ? initial : kindChoices[0]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const confirmPatient = useConfirmPatient(chart.patient.id, chart.patient.name);
+  const coded = kind === 'problem' || kind === 'diagnosis';
+  return <Dialog title={`Add chart entry for ${chart.patient.name}`} hint="The entry becomes part of the patient’s clinical history."
+    onClose={() => { if (!busy) onClose(); }}>
+    <form onSubmit={async e => {
+      const data = new FormData(e.currentTarget);
+      const values = formValues(e);
+      if (busy || (kind === 'prescription' && !confirmPatient('record a prescription'))) return;
+      setBusy(true); setError('');
+      try {
+        const file = data.get('image');
+        const image_data_url = file instanceof File && file.size ? await readPhoto(file) : undefined;
+        await api(path + '/entries', 'POST', {
+          kind, title: values.title, detail: values.detail, occurred_on: values.occurred_on,
+          appointment_id: values.appointment_id || null, venom_code: values.venom_code || null, image_data_url,
+        });
+        onSave(kind);
+      } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    }}>
+      <div className="form-grid">
+        <label>Entry type<select value={kind} onChange={e => setKind(e.target.value as EntryKind)}>
+          {kindChoices.map(choice => <option key={choice} value={choice}>{entryKinds[choice]}</option>)}</select></label>
+        <label>Date<input name="occurred_on" type="date" required defaultValue={clinic.today} /></label>
+      </div>
+      <label>Title<input name="title" maxLength={160} required /></label>
+      {coded && <label>VeNom code<input name="venom_code" inputMode="numeric" pattern="[0-9]{1,20}" required maxLength={20} />
+        <small>Use the code from the official VeNom terminology list.</small></label>}
+      {!!chart.visits.length && <label>Related visit<select name="appointment_id"><option value="">No linked visit</option>
+        {chart.visits.map(row => <option key={row.appointment_id} value={row.appointment_id}>
+          {formatDay(row.starts_at, clinic.time_zone)} · {row.reason}</option>)}</select></label>}
+      {kind === 'image' && <label>Image (up to 250 KB)<input name="image" type="file" accept={photoTypes} /></label>}
+      <label>Details<textarea name="detail" rows={3} maxLength={6000} /></label>
+      <Alert error={error} /><div className="dialog-actions">
+        <button className="btn" type="button" disabled={busy} onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save chart entry'}</button>
+      </div>
+    </form>
+  </Dialog>;
+}

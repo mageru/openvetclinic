@@ -16,7 +16,7 @@ import type {
   KennelSize,
   SpeciesAllowed,
 } from './api.js';
-import { Alert, Dialog, Empty, Icon, PetIcon, formValues } from './ui.js';
+import { Alert, Dialog, Empty, Icon, PatientBanner, PetIcon, formValues } from './ui.js';
 
 const SIZE_LABELS: Record<KennelSize, string> = {
   small: 'Small',
@@ -520,6 +520,7 @@ function ReservationDetailDialog({ reservation: r, kennels, staff, canManage, on
     <Dialog title={`${r.patient} · ${r.kennel_code}`}
       hint={`${r.client} · ${r.check_in_date} to ${r.check_out_date} · ${BOARDING_STATUS_LABELS[r.status]}`}
       onClose={() => { if (!busy) onClose(); }}>
+      <PatientBanner id={r.patient_id} name={r.patient} species={r.species} />
       <Alert error={error} />
 
       {editing ? (
