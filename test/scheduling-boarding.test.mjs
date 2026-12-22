@@ -96,13 +96,24 @@ test('doctor/technician scheduling, staff shifts/flagging, and boarding calendar
       staff_id: tech1.id, shift_date: futureDay, start_time: '09:00', end_time: '15:00', kind: 'shift',
     });
 
-    // Coverage check: futureDay has 1 DVM + 1 Tech; futureDay+1 has 0 -> warnings
+    // Coverage check: futureDay has 1 DVM + 1 Tech even when role=technician filter is active
     const roster = await call(vetCookie, `staff-shifts?start=${futureDay}&end=${addDays(futureDay, 1)}`, 200);
     assert.equal(roster.coverage[0].doctors, 1);
     assert.equal(roster.coverage[0].technicians, 1);
     assert.equal(roster.coverage[0].warnings.length, 0);
     assert.equal(roster.coverage[1].doctors, 0);
     assert.ok(roster.coverage[1].warnings.length >= 2);
+    const techOnlyRoster = await call(vetCookie, `staff-shifts?start=${futureDay}&end=${futureDay}&role=technician`, 200);
+    assert.equal(techOnlyRoster.coverage[0].doctors, 1);
+    assert.equal(techOnlyRoster.coverage[0].technicians, 1);
+    assert.equal(techOnlyRoster.coverage[0].warnings.length, 0);
+
+    // Partial-day time_off can overlay an existing shift
+    const leaveBlock = await call(managerCookie, 'staff-shifts', 201, 'POST', {
+      staff_id: doctor1.id, shift_date: futureDay, start_time: '14:00', end_time: '15:00', kind: 'time_off', notes: 'CE webinar',
+    });
+    assert.equal(leaveBlock.kind, 'time_off');
+    await call(managerCookie, 'staff-shifts/' + leaveBlock.id, 200, 'DELETE', {});
 
     // 2. Doctor + Technician appointment scheduling rules
     // Technician visit cannot be booked with a doctor
@@ -123,12 +134,13 @@ test('doctor/technician scheduling, staff shifts/flagging, and boarding calendar
       patient_id: dog.id, provider_id: doctor1.id, type_id: 'wellness', date: futureDay, time: '12:15', reason: 'Lunchtime visit',
     });
     assert.match(duringBreak.message, /has a break/);
-    // Booking outside shift WITH override_reason succeeds
+    // Booking outside shift WITH override_reason succeeds and persists the reason
     const overridden = await call(receptionistCookie, 'appointments', 201, 'POST', {
       patient_id: cat.id, provider_id: doctor1.id, type_id: 'recheck', date: futureDay, time: '16:00',
       reason: 'Urgent post-op check', override_reason: 'Doctor approved late squeeze-in',
     });
     assert.ok(overridden.id);
+    assert.equal((await call(receptionistCookie, 'appointments/' + overridden.id, 200)).shift_override_reason, 'Doctor approved late squeeze-in');
 
     // Book dental (DVM + Tech) at 10:00–11:00
     const dental = await call(receptionistCookie, 'appointments', 201, 'POST', {
@@ -165,13 +177,24 @@ test('doctor/technician scheduling, staff shifts/flagging, and boarding calendar
     await call(receptionistCookie, `appointments/${dental.id}/resolve-review`, 200, 'POST', { version: flaggedDental.version });
     assert.equal((await call(receptionistCookie, 'appointments/' + dental.id, 200)).needs_scheduling_review, false);
 
-    // Template application
+    // Moving a provider's only shift to another day flags bookings on the original day
+    const moved = await call(managerCookie, 'staff-shifts/' + docShift.id, 200, 'PATCH', {
+      shift_date: addDays(futureDay, 2), start_time: '09:00', end_time: '15:00', kind: 'shift', notes: 'Moved day',
+    });
+    assert.ok(moved.flagged_appointments.some(a => a.id === dental.id));
+
+    // Template application + flagging conflicts on newly templated days
     const templateWeek = addDays(clinic.today, 21);
+    const tplAppt = await call(receptionistCookie, 'appointments', 201, 'POST', {
+      patient_id: cat.id, provider_id: tech1.id, type_id: 'tech_visit',
+      date: templateWeek, time: '17:00', reason: 'Late nail trim',
+    });
     const tpl = await call(managerCookie, 'staff-shifts/apply-template', 201, 'POST', {
       staff_id: tech1.id, week_start: templateWeek, days: [0, 1, 2], start_time: '08:00', end_time: '16:30', notes: 'Standard',
     });
     assert.equal(tpl.created, 3);
     assert.equal(tpl.skipped, 0);
+    assert.ok(tpl.flagged_appointments.some(a => a.id === tplAppt.id));
     const tplRepeat = await call(managerCookie, 'staff-shifts/apply-template', 201, 'POST', {
       staff_id: tech1.id, week_start: templateWeek, days: [0, 1, 2, 3], start_time: '08:00', end_time: '16:30',
     });
@@ -246,7 +269,23 @@ test('doctor/technician scheduling, staff shifts/flagging, and boarding calendar
     });
     assert.ok(catStay.id);
 
-    // Boarding status transitions + care log
+    // Double check-in prevention: R-1 still has seeded Maple checked in, so checking in stay1 fails 409
+    const doubleCheckIn = await call(kennelCookie, `boarding/reservations/${stay1.id}/status`, 409, 'POST', {
+      version: stay1.version, status: 'checked_in',
+    });
+    assert.match(doubleCheckIn.message, /still occupied by Maple/);
+
+    // Check out seeded Maple (also verifies checked-in boarder appears on checkout day)
+    const todayCal = await call(kennelCookie, `boarding/calendar?start=${clinic.today}&end=${addDays(clinic.today, 7)}`, 200);
+    const mapleStay = todayCal.reservations.find(r => r.kennel_code === 'R-1' && r.status === 'checked_in');
+    assert.ok(mapleStay);
+    const checkoutDayCal = await call(kennelCookie, `boarding/calendar?start=${mapleStay.check_out_date}&end=${addDays(mapleStay.check_out_date, 7)}`, 200);
+    assert.ok(checkoutDayCal.reservations.some(r => r.id === mapleStay.id));
+    await call(kennelCookie, `boarding/reservations/${mapleStay.id}/status`, 200, 'POST', {
+      version: mapleStay.version, status: 'checked_out',
+    });
+
+    // Boarding status transitions + care log (now R-1 is free)
     const checkedIn = await call(kennelCookie, `boarding/reservations/${stay1.id}/status`, 200, 'POST', {
       version: stay1.version, status: 'checked_in',
     });
