@@ -1,0 +1,59 @@
+import { useEffect, useRef } from 'react';
+import type { FormEvent, ReactNode } from 'react';
+import type { Appointment, Status } from './api.js';
+import { labels } from './api.js';
+
+const icons = {
+  home: 'M3 10.5 12 3l9 7.5V21H3z M9 21v-7h6v7',
+  calendar: 'M5 5h14a2 2 0 0 1 2 2v13H3V7a2 2 0 0 1 2-2Z M7 3v4m10-4v4M3 10h18m-12 4h.01m3 0h.01m3 0h.01m-6 3h.01m3 0h.01',
+  board: 'M3 4h18v16H3z M9 4v16m6-16v16M5 8h2m4 0h2m4 0h2M5 12h2m6 4h-2',
+  users: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-4m-3-11a4 4 0 0 1 0 8 M13 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0Z',
+  paw: 'M11 14c-2-1-3 2-5 3-2 2 0 5 3 4 2-1 4-1 6 0 3 1 5-2 3-4-2-1-3-4-5-3z M6 11a2 2.7-25 1 1-3-4 2 2.7-25 1 1 3 4Zm14 0a2 2.7 25 1 0 1-5 2 2.7 25 1 0-1 5ZM10 7a2 2.7 0 1 1-4 0 2 2.7 0 1 1 4 0Zm8 0a2 2.7 0 1 1-4 0 2 2.7 0 1 1 4 0Z',
+  arrow: 'M4 12h15m-6-6 6 6-6 6',
+  plus: 'M12 5v14M5 12h14',
+  clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6v6l4 2',
+  check: 'm5 12 4 4L19 6',
+  receipt: 'M5 3v18l3-2 4 2 4-2 3 2V3l-3 2-4-2-4 2z M9 9h6m-6 4h6',
+  search: 'M16 10a6 6 0 1 1-12 0 6 6 0 1 1 12 0Zm-2 4 6 6',
+  cross: 'm6 6 12 12M6 18 18 6',
+  file: 'M6 3h8l4 4v14H6z M14 3v5h4m-9 4h6m-6 4h6',
+  back: 'M19 12H4m6-6-6 6 6 6',
+  trash: 'M4 7h16m-13 0 1 13h8l1-13M9 7V4h6v3',
+};
+export function Icon({ name, size = 19 }: { name: keyof typeof icons; size?: number }) {
+  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name]} /></svg>;
+}
+export function Badge({ status }: { status: Status }) {
+  return <span className={`badge badge-${status}`}><i />{labels[status]}</span>;
+}
+export function PetIcon({ species }: { species: string }) {
+  return <span className={`pet-icon pet-${species.toLowerCase()}`}><Icon name="paw" size={18} /></span>;
+}
+export function Alert({ error }: { error: string }) {
+  return error ? <p className="error" role="alert">{error}</p> : null;
+}
+export function Empty({ children }: { children: ReactNode }) {
+  return <div className="empty"><Icon name="calendar" size={24} /><p>{children}</p></div>;
+}
+export function Dialog({ title, hint, onClose, children }: { title: string; hint?: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { ref.current?.showModal(); }, []);
+  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={e => { e.preventDefault(); onClose(); }}>
+    <div className="dialog-head"><div><h2 id="dialog-title">{title}</h2>{hint && <p>{hint}</p>}</div>
+      <button className="btn icon-btn" type="button" aria-label="Close dialog" onClick={onClose}><Icon name="cross" /></button></div>
+    {children}
+  </dialog>;
+}
+export function formValues(event: FormEvent<HTMLFormElement>) {
+  event.preventDefault();
+  return Object.fromEntries(new FormData(event.currentTarget)) as Record<string, string>;
+}
+export function PatientBanner({ appointment, weight }: { appointment: Appointment; weight?: number | null }) {
+  return <div className={weight === undefined ? 'identity panel' : 'identity panel sticky-identity'}><PetIcon species={appointment.species} /><div>
+    <strong>{appointment.patient}</strong> <span>{appointment.species}{appointment.breed && ' · ' + appointment.breed}</span>
+    <p>Client: {appointment.client} · {appointment.provider}</p>
+    {weight !== undefined && <p className="identity-weight">{weight === null ? 'Weight not recorded' : `${weight} kg`}</p>}
+    {appointment.alerts && <p className="patient-alert">Alert: {appointment.alerts}</p>}
+  </div><Badge status={appointment.status} /></div>;
+}

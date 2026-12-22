@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: openvetclinic
+      POSTGRES_USER: ovc_demo
+      POSTGRES_PASSWORD: ovc_demo
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - clinic-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ovc_demo -d openvetclinic"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+volumes:
+  clinic-data:

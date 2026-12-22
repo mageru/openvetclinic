@@ -1,0 +1,99 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { api, errorText } from './api.js';
+import type { Client, Patient } from './api.js';
+import { Alert, Dialog, Empty, Icon, PetIcon, formValues } from './ui.js';
+
+type Editor = { kind: 'client'; client?: Client } | { kind: 'patient'; owner: Client; patient?: Patient };
+
+export function Registry({ book }: { book: (patient: Patient) => void }) {
+  const [query, setQuery] = useState('');
+  const [clients, setClients] = useState<Client[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [editor, setEditor] = useState<Editor>();
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let current = true;
+    const timer = window.setTimeout(() => {
+      api<Client[]>('clients?q=' + encodeURIComponent(query)).then(rows => {
+        if (current) { setClients(rows); setError(''); setLoading(false); }
+      }).catch(e => { if (current) { setError(errorText(e)); setLoading(false); } });
+    }, 150);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [query, revision]);
+  return <>
+    <header className="page-head"><div><div className="eyebrow">PATIENT REGISTRY</div><h1>Clients &amp; pets</h1>
+      <p>Find a client, manage their contact information, or add a patient.</p></div>
+      <button className="btn primary" onClick={() => setEditor({ kind: 'client' })}><Icon name="plus" /> New client</button></header>
+    <label className="search"><Icon name="search" />
+      <input aria-label="Search clients and pets" placeholder="Search by name, phone or microchip…" value={query}
+        onChange={e => { setQuery(e.target.value); setLoading(true); }} /></label>
+    <Alert error={error} />
+    {loading && <p className="muted" role="status">Searching…</p>}
+    {!loading && !clients.length && !error && <Empty>No clients found. Try another search or add a new client.</Empty>}
+    {!loading && <div className="registry-grid">{clients.map(client => <article className="panel client-card" key={client.id}>
+      <div className="client-head"><div className="avatar">{client.name.split(/\s+/).slice(0, 2).map(n => n[0]).join('')}</div>
+        <div><h2>{client.name}</h2><p>{[client.phone, client.email].filter(Boolean).join(' · ') || 'No contact details yet'}</p></div>
+        <button className="btn compact" onClick={() => setEditor({ kind: 'client', client })}>Edit client<span className="sr-only"> {client.name}</span></button>
+      </div>
+      <div className="client-pets"><div className="eyebrow">PATIENTS</div>
+        {!client.patients.length && <p className="muted">No patients yet.</p>}
+        {client.patients.map(p => <div className="pet-row" key={p.id}><PetIcon species={p.species} />
+          <div><strong>{p.name}</strong><small>{p.species}{p.breed && ' · ' + p.breed}</small>
+            {p.alerts && <small className="patient-alert">{p.alerts}</small>}</div>
+          <div className="actions"><button className="btn compact" onClick={() => setEditor({ kind: 'patient', owner: client, patient: p })}>Edit<span className="sr-only"> {p.name}</span></button>
+            <button className="btn compact soft" onClick={() => book(p)}>Book<span className="sr-only"> {p.name}</span></button></div>
+        </div>)}
+        <button className="btn link-btn" onClick={() => setEditor({ kind: 'patient', owner: client })}><Icon name="plus" size={16} /> Add pet<span className="sr-only"> for {client.name}</span></button>
+      </div>
+    </article>)}</div>}
+    {editor && <RegistryEditor editor={editor} onClose={() => setEditor(undefined)} onSaved={() => {
+      if (editor.kind === 'client' && !editor.client) setQuery('');
+      setEditor(undefined); setRevision(v => v + 1);
+    }} />}
+  </>;
+}
+
+function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose: () => void; onSaved: () => void }) {
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const client = editor.kind === 'client' ? editor.client : undefined;
+  const patient = editor.kind === 'patient' ? editor.patient : undefined;
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    const values = formValues(event);
+    setError(''); setSaving(true);
+    try {
+      if (editor.kind === 'client') {
+        await api(client ? 'clients/' + client.id : 'clients', client ? 'PUT' : 'POST', values);
+      } else {
+        await api('clients/' + editor.owner.id + '/patients' + (patient ? '/' + patient.id : ''),
+          patient ? 'PUT' : 'POST', { ...values, birth_date: values.birth_date || null });
+      }
+      onSaved();
+    } catch (e) { setError(errorText(e)); } finally { setSaving(false); }
+  }
+  return <Dialog title={editor.kind === 'client' ? (client ? 'Edit client' : 'New client') : (patient ? 'Edit pet' : 'Add pet')}
+    hint={editor.kind === 'patient' ? 'Client: ' + editor.owner.name : 'Enter the client’s contact information.'} onClose={onClose}>
+    <form onSubmit={submit}>
+      <label>{editor.kind === 'client' ? 'Full name' : 'Patient name'}<input name="name" required maxLength={100} defaultValue={client?.name ?? patient?.name} /></label>
+      {editor.kind === 'client' ? <div className="form-grid">
+        <label>Phone<input name="phone" type="tel" maxLength={40} defaultValue={client?.phone} /></label>
+        <label>Email<input name="email" type="email" maxLength={254} defaultValue={client?.email} /></label>
+      </div> : <>
+        <div className="form-grid">
+          <label>Species<input name="species" list="species" required maxLength={50} defaultValue={patient?.species} />
+            <datalist id="species">{['Dog', 'Cat', 'Rabbit', 'Bird', 'Reptile', 'Other'].map(s => <option key={s} value={s} />)}</datalist></label>
+          <label>Breed<input name="breed" maxLength={80} defaultValue={patient?.breed} /></label>
+          <label>Sex<select name="sex" defaultValue={patient?.sex ?? 'Unknown'}>
+            {[...new Set(['Unknown', 'Female', 'Male', ...(patient ? [patient.sex] : [])])].map(s => <option key={s}>{s}</option>)}</select></label>
+          <label>Birth date<input name="birth_date" type="date" defaultValue={patient?.birth_date ?? ''} /></label>
+        </div>
+        <label>Microchip<input name="microchip" maxLength={50} defaultValue={patient?.microchip} /></label>
+        <label>Patient alerts<textarea name="alerts" rows={2} maxLength={500} defaultValue={patient?.alerts} /></label>
+      </>}
+      <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={saving}>{saving ? 'Saving…' : editor.kind === 'patient' ? 'Save pet' : 'Save client'}</button></div>
+    </form>
+  </Dialog>;
+}
