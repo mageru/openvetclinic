@@ -205,6 +205,24 @@ test('immutable client ledger reconciles deposits, split payments, tax and corre
       await request(refunds, 201, 'POST', { ...original, amount_minor: 7000 });
       await request(refunds, 201, 'POST', { ...refund, amount_minor: 500, payment_id: replacement.payments[0].id });
     });
+
+    await t.test('refunding a repaid taxable invoice refunds tax again without split rounding drift', async () => {
+      const inCare = appointments.find(row => row.status === 'with_doctor');
+      const path = 'appointments/' + inCare.id;
+      const ready = await request(path + '/status', 200, 'POST', { version: inCare.version, status: 'ready_for_checkout' });
+      const line = await charge(path, taxableItem);
+      const receipt = await request(path + '/checkout', 201, 'POST', {
+        version: ready.version, acknowledge_unsigned: true, charge_ids: [line.id], method: 'cash',
+      });
+      assert.deepEqual([receipt.total_minor, receipt.lines[0].tax_minor], ['11000', '1000']);
+      const invoice = 'invoices/' + receipt.invoice_id;
+      const refund = (amount_minor, reason) => request(invoice + '/refunds', 201, 'POST', { method: 'cash', amount_minor, reason });
+      assert.equal((await refund(11000, 'Reverse original payment')).tax_minor, '1000');
+      await request(invoice + '/payments', 201, 'POST', { payments: [{ method: 'cash', amount_minor: 11000 }] });
+      assert.equal((await refund(6, 'Reverse a portion of replacement payment')).tax_minor, '1');
+      assert.equal((await refund(6, 'Reverse another portion of replacement payment')).tax_minor, '0');
+      assert.equal((await refund(10988, 'Reverse the rest of replacement payment')).tax_minor, '999');
+    });
   } finally {
     await db?.end();
     if (server?.exitCode === null) {

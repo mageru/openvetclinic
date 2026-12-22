@@ -71,7 +71,7 @@ async function openInvoice(db: PoolClient, invoiceId: string) {
   await clientAccountSettings(db, client_id, true);
   const { rows: [invoice] } = await db.query<{
     total_minor: string; paid_minor: string; external_paid_minor: string; refunded_minor: string; external_refunded_minor: string;
-    refund_tax_minor: string; credit_note_minor: string; credit_minor: string; credit_tax_minor: string; balance_due_minor: string;
+    credit_note_minor: string; credit_minor: string; credit_tax_minor: string; balance_due_minor: string;
     tax_minor: string; voided_at: Date | null;
   }>(`
     SELECT i.*, (SELECT COALESCE(SUM(tax_minor),0) FROM billing.invoice_line
@@ -224,7 +224,8 @@ export class PaymentsController {
     const input = parse(refund, raw);
     return transaction(async db => {
       const invoice = await openInvoice(db, invoiceId);
-      if (input.amount_minor > netPaid(invoice)) throw new ConflictException('Refund cannot exceed the net amount paid.');
+      const paid = netPaid(invoice);
+      if (input.amount_minor > paid) throw new ConflictException('Refund cannot exceed the net amount paid.');
       const externalRemaining = Number(invoice.external_paid_minor) - Number(invoice.external_refunded_minor);
       const creditRemaining = Number(invoice.paid_minor) - Number(invoice.refunded_minor) - externalRemaining;
       let externalSource = input.method === 'account_credit' ? Math.max(0, input.amount_minor - creditRemaining) : input.amount_minor;
@@ -241,10 +242,12 @@ export class PaymentsController {
           ? 'Refund cannot exceed the remaining balance of that payment source.'
           : 'Return account credit payments to account credit.');
       }
-      const previous = Number(invoice.refunded_minor);
       const total = Number(invoice.total_minor);
-      const tax = Math.max(0, proportionalTax(Math.min(previous + input.amount_minor, total), total, Number(invoice.tax_minor))
-        - Number(invoice.refund_tax_minor));
+      const adjustedTotal = total - Number(invoice.credit_note_minor);
+      const effectiveTax = Math.max(0, Number(invoice.tax_minor) - Number(invoice.credit_tax_minor));
+      const paidBefore = Math.min(paid, adjustedTotal);
+      const paidAfter = Math.min(paid - input.amount_minor, adjustedTotal);
+      const tax = proportionalTax(paidBefore, total, effectiveTax) - proportionalTax(paidAfter, total, effectiveTax);
       const { rows: [entry] } = await db.query(`
         INSERT INTO billing.refund (tenant_id,location_id,invoice_id,payment_id,client_id,amount_minor,external_source_minor,tax_minor,method,reason,processor_ref,recorded_by)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
