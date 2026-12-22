@@ -23,13 +23,13 @@ const patientQuery = `SELECT p.*, c.name AS client FROM
   (SELECT ${patientFields}, photo_data_url FROM registry.patient WHERE tenant_id=$1 AND id=$3) p
   JOIN registry.client c ON c.tenant_id=$1 AND c.id=p.client_id
   JOIN identity.location l ON l.tenant_id=$1 AND l.id=$2`;
-const weights = `SELECT n.weight_kg, (a.starts_at AT TIME ZONE l.time_zone)::date::text AS date, a.id AS appointment_id
+const weights = `SELECT n.weight_kg,
+    (COALESCE(n.weight_recorded_at,v.opened_at) AT TIME ZONE l.time_zone)::date::text AS date, v.appointment_id
   FROM clinical.visit v
-  JOIN clinical.note n USING (tenant_id,location_id)
-  JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+  JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(v.tenant_id,v.location_id,v.id)
   JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
-  WHERE n.visit_id=v.id AND v.tenant_id=$1 AND v.location_id=$2 AND v.patient_id=$3 AND n.weight_kg IS NOT NULL
-  ORDER BY a.starts_at DESC, a.id DESC`;
+  WHERE v.tenant_id=$1 AND v.location_id=$2 AND v.patient_id=$3 AND n.weight_kg IS NOT NULL
+  ORDER BY COALESCE(n.weight_recorded_at,v.opened_at) DESC,v.id DESC`;
 
 @Controller('patients/:patientId')
 export class PatientChartController {

@@ -84,15 +84,18 @@ export class VisitsController {
         WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3`, [...scope, visit.id]);
       await audit(db, user.id, 'visit.viewed', visit.id);
       const previousWeight = (await db.query(`SELECT n.weight_kg,
-          (prior.starts_at AT TIME ZONE l.time_zone)::date::text AS date
-        FROM scheduling.appointment current
-        JOIN scheduling.appointment prior ON (prior.tenant_id,prior.location_id,prior.patient_id)=
-          (current.tenant_id,current.location_id,current.patient_id) AND prior.starts_at < current.starts_at
-        JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.appointment_id)=(prior.tenant_id,prior.location_id,prior.id)
-        JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(v.tenant_id,v.location_id,v.id)
+          (COALESCE(n.weight_recorded_at,prior.opened_at) AT TIME ZONE l.time_zone)::date::text AS date
+        FROM clinical.visit current_visit
+        LEFT JOIN clinical.note current_note ON (current_note.tenant_id,current_note.location_id,current_note.visit_id)=
+          (current_visit.tenant_id,current_visit.location_id,current_visit.id)
+        JOIN clinical.visit prior ON (prior.tenant_id,prior.location_id,prior.patient_id)=
+          (current_visit.tenant_id,current_visit.location_id,current_visit.patient_id) AND prior.id<>current_visit.id
+        JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(prior.tenant_id,prior.location_id,prior.id)
         JOIN identity.location l ON (l.tenant_id,l.id)=(prior.tenant_id,prior.location_id)
-        WHERE current.tenant_id=$1 AND current.location_id=$2 AND current.id=$3 AND n.weight_kg IS NOT NULL
-        ORDER BY prior.starts_at DESC LIMIT 1`, [...scope, appointmentId])).rows[0] ?? null;
+        WHERE current_visit.tenant_id=$1 AND current_visit.location_id=$2 AND current_visit.id=$3 AND n.weight_kg IS NOT NULL
+          AND COALESCE(n.weight_recorded_at,prior.opened_at) < COALESCE(current_note.weight_recorded_at,
+            CASE WHEN current_note.weight_kg IS NOT NULL THEN current_visit.opened_at END,now())
+        ORDER BY COALESCE(n.weight_recorded_at,prior.opened_at) DESC,prior.id DESC LIMIT 1`, [...scope, visit.id])).rows[0] ?? null;
       return { note: current ?? null, ...(previousWeight && { previous_weight: previousWeight }) };
     });
   }
@@ -109,10 +112,11 @@ export class VisitsController {
       const visit = await findVisit(db, appointmentId, true);
       const values = [...scope, visit.id, n.subjective, n.objective, n.assessment, n.plan, n.weight_kg, user.id, n.sign, n.vitals];
       const { rows: [updated] } = n.version === 0
-        ? await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,subjective,objective,assessment,plan,weight_kg,author_id,signed_at,vitals)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $10 THEN now() END,COALESCE($11::jsonb,'{}'))
+        ? await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,subjective,objective,assessment,plan,weight_kg,author_id,signed_at,vitals,weight_recorded_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9,CASE WHEN $10 THEN now() END,COALESCE($11::jsonb,'{}'),CASE WHEN $8 IS NOT NULL THEN now() END)
           ON CONFLICT DO NOTHING RETURNING ${fields}`, values)
         : await db.query(`UPDATE clinical.note SET subjective=$4,objective=$5,assessment=$6,plan=$7,weight_kg=$8,
+          weight_recorded_at=CASE WHEN $8::numeric IS NULL THEN NULL WHEN $8 IS DISTINCT FROM weight_kg THEN now() ELSE weight_recorded_at END,
           author_id=$9,signed_at=CASE WHEN $10 THEN now() END,vitals=COALESCE($11,vitals),updated_at=now(),version=version+1
           WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3 AND signed_at IS NULL AND version=$12 RETURNING ${fields}`,
           [...values, n.version]);

@@ -289,12 +289,16 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.deepEqual((await request(path + '/checkout')).receipt, paid);
 
     const baseline = (await request(earlyPath + '/visit')).previous_weight;
-    assert.deepEqual(baseline, { weight_kg: '27.500', date: yesterday });
+    assert.deepEqual(baseline, { weight_kg: '27.500', date: today });
     assert.equal(isWeightWarning(30.25, Number(baseline.weight_kg)), false);
     assert.equal(isWeightWarning(30.251, Number(baseline.weight_kg)), true);
     assert.equal(isWeightWarning(24.749, Number(baseline.weight_kg)), true);
     assert.equal(kgToLb(0.45359237), 1);
     await request(earlyPath + '/visit/note', 200, 'PUT', { ...note, weight_kg: '30.251' });
+    const followUp = await request('appointments', 201, 'POST', { ...booking, date: today, time: '09:45' });
+    const followUpPath = 'appointments/' + followUp.id;
+    await request(followUpPath + '/status', 200, 'POST', { version: followUp.version, status: 'checked_in' });
+    assert.deepEqual((await request(followUpPath + '/visit')).previous_weight, { weight_kg: '30.251', date: today });
 
     const entry = { title: 'Recorded item', occurred_on: today, appointment_id: id };
     await request(chartPath + '/entries', 400, 'POST', { ...entry, kind: 'problem' });
@@ -311,7 +315,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(summary.visits[0].appointment_id, early.id);
     assert.deepEqual(new Set(summary.entries.map(row => row.kind)), new Set(['allergy', 'problem', 'medication', 'alert', 'lab']));
     const banner = await request(identityPath);
-    assert.equal(banner.latest_weight.date, nextDay);
+    assert.equal(banner.latest_weight.date, today);
     assert.deepEqual(new Set(banner.safety.map(row => row.kind)), new Set(['allergy', 'problem', 'medication', 'alert']));
     const timeline = await request(chartPath + '/timeline');
     assert.deepEqual(new Set(timeline.map(row => row.kind)), new Set([...entered.map(row => row.kind), 'visit', 'note', 'invoice']));
