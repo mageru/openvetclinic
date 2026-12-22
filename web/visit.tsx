@@ -220,7 +220,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== approved?.version);
   const total = recorded && invoiceLines.length === lines.length
     ? charges.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, customTotal) : null;
-  const blocked = total === null || total <= 0 || stale || !!chargeError || charges.length + lines.length > 50
+  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || charges.length + lines.length > 50
     || (!!review?.overage && acceptedReview !== reviewKey);
   async function pay(acknowledgeUnsigned = false) {
     if (blocked || !canWrite) return;
@@ -228,7 +228,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     setBusy(true); setError('');
     try {
       setReceipt(await api<Receipt>(path, 'POST', {
-        version: appointment.version, method, lines: invoiceLines, acknowledge_unsigned: acknowledgeUnsigned,
+        version: appointment.version, method: total === 0 ? undefined : method, lines: invoiceLines, acknowledge_unsigned: acknowledgeUnsigned,
         charge_ids: charges.map(row => row.id), estimate_version: approved?.version ?? null,
         acknowledge_variance: acceptedReview === reviewKey,
       }));
@@ -237,18 +237,19 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     } catch (e) { setError(errorText(e)); refresh(); } finally { setBusy(false); setConfirm(false); }
   }
   if (receipt === undefined) return error ? <Alert error={error} /> : <p role="status">Loading invoice…</p>;
-  if (receipt) return <section className="panel detail-panel">
+  const recordedAt = receipt?.recorded_at ?? receipt?.posted_at;
+  if (receipt && recordedAt) return <section className="panel detail-panel">
     <div className="panel-head">
       <div className="receipt-brand">
         {branding?.logo_data_url && <img className="receipt-logo" src={branding.logo_data_url} alt="" />}
         <div>
           <div className="eyebrow" style={{ marginBottom: 4 }}>{branding?.clinic_name ?? clinic.name}</div>
           <h2>Invoice #{receipt.invoice_number}</h2>
-          <p>Payment recorded · {methods[receipt.method]}</p>
-          <p><time dateTime={receipt.recorded_at}>{formatDay(receipt.recorded_at, clinic.time_zone)} at {formatTime(receipt.recorded_at, clinic)}</time></p>
+          <p>{receipt.method ? 'Payment recorded · ' + methods[receipt.method] : 'No payment needed'}</p>
+          <p><time dateTime={recordedAt}>{formatDay(recordedAt, clinic.time_zone)} at {formatTime(recordedAt, clinic)}</time></p>
         </div>
       </div>
-      <span className="note-state signed"><Icon name="check" size={16} /> Paid</span></div>
+      <span className="note-state signed"><Icon name="check" size={16} /> {receipt.method ? 'Paid' : 'Closed'}</span></div>
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
         {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {line.price_snapshot.effective_on}</small>}
@@ -256,7 +257,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.amount_minor, receipt.currency)}
           <small className="price-source">Fee {money(line.fee_minor, receipt.currency)} · Discount {money(line.discount_minor, receipt.currency)} · Tax {money(line.tax_minor, receipt.currency)}</small>
         </td></tr>)}</tbody></table></div>
-    <div className="invoice-total"><span>Total paid</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
+    <div className="invoice-total"><span>{receipt.method ? 'Total paid' : 'Invoice total'}</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
   </section>;
   if (!canWrite) {
     return <div className="billing-stack"><p className="reconnecting" role="status">Read-only payment view. Only receptionists, practice managers, or admins can create invoices and record payments.</p>
@@ -298,20 +299,21 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         </div>}
         <div className="invoice-total"><span>Total due</span>
           {total === null ? <small>Complete all line items to see the total.</small> : <strong>{money(total, clinic.currency)}</strong>}</div>
-        <label className="method">Payment method<select value={method} onChange={e => updateDraft({ ...draft, method: e.target.value as keyof typeof methods })}>
+        {total !== 0 && <label className="method">Payment method<select value={method} onChange={e => updateDraft({ ...draft, method: e.target.value as keyof typeof methods })}>
           {Object.entries(methods).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-          <small>Record a payment already received. This demo does not process cards.</small></label>
+          <small>Record a payment already received. This demo does not process cards.</small></label>}
       </fieldset>
       {!noteSigned && <p className="reconnecting">The SOAP note is unsigned. You can sign it in <a href={'#visit/' + appointment.id}>Visit notes</a> before checkout.</p>}
       {storageError && <p className="reconnecting" role="status">Invoice edits could not be kept in this tab. Do not leave before recording payment.</p>}
       <Alert error={error} /><div className="detail-actions"><button className="btn primary" disabled={busy || blocked}>
-        <Icon name="check" /> {busy ? 'Recording…' : 'Record payment'}</button></div>
+        <Icon name="check" /> {busy ? 'Recording…' : total === 0 ? 'Close without payment' : 'Record payment'}</button></div>
     </form>
     {confirm && <Dialog title={'Check out ' + appointment.patient + ' without a signed note?'}
-      hint="The SOAP note is unsigned. Continue only if you intend to record payment without signing the note."
+      hint={total === 0 ? 'The SOAP note is unsigned. Continue only if you intend to close the invoice without signing the note.'
+        : 'The SOAP note is unsigned. Continue only if you intend to record payment without signing the note.'}
       onClose={() => { if (!busy) setConfirm(false); }}>
       <div className="dialog-actions"><button className="btn" disabled={busy} onClick={() => setConfirm(false)}>Review checkout</button>
-        <button className="btn primary" disabled={busy} onClick={() => pay(true)}>Record payment anyway</button></div>
+        <button className="btn primary" disabled={busy} onClick={() => pay(true)}>{total === 0 ? 'Close invoice anyway' : 'Record payment anyway'}</button></div>
     </Dialog>}
   </section></div>;
 }

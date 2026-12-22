@@ -241,6 +241,21 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const reconciled = await request('billing/reconciliation', 201, 'POST', { business_date: today, cash_count_minor: 14100, deposit_minor: 17099 });
     assert.deepEqual(reconciled.expected, dayTotals);
 
+    const compedVisit = 'appointments/' + checkedIn.id;
+    const compedDoctor = await request(compedVisit + '/status', 200, 'POST', { version: checkedIn.version, status: 'with_doctor' });
+    const compedReady = await request(compedVisit + '/status', 200, 'POST', { version: compedDoctor.version, status: 'ready_for_checkout' });
+    const compedPayment = { version: compedReady.version, acknowledge_unsigned: true };
+    await request(compedVisit + '/checkout', 409, 'POST', compedPayment);
+    await request(feePath, 201, 'POST', { ...fee, level: 'staff', discount_bps: 10000 });
+    const compedCharge = await request(compedVisit + '/charges', 201, 'POST', { item_id: itemId, level: 'staff', quantity: 1 });
+    const comped = await request(compedVisit + '/checkout', 201, 'POST', { ...compedPayment, charge_ids: [compedCharge.id] });
+    assert.equal(comped.total_minor, '0');
+    assert.equal(comped.method, null);
+    assert.equal(comped.amount_minor, null);
+    assert.equal((await request(compedVisit)).status, 'checked_out');
+    assert.deepEqual((await request(compedVisit + '/checkout')).receipt, comped);
+    assert.deepEqual(await request('billing/reconciliation?date=' + today), dayTotals);
+
     const disconnected = await admin.query(
       "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND state='idle' AND query NOT LIKE 'LISTEN %'",
       [dbName],

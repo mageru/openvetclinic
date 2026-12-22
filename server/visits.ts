@@ -23,7 +23,7 @@ const note = z.object({
   { message: 'Enter some clinical notes before signing.' });
 
 const checkout = z.object({
-  version, method: z.enum(['cash', 'check', 'external_card']), acknowledge_unsigned: z.boolean().default(false),
+  version, method: z.enum(['cash', 'check', 'external_card']).optional(), acknowledge_unsigned: z.boolean().default(false),
   charge_ids: z.array(id).max(50).default([]),
   estimate_version: version.nullable().default(null),
   acknowledge_variance: z.boolean().default(false),
@@ -51,7 +51,7 @@ async function receipt(db: PoolClient, visitId: string) {
         (SELECT position,description,quantity,unit_price_minor::text,total_minor::text,
           amount_minor::text,fee_minor::text,discount_minor::text,tax_minor::text,price_snapshot,override_reason
           FROM billing.invoice_line WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x) AS lines
-    FROM billing.invoice i JOIN billing.payment p
+    FROM billing.invoice i LEFT JOIN billing.payment p
       ON (p.tenant_id,p.location_id,p.invoice_id)=(i.tenant_id,i.location_id,i.id)
     WHERE i.tenant_id=$1 AND i.location_id=$2 AND i.visit_id=$3`, [...scope, visitId])).rows[0] ?? null;
 }
@@ -148,7 +148,8 @@ export class VisitsController {
           total_minor: row.quantity * row.unit_price_minor })),
       ];
       const total = posted.reduce((sum, row) => sum + row.total_minor, 0);
-      if (total <= 0) throw new ConflictException('Invoice total must be greater than zero.');
+      if (!posted.length) throw new ConflictException('Add at least one invoice line before checkout.');
+      if (total > 0 && !input.method) throw new ConflictException('Select a payment method before checkout.');
       const { rows: [invoice] } = await db.query(`
         INSERT INTO billing.invoice (tenant_id,location_id,visit_id,currency,total_minor,estimate_version,estimate_variance)
         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [...scope, visit.id, visit.currency, total, approved?.version ?? null, review]);
@@ -161,11 +162,13 @@ export class VisitsController {
       }
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
-      await db.query('INSERT INTO billing.payment (tenant_id,location_id,invoice_id,amount_minor,method) VALUES ($1,$2,$3,$4,$5)',
-        [...scope, invoice.id, total, input.method]);
+      if (total > 0) {
+        await db.query('INSERT INTO billing.payment (tenant_id,location_id,invoice_id,amount_minor,method) VALUES ($1,$2,$3,$4,$5)',
+          [...scope, invoice.id, total, input.method]);
+      }
       await db.query("UPDATE scheduling.appointment SET status='checked_out',status_at=now(),version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id=$3",
         [...scope, appointmentId]);
-      await audit(db, user.id, 'payment.recorded', invoice.id);
+      await audit(db, user.id, total > 0 ? 'payment.recorded' : 'invoice.closed_no_payment', invoice.id);
       await recordTransition(db, user.id, appointmentId, visit.version + 1, 'checked_out');
       return receipt(db, visit.id);
     });
