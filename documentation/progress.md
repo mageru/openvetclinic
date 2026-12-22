@@ -12,9 +12,9 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| R-ROLE-1 | Server RBAC and scoped grants | Partial | `server/auth.ts`, `shared/rbac.ts`, `test/rbac-branding.test.mjs`: server and live-feed gates; fixed roles, no configurable grants, accounting role, or household portal permissions. |
+| R-ROLE-1 | Server RBAC and scoped grants | Partial | `shared/rbac.ts`, `server/auth.ts`, `server/admin.ts`, `server/registry.ts`, `test/identity-audit.test.mjs`: read-only accounting with a billing-contact-only registry and location-scoped per-staff overrides apply to protected routes and live feeds without re-login. Household portal permissions are not implemented. |
 | R-ROLE-2 | Per-location staff membership and roles | Missing | `server/db.ts` fixes one active clinic/location; no multi-location role selection. |
-| R-ROLE-3 | Named staff accounts and managed identity | Partial | `server/auth.ts`, `server/admin.ts`, `scripts/database.mjs`: local accounts, first admin, deactivation/revocation and last-admin protection; no OIDC, MFA, invitation/recovery or inactivity timer. |
+| R-ROLE-3 | Named staff accounts and managed identity | Partial | `server/auth.ts`, `server/admin.ts`, `web/admin.tsx`, `test/identity-audit.test.mjs`: one-time local invitation and recovery, inactivity timeout, session listing/revocation, immediate role/grant changes and last-active-admin protection. Identity-provider recovery, OIDC, MFA and SSO remain unimplemented. |
 
 ## 4. Functional requirements
 
@@ -190,7 +190,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | AD-1 | Clinic operational and financial settings | Partial | `server/admin.ts`, `server/billing.ts`, `server/reminder-settings.ts`: branding, fee/tax rates and reminder rules; no management of opening hours, holidays, rooms/resources or appointment types. |
 | AD-2 | Multi-location operation and roll-ups | Missing | `database/001_foundation.sql` is location-aware but `server/db.ts` uses fixed scope. |
 | AD-3 | Validated migration/import and cutover | Missing | `scripts/database.mjs` applies schema and demo seed, not data imports or dry runs. |
-| AD-4 | Append-only, reviewable audit and export | Partial | `database/001_foundation.sql`, `server/db.ts`, `server/auth.ts`: append-only audit and selected events; no audit UI/export, comprehensive clinical reads or structured outcome/diff. |
+| AD-4 | Append-only, reviewable audit and export | Partial | `database/016_identity_audit_controls.sql`, `server/audit.ts`, `web/audit.tsx`, `test/identity-audit.test.mjs`: append-only events with structured outcomes and changes, clinical visit reads, denied permissions, sign-ins, filtered review and audited CSV export. Coverage beyond implemented clinical views and workflows is not verified. |
 | AD-5 | Public integration API and webhooks | Partial | `server/main.ts`: versioned staff REST and Swagger; no external API credentials, scopes or webhooks. |
 | AD-6 | Localized formats, units and languages | Partial | `web/api.ts` and `server/scheduling.ts` handle currency and clinic time zone; US English and kg-only inputs, no locale settings. |
 | AD-7 | Accessible clinic branding and logo | Partial | `server/admin.ts`, `web/admin.tsx`, `web/app.tsx`, `web/visit.tsx`, `server/reminder-providers.ts`: logo type/size, theme preview/save/reset, staff theme, receipts and outbound SMTP; custom colors are checked for hex syntax, not accessible contrast. |
@@ -282,7 +282,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | NF-1 | Tablet-friendly web app on current major browsers | Partial | `web/style.css`, `index.html`: responsive web app; no current Chrome/Edge/Safari compatibility matrix verified. |
 | NF-2 | Search, page and calendar performance budgets | Missing | `documentation/architecture.md` proposes benchmarks; no reproducible benchmark results in `test/`. |
 | NF-3 | Availability, offline reading and queued check-in | Missing | `web/app.tsx` reconnects online streams; no service worker/offline schedule or uptime evidence. |
-| NF-4 | Secure transport/storage and strong staff identity | Partial | `server/auth.ts`, `shared/rbac.ts`: session expiry, secure-cookie support and roles; no deployed TLS/encryption evidence or MFA/SSO. |
+| NF-4 | Secure transport/storage and strong staff identity | Partial | `server/auth.ts`, `shared/rbac.ts`, `test/identity-audit.test.mjs`: absolute and configurable idle session expiry, secure-cookie support and scoped permission controls. Deployed TLS and at-rest encryption are not verified; MFA and SSO are not implemented. |
 | NF-5 | Processor separation and no stored raw card data | Partial | `README.md`, `server/visits.ts`: external-terminal references only, no raw card fields; hosted processing and PCI scope not verified. |
 | NF-6 | Configurable medical and controlled-drug retention | Missing | No policy enforcement or controlled-drug data lifecycle in `database/`. |
 | NF-7 | Privacy requests, exports/deletion and legal exceptions | Missing | No rights request or subject-data export/deletion workflow in `server/`. |

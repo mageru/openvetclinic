@@ -1,7 +1,7 @@
 import type { ClinicBranding } from '../shared/branding.js';
 import type { Price } from '../shared/billing.js';
 import type { Vitals } from '../shared/clinical.js';
-import { hasPermission, type Permission, type Role } from '../shared/rbac.js';
+import type { Permission, PermissionGrant, Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
 
@@ -15,6 +15,36 @@ export interface AuthUser {
   permissions: readonly Permission[];
 }
 
+export interface SessionInfo {
+  expires_at: string;
+  idle_timeout_seconds: number;
+}
+export interface StaffSession {
+  created_at: string;
+  last_activity_at: string;
+  expires_at: string;
+  current: boolean;
+}
+export interface TokenInfo {
+  purpose: 'invite' | 'recovery';
+  expires_at: string;
+}
+export type AuditOutcome = 'success' | 'denied' | 'failure';
+export interface AuditEvent {
+  id: string;
+  occurred_at: string;
+  actor_id: string | null;
+  actor_name: string | null;
+  actor_email: string | null;
+  actor_role: Role | null;
+  action: string;
+  outcome: AuditOutcome;
+  subject_id: string;
+  subject_type: string | null;
+  reason: string | null;
+  metadata: Record<string, unknown>;
+}
+
 export interface StaffMember {
   id: string;
   name: string;
@@ -22,6 +52,8 @@ export interface StaffMember {
   role: Role;
   active: boolean;
   created_at: string;
+  grants: PermissionGrant[];
+  active_session_count: number;
 }
 
 export interface ClinicStaffOption {
@@ -205,18 +237,28 @@ export class ApiError extends Error {
 }
 
 export function can(user: AuthUser | undefined, permission: Permission): boolean {
-  return user ? hasPermission(user.role, permission) : true;
+  return user ? user.permissions.includes(permission) : true;
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false } = {}): Promise<T> {
   const payload = body !== undefined ? body : (!['GET', 'HEAD', 'OPTIONS'].includes(method) ? {} : undefined);
   const response = await fetch('/api/v1/' + path, {
     method,
     credentials: 'same-origin',
-    ...(payload !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}),
+    headers: {
+      ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      ...(passive ? { 'X-OVC-Passive': '1' } : {}),
+    },
+    ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
   });
   const result = await response.json();
-  if (!response.ok) throw new ApiError(result.message ?? 'The operation could not be completed.', response.status);
+  if (!response.ok) {
+    const error = new ApiError(result.message ?? 'The operation could not be completed.', response.status);
+    if (response.status === 401 && /^Your session (expired|timed out)/.test(error.message)) {
+      window.dispatchEvent(new CustomEvent('ovc:session-expired', { detail: error.message }));
+    }
+    throw error;
+  }
   return result;
 }
 

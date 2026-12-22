@@ -5,10 +5,13 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  HttpCode,
   Param,
   Post,
   Put,
 } from '@nestjs/common';
+import { randomBytes } from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import {
   DEFAULT_BRANDING,
@@ -19,8 +22,9 @@ import {
   THEME_PRESET_IDS,
   type ClinicBranding,
 } from '../shared/branding.js';
-import { ROLES, type Role } from '../shared/rbac.js';
-import { CurrentUser, hashPassword, Public, RequirePermission, sessionRevocations, type AuthUser } from './auth.js';
+import { canManageStaffRole, PERMISSIONS, ROLES, type Role } from '../shared/rbac.js';
+import { activeSessionCondition, CurrentUser, hashPassword, hashToken, invalidateStaffTokens, loadPermissionGrants,
+  Public, RequirePermission, sessionRevocations, type AuthUser } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { found, id, parse, required, text } from './validation.js';
 
@@ -30,7 +34,7 @@ const createStaffSchema = z.object({
   name: required(100),
   email: z.string().trim().email().max(254),
   role: roleSchema,
-  password: z.string().min(8).max(200),
+  password: z.string().min(8).max(200).optional(),
 });
 
 const updateStaffSchema = z.object({
@@ -73,6 +77,29 @@ const brandingSchema = z.object({
 });
 
 const staffFields = 'id, name, email, role, active, created_at';
+const grantsSchema = z.object({
+  grants: z.array(z.object({ permission: z.enum(PERMISSIONS), effect: z.enum(['grant', 'revoke']),
+    reason: text(300).default('') })).max(PERMISSIONS.length)
+    .refine(grants => new Set(grants.map(grant => grant.permission)).size === grants.length,
+      'Each permission can only appear once.'),
+});
+const purposeSchema = z.object({ purpose: z.enum(['invite', 'recovery']) });
+
+async function lockStaff(db: PoolClient, staffId: string) {
+  const { rows: [target] } = await db.query<{ id: string; role: Role; active: boolean; email: string }>(
+    'SELECT id, role, active, email FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+    [...scope, staffId],
+  );
+  return found(target, 'Staff member');
+}
+
+async function requireStaffManager(db: PoolClient, user: AuthUser, target: { id: string; role: Role }) {
+  const grants = await loadPermissionGrants(db, target.id);
+  if (!canManageStaffRole(user, target.role, grants)) {
+    throw new ForbiddenException('You cannot manage an account with permissions you do not have.');
+  }
+  return grants;
+}
 
 export async function loadBranding(): Promise<ClinicBranding> {
   const { rows: [row] } = await pool.query<ClinicBranding>(`
@@ -151,9 +178,16 @@ export class AdminController {
   @Get('staff')
   async listStaff() {
     return (await pool.query(`
-      SELECT ${staffFields}
-      FROM identity.staff
-      WHERE tenant_id=$1 AND location_id=$2
+      SELECT ${staffFields},
+        COALESCE((SELECT json_agg(g ORDER BY g.permission) FROM (
+          SELECT permission, effect, reason FROM identity.staff_permission_grant
+          WHERE (tenant_id,location_id,staff_id)=(s.tenant_id,s.location_id,s.id)
+        ) g), '[]') AS grants,
+        (SELECT count(*)::int FROM identity.session
+          WHERE (tenant_id,location_id,staff_id)=(s.tenant_id,s.location_id,s.id)
+            AND ${activeSessionCondition}) AS active_session_count
+      FROM identity.staff s
+      WHERE s.tenant_id=$1 AND s.location_id=$2
       ORDER BY CASE role
         WHEN 'admin' THEN 1
         WHEN 'manager' THEN 2
@@ -170,17 +204,18 @@ export class AdminController {
   @Post('staff')
   async createStaff(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const input = parse(createStaffSchema, raw);
-    if (input.role === 'admin' && user.role !== 'admin') {
-      throw new ForbiddenException('Only an Admin can assign the Admin role.');
+    if (!canManageStaffRole(user, input.role)) {
+      throw new ForbiddenException('You cannot assign a role with permissions you do not have.');
     }
-    const passwordHash = await hashPassword(input.password);
+    const passwordHash = input.password ? await hashPassword(input.password) : '';
     return transaction(async (db) => {
       const { rows: [created] } = await db.query(`
-        INSERT INTO identity.staff (tenant_id, location_id, name, email, role, password_hash)
-        VALUES ($1, $2, $3, $4, $5, $6)
+        INSERT INTO identity.staff (tenant_id, location_id, name, email, role, password_hash, active)
+        VALUES ($1, $2, $3, $4, $5, $6, $7)
         RETURNING ${staffFields}
-      `, [...scope, input.name, input.email.toLowerCase(), input.role, passwordHash]);
-      await audit(db, user.id, 'staff.created', created.id);
+      `, [...scope, input.name, input.email.toLowerCase(), input.role, passwordHash, Boolean(input.password)]);
+      await audit(db, user.id, 'staff.created', created.id, { subjectType: 'staff',
+        metadata: { role: created.role, active: created.active } });
       return created;
     }).catch(handleStaffError);
   }
@@ -198,14 +233,11 @@ export class AdminController {
             scope,
           )
         : { rows: [] as { id: string }[] };
-      const { rows: [existing] } = await db.query<{ id: string; role: Role; active: boolean }>(
-        'SELECT id, role, active FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
-        [...scope, staffId],
-      );
-      const target = found(existing, 'Staff member');
+      const target = await lockStaff(db, staffId);
+      const grants = await requireStaffManager(db, user, target);
 
-      if ((target.role === 'admin' || input.role === 'admin') && user.role !== 'admin') {
-        throw new ForbiddenException('Only an Admin can manage Admin accounts or assign the Admin role.');
+      if (!canManageStaffRole(user, input.role, grants)) {
+        throw new ForbiddenException('You cannot assign a role with permissions you do not have.');
       }
 
       const removingAdmin = target.role === 'admin' && target.active && (input.role !== 'admin' || !input.active);
@@ -215,6 +247,11 @@ export class AdminController {
 
       if (staffId === user.id && !input.active) {
         throw new BadRequestException('You cannot deactivate your own account while signed in.');
+      }
+      if (input.active && !target.active && !newPassword) {
+        const { rowCount } = await db.query(`SELECT 1 FROM identity.staff
+          WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND password_hash <> ''`, [...scope, staffId]);
+        if (!rowCount) throw new ConflictException('Set an initial password or use an invitation to activate this account.');
       }
 
       const { rows: [updated] } = await db.query(`
@@ -232,12 +269,90 @@ export class AdminController {
         );
       }
 
-      await audit(db, user.id, 'staff.updated', staffId);
+      if (target.active !== input.active || target.role !== input.role ||
+          target.email.toLowerCase() !== input.email.toLowerCase() || newPassword !== null) {
+        await invalidateStaffTokens(db, staffId);
+      }
+      if (input.role === 'admin' && target.role !== 'admin') {
+        await db.query('DELETE FROM identity.staff_permission_grant WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3',
+          [...scope, staffId]);
+      }
+      await audit(db, user.id, 'staff.updated', staffId, {
+        subjectType: 'staff',
+        actor: { name: user.name, email: user.email, role: user.role },
+        metadata: {
+          before: { role: target.role, active: target.active }, after: { role: updated.role, active: updated.active },
+          password_changed: newPassword !== null,
+        },
+      });
       return updated;
     }).catch(handleStaffError);
-    if (!input.active || newPassword !== null) {
-      sessionRevocations.next({ staffId });
-    }
+    sessionRevocations.next({ staffId });
     return result;
+  }
+
+  @RequirePermission('staff.manage')
+  @Put('staff/:staffId/grants')
+  async updateGrants(@CurrentUser() user: AuthUser, @Param('staffId') rawId: string, @Body() raw: unknown) {
+    if (user.role !== 'admin') throw new ForbiddenException('Only an Admin can update permission grants.');
+    const staffId = parse(id, rawId);
+    const { grants } = parse(grantsSchema, raw);
+    const result = await transaction(async db => {
+      const target = await lockStaff(db, staffId);
+      if (target.role === 'admin') throw new ForbiddenException('Admins always have all permissions.');
+      const before = await loadPermissionGrants(db, staffId);
+      await db.query('DELETE FROM identity.staff_permission_grant WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3',
+        [...scope, staffId]);
+      await db.query(`INSERT INTO identity.staff_permission_grant
+        (tenant_id,location_id,staff_id,granted_by,permission,effect,reason)
+        SELECT $1,$2,$3,$4,permission,effect,reason
+        FROM jsonb_to_recordset($5::jsonb) AS g(permission text,effect text,reason text)`,
+      [...scope, staffId, user.id, JSON.stringify(grants)]);
+      const after = await loadPermissionGrants(db, staffId);
+      await invalidateStaffTokens(db, staffId);
+      await audit(db, user.id, 'staff.grants_updated', staffId, { subjectType: 'staff', metadata: { before, after } });
+      return { grants: after };
+    });
+    sessionRevocations.next({ staffId });
+    return result;
+  }
+
+  @RequirePermission('staff.manage')
+  @Post('staff/:staffId/tokens')
+  async issueToken(@CurrentUser() user: AuthUser, @Param('staffId') rawId: string, @Body() raw: unknown) {
+    const staffId = parse(id, rawId);
+    const { purpose } = parse(purposeSchema, raw);
+    const token = randomBytes(32).toString('base64url');
+    return transaction(async db => {
+      const target = await lockStaff(db, staffId);
+      await requireStaffManager(db, user, target);
+      if (target.active !== (purpose === 'recovery')) {
+        throw new ConflictException('Invite links are for inactive accounts; recovery links are for active accounts.');
+      }
+      await invalidateStaffTokens(db, staffId);
+      const { rows: [{ expires_at }] } = await db.query(`INSERT INTO identity.staff_token
+        (token_hash,tenant_id,location_id,staff_id,purpose,created_by,expires_at)
+        VALUES ($1,$2,$3,$4,$5,$6,now() + interval '24 hours') RETURNING expires_at`,
+      [hashToken(token), ...scope, staffId, purpose, user.id]);
+      await audit(db, user.id, purpose === 'invite' ? 'staff.invited' : 'auth.recovery_issued', staffId, { subjectType: 'staff' });
+      return { token, purpose, expires_at, path: '#token/' + token };
+    });
+  }
+
+  @RequirePermission('staff.manage')
+  @Post('staff/:staffId/sessions/revoke')
+  @HttpCode(200)
+  async revokeStaffSessions(@CurrentUser() user: AuthUser, @Param('staffId') rawId: string) {
+    const staffId = parse(id, rawId);
+    const revoked = await transaction(async db => {
+      const target = await lockStaff(db, staffId);
+      await requireStaffManager(db, user, target);
+      const { rowCount } = await db.query(`UPDATE identity.session SET revoked_at=now()
+        WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 AND revoked_at IS NULL`, [...scope, staffId]);
+      await audit(db, user.id, 'staff.sessions_revoked', staffId, { subjectType: 'staff', metadata: { count: rowCount } });
+      return rowCount;
+    });
+    sessionRevocations.next({ staffId });
+    return { revoked };
   }
 }

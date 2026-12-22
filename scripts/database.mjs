@@ -54,6 +54,10 @@ try {
           'UPDATE identity.session SET revoked_at = now() WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 AND revoked_at IS NULL',
           [loc.tenant_id, loc.location_id, updated.id],
         );
+        await client.query(
+          'UPDATE identity.staff_token SET used_at=now() WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 AND used_at IS NULL',
+          [loc.tenant_id, loc.location_id, updated.id],
+        );
       } else {
         await client.query(`
           INSERT INTO identity.staff (tenant_id, location_id, name, email, role, password_hash, active)

@@ -2,6 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Param, P
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { photoDataUrl } from '../shared/clinical.js';
+import { patientRegistryPermissions } from '../shared/rbac.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { date, found, id, parse, required, text } from './validation.js';
@@ -45,13 +46,19 @@ export class RegistryController {
     const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
     const digits = query.replace(/\D/g, '');
     const phone = /^[\d()+ .-]+$/.test(query) ? digits : '';
+    if (user.role === 'accounting' && !patientRegistryPermissions.some(permission => user.permissions.includes(permission))) {
+      return (await pool.query(`SELECT id, name, email, phone, '[]'::json AS patients
+        FROM registry.client WHERE tenant_id=$1 AND (
+          name ILIKE $2 OR email ILIKE $2 OR ($3 <> '' AND phone_digits LIKE '%' || $3 || '%'))
+        ORDER BY name, id LIMIT 100`, [tenant, pattern, phone])).rows;
+    }
     return (await pool.query(`
       SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms, c.appointment_contact, c.version,
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
           (SELECT ${user.role === 'kennel' ? patientDemographics : patientFields}
            FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
       FROM registry.client c WHERE c.tenant_id=$1 AND (
-        c.name ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')
+        c.name ILIKE $2 OR c.email ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')
         OR EXISTS (SELECT FROM registry.patient p WHERE p.tenant_id=c.tenant_id AND p.client_id=c.id
           AND (p.name ILIKE $2 OR p.microchip ILIKE $2)))
       ORDER BY c.name, c.id LIMIT 100`, [tenant, pattern, phone])).rows;

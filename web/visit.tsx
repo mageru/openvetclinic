@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { amount, variance, type Charge, type Estimate } from '../shared/billing.js';
 import { vitalsFields, type VitalKey, type Vitals } from '../shared/clinical.js';
+import { patientRegistryPermissions } from '../shared/rbac.js';
 import { isWeightWarning, parseWeight, weightDeviation, weightError } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, methods, money } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Note, Receipt } from './api.js';
@@ -33,7 +34,7 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
   }, [mode]);
   useEffect(() => {
     let current = true;
-    api<Appointment>('appointments/' + id).then(a => { if (current) setAppointment(a); })
+    api<Appointment>('appointments/' + id, 'GET', undefined, { passive: true }).then(a => { if (current) setAppointment(a); })
       .catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
   }, [id, checkoutRevision, focused]);
@@ -46,7 +47,8 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
     {!appointment && !error && <p role="status">Loading visit…</p>}
     {appointment && <>
       <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species} status={appointment.status}
-        revision={identityRevision + checkoutRevision + focused} chartLink={can(user, 'clinical.read')} />
+        revision={identityRevision + checkoutRevision + focused} chartLink={can(user, 'clinical.read')}
+        showDetails={can(user, 'clients.read') && (user.role !== 'accounting' || patientRegistryPermissions.some(permission => can(user, permission)))} />
       {mode === 'visit' ? <div className="billing-stack"><Notes appointment={appointment} user={user} onSave={() => refreshIdentity(value => value + 1)} />
         {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
         : <Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
@@ -180,7 +182,7 @@ function useCharges(id: string, revision: number) {
   const [changes, refresh] = useState(0);
   useEffect(() => {
     let current = true;
-    api<DraftCharges>('appointments/' + id + '/charges').then(next => {
+    api<DraftCharges>('appointments/' + id + '/charges', 'GET', undefined, { passive: true }).then(next => {
       if (current) { setDraft(next); setError(''); }
     }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
@@ -216,6 +218,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const { method } = draft;
   const [receipt, setReceipt] = useState<Receipt | null>();
   const [noteSigned, setNoteSigned] = useState(false);
+  const [estimateVersion, setEstimateVersion] = useState<number | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -226,9 +229,10 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   useEffect(() => {
     if (busy) return;
     let current = true;
-    api<{ receipt: Receipt | null; note_signed: boolean }>(path).then(result => {
+    api<{ receipt: Receipt | null; note_signed: boolean; estimate_version?: number | null }>(path, 'GET', undefined, { passive: true }).then(result => {
       if (!current) return;
       setReceipt(result.receipt); setNoteSigned(result.note_signed);
+      setEstimateVersion(result.estimate_version ?? null);
       if (result.receipt) writeDraft(draftKey);
     })
       .catch(e => { if (current) setError(errorText(e)); });
@@ -253,7 +257,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const customTotal = invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
   const review = approved ? variance(approved, charges, invoiceLines) : null;
   const reviewKey = JSON.stringify([approved?.version, charges.map(row => row.id), invoiceLines]);
-  const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== approved?.version);
+  const currentEstimateVersion = can(user, 'estimate.read') ? approved?.version ?? null : estimateVersion;
+  const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== currentEstimateVersion);
   const total = recorded && invoiceLines.length === lines.length
     ? charges.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, customTotal) : null;
   const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || charges.length + lines.length > 50
@@ -266,7 +271,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     try {
       setReceipt(await api<Receipt>(path, 'POST', {
         version: appointment.version, method: total === 0 ? undefined : method, lines: invoiceLines, acknowledge_unsigned: acknowledgeUnsigned,
-        charge_ids: charges.map(row => row.id), estimate_version: approved?.version ?? null,
+        charge_ids: charges.map(row => row.id), estimate_version: currentEstimateVersion,
         acknowledge_variance: acceptedReview === reviewKey,
       }));
       writeDraft(draftKey);

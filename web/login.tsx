@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, errorText, type AuthUser, type ClinicBranding, type Role } from './api.js';
+import { api, errorText, type AuthUser, type ClinicBranding, type Role, type TokenInfo } from './api.js';
 import { ROLE_META } from '../shared/rbac.js';
 import { Alert, Icon, RoleBadge } from './ui.js';
 
@@ -13,8 +13,9 @@ const DEMO_ACCOUNTS: { email: string; name: string; role: Role }[] = [
   { email: 'sam@willowcreek.vet', name: 'Sam Patel', role: 'kennel' },
 ];
 
-export function LoginScreen({ branding, onLogin }: {
+export function LoginScreen({ branding, notice, onLogin }: {
   branding?: ClinicBranding;
+  notice?: string;
   onLogin: (user: AuthUser) => void;
 }) {
   const [email, setEmail] = useState('');
@@ -63,7 +64,8 @@ export function LoginScreen({ branding, onLogin }: {
             <input name="password" type="password" autoComplete="current-password" required placeholder="Enter your password"
               value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
           </label>
-          <Alert error={error} />
+          <Alert error={error || (notice?.startsWith('Your session') ? notice : '')} />
+          {!error && notice && !notice.startsWith('Your session') && <p role="status">{notice}</p>}
           <button className="btn primary login-submit" disabled={busy}>
             <Icon name="lock" size={17} /> {busy ? 'Signing in…' : 'Sign in'}
           </button>
@@ -89,5 +91,56 @@ export function LoginScreen({ branding, onLogin }: {
         </div>
       </section>
     </div>
+  </div>;
+}
+
+export function TokenScreen({ token, branding, onCompleted }: {
+  token: string; branding?: ClinicBranding; onCompleted: () => void;
+}) {
+  const [info, setInfo] = useState<TokenInfo>();
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    api<TokenInfo>('auth/token-info?' + new URLSearchParams({ token })).then(value => {
+      if (current) setInfo(value);
+    }).catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, [token]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const values = new FormData(event.currentTarget);
+    if (values.get('password') !== values.get('confirm')) { setError('Passwords do not match.'); return; }
+    setError('');
+    setBusy(true);
+    try {
+      await api('auth/complete-token', 'POST', { token, password: values.get('password') });
+      onCompleted();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="login-shell">
+    <section className="panel login-card">
+      <div className="login-brand">
+        <img className="login-logo" src={branding?.logo_data_url ?? '/clinic.svg'} alt="" />
+        <div><h1>{info?.purpose === 'invite' ? 'Accept staff invitation' : 'Reset staff password'}</h1>
+          <small>{branding?.clinic_name ?? 'OpenVetClinic'}</small></div>
+      </div>
+      {!info && !error && <p role="status">Checking your link…</p>}
+      <Alert error={error} />
+      {info && <form className="login-form" onSubmit={submit}>
+        <p className="muted">Choose a password of at least 8 characters.</p>
+        <label>New password<input name="password" type="password" autoComplete="new-password" required minLength={8} maxLength={200} disabled={busy} /></label>
+        <label>Confirm password<input name="confirm" type="password" autoComplete="new-password" required minLength={8} maxLength={200} disabled={busy} /></label>
+        <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save password'}</button>
+      </form>}
+      <p><a href="#overview">Back to sign in</a></p>
+    </section>
   </div>;
 }
