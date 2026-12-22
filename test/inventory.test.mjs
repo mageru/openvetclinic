@@ -148,6 +148,23 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     assert.deepEqual(report.expiring.map(row => [row.lot_number,row.on_hand]), [['SOON',1]]);
     assert.equal((await request(reportPath + '&location_id=' + annex)).rows.find(row => row.item_id === item).closing, 3);
     assert.equal((await request(reportPath)).rows.find(row => row.item_id === item).closing, 10);
+
+    const { rows: [nextVisit] } = await db.query("SELECT id,version FROM scheduling.appointment WHERE status='with_doctor' LIMIT 1");
+    const nextPath = 'appointments/' + nextVisit.id;
+    const ready = await request(nextPath + '/status', 200, 'POST', { version: nextVisit.version, status: 'ready_for_checkout' });
+    const secondService = (await request('catalog')).find(row => row.kind === 'service' && row.id !== service.id
+      && row.fees.some(fee => fee.level === 'standard'));
+    const { id: largeKit } = await request('catalog', 201, 'POST', { ...kit, code: 'MULTI-KIT',
+      components: [{ item_id: service.id, quantity: 1 }, { item_id: secondService.id, quantity: 1 }] });
+    const chargeIds = [];
+    for (let i = 0; i < 26; i++) {
+      const row = await request(nextPath + '/charges', 201, 'POST', { item_id: largeKit, level: 'standard', quantity: 1 });
+      chargeIds.push(row.id);
+    }
+    const expanded = await request(nextPath + '/checkout', 201, 'POST', {
+      version: ready.version, method: 'cash', acknowledge_unsigned: true, charge_ids: chargeIds,
+    });
+    assert.equal(expanded.lines.length, 52);
   } finally {
     if (server?.exitCode === null) {
       const exited = once(server, 'exit');

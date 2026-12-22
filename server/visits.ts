@@ -298,7 +298,6 @@ export class VisitsController {
         throw new ConflictException('The invoice total changed. Review the current checkout before recording payment.');
       }
       if (!posted.length) throw new ConflictException('Add at least one invoice line before checkout.');
-      if (posted.length > 50) throw new ConflictException('An invoice can have up to 50 lines after bundles are expanded.');
       if (total > 0 && !input.method && !input.payments) throw new ConflictException('Select a payment method before checkout.');
       const payments = input.payments ?? (input.method && total > 0 ? [{ method: input.method, amount_minor: total }] : []);
       const { rows: [invoice] } = await db.query(`
