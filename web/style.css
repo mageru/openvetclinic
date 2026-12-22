@@ -198,6 +198,13 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .note-state { background: #f4f0e6; color: #664d1a; }
 .note-state.signed { color: #225c3a; background: #e5f2e8; }
 .invoice-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.billing-stack { display: grid; gap: 16px; min-width: 0; }
+.billing-fields, .estimate-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); align-items: end; }
+.estimate-fields { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.billing-inline, .billing-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.billing-check input { width: auto; min-height: 0; }
+.price-source { display: block; margin-top: 3px; color: var(--muted); }
+.variance-review { background: var(--soft); border-radius: 9px; padding: 14px; margin-top: 16px; display: grid; gap: 8px; }
 .invoice-line { display: grid; grid-template-columns: minmax(0, 3fr) minmax(75px, 1fr) minmax(100px, 1fr) 44px; align-items: end; gap: 10px; margin-bottom: 12px; }
 .invoice-total { padding: 14px 0; margin: 14px 0; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .detail-panel > .invoice-total { margin: 0; padding: 14px 19px; }

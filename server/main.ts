@@ -7,12 +7,14 @@ import type { Request, Response, NextFunction } from 'express';
 import { fileURLToPath } from 'node:url';
 import { AdminController } from './admin.js';
 import { AuthController, AuthGuard } from './auth.js';
+import { CatalogController, EstimateController, ReconciliationController } from './billing.js';
 import { RegistryController } from './registry.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { VisitsController } from './visits.js';
 
 @Module({
-  controllers: [AuthController, AdminController, RegistryController, SchedulingController, VisitsController],
+  controllers: [AuthController, AdminController, RegistryController, SchedulingController, VisitsController,
+    CatalogController, EstimateController, ReconciliationController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

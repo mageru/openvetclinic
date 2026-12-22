@@ -86,6 +86,7 @@ test('login, RBAC across all clinic roles, staff management, and custom branding
     await call(kennel.cookie, 'appointments/' + checkedIn.id + '/visit', 403);
     await call(kennel.cookie, 'appointments/' + readyForCheckout.id + '/checkout', 403);
     await call(kennel.cookie, 'staff', 403);
+    await call(kennel.cookie, 'catalog', 403);
     await call(kennel.cookie, 'branding', 403, 'PUT', { ...publicBranding, clinic_name: 'Nope' });
 
     // Receptionist: can create clients & view checkout, cannot view/edit clinical SOAP notes or manage staff/branding
@@ -94,6 +95,20 @@ test('login, RBAC across all clinic roles, staff management, and custom branding
     await call(receptionist.cookie, 'appointments/' + checkedIn.id + '/visit', 403);
     await call(receptionist.cookie, 'appointments/' + readyForCheckout.id + '/checkout', 200);
     await call(receptionist.cookie, 'staff', 403);
+    await call(receptionist.cookie, 'catalog', 403, 'POST', {});
+    await call(receptionist.cookie, 'billing/reconciliation?date=' + today, 403);
+    const { result: catalog } = await call(receptionist.cookie, 'catalog', 200);
+    assert.ok(catalog.length);
+    const apptPath = 'appointments/' + readyForCheckout.id;
+    await call(receptionist.cookie, apptPath + '/charges', 403, 'POST', {
+      item_id: catalog[0].id, quantity: 1, level: 'standard', override: { unit_price_minor: 100, reason: 'Test' },
+    });
+    await call(receptionist.cookie, apptPath + '/checkout', 403, 'POST', {
+      version: readyForCheckout.version, method: 'cash', acknowledge_unsigned: true,
+      lines: [{ description: 'Exam', quantity: 1, unit_price_minor: 5000, override_reason: 'Test' }],
+    });
+    await call(tech.cookie, apptPath + '/estimates', 200);
+    await call(tech.cookie, apptPath + '/estimates/decision', 403, 'POST', {});
     await call(receptionist.cookie, 'branding', 403, 'PUT', { ...publicBranding, clinic_name: 'Nope' });
 
     // Technician: can draft SOAP note, CANNOT sign SOAP note, CANNOT book or access checkout
