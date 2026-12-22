@@ -8,6 +8,7 @@ import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermis
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
 import { availableCredit, clientAccountSettings, paymentList, recordPayments } from './payments.js';
+import { createInvoiceRecalls } from './recalls.js';
 import { recordTransition } from './scheduling.js';
 import { found, id, noRawCardData, parse, required, text, version } from './validation.js';
 
@@ -48,8 +49,10 @@ const checkout = z.object({
   .refine(value => !value.method || !value.payments, { message: 'Use either a payment method or split payments, not both.' });
 
 async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
-  return found((await db.query<{ id: string; client_id: string; status: string; version: number; currency: string; today: string }>(`
-    SELECT v.id, a.client_id, a.status, a.version, l.currency, (now() AT TIME ZONE l.time_zone)::date::text AS today FROM clinical.visit v
+  return found((await db.query<{ id: string; client_id: string; patient_id: string; visit_date: string; status: string; version: number; currency: string; today: string }>(`
+    SELECT v.id, a.client_id, a.patient_id, a.status, a.version, l.currency,
+      (a.starts_at AT TIME ZONE l.time_zone)::date::text AS visit_date,
+      (now() AT TIME ZONE l.time_zone)::date::text AS today FROM clinical.visit v
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
     JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
     WHERE v.tenant_id=$1 AND v.location_id=$2 AND v.appointment_id=$3` + (lock ? ' FOR UPDATE OF a' : ''),
@@ -218,6 +221,7 @@ export class VisitsController {
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
       await recordPayments(db, user.id, invoice.id, visit.client_id, total, payments);
+      await createInvoiceRecalls(db, user.id, visit, appointmentId, draft.map(line => line.item_id));
       await db.query("UPDATE scheduling.appointment SET status='checked_out',status_at=now(),version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id=$3",
         [...scope, appointmentId]);
       await audit(db, user.id, total > 0 ? 'invoice.posted' : 'invoice.closed_no_payment', invoice.id);

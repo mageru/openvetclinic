@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { renderReminder } from '../shared/reminders.js';
 import { api, errorText } from './api.js';
+import { RecallQueue, RecallRules } from './recalls.js';
 import { Alert, Dialog } from './ui.js';
 
 interface Rule {
@@ -9,7 +10,23 @@ interface Rule {
   confirmation_email: boolean; confirmation_sms: boolean; confirmation_lead_minutes: number; confirmation_template: string;
 }
 
+const sections = ['Appointment reminders', 'Recall rules', 'Due recalls & delivery'] as const;
+
 export function ReminderSettings({ clinicName }: { clinicName: string }) {
+  const [section, setSection] = useState<typeof sections[number]>(sections[0]);
+  return <>
+    <header className="page-head"><div><div className="eyebrow">CLINIC SETTINGS</div><h1>Reminders &amp; Recalls</h1>
+      <p>Manage appointment messages and follow-up for preventive care.</p></div></header>
+    <nav className="chart-sections" aria-label="Reminder sections">{sections.map(label =>
+      <button className="btn" type="button" key={label} aria-current={section === label ? 'page' : undefined}
+        onClick={() => setSection(label)}>{label}</button>)}</nav>
+    {section === 'Appointment reminders' && <AppointmentReminderSettings clinicName={clinicName} />}
+    {section === 'Recall rules' && <RecallRules />}
+    {section === 'Due recalls & delivery' && <RecallQueue />}
+  </>;
+}
+
+function AppointmentReminderSettings({ clinicName }: { clinicName: string }) {
   const [rules, setRules] = useState<Rule[]>();
   const [type, setType] = useState('');
   const [error, setError] = useState('');
@@ -22,10 +39,10 @@ export function ReminderSettings({ clinicName }: { clinicName: string }) {
   }, []);
   const selected = rules?.find(row => row.type_id === type);
   return <>
-    <header className="page-head"><div><div className="eyebrow">CLINIC SETTINGS</div><h1>Appointment reminders</h1>
-      <p>Choose when and how to send confirmations and reminders for each appointment type.</p></div></header>
     <Alert error={error} />
     <section className="panel reminder-settings">
+      <h2>Appointment reminders</h2>
+      <p>Choose when and how to send confirmations and reminders for each appointment type.</p>
       {!!rules?.length && <label>Appointment type<select value={type} onChange={e => setType(e.target.value)}>
         {rules.map(row => <option key={row.type_id} value={row.type_id}>{row.name}</option>)}
       </select></label>}

@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react';
 import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
 import { kgToLb } from '../shared/weight.js';
-import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient } from './api.js';
+import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues, type WeightReading } from './ui.js';
+import { VaccinesAndRecalls } from './vaccines.js';
 
 const timelineLabels = {
-  visit: 'Visit', note: 'SOAP note', ...entryKinds, invoice: 'Invoice',
+  visit: 'Visit', note: 'SOAP note', ...entryKinds, invoice: 'Invoice', recall: 'Preventive care recall',
 } as const;
 type TimelineKind = keyof typeof timelineLabels;
 type TimelineEntry = {
@@ -20,10 +21,12 @@ type Chart = {
   reminders: { id: string; channel: string; scheduled_at: string; starts_at: string; reason: string }[];
   entries: TimelineEntry[];
   weights: WeightReading[];
+  vaccinations: Vaccination[];
+  recalls: Recall[];
 };
-type ChartSection = 'summary' | 'timeline' | 'weights' | 'reminders' | 'identity';
+type ChartSection = 'summary' | 'timeline' | 'vaccines' | 'weights' | 'reminders' | 'identity';
 const sections: Record<ChartSection, string> = {
-  summary: 'Summary', timeline: 'Timeline', weights: 'Weight history', reminders: 'Reminders', identity: 'Demographics',
+  summary: 'Summary', timeline: 'Timeline', vaccines: 'Vaccines & Recalls', weights: 'Weight history', reminders: 'Reminders', identity: 'Demographics',
 };
 const categories = [
   ['allergy', 'Allergies'], ['problem', 'Active problems'], ['medication', 'Current medications'], ['alert', 'Safety alerts'],
@@ -138,6 +141,8 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
           </li>)} </ol> : <p className="muted">No timeline entries for this filter.</p> : !timelineError && <p role="status">Loading timeline…</p>}
       </section>}
       {section === 'weights' && <section className="panel chart-card"><h2>Weight history</h2><WeightHistory weights={chart.weights} detail /></section>}
+      {section === 'vaccines' && <VaccinesAndRecalls id={id} user={user} today={clinic.today} vaccinations={chart.vaccinations}
+        recalls={chart.recalls} onChange={() => setRevision(value => value + 1)} />}
       {section === 'reminders' && <section className="panel chart-card"><h2>Due reminders</h2><Reminders rows={chart.reminders} instant={instant} /></section>}
       {section === 'identity' && <section className="panel chart-card"><h2>Demographics and identifiers</h2>
         <dl className="chart-demographics">{([

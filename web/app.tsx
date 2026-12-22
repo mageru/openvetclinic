@@ -30,7 +30,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['team', 'Team & roles', 'shield', 'staff.read'],
   ['audit', 'Audit log', 'shield', 'audit.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
-  ['reminders', 'Reminders', 'clock', 'reminders.manage'],
+  ['reminders', 'Reminders & Recalls', 'clock', 'reminders.manage'],
 ];
 const route = () => (location.hash.slice(1) || 'overview').split('/', 2);
 

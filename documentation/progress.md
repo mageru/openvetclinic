@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **11 Done**, **48 Partial**, **79 Missing**, **27 In open PR**.
+**Summary:** 165 requirements — **11 Done**, **48 Partial**, **76 Missing**, **30 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -39,7 +39,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | PT-3 | Prominent allergies, problems, medications and alerts | In open PR | `server/chart.ts`, `web/ui.tsx`: structured active lists and legacy alerts in the sticky banner on chart, note, estimate, checkout, patient editing and boarding care details; resolved entries remain in history; `test/workflow.test.mjs`. |
 | PT-4 | Patient lifecycle and deceased suppression | Partial | `database/007_appointment_reminders.sql`, `server/registry.ts`: deceased flag suppresses reminders; no date/cause, inactive/transferred states or marketing workflow. |
 | PT-5 | Transfer ownership and retain history | Missing | `server/registry.ts` has no transfer action or ownership history. |
-| PT-6 | Vaccination history and signed certificates | Missing | No vaccine records or certificate workflow in `server/visits.ts`. |
+| PT-6 | Vaccination history and signed certificates | In open PR | `server/vaccines.ts`, `server/pdf.ts`, `web/vaccines.tsx`: chart vaccination history, rabies tags, and a veterinarian-signing workflow with downloadable vaccine/rabies PDFs. Covered in `test/vaccines-recalls.test.mjs`. |
 | PT-7 | Configurable species and breed lists | Partial | `web/registry.tsx`: exotic species suggestions and free text; no managed lists. |
 | PT-8 | Wellness plan enrollment and benefits | Missing | `server/billing.ts` has catalog and fee levels, not memberships or benefit redemption. |
 
@@ -151,8 +151,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| CM-1 | Product/service-triggered recall rules | Missing | `server/reminder-settings.ts` rules are appointment-type based, not tied to clinical services. |
-| CM-2 | Service recall escalation and postcard export | Missing | `server/reminder-providers.ts` supplies appointment email/SMS transport, but no service recall delivery, escalation or postcard export exists. |
+| CM-1 | Product/service-triggered recall rules | In open PR | `server/recalls.ts`, `server/visits.ts`, `web/recalls.tsx`: catalog rules create follow-up after vaccination or invoice checkout; renewed care supersedes the prior open recall. Covered in `test/vaccines-recalls.test.mjs`. |
+| CM-2 | Service recall escalation and postcard export | In open PR | `server/recall-delivery.ts`, `server/run-reminders.ts`, `web/recalls.tsx`: staged email/SMS with consent checks, postcard CSV and delivery history. SMS history records provider acceptance, not delivery receipts; postcard CSV supplies contact details but no mailing address (not stored by the registry). Covered in `test/vaccines-recalls.test.mjs`. |
 | CM-3 | Shared two-way SMS inbox | Missing | `server/reminder-providers.ts` only sends outbound SMS. |
 | CM-4 | Client self-service portal | Missing | `web/app.tsx` provides the staff workspace only. |
 | CM-5 | Pre-visit forms in the clinical record | Missing | No client forms or intake submission routes in `server/`. |

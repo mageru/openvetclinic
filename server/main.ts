@@ -14,15 +14,18 @@ import { BoardingController } from './boarding.js';
 import { CatalogController, EstimateController, ReconciliationController } from './billing.js';
 import { PatientChartController } from './chart.js';
 import { PaymentsController } from './payments.js';
+import { RecallRulesController, RecallsController } from './recalls.js';
 import { RegistryController } from './registry.js';
 import { ReminderSettingsController } from './reminder-settings.js';
 import { RosterController } from './roster.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
+import { VaccinesController } from './vaccines.js';
 import { VisitsController } from './visits.js';
 
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
-    AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController],
+    AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController,
+    VaccinesController, RecallRulesController, RecallsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}
