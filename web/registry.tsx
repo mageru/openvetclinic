@@ -124,7 +124,7 @@ function AccountLedger({ client, user, onClose }: { client: Client; user?: AuthU
               <label>Amount ({account.currency})<input name="amount" inputMode="decimal" placeholder="0.00" required /></label>
               <label>Payment method<select name="method">{depositMethods.map(method => <option key={method} value={method}>{methods[method]}</option>)}</select></label>
               <label>Payer name (optional)<input name="payer" maxLength={120} /></label>
-              <label>Processor reference (optional)<input name="reference" maxLength={160} placeholder="Reference only; no card numbers" /></label>
+              <label>Processor reference (optional)<input name="reference" maxLength={64} placeholder="Token only; no card data" /></label>
               <label>Note (optional)<input name="note" maxLength={500} /></label>
             </> : <>
               <label className="billing-check"><input type="checkbox" checked={exempt} onChange={e => setExempt(e.target.checked)} /> Tax-exempt client</label>

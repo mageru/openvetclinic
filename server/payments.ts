@@ -7,7 +7,9 @@ import { audit, scope, transaction } from './db.js';
 import { found, id, noRawCardData, parse, required, text } from './validation.js';
 
 const minor = z.number().int().positive().max(10 ** 13);
-const processorRef = noRawCardData(text(160)).optional();
+const processorRef = noRawCardData(z.string()).refine(
+  value => /^[A-Za-z0-9_.:-]{1,64}$/.test(value),
+  { message: 'Enter a processor-issued reference or token of up to 64 characters, with no spaces.' }).optional();
 const reason = noRawCardData(required(500));
 const payerName = noRawCardData(text(120)).optional();
 export const payment = z.object({

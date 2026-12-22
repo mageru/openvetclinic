@@ -83,10 +83,15 @@ test('immutable client ledger reconciles deposits, split payments, tax and corre
     const instructions = { version: taxable.version, acknowledge_unsigned: true, charge_ids: [taxableCharge.id, medicalCharge.id] };
     const creditTender = { method: 'account_credit', amount_minor: 4000, payer_name: 'Sofia Patel' };
     const cashTender = { method: 'cash', amount_minor: 3000, payer_name: 'Another household member' };
-    const cardTender = { method: 'external_card', amount_minor: 5000, payer_name: 'Sofia Patel', processor_ref: 'terminal-payment-abc' };
+    const cardTender = { method: 'external_card', amount_minor: 5000, payer_name: 'Sofia Patel', processor_ref: 'TERM-9012' };
     await request(visit + '/checkout', 409, 'POST', { ...instructions, payments: [{ ...cardTender, amount_minor: 12001 }] });
     assert.match((await request(visit + '/checkout', 409, 'POST', { ...instructions, payments: [{ ...creditTender, amount_minor: 4001 }] })).message, /available account credit/);
     assert.match((await request(visit + '/checkout', 400, 'POST', { ...instructions, payments: [{ ...cardTender, processor_ref: cardLike }] })).message, /raw card numbers/);
+    for (const processor_ref of ['Terminal receipt approved', ' TERM-9012', 'TERM-9012\n', '%BTEST^EXAMPLE?', 'T'.repeat(65)]) {
+      assert.match((await request(visit + '/checkout', 400, 'POST', {
+        ...instructions, payments: [{ ...cardTender, processor_ref }],
+      })).message, /processor-issued reference or token/);
+    }
     assert.equal((await request(visit + '/checkout')).receipt, null);
     const billed = await request(visit + '/checkout', 201, 'POST', { ...instructions, payments: [creditTender, cashTender, cardTender] }, receptionist);
     assert.equal(billed.tax_exempt, false);
@@ -95,6 +100,7 @@ test('immutable client ledger reconciles deposits, split payments, tax and corre
     assert.deepEqual(billed.payments.map(row => [row.method, row.amount_minor, row.payer_name]), [creditTender, cashTender, cardTender]
       .map(row => [row.method, String(row.amount_minor), row.payer_name]));
     assert.equal(billed.balance_due_minor, '0');
+    assert.equal(billed.payments[2].processor_ref, 'TERM-9012');
     assert.deepEqual((await request(visit + '/checkout')).receipt, billed);
     const invoice = 'invoices/' + billed.invoice_id;
     const paid = await request(clientPath + '/account');
@@ -151,7 +157,10 @@ test('immutable client ledger reconciles deposits, split payments, tax and corre
     const concurrent = await Promise.all([1, 2].map(() => fetchApi(other + '/payments', receptionist, 'POST',
       { payments: [{ method: 'account_credit', amount_minor: 1000 }] })));
     assert.deepEqual(concurrent.map(response => response.status).sort(), [201, 409]);
-    await request(other + '/payments', 201, 'POST', { payments: [{ method: 'card_not_present', amount_minor: 9000, processor_ref: 'hosted-abc' }] });
+    const hosted = await request(other + '/payments', 201, 'POST', {
+      payments: [{ method: 'card_not_present', amount_minor: 9000, processor_ref: 'pi_3Qx123_abc' }],
+    });
+    assert.equal(hosted.payments[0].processor_ref, 'pi_3Qx123_abc');
     const note = { amount_minor: 2500, reason: 'Service adjustment' };
     await request(other + '/credit-notes', 409, 'POST', { ...note, amount_minor: 10001 }, manager);
     const issued = await request(other + '/credit-notes', 201, 'POST', note, manager);
