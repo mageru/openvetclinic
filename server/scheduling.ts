@@ -202,17 +202,27 @@ export class SchedulingController {
     return transaction(async db => {
       const start = await localStart(db, input.date, input.time);
       const { rows: [updated] } = await db.query(`
-        UPDATE scheduling.appointment SET starts_at=$4, ends_at=$4::timestamptz+(ends_at-starts_at), version=version+1
-        WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND version=$5 AND status IN ('booked', 'confirmed')
-        RETURNING id, status, version, starts_at, ends_at`, [...scope, appointmentId, start, input.version]);
+        WITH original AS (
+          SELECT starts_at FROM scheduling.appointment
+          WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND version=$5 AND status IN ('booked', 'confirmed')
+          FOR UPDATE
+        )
+        UPDATE scheduling.appointment a
+        SET starts_at=$4, ends_at=$4::timestamptz+(a.ends_at-a.starts_at), version=a.version+1
+        FROM original WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
+        RETURNING a.id, a.status, a.version, a.starts_at, a.ends_at, original.starts_at<>a.starts_at AS time_changed`,
+      [...scope, appointmentId, start, input.version]);
       if (!updated) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
       }
+      const { time_changed, ...appointment } = updated;
       await audit(db, user.id, 'appointment.rescheduled', appointmentId);
-      await suppressReminders(db, appointmentId, 'Appointment rescheduled');
-      await queueReminders(db, appointmentId);
+      if (time_changed) {
+        await suppressReminders(db, appointmentId, 'Appointment rescheduled');
+        await queueReminders(db, appointmentId);
+      }
       await publishBoardChange(db);
-      return updated;
+      return appointment;
     }).catch(bookingConflict);
   }
 

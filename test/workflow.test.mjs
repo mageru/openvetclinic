@@ -143,10 +143,14 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
         assert.equal(sends, 1);
       } finally { await pool.end(); }
     `], { env: { ...env, TEST_APPOINTMENT_ID: delivery.id } });
-    const [sent] = await request(deliveryPath + '/reminders');
+    const sentHistory = await request(deliveryPath + '/reminders');
+    const [sent] = sentHistory;
     assert.equal(sent.status, 'sent');
     assert.equal(sent.attempts, 2);
     assert.ok(sent.sent_at);
+    const { version: confirmedVersion } = await request(deliveryPath);
+    await request(deliveryPath, 200, 'PATCH', { date: futureDay, time: deliveryBooking.time, version: confirmedVersion });
+    assert.deepEqual(await request(deliveryPath + '/reminders'), sentHistory);
     const pending = await request('appointments', 201, 'POST', { ...deliveryBooking, time: '17:30' });
     await request('clients/' + owner.id + '/patients/' + reminderPet.id, 200, 'PUT', { ...reminderPet, deceased: true });
     assert.equal((await request('appointments/' + pending.id + '/reminders'))[0].status, 'suppressed');
