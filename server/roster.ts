@@ -300,6 +300,7 @@ export class RosterController {
 
       let created = 0;
       let skipped = 0;
+      const flagged_appointments = [];
       const uniqueDays = [...new Set(input.days)].sort((a, b) => a - b);
       for (const offset of uniqueDays) {
         const shiftDate = addDays(input.week_start, offset);
@@ -312,11 +313,12 @@ export class RosterController {
         if (inserted) {
           created++;
           await audit(db, user.id, 'staff_shift.created', inserted.id);
+          flagged_appointments.push(...await flagAffectedAppointments(db, staff.id, staff.name, shiftDate, user.id));
         } else {
           skipped++;
         }
       }
-      return { created, skipped };
+      return { created, skipped, flagged_appointments };
     });
   }
 }
