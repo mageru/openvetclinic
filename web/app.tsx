@@ -8,12 +8,13 @@ import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.j
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
 import { LoginScreen } from './login.js';
 import { Registry } from './registry.js';
+import { ReminderSettings } from './reminders.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { Alert, Icon, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
 import './style.css';
 
-const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
+const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'users' | 'shield' | 'palette' | 'receipt' | 'clock', Permission?][] = [
   ['overview', 'Overview', 'home'],
   ['schedule', 'Schedule', 'calendar', 'appointments.read'],
   ['board', 'Status board', 'board', 'appointments.read'],
@@ -21,6 +22,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'users' | '
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
   ['team', 'Team & roles', 'shield', 'staff.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
+  ['reminders', 'Reminders', 'clock', 'reminders.manage'],
 ];
 const route = () => (location.hash.slice(1) || 'overview').split('/', 2);
 
@@ -226,6 +228,7 @@ function App() {
                 refresh();
               }} />
             : <AccessDenied />)}
+          {page === 'reminders' && (can(user, 'reminders.manage') ? <ReminderSettings clinicName={clinicDisplayName} /> : <AccessDenied />)}
           {(page === 'visit' || page === 'checkout') && id && (
             (page === 'visit' ? can(user, 'clinical.read') : can(user, 'billing.read'))
               ? <VisitScreen key={page + id} id={id} clinic={clinic} user={user} branding={branding} mode={page}
