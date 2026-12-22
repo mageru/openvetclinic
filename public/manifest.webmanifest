@@ -1,0 +1,11 @@
+{
+  "name": "OpenVetClinic",
+  "short_name": "OpenVetClinic",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f7f3",
+  "theme_color": "#173a2e",
+  "icons": [
+    { "src": "/clinic.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
