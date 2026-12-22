@@ -50,7 +50,7 @@ button, select { cursor: pointer; }
 .topbar { background: white; display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 61px; padding: 10px 32px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
 .topbar strong { color: #25382c; font-weight: 650; }
 .topbar-right { display: flex; align-items: center; gap: 10px; }
-.topbar-signout { display: none; }
+.btn.topbar-password, .btn.topbar-signout { display: none; }
 .slash { color: #68776f; padding: 0 10px; }
 .demo, .live, .note-state { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; background: var(--soft); color: var(--green); padding: 6px 11px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .demo i, .live i, .badge i, .lane i { width: 7px; height: 7px; background: currentColor; border-radius: 50%; display: inline-block; flex: none; }
@@ -258,7 +258,7 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
   .sidebar nav { display: flex; gap: 4px; overflow-x: auto; }
   .sidebar nav a { flex: none; padding: 8px; }
   .topbar { min-height: 47px; }
-  .topbar-signout { display: inline-flex; }
+  .btn.topbar-password, .btn.topbar-signout { display: inline-flex; }
   main { padding-top: 16px; }
   .login-layout { grid-template-columns: 1fr; }
   .color-pickers { grid-template-columns: 1fr; }

@@ -170,6 +170,9 @@ function App() {
           {page === 'visit' ? 'Visit notes' : page === 'checkout' ? 'Checkout' : nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
         <div className="topbar-right">
           <RoleBadge role={user.role} />
+          <button type="button" className="btn compact topbar-password" onClick={() => setPasswordModal(true)}>
+            <Icon name="lock" size={15} /> Password
+          </button>
           <button type="button" className="btn compact topbar-signout" onClick={() => void signOut()}>
             <Icon name="logout" size={15} /> Sign out
           </button>
