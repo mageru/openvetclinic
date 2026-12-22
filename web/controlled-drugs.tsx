@@ -94,8 +94,9 @@ function Ledger({ bottle, user, clinic, revision, refresh }: {
     {!rows ? !error && <p role="status">Loading bottle activity…</p> : rows.length === 0 ? <p>No movements or counts recorded.</p> :
       <div className="table-scroll"><table><thead><tr><th>Activity</th><th>Amount</th><th>Balance after</th>
         <th>Recorded by</th><th>Witness</th></tr></thead><tbody>{rows.map(row => <tr key={row.id}>
-        <td><strong>{kinds[row.kind]}</strong>{row.discrepancy && row.witnessed_at && <span className="error">Count discrepancy</span>}
-          <br />{row.patient_name && <>{row.patient_name} · {row.client_name}<br /></>}{row.reference}</td>
+        <td><div><strong>{kinds[row.kind]}</strong></div>
+          {row.discrepancy && row.witnessed_at && <div className="error controlled-discrepancy">Count discrepancy</div>}
+          {row.patient_name && <div>{row.patient_name} · {row.client_name}</div>}{row.reference}</td>
         <td>{amountText(row.amount, bottle.unit)}</td>
         <td>{row.witnessed_at ? amountText(row.balance_after, bottle.unit) : 'Pending'}</td>
         <td>{row.actor_name}<br />{instant(row.created_at)}</td>
