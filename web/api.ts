@@ -1,5 +1,5 @@
 import type { ClinicBranding } from '../shared/branding.js';
-import type { Price } from '../shared/billing.js';
+import type { PaymentMethod, Price } from '../shared/billing.js';
 import { hasPermission, type Permission, type Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
@@ -62,6 +62,7 @@ export const labels: Record<Status, string> = {
 };
 export interface Appointment {
   id: string; patient_id: string; client_id: string; patient: string; client: string;
+  tax_exempt: boolean;
   provider_id: string; provider: string; provider_role: 'veterinarian' | 'technician';
   technician_id: string | null; technician: string | null;
   type_id: string; type: string; type_color: string; requires_technician: boolean;
@@ -186,13 +187,50 @@ export interface Note {
   weight_kg: string | null; signed_at: string | null; updated_at?: string;
 }
 export interface Receipt {
-  invoice_number: string; currency: string; total_minor: string; method: keyof typeof methods | null;
+  invoice_id: string; client_id: string; tax_exempt: boolean; balance_due_minor: string;
+  invoice_number: string; currency: string; total_minor: string; method: PaymentMethod | null;
   posted_at: string; recorded_at: string | null;
+  amount_minor: string | null; paid_minor: string; refunded_minor: string; credit_minor: string;
+  voided_at: string | null; void_reason: string | null;
+  payments: PaymentEntry[];
+  refunds: (Omit<PaymentEntry, 'payer_name'> & { payment_id: string | null; reason: string; tax_minor: string })[];
+  credit_notes: { id: string; amount_minor: string; tax_minor: string; credit_minor: string; reason: string; recorded_at: string }[];
   lines: { position: number; description: string; quantity: number; unit_price_minor: string; total_minor: string;
     amount_minor: string; fee_minor: string; discount_minor: string; tax_minor: string;
     price_snapshot: Price | null; override_reason: string | null }[];
 }
-export const methods = { cash: 'Cash', check: 'Check', external_card: 'Card paid externally' };
+export interface PaymentEntry {
+  id: string; method: PaymentMethod; amount_minor: string; payer_name: string | null; processor_ref: string | null; recorded_at: string;
+}
+export interface LedgerEntry {
+  id: string; kind: 'deposit' | 'payment' | 'refund' | 'credit_note' | 'void';
+  invoice_number: string | null; amount_minor: string; method: PaymentMethod | null; payer_name: string | null;
+  processor_ref: string | null; reason: string | null; tax_minor: string | null; credit_minor: string | null; recorded_at: string;
+}
+export interface ClientAccount {
+  currency: string; tax_exempt: boolean; tax_exempt_reason: string | null;
+  balance_due_minor: string; available_credit_minor: string; total_deposits_minor: string;
+  invoices: { id: string; appointment_id: string; invoice_number: string; total_minor: string;
+    balance_due_minor: string; status: 'paid' | 'partial' | 'unpaid' | 'voided' }[];
+  ledger: LedgerEntry[];
+}
+export interface Reconciliation extends Record<PaymentMethod, string> {
+  deposits: string; refunds: string;
+  deposits_by_method: Record<PaymentMethod, string>; refunds_by_method: Record<PaymentMethod, string>;
+}
+export const methods: Record<PaymentMethod, string> = {
+  cash: 'Cash', check: 'Check', external_card: 'Card paid externally (terminal)',
+  card_not_present: 'Card not present (hosted processor)', gift_card: 'Gift card', account_credit: 'Account credit',
+};
+export const ledgerLabels: Record<LedgerEntry['kind'], string> = {
+  payment: 'Payment', deposit: 'Deposit', refund: 'Refund', credit_note: 'Credit note', void: 'Invoice voided',
+};
+export function positiveMinor(value: string) {
+  const match = /^(\d{1,12})(?:\.(\d{1,2}))?$/.exec(value.trim());
+  if (!match) return null;
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'));
+  return cents > 0 && cents <= 10 ** 13 ? cents : null;
+}
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }

@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { amount, catalogKinds, estimateLines, feeLevels, range, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
-import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic } from './api.js';
+import { amount, catalogKinds, estimateLines, feeLevels, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
+import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic, type Reconciliation } from './api.js';
 import { Alert, Dialog, PatientBanner } from './ui.js';
 
 const levelLabel = (level: FeeLevel) => ({ standard: 'Standard', after_hours: 'After hours', staff: 'Staff', shelter: 'Shelter / rescue' })[level];
+const taxLabels = { standard: 'Standard', medical_exempt: 'Medical exempt', retail: 'Retail', reduced: 'Reduced' };
 const cents = (input: FormData, key: string) => Math.round(Number(input.get(key)) * 100);
 const formData = (event: FormEvent<HTMLFormElement>) => {
   event.preventDefault();
@@ -21,10 +22,11 @@ function PriceSource({ price }: { price: Price }) {
     {price.override_reason && ' · Override: ' + price.override_reason}</small>;
 }
 
-function Adjustment({ price, quantity, currency }: { price: Price; quantity: number; currency: string }) {
-  const { fee_minor, discount_minor, tax_minor } = amount(price, quantity);
+function Adjustment({ price, quantity, currency, taxExempt }: { price: Price; quantity: number; currency: string; taxExempt?: boolean }) {
+  const { fee_minor, discount_minor, tax_minor } = amount(price, quantity, { taxExempt });
   return <small className="price-source">
     Fee {money(fee_minor, currency)} · Discount {money(discount_minor, currency)} · Tax {money(tax_minor, currency)}
+    {taxExempt ? ' (client exempt)' : price.tax_category === 'medical_exempt' ? ' (medical exempt)' : ''}
   </small>;
 }
 
@@ -66,7 +68,7 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
         <tbody>{items.map(row => {
           const fee = effective(row, 'standard', clinic.today);
           return <tr key={row.id}><td>{row.code}</td><td>{row.description}<small className="price-source">{row.kind} · {row.unit}</small></td>
-            <td>{row.category}</td><td>{fee ? money(fee.unit_price_minor, clinic.currency) : '—'}</td>
+            <td>{row.category}<small className="price-source">{taxLabels[row.tax_category]} tax</small></td><td>{fee ? money(fee.unit_price_minor, clinic.currency) : '—'}</td>
             <td>{row.active ? 'Active' : 'Retired'}</td><td><button className="btn compact" aria-label={'View fees for ' + row.code} onClick={() => {
               setEditing(false); setSelected(row.id);
             }}>View fees</button></td></tr>;
@@ -89,6 +91,8 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
           <label>Description<input name="description" defaultValue={item?.description} required maxLength={160} /></label>
           <label>Kind<select name="kind" defaultValue={item?.kind}>{catalogKinds.map(kind => <option key={kind}>{kind}</option>)}</select></label>
           <label>Category<input name="category" defaultValue={item?.category} required maxLength={60} /></label>
+          <label>Tax category<select name="tax_category" defaultValue={item?.tax_category ?? 'standard'}>
+            {taxCategories.map(category => <option value={category} key={category}>{taxLabels[category]}</option>)}</select></label>
           <label>Unit<input name="unit" defaultValue={item?.unit} placeholder="each, dose, visit" required maxLength={40} /></label>
         </div>
         <div className="detail-actions"><button className="btn" type="button" onClick={() => setEditing(false)}>Cancel</button>
@@ -150,7 +154,7 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
   const preview = lines.flatMap(line => {
     const row = catalog.find(item => item.id === line.item_id);
     const fee = row && effective(row, level, clinic.today);
-    return row && fee ? [{ ...line, price: { ...fee, code: row.code, description: row.description } }] : [];
+    return row && fee ? [{ ...line, price: { ...fee, code: row.code, description: row.description, tax_category: row.tax_category } }] : [];
   });
   useEffect(() => {
     let current = true;
@@ -205,7 +209,7 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
             <button type="button" className="btn compact" disabled={lines.length <= 1} onClick={() => setLines(rows => rows.filter(row => row.key !== line.key))}>Remove</button>
           </div>;
         })}
-        {preview.length > 0 && <EstimateTable estimate={{ lines: preview, currency: clinic.currency }} />}
+        {preview.length > 0 && <EstimateTable estimate={{ lines: preview, currency: clinic.currency, tax_exempt: appointment?.tax_exempt }} />}
         <div className="detail-actions">
           <button type="button" className="btn" disabled={lines.length >= 50} onClick={() => setLines(rows => [...rows, emptyLine(rows.at(-1)!.key + 1)])}>Add item</button>
           <button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button>
@@ -238,21 +242,21 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
 
 function EstimateTable({ estimate }: { estimate: Pick<Estimate, 'lines' | 'currency'> & Partial<Estimate> }) {
   const lines = estimate.status === 'approved' ? estimateLines(estimate as Estimate) : estimate.lines;
-  const [low, high] = range(lines);
+  const [low, high] = range(lines, estimate.tax_exempt);
   return <>
     <div className="table-scroll"><table><thead><tr><th>Item / price source</th><th>Quantity range</th><th>Low</th><th>High</th></tr></thead>
       <tbody>{estimate.lines.map(row => <tr key={row.item_id}><td>{row.price.description}
         {row.optional && (estimate.status === 'approved' && !lines.includes(row) ? ' (not approved)' : ' (optional)')}<PriceSource price={row.price} /></td>
         <td>{row.low_quantity}–{row.high_quantity}</td>{[row.low_quantity, row.high_quantity].map((qty, i) =>
-          <td key={i}>{money(amount(row.price, qty).total_minor, estimate.currency)}
-            <Adjustment price={row.price} quantity={qty} currency={estimate.currency} /></td>)}</tr>)}</tbody></table></div>
+          <td key={i}>{money(amount(row.price, qty, { taxExempt: estimate.tax_exempt }).total_minor, estimate.currency)}
+            <Adjustment price={row.price} quantity={qty} currency={estimate.currency} taxExempt={estimate.tax_exempt} /></td>)}</tr>)}</tbody></table></div>
     <div className="invoice-total"><span>{estimate.status === 'approved' ? 'Approved' : 'Estimated (including optional items)'}</span>
       <strong>{money(low, estimate.currency)} – {money(high, estimate.currency)}</strong></div>
   </>;
 }
 
-export function ChargeEditor({ appointment, clinic, user, charges, approved, onChange }: {
-  appointment: Appointment; clinic: Clinic; user: AuthUser; charges: Charge[]; approved: Estimate | null; onChange: () => void;
+export function ChargeEditor({ appointment, clinic, user, charges, approved, tax_exempt, onChange }: {
+  appointment: Appointment; clinic: Clinic; user: AuthUser; charges: Charge[]; approved: Estimate | null; tax_exempt: boolean; onChange: () => void;
 }) {
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [level, setLevel] = useState<FeeLevel>('standard');
@@ -280,8 +284,8 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
     {!!charges.length && <div className="table-scroll"><table><thead><tr><th>Charge / source</th><th>Quantity</th><th>Amount</th>{editable && <th>Correction</th>}</tr></thead>
       <tbody>{charges.map(row => <tr key={row.id}><td>{row.price.description}<PriceSource price={row.price} />
         {row.estimate_version && <small className="price-source">Estimate v{row.estimate_version}{row.estimate_version !== approved?.version && ' · No longer current'}</small>}</td>
-        <td>{row.quantity}</td><td>{money(amount(row.price, row.quantity).total_minor, clinic.currency)}
-          <Adjustment price={row.price} quantity={row.quantity} currency={clinic.currency} /></td>
+        <td>{row.quantity}</td><td>{money(amount(row.price, row.quantity, { taxExempt: tax_exempt }).total_minor, clinic.currency)}
+          <Adjustment price={row.price} quantity={row.quantity} currency={clinic.currency} taxExempt={tax_exempt} /></td>
         {editable && <td><form className="billing-inline" onSubmit={e => {
           const data = formData(e); void mutate('/' + row.id + '/exclude', { reason: data.get('reason') });
         }}><input name="reason" aria-label={'Reason for excluding ' + row.price.description} placeholder="Correction reason" maxLength={160} required />
@@ -333,21 +337,21 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
 
 export function ReconciliationScreen({ clinic }: { clinic: Clinic }) {
   const [date, setDate] = useState(clinic.today);
-  const [totals, setTotals] = useState<Record<string, string>>();
+  const [totals, setTotals] = useState<Reconciliation>();
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const path = 'billing/reconciliation';
   useEffect(() => {
     let current = true;
-    if (date) api<Record<string, string>>(path + '?date=' + date).then(value => { if (current) setTotals(value); })
+    if (date) api<Reconciliation>(path + '?date=' + date).then(value => { if (current) setTotals(value); })
       .catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
   }, [date]);
   return <div className="billing-stack">
     <a className="back-link" href="#catalog">← Back to price catalog</a>
     <header className="page-head"><div><div className="eyebrow">BILLING</div><h1>End-of-day reconciliation</h1>
-      <p>Compare externally received payments with the amount recorded at checkout.</p></div></header>
+      <p>Compare recorded payments, deposits and refunds with external receipts and the cash drawer.</p></div></header>
     <Alert error={error} />{saved && <p className="reconnecting" role="status">Reconciliation recorded.</p>}
     <section className="panel detail-panel">
       <div className="panel-head"><h2>Payments by method</h2></div>
@@ -355,7 +359,7 @@ export function ReconciliationScreen({ clinic }: { clinic: Clinic }) {
         const data = formData(e);
         setError(''); setSaved(false); setBusy(true);
         try {
-          const result = await api<{ expected: Record<string, string> }>(path, 'POST', {
+          const result = await api<{ expected: Reconciliation }>(path, 'POST', {
             business_date: date, cash_count_minor: cents(data, 'cash'), deposit_minor: cents(data, 'deposit'),
           });
           setTotals(result.expected); setSaved(true);
@@ -364,8 +368,14 @@ export function ReconciliationScreen({ clinic }: { clinic: Clinic }) {
         <label>Business date<input type="date" value={date} disabled={busy} onChange={e => {
           setTotals(undefined); setSaved(false); setError(''); setDate(e.target.value);
         }} required /></label>
-        {totals && <div className="billing-inline">{Object.entries(methods).map(([key, label]) =>
-          <span key={key}>{label}: <strong>{money(totals[key], clinic.currency)}</strong></span>)}</div>}
+        {totals && <div className="table-scroll"><table>
+          <thead><tr><th>Method</th><th>Invoice payments</th><th>Client deposits</th><th>Refunds</th></tr></thead>
+          <tbody>{paymentMethods.map(key => <tr key={key}><th scope="row">{methods[key]}</th><td>{money(totals[key], clinic.currency)}</td>
+            <td>{money(totals.deposits_by_method[key], clinic.currency)}</td><td>{money(totals.refunds_by_method[key], clinic.currency)}</td></tr>)}</tbody>
+          <tfoot><tr><th scope="row">Total</th><td>{money(paymentMethods.reduce((sum, key) => sum + Number(totals[key]), 0), clinic.currency)}</td>
+            <td>{money(totals.deposits, clinic.currency)}</td><td>{money(totals.refunds, clinic.currency)}</td></tr></tfoot>
+        </table><p>Expected cash before bank deposits: <strong>{money(Number(totals.cash) + Number(totals.deposits_by_method.cash)
+          - Number(totals.refunds_by_method.cash), clinic.currency)}</strong></p></div>}
         <div key={date} className="billing-fields"><label>Cash drawer count<input type="number" name="cash" min="0" step=".01" required /></label>
           <label>Bank deposit total<input type="number" name="deposit" min="0" step=".01" required /></label></div>
         <div><button className="btn primary" disabled={!totals || busy}>Record reconciliation</button></div>

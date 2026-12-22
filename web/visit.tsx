@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { amount, variance, type Charge, type Estimate } from '../shared/billing.js';
+import { amount, paymentMethods, variance, type Charge, type Estimate, type PaymentMethod } from '../shared/billing.js';
 import { parseWeight, weightError } from '../shared/weight.js';
-import { api, can, errorText, formatDay, formatTime, methods, money } from './api.js';
+import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Note, Receipt } from './api.js';
 import { ChargeEditor } from './billing.js';
-import { Alert, Dialog, Icon, PatientBanner } from './ui.js';
+import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 
 const soap = [
@@ -136,8 +136,8 @@ function Notes({ appointment, user }: { appointment: Appointment; user: AuthUser
 
 type Line = { id: number; description: string; quantity: string; price: string; reason: string };
 const makeLine = (id: number): Line => ({ id, description: '', quantity: '1', price: '', reason: '' });
-type DraftCharges = { charges: Charge[]; approved: Estimate | null };
-const emptyCharges: DraftCharges = { charges: [], approved: null };
+type DraftCharges = { charges: Charge[]; approved: Estimate | null; tax_exempt: boolean };
+const emptyCharges: DraftCharges = { charges: [], approved: null, tax_exempt: false };
 
 function useCharges(id: string, revision: number) {
   const [draft, setDraft] = useState<DraftCharges>();
@@ -166,6 +166,15 @@ function minor(value: string) {
   return result <= 10000000 ? result : null;
 }
 
+type Tender = { id: number; method: PaymentMethod; amount: string; payer: string; reference: string };
+type CheckoutStatus = { receipt: Receipt | null; note_signed: boolean; tax_exempt: boolean; available_credit_minor: string };
+const nextTender = (rows: Tender[], method: PaymentMethod = 'cash', amount = '') =>
+  [...rows, { id: (rows.at(-1)?.id ?? 0) + 1, method, amount, payer: '', reference: '' }];
+
+function MethodOptions() {
+  return <>{paymentMethods.map(method => <option key={method} value={method}>{methods[method]}</option>)}</>;
+}
+
 function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   appointment: Appointment; clinic: Clinic; user: AuthUser; branding?: ClinicBranding; revision: number; onPaid: () => void;
 }) {
@@ -179,6 +188,9 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const lines = canOverride ? draft.lines : [];
   const { method } = draft;
   const [receipt, setReceipt] = useState<Receipt | null>();
+  const [payments, setPayments] = useState<Tender[] | null>(null);
+  const [availableCredit, setAvailableCredit] = useState(0);
+  const [taxExempt, setTaxExempt] = useState(false);
   const [noteSigned, setNoteSigned] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [storageError, setStorageError] = useState(false);
@@ -190,9 +202,10 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   useEffect(() => {
     if (busy) return;
     let current = true;
-    api<{ receipt: Receipt | null; note_signed: boolean }>(path).then(result => {
+    api<CheckoutStatus>(path + '?include=account').then(result => {
       if (!current) return;
       setReceipt(result.receipt); setNoteSigned(result.note_signed);
+      setTaxExempt(result.tax_exempt); setAvailableCredit(Number(result.available_credit_minor));
       if (result.receipt) writeDraft(draftKey);
     })
       .catch(e => { if (current) setError(errorText(e)); });
@@ -215,20 +228,34 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       ? [{ description, quantity, unit_price_minor, override_reason }] : [];
   });
   const customTotal = invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
-  const review = approved ? variance(approved, charges, invoiceLines) : null;
-  const reviewKey = JSON.stringify([approved?.version, charges.map(row => row.id), invoiceLines]);
+  const review = approved ? variance(approved, charges, invoiceLines, taxExempt) : null;
+  const reviewKey = JSON.stringify([approved?.version, charges.map(row => row.id), invoiceLines, taxExempt]);
   const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== approved?.version);
   const total = recorded && invoiceLines.length === lines.length
-    ? charges.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, customTotal) : null;
+    ? charges.reduce((sum, row) => sum + amount(row.price, row.quantity, { taxExempt }).total_minor, customTotal) : null;
+  const intended = payments?.flatMap(row => {
+    const amount_minor = positiveMinor(row.amount);
+    return amount_minor === null ? [] : [{ method: row.method, amount_minor, payer_name: row.payer || undefined,
+      processor_ref: row.reference || undefined }];
+  }) ?? (total ? [{ method, amount_minor: total }] : []);
+  const batch = total === 0 ? [] : intended;
+  const totalPayment = batch.reduce((sum, row) => sum + row.amount_minor, 0);
+  const usedCredit = batch.reduce((sum, row) => sum + (row.method === 'account_credit' ? row.amount_minor : 0), 0);
+  const remaining = Math.max(0, (total ?? 0) - (payments ? totalPayment : 0));
+  const applicable = Math.min(remaining, Math.max(0, availableCredit - (payments ? usedCredit : 0)));
+  const paymentError = total === null || total === 0 ? '' : totalPayment > total ? 'Payments cannot exceed the invoice balance due.'
+    : usedCredit > availableCredit ? 'The selected payments exceed available account credit.' : '';
   const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || charges.length + lines.length > 50
-    || (!!review?.overage && acceptedReview !== reviewKey);
+    || (!!review?.overage && acceptedReview !== reviewKey) || Boolean(paymentError)
+    || (total !== 0 && payments !== null && intended.length !== payments.length);
   async function pay(acknowledgeUnsigned = false) {
     if (blocked || !canWrite) return;
     if (!noteSigned && !acknowledgeUnsigned) { setConfirm(true); return; }
     setBusy(true); setError('');
     try {
       setReceipt(await api<Receipt>(path, 'POST', {
-        version: appointment.version, method: total === 0 ? undefined : method, lines: invoiceLines, acknowledge_unsigned: acknowledgeUnsigned,
+        version: appointment.version, payments: batch, expected_total_minor: total,
+        lines: invoiceLines, acknowledge_unsigned: acknowledgeUnsigned,
         charge_ids: charges.map(row => row.id), estimate_version: approved?.version ?? null,
         acknowledge_variance: acceptedReview === reviewKey,
       }));
@@ -245,19 +272,26 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         <div>
           <div className="eyebrow" style={{ marginBottom: 4 }}>{branding?.clinic_name ?? clinic.name}</div>
           <h2>Invoice #{receipt.invoice_number}</h2>
-          <p>{receipt.method ? 'Payment recorded · ' + methods[receipt.method] : 'No payment needed'}</p>
+          {receipt.tax_exempt && <p>Client tax exemption applied</p>}
           <p><time dateTime={recordedAt}>{formatDay(recordedAt, clinic.time_zone)} at {formatTime(recordedAt, clinic)}</time></p>
         </div>
       </div>
-      <span className="note-state signed"><Icon name="check" size={16} /> {receipt.method ? 'Paid' : 'Closed'}</span></div>
+      <span className="note-state">{receipt.voided_at ? 'Voided' : Number(receipt.balance_due_minor) ? 'Balance due' : 'Paid'}</span></div>
+    {receipt.voided_at && <div className="detail-form"><Alert error={'Invoice voided: ' + receipt.void_reason} /></div>}
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
         {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {line.price_snapshot.effective_on}</small>}
         {line.override_reason && <small className="price-source">Override: {line.override_reason}</small>}</td><td>{line.quantity}</td>
         <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.total_minor, receipt.currency)}
-          <small className="price-source">Fee {money(line.fee_minor, receipt.currency)} · Discount {money(line.discount_minor, receipt.currency)} · Tax {money(line.tax_minor, receipt.currency)}</small>
+          <small className="price-source">Fee {money(line.fee_minor, receipt.currency)} · Discount {money(line.discount_minor, receipt.currency)} · Tax {money(line.tax_minor, receipt.currency)}
+            {receipt.tax_exempt ? ' (client exempt)' : line.price_snapshot?.tax_category === 'medical_exempt' ? ' (medical exempt)' : ''}</small>
         </td></tr>)}</tbody></table></div>
-    <div className="invoice-total"><span>{receipt.method ? 'Total paid' : 'Invoice total'}</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
+    <div className="invoice-total"><span>Invoice total</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
+    <ReceiptLedger receipt={receipt} user={user} availableCredit={availableCredit} refresh={async () => {
+      const result = await api<CheckoutStatus>(path + '?include=account');
+      setReceipt(result.receipt);
+      setAvailableCredit(Number(result.available_credit_minor));
+    }} />
   </section>;
   if (!canWrite) {
     return <div className="billing-stack"><p className="reconnecting" role="status">Read-only payment view. Only receptionists, practice managers, or admins can create invoices and record payments.</p>
@@ -299,21 +333,125 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         </div>}
         <div className="invoice-total"><span>Total due</span>
           {total === null ? <small>Complete all line items to see the total.</small> : <strong>{money(total, clinic.currency)}</strong>}</div>
-        {total !== 0 && <label className="method">Payment method<select value={method} onChange={e => updateDraft({ ...draft, method: e.target.value as keyof typeof methods })}>
-          {Object.entries(methods).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
-          <small>Record a payment already received. This demo does not process cards.</small></label>}
+        {total !== 0 && <div className="billing-stack">
+          <h3>Payments</h3>
+          <p className="muted">Record payments received outside OpenVetClinic. Enter processor references only, never card numbers.</p>
+          {payments === null ? <label className="method">Payment method<select value={method} onChange={e => updateDraft({ ...draft, method: e.target.value as PaymentMethod })}>
+            <MethodOptions /></select></label> : payments.map((row, i) => {
+            const updatePayment = (patch: Partial<Tender>) => setPayments(payments.map(item => item.id === row.id ? { ...item, ...patch } : item));
+            return <div className="billing-fields" key={row.id}>
+              <label>Method<select aria-label={'Payment method ' + (i + 1)} value={row.method} onChange={e => updatePayment({ method: e.target.value as PaymentMethod })}><MethodOptions /></select></label>
+              <label>Amount ({clinic.currency})<input aria-label={'Payment amount ' + (i + 1)} inputMode="decimal" value={row.amount} required
+                onChange={e => updatePayment({ amount: e.target.value })} /></label>
+              <label>Payer name (optional)<input aria-label={'Payer name ' + (i + 1)} maxLength={120} value={row.payer} onChange={e => updatePayment({ payer: e.target.value })} /></label>
+              <label>Processor reference (optional)<input aria-label={'Processor reference ' + (i + 1)} maxLength={160} value={row.reference} onChange={e => updatePayment({ reference: e.target.value })} /></label>
+              <button type="button" className="btn icon-btn" aria-label={'Remove payment ' + (i + 1)} onClick={() => setPayments(payments.filter(item => item.id !== row.id))}><Icon name="trash" /></button>
+            </div>;
+          })}
+          <div className="billing-inline">
+            {payments === null ? <button type="button" className="btn" onClick={() => setPayments(nextTender([], method))}>Split or partial payment</button> :
+              <button type="button" className="btn" disabled={payments.length >= 50} onClick={() => setPayments(nextTender(payments))}>Add payment</button>}
+            <button type="button" className="btn" disabled={applicable <= 0 || (payments?.length ?? 0) >= 50}
+              onClick={() => setPayments(nextTender(payments ?? [], 'account_credit', (applicable / 100).toFixed(2)))}>Apply credit</button>
+            <span>Available credit: <strong>{money(availableCredit, clinic.currency)}</strong></span>
+          </div>
+          {payments !== null && !payments.length && <p className="muted">No payment entered. The invoice will be posted with its full balance due.</p>}
+          {total !== null && <p>Remaining balance after payments: <strong>{money(Math.max(0, total - totalPayment), clinic.currency)}</strong></p>}
+          <Alert error={paymentError} />
+        </div>}
       </fieldset>
       {!noteSigned && <p className="reconnecting">The SOAP note is unsigned. You can sign it in <a href={'#visit/' + appointment.id}>Visit notes</a> before checkout.</p>}
       {storageError && <p className="reconnecting" role="status">Invoice edits could not be kept in this tab. Do not leave before recording payment.</p>}
       <Alert error={error} /><div className="detail-actions"><button className="btn primary" disabled={busy || blocked}>
-        <Icon name="check" /> {busy ? 'Recording…' : total === 0 ? 'Close without payment' : 'Record payment'}</button></div>
+        <Icon name="check" /> {busy ? 'Recording…' : total === 0 ? 'Close without payment' : totalPayment ? 'Record payment' : 'Post invoice'}</button></div>
     </form>
     {confirm && <Dialog title={'Check out ' + appointment.patient + ' without a signed note?'}
-      hint={total === 0 ? 'The SOAP note is unsigned. Continue only if you intend to close the invoice without signing the note.'
+      hint={!totalPayment ? 'The SOAP note is unsigned. Continue only if you intend to post the invoice without signing the note.'
         : 'The SOAP note is unsigned. Continue only if you intend to record payment without signing the note.'}
       onClose={() => { if (!busy) setConfirm(false); }}>
       <div className="dialog-actions"><button className="btn" disabled={busy} onClick={() => setConfirm(false)}>Review checkout</button>
-        <button className="btn primary" disabled={busy} onClick={() => pay(true)}>{total === 0 ? 'Close invoice anyway' : 'Record payment anyway'}</button></div>
+        <button className="btn primary" disabled={busy} onClick={() => pay(true)}>{!totalPayment ? 'Post invoice anyway' : 'Record payment anyway'}</button></div>
     </Dialog>}
   </section></div>;
+}
+
+const receiptActions = { payments: 'Record additional payment', refunds: 'Issue refund', 'credit-notes': 'Issue credit note', void: 'Void invoice' };
+type ReceiptAction = keyof typeof receiptActions;
+
+function ReceiptLedger({ receipt, user, availableCredit, refresh }: {
+  receipt: Receipt; user: AuthUser; availableCredit: number; refresh: () => Promise<void>;
+}) {
+  const [action, setAction] = useState<ReceiptAction>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const due = Number(receipt.balance_due_minor);
+  const netPaid = Number(receipt.paid_minor) - Number(receipt.refunded_minor) - Number(receipt.credit_minor);
+  const amount = (value: string | number) => money(value, receipt.currency);
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    const fields = formValues(event);
+    const amount_minor = action === 'void' ? null : positiveMinor(fields.amount);
+    if (action !== 'void' && amount_minor === null) { setError('Enter a positive amount with up to two decimal places.'); return; }
+    if (action === undefined) return;
+    const payment = { amount_minor, method: fields.method, processor_ref: fields.reference || undefined };
+    const body = action === 'payments' ? { payments: [{ ...payment, payer_name: fields.payer || undefined }] }
+      : action === 'refunds' ? { ...payment, reason: fields.reason, payment_id: fields.payment_id || undefined }
+      : action === 'credit-notes' ? { amount_minor, reason: fields.reason } : { reason: fields.reason };
+    setBusy(true); setError('');
+    try {
+      await api('invoices/' + receipt.invoice_id + '/' + action, 'POST', body);
+      setAction(undefined);
+      setNotice(({ payments: 'Payment recorded.', refunds: 'Refund recorded.', 'credit-notes': 'Credit note issued.', void: 'Invoice voided.' })[action]);
+      await refresh();
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  function open(next: ReceiptAction) { setError(''); setNotice(''); setAction(next); }
+  return <div className="detail-form billing-stack">
+    <h3>Payments &amp; corrections</h3>
+    {notice && <p className="reconnecting" role="status">{notice}</p>}
+    {!action && <Alert error={error} />}
+    <div className="table-scroll"><table><thead><tr><th>Entry</th><th>Amount</th><th>Details</th></tr></thead><tbody>
+      {receipt.payments.map(row => <tr key={row.id}><td>Payment · {methods[row.method]}</td><td>{amount(row.amount_minor)}</td>
+        <td>{[row.payer_name, row.processor_ref].filter(Boolean).join(' · ') || '—'}</td></tr>)}
+      {receipt.refunds.map(row => <tr key={row.id}><td>Refund · {methods[row.method]}</td><td>{amount(row.amount_minor)}</td>
+        <td>{row.reason}{row.processor_ref && ' · ' + row.processor_ref}<small className="price-source">Tax: {amount(row.tax_minor)}</small></td></tr>)}
+      {receipt.credit_notes.map(row => <tr key={row.id}><td>Credit note</td><td>{amount(row.amount_minor)}</td>
+        <td>{row.reason}<small className="price-source">Tax: {amount(row.tax_minor)} · Account credit: {amount(row.credit_minor)}</small></td></tr>)}
+      {!receipt.payments.length && !receipt.refunds.length && !receipt.credit_notes.length && <tr><td colSpan={3}>No payment entries recorded.</td></tr>}
+    </tbody></table></div>
+    <div className="invoice-total"><span>Balance due</span><strong>{amount(due)}</strong></div>
+    {!receipt.voided_at && <div className="billing-inline">
+      {can(user, 'billing.write') && due > 0 && <button className="btn primary" onClick={() => open('payments')}>{receiptActions.payments}</button>}
+      {can(user, 'billing.refund') && <>
+        <button className="btn" disabled={netPaid <= 0} onClick={() => open('refunds')}>{receiptActions.refunds}</button>
+        <button className="btn" disabled={Number(receipt.total_minor) <= receipt.credit_notes.reduce((sum, row) => sum + Number(row.amount_minor), 0)}
+          onClick={() => open('credit-notes')}>{receiptActions['credit-notes']}</button>
+        <button className="btn" onClick={() => open('void')}>{receiptActions.void}</button>
+      </>}
+    </div>}
+    {action && <Dialog title={receiptActions[action]} onClose={() => { if (!busy) setAction(undefined); }}
+      hint={action === 'payments' ? 'Available account credit: ' + amount(availableCredit) : action === 'refunds'
+        ? 'Record an external refund or return the amount as clinic account credit. Available to refund: ' + amount(netPaid)
+        : action === 'credit-notes' ? 'Reduces the balance due first. Any remaining amount becomes client account credit.'
+        : 'Refund any remaining payments before voiding. Posted records are retained.'}>
+      <form onSubmit={submit} className="billing-stack">
+        <fieldset disabled={busy} className="billing-fields">
+          {action !== 'void' && <label>Amount ({receipt.currency})<input name="amount" inputMode="decimal" placeholder="0.00" required /></label>}
+          {(action === 'refunds' || action === 'payments') && <>
+            <label>{action === 'refunds' ? 'Refund method' : 'Payment method'}<select name="method"><MethodOptions /></select></label>
+            <label>Processor reference (optional)<input name="reference" maxLength={160} placeholder="Reference only; no card numbers" /></label>
+          </>}
+          {action === 'payments' ? <label>Payer name (optional)<input name="payer" maxLength={120} /></label> :
+            <label>Reason<input name="reason" maxLength={500} required /></label>}
+          {action === 'refunds' && <label>Original payment (optional)<select name="payment_id">
+            <option value="">No specific payment</option>
+            {receipt.payments.map(row => <option key={row.id} value={row.id}>{methods[row.method]} · {amount(row.amount_minor)}{row.payer_name && ' · ' + row.payer_name}</option>)}
+          </select></label>}
+        </fieldset>
+        <Alert error={error} />
+        <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => setAction(undefined)}>Cancel</button>
+          <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : receiptActions[action]}</button></div>
+      </form>
+    </Dialog>}
+  </div>;
 }

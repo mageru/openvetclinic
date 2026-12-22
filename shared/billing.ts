@@ -1,6 +1,11 @@
 export const feeLevels = ['standard', 'after_hours', 'staff', 'shelter'] as const;
 export const catalogKinds = ['service', 'product', 'bundle'] as const;
+export const depositMethods = ['cash', 'check', 'external_card', 'card_not_present', 'gift_card'] as const;
+export const paymentMethods = [...depositMethods, 'account_credit'] as const;
+export const taxCategories = ['standard', 'medical_exempt', 'retail', 'reduced'] as const;
 export type FeeLevel = typeof feeLevels[number];
+export type PaymentMethod = typeof paymentMethods[number];
+export type TaxCategory = typeof taxCategories[number];
 
 export interface Fee {
   id: string; level: FeeLevel; effective_on: string; unit_price_minor: number;
@@ -9,21 +14,28 @@ export interface Fee {
 
 export interface CatalogItem {
   id: string; code: string; description: string; kind: typeof catalogKinds[number];
-  category: string; unit: string; active: boolean; fees: Fee[];
+  category: string; unit: string; active: boolean; fees: Fee[]; tax_category: TaxCategory;
 }
 
 export interface Price extends Fee {
-  code: string; description: string; override_reason?: string; catalog_unit_price_minor?: number;
+  code: string; description: string; override_reason?: string; catalog_unit_price_minor?: number; tax_category?: TaxCategory;
 }
 
-export function amount(price: Price, quantity: number) {
+export function amount(price: Price, quantity: number, opts?: { taxExempt?: boolean }) {
   if (!quantity) return { fee_minor: 0, discount_minor: 0, tax_minor: 0, total_minor: 0 };
   const base = price.unit_price_minor * quantity;
   const fee_minor = price.dispensing_minor + Math.max(0, price.minimum_minor - base - price.dispensing_minor);
   const discount_minor = Math.floor(((base + fee_minor) * price.discount_bps + 5000) / 10000);
   const net = base + fee_minor - discount_minor;
-  const tax_minor = Math.floor((net * price.tax_bps + 5000) / 10000);
+  const tax_minor = opts?.taxExempt || price.tax_category === 'medical_exempt' ? 0
+    : Math.floor((net * price.tax_bps + 5000) / 10000);
   return { fee_minor, discount_minor, tax_minor, total_minor: net + tax_minor };
+}
+
+export function proportionalTax(amountMinor: number, invoiceTotalMinor: number, invoiceTaxMinor: number) {
+  if (!invoiceTotalMinor) return 0;
+  const total = BigInt(invoiceTotalMinor);
+  return Number((BigInt(amountMinor) * BigInt(invoiceTaxMinor) + total / 2n) / total);
 }
 
 export interface EstimateLine {
@@ -31,7 +43,7 @@ export interface EstimateLine {
 }
 
 export interface Estimate {
-  version: number; currency: string; expires_on: string; lines: EstimateLine[];
+  version: number; currency: string; expires_on: string; lines: EstimateLine[]; tax_exempt: boolean;
   status: 'draft' | 'approved' | 'declined' | 'expired';
   signer: string | null; decided_at: string | null; selected_optional: string[] | null;
 }
@@ -44,24 +56,24 @@ export function estimateLines(estimate: Estimate) {
   return estimate.lines.filter(line => !line.optional || estimate.selected_optional?.includes(line.item_id));
 }
 
-export function range(lines: EstimateLine[]) {
+export function range(lines: EstimateLine[], taxExempt?: boolean) {
   return lines.reduce(([low, high], line) => [
-    low + amount(line.price, line.low_quantity).total_minor,
-    high + amount(line.price, line.high_quantity).total_minor,
+    low + amount(line.price, line.low_quantity, { taxExempt }).total_minor,
+    high + amount(line.price, line.high_quantity, { taxExempt }).total_minor,
   ], [0, 0]);
 }
 
-export function variance(estimate: Estimate, charges: Charge[], customLines: { quantity: number; unit_price_minor: number }[]) {
+export function variance(estimate: Estimate, charges: Charge[], customLines: { quantity: number; unit_price_minor: number }[], taxExempt?: boolean) {
   const customTotal = customLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
   const included = estimateLines(estimate);
-  const [low, high] = range(included);
-  const actual = charges.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, customTotal);
+  const [low, high] = range(included, estimate.tax_exempt);
+  const actual = charges.reduce((sum, row) => sum + amount(row.price, row.quantity, { taxExempt }).total_minor, customTotal);
   const items = [...new Set([...included.map(row => row.item_id), ...charges.map(row => row.item_id)])].map(id => {
     const quoted = included.find(row => row.item_id === id);
     const rows = charges.filter(row => row.item_id === id);
     const quantity = rows.reduce((sum, row) => sum + row.quantity, 0);
-    const lineAmount = rows.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, 0);
-    const [lineLow, lineHigh] = range(quoted ? [quoted] : []);
+    const lineAmount = rows.reduce((sum, row) => sum + amount(row.price, row.quantity, { taxExempt }).total_minor, 0);
+    const [lineLow, lineHigh] = range(quoted ? [quoted] : [], estimate.tax_exempt);
     return { code: quoted?.price.code ?? rows[0].price.code, quantity, actual: lineAmount, low: lineLow, high: lineHigh,
       low_quantity: quoted?.low_quantity ?? 0, high_quantity: quoted?.high_quantity ?? 0 };
   });

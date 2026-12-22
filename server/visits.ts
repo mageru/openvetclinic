@@ -1,4 +1,4 @@
-import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put } from '@nestjs/common';
+import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put, Query } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { amount, variance } from '../shared/billing.js';
@@ -7,8 +7,9 @@ import { parseWeight, weightError } from '../shared/weight.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
+import { availableCredit, clientAccountSettings, paymentList, recordPayments } from './payments.js';
 import { recordTransition } from './scheduling.js';
-import { found, id, parse, required, text, version } from './validation.js';
+import { found, id, noRawCardData, parse, required, text, version } from './validation.js';
 
 const fields = 'version, subjective, objective, assessment, plan, weight_kg, signed_at, updated_at';
 const note = z.object({
@@ -24,19 +25,22 @@ const note = z.object({
 
 const checkout = z.object({
   version, method: z.enum(['cash', 'check', 'external_card']).optional(), acknowledge_unsigned: z.boolean().default(false),
+  payments: paymentList.optional(),
+  expected_total_minor: z.number().int().nonnegative().optional(),
   charge_ids: z.array(id).max(50).default([]),
   estimate_version: version.nullable().default(null),
   acknowledge_variance: z.boolean().default(false),
   lines: z.array(z.object({
     description: required(160), quantity: z.number().int().min(1).max(999),
     unit_price_minor: z.number().int().min(0).max(10000000),
-    override_reason: required(160),
+    override_reason: noRawCardData(required(160)),
   })).max(50).default([]),
-}).refine(value => value.lines.length + value.charge_ids.length <= 50, { message: 'An invoice can have up to 50 lines.' });
+}).refine(value => value.lines.length + value.charge_ids.length <= 50, { message: 'An invoice can have up to 50 lines.' })
+  .refine(value => !value.method || !value.payments, { message: 'Use either a payment method or split payments, not both.' });
 
 async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
-  return found((await db.query<{ id: string; status: string; version: number; currency: string; today: string }>(`
-    SELECT v.id, a.status, a.version, l.currency, (now() AT TIME ZONE l.time_zone)::date::text AS today FROM clinical.visit v
+  return found((await db.query<{ id: string; client_id: string; status: string; version: number; currency: string; today: string }>(`
+    SELECT v.id, a.client_id, a.status, a.version, l.currency, (now() AT TIME ZONE l.time_zone)::date::text AS today FROM clinical.visit v
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
     JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
     WHERE v.tenant_id=$1 AND v.location_id=$2 AND v.appointment_id=$3` + (lock ? ' FOR UPDATE OF a' : ''),
@@ -45,14 +49,26 @@ async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
 
 async function receipt(db: PoolClient, visitId: string) {
   return (await db.query(`
-    SELECT i.invoice_number, i.currency, i.total_minor, i.posted_at, p.method,
-      p.amount_minor, p.recorded_at,
+    SELECT i.id AS invoice_id,i.client_id,i.tax_exempt,i.invoice_number,i.currency,i.total_minor,i.posted_at,
+      i.balance_due_minor,i.voided_at,i.void_reason,i.paid_minor,i.refunded_minor,i.credit_minor,
+      first_payment.method,first_payment.amount_minor,first_payment.recorded_at,
+      COALESCE((SELECT json_agg(x ORDER BY x.recorded_at,x.id) FROM
+        (SELECT id,method,amount_minor::text,payer_name,processor_ref,recorded_at,recorded_by
+          FROM billing.payment WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x),'[]') AS payments,
+      COALESCE((SELECT json_agg(x ORDER BY x.recorded_at,x.id) FROM
+        (SELECT id,payment_id,method,amount_minor::text,tax_minor::text,reason,processor_ref,recorded_at,recorded_by
+          FROM billing.refund WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x),'[]') AS refunds,
+      COALESCE((SELECT json_agg(x ORDER BY x.recorded_at,x.id) FROM
+        (SELECT id,amount_minor::text,credit_minor::text,tax_minor::text,reason,recorded_at,recorded_by
+          FROM billing.credit_note WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x),'[]') AS credit_notes,
       (SELECT json_agg(x ORDER BY x.position) FROM
         (SELECT position,description,quantity,unit_price_minor::text,amount_minor::text AS total_minor,
           amount_minor::text,fee_minor::text,discount_minor::text,tax_minor::text,price_snapshot,override_reason
           FROM billing.invoice_line WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x) AS lines
-    FROM billing.invoice i LEFT JOIN billing.payment p
-      ON (p.tenant_id,p.location_id,p.invoice_id)=(i.tenant_id,i.location_id,i.id)
+    FROM billing.invoice_account i LEFT JOIN LATERAL (
+      SELECT method,amount_minor,recorded_at FROM billing.payment WHERE (tenant_id,location_id,invoice_id)=(i.tenant_id,i.location_id,i.id)
+      ORDER BY recorded_at,id LIMIT 1
+    ) first_payment ON true
     WHERE i.tenant_id=$1 AND i.location_id=$2 AND i.visit_id=$3`, [...scope, visitId])).rows[0] ?? null;
 }
 
@@ -104,11 +120,15 @@ export class VisitsController {
 
   @RequirePermission('billing.read')
   @Get('checkout')
-  getCheckout(@Param('appointmentId') rawId: string) {
+  getCheckout(@Param('appointmentId') rawId: string, @Query('include') include?: string) {
     const appointmentId = parse(id, rawId);
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId);
-      return { receipt: await receipt(db, visit.id), note_signed: await signedNote(db, visit.id) };
+      const result = { receipt: await receipt(db, visit.id), note_signed: await signedNote(db, visit.id) };
+      if (include !== 'account') return result;
+      const settings = await clientAccountSettings(db, visit.client_id);
+      return { ...result,
+        tax_exempt: settings.tax_exempt, available_credit_minor: (await availableCredit(db, visit.client_id)).available };
     });
   }
 
@@ -128,6 +148,7 @@ export class VisitsController {
       if (input.lines.length && !hasPermission(user.role, 'billing.override')) {
         throw new ForbiddenException('Custom charges require billing override permission.');
       }
+      const { tax_exempt } = await clientAccountSettings(db, visit.client_id, true);
       const approved = await currentEstimate(db, appointmentId, visit.today);
       const draft = await charges(db, appointmentId);
       const seen = new Set(input.charge_ids);
@@ -138,20 +159,25 @@ export class VisitsController {
       if (draft.some(row => row.estimate_version !== null && row.estimate_version !== approved?.version)) {
         throw new ConflictException('Exclude converted lines from the superseded or expired estimate before recording payment.');
       }
-      const review = approved ? variance(approved, draft, input.lines) : null;
+      const review = approved ? variance(approved, draft, input.lines, tax_exempt) : null;
       if (review?.overage && !input.acknowledge_variance) throw new ConflictException('Review and acknowledge the estimate overage before recording payment.');
       const posted = [
         ...draft.map(row => ({ id: row.id, price: row.price, quantity: row.quantity, description: row.price.description,
-          unit_price_minor: row.price.unit_price_minor, override_reason: row.price.override_reason ?? null, ...amount(row.price, row.quantity) })),
+          unit_price_minor: row.price.unit_price_minor, override_reason: row.price.override_reason ?? null,
+          ...amount(row.price, row.quantity, { taxExempt: tax_exempt }) })),
         ...input.lines.map(row => ({ ...row, id: null, price: null, fee_minor: 0, discount_minor: 0, tax_minor: 0,
           total_minor: row.quantity * row.unit_price_minor })),
       ];
       const total = posted.reduce((sum, row) => sum + row.total_minor, 0);
+      if (input.expected_total_minor !== undefined && total !== input.expected_total_minor) {
+        throw new ConflictException('The invoice total changed. Review the current checkout before recording payment.');
+      }
       if (!posted.length) throw new ConflictException('Add at least one invoice line before checkout.');
-      if (total > 0 && !input.method) throw new ConflictException('Select a payment method before checkout.');
+      if (total > 0 && !input.method && !input.payments) throw new ConflictException('Select a payment method before checkout.');
+      const payments = input.payments ?? (input.method && total > 0 ? [{ method: input.method, amount_minor: total }] : []);
       const { rows: [invoice] } = await db.query(`
-        INSERT INTO billing.invoice (tenant_id,location_id,visit_id,currency,total_minor,estimate_version,estimate_variance)
-        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [...scope, visit.id, visit.currency, total, approved?.version ?? null, review]);
+        INSERT INTO billing.invoice (tenant_id,location_id,visit_id,currency,total_minor,estimate_version,estimate_variance,tax_exempt)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`, [...scope, visit.id, visit.currency, total, approved?.version ?? null, review, tax_exempt]);
       for (const [index, line] of posted.entries()) {
         await db.query(`INSERT INTO billing.invoice_line
           (tenant_id,location_id,invoice_id,position,description,quantity,unit_price_minor,charge_id,price_snapshot,
@@ -161,13 +187,10 @@ export class VisitsController {
       }
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
-      if (total > 0) {
-        await db.query('INSERT INTO billing.payment (tenant_id,location_id,invoice_id,amount_minor,method) VALUES ($1,$2,$3,$4,$5)',
-          [...scope, invoice.id, total, input.method]);
-      }
+      await recordPayments(db, user.id, invoice.id, visit.client_id, total, payments);
       await db.query("UPDATE scheduling.appointment SET status='checked_out',status_at=now(),version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id=$3",
         [...scope, appointmentId]);
-      await audit(db, user.id, total > 0 ? 'payment.recorded' : 'invoice.closed_no_payment', invoice.id);
+      await audit(db, user.id, total > 0 ? 'invoice.posted' : 'invoice.closed_no_payment', invoice.id);
       await recordTransition(db, user.id, appointmentId, visit.version + 1, 'checked_out');
       return receipt(db, visit.id);
     });

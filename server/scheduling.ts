@@ -47,7 +47,7 @@ const appointments = `
     (a.starts_at AT TIME ZONE l.time_zone)::date::text AS local_date,
     to_char(a.starts_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_time,
     to_char(a.ends_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_end_time,
-    p.id AS patient_id, p.name AS patient, p.species, p.breed, p.alerts, c.name AS client, c.id AS client_id,
+    p.id AS patient_id, p.name AS patient, p.species, p.breed, p.alerts, c.name AS client, c.id AS client_id, c.tax_exempt,
     s.id AS provider_id, s.name AS provider, s.role AS provider_role,
     tech.id AS technician_id, tech.name AS technician,
     t.id AS type_id, t.name AS type, t.color AS type_color, t.requires_technician,

@@ -61,3 +61,6 @@ export const date = z.iso.date();
 export const version = z.number().int().min(0).max(2147483646);
 export const text = (max: number) => z.string().trim().max(max);
 export const required = (max: number) => text(max).min(1);
+export const noRawCardData = (schema: z.ZodString) => schema.refine(
+  value => !/\d{13}/.test(value.replace(/[\s-]/g, '')),
+  { message: 'Do not enter raw card numbers; use a processor-issued reference or token.' });
