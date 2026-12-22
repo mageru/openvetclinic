@@ -48,7 +48,7 @@ async function receipt(db: PoolClient, visitId: string) {
     SELECT i.invoice_number, i.currency, i.total_minor, i.posted_at, p.method,
       p.amount_minor, p.recorded_at,
       (SELECT json_agg(x ORDER BY x.position) FROM
-        (SELECT position,description,quantity,unit_price_minor::text,total_minor::text,
+        (SELECT position,description,quantity,unit_price_minor::text,amount_minor::text AS total_minor,
           amount_minor::text,fee_minor::text,discount_minor::text,tax_minor::text,price_snapshot,override_reason
           FROM billing.invoice_line WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x) AS lines
     FROM billing.invoice i LEFT JOIN billing.payment p

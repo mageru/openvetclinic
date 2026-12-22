@@ -232,6 +232,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.match((await request(estimateVisit + '/checkout', 409, 'POST', catalogPayment)).message, /estimate overage/);
     const billed = await request(estimateVisit + '/checkout', 201, 'POST', { ...catalogPayment, acknowledge_variance: true });
     assert.equal(billed.total_minor, '2999');
+    assert.equal(billed.lines.reduce((sum, line) => sum + BigInt(line.total_minor), 0n).toString(), billed.total_minor);
     assert.equal(billed.lines[0].fee_minor, '100');
     assert.equal(billed.lines[0].discount_minor, '310');
     assert.equal(billed.lines[0].tax_minor, '209');

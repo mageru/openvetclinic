@@ -254,7 +254,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
         {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {line.price_snapshot.effective_on}</small>}
         {line.override_reason && <small className="price-source">Override: {line.override_reason}</small>}</td><td>{line.quantity}</td>
-        <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.amount_minor, receipt.currency)}
+        <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.total_minor, receipt.currency)}
           <small className="price-source">Fee {money(line.fee_minor, receipt.currency)} · Discount {money(line.discount_minor, receipt.currency)} · Tax {money(line.tax_minor, receipt.currency)}</small>
         </td></tr>)}</tbody></table></div>
     <div className="invoice-total"><span>{receipt.method ? 'Total paid' : 'Invoice total'}</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
