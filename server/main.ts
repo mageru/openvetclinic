@@ -17,7 +17,7 @@ const prefix = 'api/v1';
 app.setGlobalPrefix(prefix);
 app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
-  if (req.path.startsWith('/api/')) {
+  if (req.path.toLowerCase().startsWith('/api/')) {
     res.setHeader('Cache-Control', 'no-store');
     if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
         (req.get('sec-fetch-site') === 'cross-site' || !req.is('application/json'))) {
