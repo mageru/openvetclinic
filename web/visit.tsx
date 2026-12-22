@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react';
+import { amount, variance, type Charge, type Estimate } from '../shared/billing.js';
 import { parseWeight, weightError } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, methods, money } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Note, Receipt } from './api.js';
+import { ChargeEditor } from './billing.js';
 import { Alert, Dialog, Icon, PatientBanner } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 
@@ -40,7 +42,8 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
     <Alert error={error} />
     {!appointment && !error && <p role="status">Loading visit…</p>}
     {appointment && <>
-      {mode === 'visit' ? <Notes appointment={appointment} user={user} />
+      {mode === 'visit' ? <div className="billing-stack"><Notes appointment={appointment} user={user} />
+        {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
         : <><PatientBanner appointment={appointment} /><Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
           revision={checkoutRevision + focused} onPaid={() => {
           setAppointment({ ...appointment, status: 'checked_out' }); onChange();
@@ -131,8 +134,31 @@ function Notes({ appointment, user }: { appointment: Appointment; user: AuthUser
   </section></>;
 }
 
-type Line = { id: number; description: string; quantity: string; price: string };
-const makeLine = (id: number): Line => ({ id, description: '', quantity: '1', price: '' });
+type Line = { id: number; description: string; quantity: string; price: string; reason: string };
+const makeLine = (id: number): Line => ({ id, description: '', quantity: '1', price: '', reason: '' });
+type DraftCharges = { charges: Charge[]; approved: Estimate | null };
+const emptyCharges: DraftCharges = { charges: [], approved: null };
+
+function useCharges(id: string, revision: number) {
+  const [draft, setDraft] = useState<DraftCharges>();
+  const [error, setError] = useState('');
+  const [changes, refresh] = useState(0);
+  useEffect(() => {
+    let current = true;
+    api<DraftCharges>('appointments/' + id + '/charges').then(next => {
+      if (current) { setDraft(next); setError(''); }
+    }).catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, [id, changes, revision]);
+  return { draft, error, refresh: () => { setDraft(undefined); refresh(n => n + 1); } };
+}
+
+function VisitCharges({ appointment, clinic, user, revision }: {
+  appointment: Appointment; clinic: Clinic; user: AuthUser; revision: number;
+}) {
+  const { draft, error, refresh } = useCharges(appointment.id, revision);
+  return <><Alert error={error} />{draft && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...draft} onChange={refresh} />}</>;
+}
 function minor(value: string) {
   if (!/^\d{1,6}(\.\d{1,2})?$/.test(value)) return null;
   const [whole, fraction = ''] = value.split('.');
@@ -144,16 +170,21 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   appointment: Appointment; clinic: Clinic; user: AuthUser; branding?: ClinicBranding; revision: number; onPaid: () => void;
 }) {
   const canWrite = can(user, 'billing.write');
+  const canOverride = can(user, 'billing.override');
+  const { draft: recorded, error: chargeError, refresh } = useCharges(appointment.id, revision);
+  const { charges, approved } = recorded ?? emptyCharges;
   const draftKey = 'ovc:invoice:' + user.id + ':' + appointment.id;
   const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods }>(draftKey)
-    ?? { lines: [makeLine(1)], method: 'cash' as const });
-  const { lines, method } = draft;
+    ?? { lines: [], method: 'cash' as const });
+  const lines = canOverride ? draft.lines : [];
+  const { method } = draft;
   const [receipt, setReceipt] = useState<Receipt | null>();
   const [noteSigned, setNoteSigned] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [acceptedReview, setAcceptedReview] = useState('');
   const path = 'appointments/' + appointment.id + '/checkout';
   useNavigationWarning(storageError && !receipt, 'Your invoice lines could not be kept in this tab. Leave and lose them?');
   useEffect(() => {
@@ -172,29 +203,38 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     setStorageError(!writeDraft(draftKey, next));
   }
   function setLines(next: Line[]) { updateDraft({ ...draft, lines: next }); }
-  function update(index: number, key: 'description' | 'quantity' | 'price', value: string) {
+  function update(index: number, key: 'description' | 'quantity' | 'price' | 'reason', value: string) {
     setLines(lines.map((line, i) => i === index ? { ...line, [key]: value } : line));
   }
   const invoiceLines = lines.flatMap(line => {
     const description = line.description.trim();
     const quantity = Number(line.quantity);
     const unit_price_minor = minor(line.price);
-    return description && Number.isInteger(quantity) && quantity >= 1 && quantity <= 999 && unit_price_minor !== null
-      ? [{ description, quantity, unit_price_minor }] : [];
+    const override_reason = line.reason?.trim();
+    return description && override_reason && Number.isInteger(quantity) && quantity >= 1 && quantity <= 999 && unit_price_minor !== null
+      ? [{ description, quantity, unit_price_minor, override_reason }] : [];
   });
-  const total = invoiceLines.length === lines.length
-    ? invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0) : null;
+  const customTotal = invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
+  const review = approved ? variance(approved, charges, customTotal) : null;
+  const reviewKey = JSON.stringify([approved?.version, charges.map(row => row.id), invoiceLines]);
+  const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== approved?.version);
+  const total = recorded && invoiceLines.length === lines.length
+    ? charges.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, customTotal) : null;
+  const blocked = total === null || total <= 0 || stale || !!chargeError || charges.length + lines.length > 50
+    || (!!review?.overage && acceptedReview !== reviewKey);
   async function pay(acknowledgeUnsigned = false) {
-    if (total === null || total <= 0 || !canWrite) return;
+    if (blocked || !canWrite) return;
     if (!noteSigned && !acknowledgeUnsigned) { setConfirm(true); return; }
     setBusy(true); setError('');
     try {
       setReceipt(await api<Receipt>(path, 'POST', {
         version: appointment.version, method, lines: invoiceLines, acknowledge_unsigned: acknowledgeUnsigned,
+        charge_ids: charges.map(row => row.id), estimate_version: approved?.version ?? null,
+        acknowledge_variance: acceptedReview === reviewKey,
       }));
       writeDraft(draftKey);
       onPaid();
-    } catch (e) { setError(errorText(e)); } finally { setBusy(false); setConfirm(false); }
+    } catch (e) { setError(errorText(e)); refresh(); } finally { setBusy(false); setConfirm(false); }
   }
   if (receipt === undefined) return error ? <Alert error={error} /> : <p role="status">Loading invoice…</p>;
   if (receipt) return <section className="panel detail-panel">
@@ -210,32 +250,52 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       </div>
       <span className="note-state signed"><Icon name="check" size={16} /> Paid</span></div>
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
-      <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}</td><td>{line.quantity}</td>
-        <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.total_minor, receipt.currency)}</td></tr>)}</tbody></table></div>
+      <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
+        {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {line.price_snapshot.effective_on}</small>}
+        {line.override_reason && <small className="price-source">Override: {line.override_reason}</small>}</td><td>{line.quantity}</td>
+        <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.amount_minor, receipt.currency)}
+          <small className="price-source">Fee {money(line.fee_minor, receipt.currency)} · Discount {money(line.discount_minor, receipt.currency)} · Tax {money(line.tax_minor, receipt.currency)}</small>
+        </td></tr>)}</tbody></table></div>
     <div className="invoice-total"><span>Total paid</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
   </section>;
   if (!canWrite) {
-    return <p className="reconnecting" role="status">Read-only billing view. Only receptionists, practice managers, or admins can create invoices and record payments.</p>;
+    return <div className="billing-stack"><p className="reconnecting" role="status">Read-only payment view. Only receptionists, practice managers, or admins can create invoices and record payments.</p>
+      <Alert error={chargeError} />{recorded && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...recorded} onChange={refresh} />}</div>;
   }
   if (appointment.status !== 'ready_for_checkout') {
     return <Alert error="Move this patient to Ready for checkout on the status board before recording payment." />;
   }
-  return <section className="panel detail-panel">
+  return <div className="billing-stack"><Alert error={chargeError} />
+    {recorded && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...recorded} onChange={refresh} />}
+    <section className="panel detail-panel">
     <div className="panel-head"><div><h2>Visit invoice</h2><p>Add the services or products provided during this visit.</p></div></div>
     <form className="detail-form" onSubmit={e => { e.preventDefault(); void pay(); }}>
       <fieldset disabled={busy} className="invoice-fields">
-        {lines.map((line, i) => <div className="invoice-line" key={line.id}>
+        {lines.map((line, i) => <div className="estimate-fields" key={line.id}>
           <label>Description<input aria-label={'Description ' + (i + 1)} value={line.description} placeholder="e.g. Wellness exam" maxLength={160} required
             onChange={e => update(i, 'description', e.target.value)} /></label>
           <label>Quantity<input aria-label={'Quantity ' + (i + 1)} type="number" min="1" max="999" step="1" value={line.quantity} required
             onChange={e => update(i, 'quantity', e.target.value)} /></label>
           <label>Unit price ({clinic.currency})<input aria-label={'Unit price ' + (i + 1)} inputMode="decimal" pattern="[0-9]{1,6}(\.[0-9]{1,2})?"
             title="Enter a price from 0 to 100,000.00" value={line.price} placeholder="0.00" required onChange={e => update(i, 'price', e.target.value)} /></label>
-          <button type="button" className="btn icon-btn" disabled={lines.length === 1} aria-label={'Remove line ' + (i + 1)}
+          <label>Override reason<input value={line.reason ?? ''} maxLength={160} required onChange={e => update(i, 'reason', e.target.value)} /></label>
+          <button type="button" className="btn icon-btn" aria-label={'Remove line ' + (i + 1)}
             onClick={() => setLines(lines.filter(item => item.id !== line.id))}><Icon name="trash" /></button>
         </div>)}
-        <button type="button" className="btn" disabled={lines.length >= 50} onClick={() => setLines([...lines, makeLine(lines.at(-1)!.id + 1)])}>
-          <Icon name="plus" size={17} /> Add line item</button>
+        {canOverride && <button type="button" className="btn" disabled={lines.length + charges.length >= 50}
+          onClick={() => setLines([...lines, makeLine((lines.at(-1)?.id ?? 0) + 1)])}>
+          <Icon name="plus" size={17} /> Add custom line</button>}
+        {stale && <Alert error="Exclude lines from a superseded or expired estimate before recording payment." />}
+        {review && <div className="variance-review">
+          <h3>Variance from approved estimate v{approved?.version}</h3>
+          <p>Approved {money(review.low, clinic.currency)} – {money(review.high, clinic.currency)} · Actual {money(review.actual, clinic.currency)}</p>
+          <div className="table-scroll"><table><thead><tr><th>Code</th><th>Approved quantity</th><th>Actual quantity</th><th>Approved amount</th><th>Actual amount</th></tr></thead>
+            <tbody>{review.items.map(row => <tr key={row.code}><td>{row.code}</td><td>{row.low_quantity}–{row.high_quantity}</td><td>{row.quantity}</td>
+              <td>{money(row.low, clinic.currency)} – {money(row.high, clinic.currency)}</td><td>{money(row.actual, clinic.currency)}</td></tr>)}</tbody></table></div>
+          {review.custom_total > 0 && <p>Unquoted custom charges: {money(review.custom_total, clinic.currency)}</p>}
+          {review.overage && <label className="billing-check"><input type="checkbox" checked={acceptedReview === reviewKey}
+            onChange={e => setAcceptedReview(e.target.checked ? reviewKey : '')} /> I reviewed the overage or unquoted charges.</label>}
+        </div>}
         <div className="invoice-total"><span>Total due</span>
           {total === null ? <small>Complete all line items to see the total.</small> : <strong>{money(total, clinic.currency)}</strong>}</div>
         <label className="method">Payment method<select value={method} onChange={e => updateDraft({ ...draft, method: e.target.value as keyof typeof methods })}>
@@ -244,7 +304,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       </fieldset>
       {!noteSigned && <p className="reconnecting">The SOAP note is unsigned. You can sign it in <a href={'#visit/' + appointment.id}>Visit notes</a> before checkout.</p>}
       {storageError && <p className="reconnecting" role="status">Invoice edits could not be kept in this tab. Do not leave before recording payment.</p>}
-      <Alert error={error} /><div className="detail-actions"><button className="btn primary" disabled={busy || total === null || total <= 0}>
+      <Alert error={error} /><div className="detail-actions"><button className="btn primary" disabled={busy || blocked}>
         <Icon name="check" /> {busy ? 'Recording…' : 'Record payment'}</button></div>
     </form>
     {confirm && <Dialog title={'Check out ' + appointment.patient + ' without a signed note?'}
@@ -253,5 +313,5 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       <div className="dialog-actions"><button className="btn" disabled={busy} onClick={() => setConfirm(false)}>Review checkout</button>
         <button className="btn primary" disabled={busy} onClick={() => pay(true)}>Record payment anyway</button></div>
     </Dialog>}
-  </section>;
+  </section></div>;
 }

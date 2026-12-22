@@ -117,6 +117,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const canStatus = can(user, 'appointments.status');
   const canVisit = can(user, 'clinical.read');
   const canBilling = can(user, 'billing.read');
+  const canEstimate = can(user, 'estimate.read') && !['cancelled', 'no_show'].includes(a.status);
   const available = canStatus ? (flow[a.status] ?? []) : [];
   async function update(status: Status, reason?: string, acknowledgeFuture = false) {
     if (status === 'cancelled' && reason === undefined) { setCancel(true); return; }
@@ -145,13 +146,14 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   function closeDialog(close: () => void) {
     if (!busy) { close(); setError(''); }
   }
-  const hasAnyAction = (a.has_visit && canVisit)
+  const hasAnyAction = (a.has_visit && canVisit) || canEstimate
     || ((a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling)
     || (!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed'))
     || available.length > 0;
   return <>
     <div className="actions appointment-actions">
       {a.has_visit && canVisit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
+      {canEstimate && <a className="btn compact" href={'#estimate/' + a.id}>Estimate<span className="sr-only"> for {a.patient}</span></a>}
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
       {!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed') &&

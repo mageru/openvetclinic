@@ -1,4 +1,5 @@
 import type { ClinicBranding } from '../shared/branding.js';
+import type { Price } from '../shared/billing.js';
 import { hasPermission, type Permission, type Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
@@ -51,7 +52,9 @@ export interface Note {
 export interface Receipt {
   invoice_number: string; currency: string; total_minor: string; method: keyof typeof methods;
   recorded_at: string;
-  lines: { position: number; description: string; quantity: number; unit_price_minor: string; total_minor: string }[];
+  lines: { position: number; description: string; quantity: number; unit_price_minor: string; total_minor: string;
+    amount_minor: string; fee_minor: string; discount_minor: string; tax_minor: string;
+    price_snapshot: Price | null; override_reason: string | null }[];
 }
 export const methods = { cash: 'Cash', check: 'Check', external_card: 'Card paid externally' };
 

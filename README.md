@@ -15,7 +15,10 @@ Open [http://localhost:3000](http://localhost:3000). The command starts PostgreS
 1. Open **Clients & pets**, add or find a client, and add or update their pet.
 2. Use **Book** on the pet or **Book appointment** on the schedule. Choose an unoccupied clinic-local time.
 3. On the **Status board**, check the patient in, open **Visit notes**, and save or sign a SOAP note.
-4. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Add invoice lines, record a payment already received, and review the receipt.
+4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
+5. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and record a payment already received. The receipt shows the frozen amounts and adjustments.
+
+The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and effective-dated fees, or open **End-of-day reconciliation** from the catalog.
 
 The REST API is under `/api/v1`; the route reference is at [http://localhost:3000/api/docs](http://localhost:3000/api/docs).
 
@@ -33,9 +36,9 @@ The integration test uses a temporary PostgreSQL database and starts an isolated
 
 ## Scope and safety
 
-**Demo only.** The app is bound to loopback by default and uses a fixed demo staff actor instead of authentication. Use fictional data and do not expose it to an untrusted network. The payment screen records cash, check, or a payment already completed on an external card terminal; it does not collect card data or move money.
+**Demo only.** The app is bound to loopback by default. Use fictional data and do not expose it to an untrusted network. Staff sign in with role-based permissions; client approval is recorded in-clinic by authorized staff, not through a client portal. The payment screen records cash, check, or a payment already completed on an external card terminal; it does not collect card data or move money.
 
-This slice includes client/pet records and search, single-patient booking with overlap checks and a day schedule, live status updates, a versioned SOAP draft with weight and signing, and atomic invoicing and full payment. It does not implement the full P0 release: provider shifts, rooms, multi-patient bookings, calendar rescheduling, complete charts/vitals, autosave/offline workflows, addenda, prescriptions/stock, tax/deposits/splits/refunds, reconciliation, OIDC/RBAC, audit export, worker jobs, reminders or external service integrations remain future work.
+This demo includes a versioned SOAP draft with weight and signing, versioned estimates, catalog-backed charges, atomic invoicing and full payment, and basic reconciliation. Staff record completed work directly; prescriptions, order fulfillment and inventory integrations are not implemented. Deposits against invoices, split payments, refunds, a client portal and external payment processing are not implemented.
 
 | Document | Purpose |
 |---|---|
