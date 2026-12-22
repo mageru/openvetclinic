@@ -86,8 +86,8 @@ function patientAge(patient: PatientIdentity) {
   return (patient.birth_date ? '' : 'Est. ') + (years ? `${years} yr ${months % 12} mo` : `${months} mo`);
 }
 
-export function PatientBanner({ id, name, species, status, revision = 0, onChart = false, chartLink = false }: {
-  id: string; name: string; species: string; status?: Status; revision?: number; onChart?: boolean; chartLink?: boolean;
+export function PatientBanner({ id, name, species, status, revision = 0, onChart = false, chartLink = false, showDetails = true }: {
+  id: string; name: string; species: string; status?: Status; revision?: number; onChart?: boolean; chartLink?: boolean; showDetails?: boolean;
 }) {
   const [identity, setIdentity] = useState<PatientIdentity>();
   const [error, setError] = useState('');
@@ -95,13 +95,14 @@ export function PatientBanner({ id, name, species, status, revision = 0, onChart
   const color = charts.length > 1 ? charts.find(chart => chart.id === id)?.color : undefined;
   useLayoutEffect(() => { select(id, name, onChart); }, [id, name, onChart, select]);
   useEffect(() => {
+    if (!showDetails) return;
     let current = true;
     api<PatientIdentity>('patients/' + id + '/identity').then(row => {
       if (current) { setIdentity(row); setError(''); }
     }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, [id, revision]);
-  const p = identity?.id === id ? identity : undefined;
+  }, [id, revision, showDetails]);
+  const p = showDetails && identity?.id === id ? identity : undefined;
   return <section aria-label="Patient identity and safety" className="identity panel sticky-identity" style={{ borderTopColor: color, borderTopWidth: color ? 5 : undefined }}>
     {p?.photo_data_url ? <img className="patient-photo" src={p.photo_data_url} alt={name} /> : <PetIcon species={species} />}
     <div className="patient-identity-details">
@@ -114,8 +115,8 @@ export function PatientBanner({ id, name, species, status, revision = 0, onChart
         {!!p.safety.length && <ul className="safety-chips">{p.safety.map(item => <li key={item.id} className={item.kind === 'allergy' || item.kind === 'alert' ? 'critical' : ''}>
           <b>{entryKinds[item.kind]}:</b> {item.title}</li>)}</ul>}
       </>}
-      {error && <p className="patient-alert" role="alert">Patient safety details unavailable: {error}</p>}
-      {!p && !error && <p role="status">Loading patient safety details…</p>}
+      {showDetails && error && <p className="patient-alert" role="alert">Patient safety details unavailable: {error}</p>}
+      {showDetails && !p && !error && <p role="status">Loading patient safety details…</p>}
     </div>
     <div className="identity-actions">{status && <Badge status={status} />}
       {chartLink && <a className="btn compact" href={'#chart/' + id}>Patient chart</a>}</div>

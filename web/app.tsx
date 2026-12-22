@@ -3,12 +3,13 @@ import { createRoot } from 'react-dom/client';
 import { ROLE_META } from '../shared/rbac.js';
 import { ApiError, api, applyBranding, can, errorText, formatDay } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Patient, Permission } from './api.js';
-import { BrandingScreen, PasswordDialog, TeamScreen } from './admin.js';
+import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
+import { AuditScreen } from './audit.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { ChartScreen } from './chart.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
-import { LoginScreen } from './login.js';
+import { LoginScreen, TokenScreen } from './login.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
@@ -27,6 +28,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['clients', 'Clients & pets', 'users', 'clients.read'],
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
   ['team', 'Team & roles', 'shield', 'staff.read'],
+  ['audit', 'Audit log', 'shield', 'audit.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
   ['reminders', 'Reminders', 'clock', 'reminders.manage'],
 ];
@@ -41,6 +43,8 @@ function App() {
   const [appointments, setAppointments] = useState<{ path: string; rows: Appointment[] }>();
   const [booking, setBooking] = useState<{ patient?: Patient }>();
   const [passwordModal, setPasswordModal] = useState(false);
+  const [sessionsModal, setSessionsModal] = useState(false);
+  const [signInMessage, setSignInMessage] = useState('');
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [clinicError, setClinicError] = useState('');
@@ -54,6 +58,21 @@ function App() {
     ? (page === 'board' ? 'board' : visibleDay && ['overview', 'schedule'].includes(page)
       ? 'appointments?date=' + visibleDay : undefined)
     : undefined;
+  const canReadBoard = user && can(user, 'appointments.read');
+
+  useEffect(() => {
+    const expire = (event: Event) => {
+      setSignInMessage((event as CustomEvent<string>).detail);
+      setUser(null);
+      setBooking(undefined);
+      setPasswordModal(false);
+      setSessionsModal(false);
+      setClinic(undefined);
+      setAppointments(undefined);
+    };
+    window.addEventListener('ovc:session-expired', expire);
+    return () => window.removeEventListener('ovc:session-expired', expire);
+  }, []);
 
   useEffect(() => {
     const hashChange = (event: HashChangeEvent) => {
@@ -69,6 +88,7 @@ function App() {
     api<ClinicBranding>('branding').then(info => {
       if (current) { setBranding(info); applyBranding(info); }
     }).catch(() => {});
+    if (route()[0] === 'token') { setUser(null); return; }
     api<{ user: AuthUser }>('auth/me').then(({ user: me }) => {
       if (current) setUser(me);
     }).catch(() => { if (current) setUser(null); });
@@ -76,7 +96,31 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!user || !can(user, 'appointments.read')) return;
+    if (!user || page === 'token') return;
+    let current = true;
+    const refreshAuth = (passive: boolean) => api<{ user: AuthUser }>('auth/me', 'GET', undefined, { passive })
+      .then(({ user: me }) => {
+        if (current) setUser(previous => previous && JSON.stringify(previous) !== JSON.stringify(me) ? me : previous);
+      }).catch(() => {});
+    const interval = window.setInterval(() => { void refreshAuth(true); }, 15000);
+    let lastActivity = 0;
+    const recordActivity = (event: Event) => {
+      if (!event.isTrusted || Date.now() - lastActivity < 1000) return;
+      lastActivity = Date.now();
+      void refreshAuth(false);
+    };
+    window.addEventListener('pointerdown', recordActivity);
+    window.addEventListener('keydown', recordActivity);
+    return () => {
+      current = false;
+      window.clearInterval(interval);
+      window.removeEventListener('pointerdown', recordActivity);
+      window.removeEventListener('keydown', recordActivity);
+    };
+  }, [user?.id, page]);
+
+  useEffect(() => {
+    if (!canReadBoard || page === 'token') return;
     let active = true;
     let checkingAuth = false;
     const events = new EventSource('/api/v1/board/events');
@@ -88,7 +132,7 @@ function App() {
       setConnection('reconnecting');
       if (checkingAuth) return;
       checkingAuth = true;
-      api<{ user: AuthUser }>('auth/me').then(({ user: me }) => {
+      api<{ user: AuthUser }>('auth/me', 'GET', undefined, { passive: true }).then(({ user: me }) => {
         if (active) setUser(me);
       }).catch(e => {
         if (active && e instanceof ApiError && e.status === 401) {
@@ -98,12 +142,12 @@ function App() {
       }).finally(() => { checkingAuth = false; });
     };
     return () => { active = false; events.close(); };
-  }, [user?.id, user?.role]);
+  }, [user?.id, canReadBoard, page === 'token']);
 
   useEffect(() => {
     if (!user) { setClinic(undefined); setAppointments(undefined); return; }
     let current = true;
-    api<Clinic>('clinic').then(info => {
+    api<Clinic>('clinic', 'GET', undefined, { passive: true }).then(info => {
       if (current) { setClinic(info); setClinicError(''); }
     }).catch(e => {
       if (!current) return;
@@ -116,7 +160,7 @@ function App() {
   useEffect(() => {
     if (!appointmentPath) return;
     let current = true;
-    api<Appointment[]>(appointmentPath).then(rows => {
+    api<Appointment[]>(appointmentPath, 'GET', undefined, { passive: true }).then(rows => {
       if (current) { setAppointments({ path: appointmentPath, rows }); setError(''); }
     }).catch(e => {
       if (!current) return;
@@ -141,16 +185,21 @@ function App() {
     setUser(null);
     setBooking(undefined);
     setPasswordModal(false);
+    setSessionsModal(false);
     setClinic(undefined);
     setAppointments(undefined);
   }
+
+  if (page === 'token') return <TokenScreen key={id} token={id ?? ''} branding={branding}
+    onCompleted={() => { setUser(null); setSignInMessage('Password saved. Sign in with your new password.'); location.hash = 'overview'; }} />;
 
   if (user === undefined) {
     return <div className="login-shell"><p role="status" className="muted">Loading workspace…</p></div>;
   }
 
   if (user === null) {
-    return <LoginScreen branding={branding} onLogin={nextUser => { setUser(nextUser); refresh(); }} />;
+    return <LoginScreen branding={branding} notice={signInMessage}
+      onLogin={nextUser => { setUser(nextUser); setSignInMessage(''); refresh(); }} />;
   }
 
   const visibleNav = nav.filter(([, , , perm]) => !perm || can(user, perm));
@@ -184,6 +233,9 @@ function App() {
         <button type="button" className="sidebar-btn" onClick={() => setPasswordModal(true)}>
           <Icon name="lock" size={15} /> Password
         </button>
+        <button type="button" className="sidebar-btn" onClick={() => setSessionsModal(true)}>
+          <Icon name="clock" size={15} /> Sessions
+        </button>
         <button type="button" className="sidebar-btn" onClick={() => void signOut()}>
           <Icon name="logout" size={15} /> Sign out
         </button>
@@ -196,6 +248,7 @@ function App() {
             ?? nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
         <div className="topbar-right">
           <RoleBadge role={user.role} />
+          <button type="button" className="btn compact topbar-password" onClick={() => setSessionsModal(true)}>Sessions</button>
           <button type="button" className="btn compact topbar-password" onClick={() => setPasswordModal(true)}>
             <Icon name="lock" size={15} /> Password
           </button>
@@ -236,6 +289,7 @@ function App() {
           {page === 'team' && (can(user, 'staff.read') ? <TeamScreen user={user} onSelfUpdated={() => {
             api<{ user: AuthUser }>('auth/me').then(({ user: me }) => setUser(me)).catch(() => {});
           }} /> : <AccessDenied />)}
+          {page === 'audit' && (can(user, 'audit.read') ? <AuditScreen user={user} /> : <AccessDenied />)}
           {page === 'branding' && (can(user, 'branding.manage') && branding
             ? <BrandingScreen branding={branding} onUpdated={next => {
                 setBranding(next);
@@ -245,7 +299,7 @@ function App() {
             : <AccessDenied />)}
           {page === 'reminders' && (can(user, 'reminders.manage') ? <ReminderSettings clinicName={clinicDisplayName} /> : <AccessDenied />)}
           {(page === 'visit' || page === 'checkout') && id && (
-            (page === 'visit' ? can(user, 'clinical.read') : can(user, 'billing.read'))
+            (page === 'visit' ? can(user, 'clinical.read') : can(user, 'billing.read') || can(user, 'billing.write'))
               ? <VisitScreen key={page + id} id={id} clinic={clinic} user={user} branding={branding} mode={page}
                   revision={revision} onChange={refresh} />
               : <AccessDenied />
@@ -256,6 +310,7 @@ function App() {
             onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}
         </>}
         {passwordModal && <PasswordDialog onClose={() => setPasswordModal(false)} />}
+        {sessionsModal && <SessionsDialog onClose={() => setSessionsModal(false)} />}
       </main>
     </div>
   </div></PatientWorkspace>;

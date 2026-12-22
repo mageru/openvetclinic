@@ -16,7 +16,7 @@ test('immutable client ledger reconciles deposits, split payments, tax and corre
   try {
     await admin.query('CREATE DATABASE ' + dbName);
     url.pathname = '/' + dbName;
-    const port = String(Number(process.env.TEST_PORT ?? '3001') + 3);
+    const port = String(Number(process.env.TEST_PORT ?? '3001') + 4);
     const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1' };
     execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
     server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });

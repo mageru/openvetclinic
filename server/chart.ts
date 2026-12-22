@@ -1,8 +1,8 @@
-import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { z } from 'zod';
 import { entryKinds, photoDataUrl, safetyKinds } from '../shared/clinical.js';
-import { hasPermission } from '../shared/rbac.js';
-import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import { patientRegistryPermissions } from '../shared/rbac.js';
+import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
 import { patientFields } from './registry.js';
 import { date, found, id, parse, required, text } from './validation.js';
@@ -36,7 +36,11 @@ const weights = `SELECT n.weight_kg,
 export class PatientChartController {
   @RequirePermission('clients.read')
   @Get('identity')
-  async identity(@CurrentUser() user: AuthUser, @Param('patientId') raw: string) {
+  async identity(@CurrentUser() user: AuthUser, @Param('patientId') raw: string, @Req() req: AuthedRequest) {
+    if (user.role === 'accounting' && !patientRegistryPermissions.some(permission => user.permissions.includes(permission))) {
+      await auditPermissionDenied(user, patientRegistryPermissions, req.method, req.path);
+      throw new ForbiddenException('Your current permissions do not include access to patient records.');
+    }
     const patientId = parse(id, raw);
     const args = [...scope, patientId];
     return transaction(async db => {
@@ -98,7 +102,7 @@ export class PatientChartController {
     const kind = parse(z.enum(timelineKinds).optional(), rawKind);
     const patientId = parse(id, raw);
     const args = [...scope, patientId];
-    const billing = hasPermission(user.role, 'billing.read');
+    const billing = user.permissions.includes('billing.read');
     return transaction(async db => {
       found((await db.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2', [args[0], patientId])).rows[0], 'Patient');
       const { rows } = await db.query(`
@@ -139,11 +143,12 @@ export class PatientChartController {
 
   @RequirePermission('clinical.write')
   @Post('chart/entries')
-  create(@CurrentUser() user: AuthUser, @Param('patientId') rawPatient: string, @Body() raw: unknown) {
+  async create(@CurrentUser() user: AuthUser, @Param('patientId') rawPatient: string, @Body() raw: unknown, @Req() req: AuthedRequest) {
     const patientId = parse(id, rawPatient);
     const entry = parse(entrySchema, raw);
-    if (['prescription', 'diagnosis'].includes(entry.kind) && !hasPermission(user.role, 'clinical.sign')) {
-      throw new ForbiddenException('Only veterinarians or admins can record prescriptions and diagnoses.');
+    if (['prescription', 'diagnosis'].includes(entry.kind) && !user.permissions.includes('clinical.sign')) {
+      await auditPermissionDenied(user, 'clinical.sign', req.method, req.path);
+      throw new ForbiddenException('You do not have permission to record prescriptions and diagnoses.');
     }
     return transaction(async db => {
       const args = [...scope, patientId];

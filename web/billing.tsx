@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { amount, catalogKinds, estimateLines, feeLevels, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
+import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic, type Reconciliation } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
 import { Alert, Dialog, PatientBanner } from './ui.js';
@@ -191,7 +192,8 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
       {ready && !editable && <button className="btn primary" onClick={edit}>{latest ? 'Create revision' : 'Build estimate'}</button>}</header>
     <Alert error={error} />
     {appointment && <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species}
-      status={appointment.status} chartLink={can(user, 'clinical.read')} />}
+      status={appointment.status} chartLink={can(user, 'clinical.read')}
+      showDetails={can(user, 'clients.read') && (user.role !== 'accounting' || patientRegistryPermissions.some(permission => can(user, permission)))} />}
     {!latest && !editable && appointment && <p className="muted">No estimate has been saved for this appointment.</p>}
     {editable && <section className="panel detail-panel">
       <div className="panel-head"><div><h2>Estimate builder</h2><p>Version {(latest?.version ?? 0) + 1} · Prices are checked when the draft is saved.</p></div></div>
@@ -268,11 +270,14 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, tax
   const [duplicate, setDuplicate] = useState<{ description: string; add: () => void }>();
   const confirmPatient = useConfirmPatient(appointment.patient_id, appointment.patient);
   const path = 'appointments/' + appointment.id + '/charges';
+  const editable = can(user, 'charges.write') && appointment.has_visit && !['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
+  const readCatalog = editable && can(user, 'catalog.read');
   useEffect(() => {
+    if (!readCatalog) return;
     let current = true;
     api<CatalogItem[]>('catalog').then(rows => { if (current) setCatalog(rows); }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, []);
+  }, [readCatalog]);
   async function mutate(endpoint: string, body: unknown, done?: () => void) {
     if (busy || ((endpoint === '' || endpoint === '/convert') && !confirmPatient('record charges'))) return;
     setError(''); setBusy(true);
@@ -280,14 +285,14 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, tax
     catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   const unrecorded = approved ? estimateLines(approved).filter(row => !charges.some(charge => charge.item_id === row.item_id)) : [];
-  const editable = can(user, 'charges.write') && appointment.has_visit && !['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
   return <section className="panel detail-panel">
     <div className="panel-head"><div><h2>Completed work</h2><p>Catalog fees are saved as a snapshot when a charge is recorded.</p></div>
-      <a className="btn" href={'#estimate/' + appointment.id}>Treatment estimate</a></div>
+      {can(user, 'estimate.read') && <a className="btn" href={'#estimate/' + appointment.id}>Treatment estimate</a>}</div>
     <Alert error={error} />
     {!!charges.length && <div className="table-scroll"><table><thead><tr><th>Charge / source</th><th>Quantity</th><th>Amount</th>{editable && <th>Correction</th>}</tr></thead>
       <tbody>{charges.map(row => <tr key={row.id}><td>{row.price.description}<PriceSource price={row.price} />
-        {row.estimate_version && <small className="price-source">Estimate v{row.estimate_version}{row.estimate_version !== approved?.version && ' · No longer current'}</small>}</td>
+        {row.estimate_version && <small className="price-source">Estimate v{row.estimate_version}
+          {can(user, 'estimate.read') && row.estimate_version !== approved?.version && ' · No longer current'}</small>}</td>
         <td>{row.quantity}</td><td>{money(amount(row.price, row.quantity, { taxExempt: tax_exempt }).total_minor, clinic.currency)}
           <Adjustment price={row.price} quantity={row.quantity} currency={clinic.currency} taxExempt={tax_exempt} /></td>
         {editable && <td><form className="billing-inline" onSubmit={e => {

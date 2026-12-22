@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { depositMethods } from '../shared/billing.js';
+import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, ledgerLabels, methods, money, positiveMinor } from './api.js';
 import type { AuthUser, Client, ClientAccount, Patient } from './api.js';
 import { photoTypes, readPhoto } from './photo.js';
@@ -24,6 +25,7 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
   const [revision, setRevision] = useState(0);
   const canWrite = can(user, 'clients.write');
   const canBook = can(user, 'appointments.book');
+  const contactsOnly = user?.role === 'accounting' && !patientRegistryPermissions.some(permission => can(user, permission));
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {
@@ -32,13 +34,14 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
       }).catch(e => { if (current) { setError(errorText(e)); setLoading(false); } });
     }, 150);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [query, revision]);
+  }, [query, revision, contactsOnly]);
   return <>
     <header className="page-head"><div><div className="eyebrow">PATIENT REGISTRY</div><h1>Clients &amp; pets</h1>
-      <p>Find a client, manage their contact information, or add a patient.</p></div>
+      <p>{contactsOnly ? 'Look up client billing contacts.' : 'Find a client, manage their contact information, or add a patient.'}</p></div>
       {canWrite && <button className="btn primary" onClick={() => setEditor({ kind: 'client' })}><Icon name="plus" /> New client</button>}</header>
     <label className="search"><Icon name="search" />
-      <input aria-label="Search clients and pets" placeholder="Search by name, phone or microchip…" value={query}
+      <input aria-label={contactsOnly ? 'Search client contacts' : 'Search clients and pets'}
+        placeholder={contactsOnly ? 'Search by name, email or phone…' : 'Search by name, phone or microchip…'} value={query}
         onChange={e => { setQuery(e.target.value); setLoading(true); }} /></label>
     <Alert error={error} />
     {loading && <p className="muted" role="status">Searching…</p>}
@@ -48,7 +51,7 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
         <div><h2>{client.name}</h2><p>{[client.phone, client.email].filter(Boolean).join(' · ') || 'No contact details yet'}</p></div>
         {canWrite && <button className="btn compact" onClick={() => setEditor({ kind: 'client', client })}>Edit client<span className="sr-only"> {client.name}</span></button>}
       </div>
-      <div className="client-pets"><div className="eyebrow">PATIENTS</div>
+      {!contactsOnly && <div className="client-pets"><div className="eyebrow">PATIENTS</div>
         {!client.patients.length && <p className="muted">No patients yet.</p>}
         {client.patients.map(p => <div className="pet-row" key={p.id}><PetIcon species={p.species} />
           <div><strong>{p.name}</strong><small>{p.species}{p.breed && ' · ' + p.breed}</small>
@@ -60,9 +63,9 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
           </div>
         </div>)}
         {canWrite && <button className="btn link-btn" onClick={() => setEditor({ kind: 'patient', owner: client })}><Icon name="plus" size={16} /> Add pet<span className="sr-only"> for {client.name}</span></button>}
-        {can(user, 'billing.read') && <button className="btn link-btn" onClick={() => setAccount(client)}>
-          <Icon name="receipt" size={16} /> Account &amp; Ledger<span className="sr-only"> for {client.name}</span></button>}
-      </div>
+      </div>}
+      {can(user, 'billing.read') && <button className="btn link-btn" onClick={() => setAccount(client)}>
+        <Icon name="receipt" size={16} /> Account &amp; Ledger<span className="sr-only"> for {client.name}</span></button>}
     </article>)}</div>}
     {editor && <RegistryEditor editor={editor} onClose={() => setEditor(undefined)} onSaved={() => {
       if (editor.kind === 'client' && !editor.client) setQuery('');

@@ -1,9 +1,8 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, Sse } from '@nestjs/common';
 import pg, { type PoolClient } from 'pg';
-import { BehaviorSubject, filter, interval, map, merge, Subject, takeUntil, timer } from 'rxjs';
+import { BehaviorSubject, EMPTY, catchError, exhaustMap, filter, interval, merge, Subject, takeUntil, timer } from 'rxjs';
 import { z } from 'zod';
-import { hasPermission } from '../shared/rbac.js';
-import { CurrentUser, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
+import { auditPermissionDenied, checkSession, CurrentUser, RequireAnyPermission, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
@@ -43,13 +42,16 @@ const change = z.object({
   reason: text(500).optional(), acknowledge_future: z.boolean().default(false),
 }).refine((value) => value.status !== 'cancelled' || value.reason, { message: 'Enter a cancellation reason.' });
 
-const appointments = ({ role }: AuthUser) => `
+const appointmentTaxColumn = ({ permissions }: AuthUser) =>
+  permissions.includes('billing.read') || permissions.includes('estimate.read') ? 'c.tax_exempt,' : '';
+
+const appointments = (user: AuthUser) => `
   SELECT a.id, a.starts_at, a.ends_at, a.reason, a.status, a.status_at, a.version,
     (a.starts_at AT TIME ZONE l.time_zone)::date::text AS local_date,
     to_char(a.starts_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_time,
     to_char(a.ends_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_end_time,
     p.id AS patient_id, p.name AS patient, p.species, p.breed, p.alerts, c.name AS client, c.id AS client_id,
-    ${hasPermission(role, 'billing.read') || hasPermission(role, 'estimate.read') ? 'c.tax_exempt,' : ''}
+    ${appointmentTaxColumn(user)}
     s.id AS provider_id, s.name AS provider, s.role AS provider_role,
     tech.id AS technician_id, tech.name AS technician,
     t.id AS type_id, t.name AS type, t.color AS type_color, t.requires_technician,
@@ -244,10 +246,21 @@ export class SchedulingController {
       ORDER BY a.starts_at, a.id`, [...scope, day, providerId, role ?? null])).rows;
   }
 
-  @RequirePermission('appointments.read')
+  @RequireAnyPermission('appointments.read', 'clinical.read', 'billing.read', 'billing.write', 'estimate.read')
   @Get('appointments/:appointmentId')
   async appointment(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
-    return found((await pool.query(appointments(user) + ' AND a.id=$3', [...scope, parse(id, rawId)])).rows[0], 'Appointment');
+    const params = [...scope, parse(id, rawId)];
+    const query = user.permissions.includes('appointments.read') || user.permissions.includes('clinical.read')
+      ? appointments(user)
+      : `SELECT a.id, a.status, a.version, p.name AS patient, p.species, c.name AS client, s.name AS provider,
+          ${appointmentTaxColumn(user)}
+          EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
+        FROM scheduling.appointment a
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
+        JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
+        JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(a.tenant_id,a.location_id,a.provider_id)
+        WHERE a.tenant_id=$1 AND a.location_id=$2`;
+    return found((await pool.query(query + ' AND a.id=$3', params)).rows[0], 'Appointment');
   }
 
   @RequirePermission('appointments.read')
@@ -275,10 +288,16 @@ export class SchedulingController {
         || (Boolean(staffId) && ev.staffId === staffId && (!ev.keepTokenHash || ev.keepTokenHash !== tokenHash))),
     );
     return merge(changes, listenerHealthy, interval(15000)).pipe(
+      exhaustMap(async () => {
+        const { user } = await checkSession(tokenHash!, false);
+        if (!user.permissions.includes('appointments.read')) {
+          await auditPermissionDenied(user, 'appointments.read', 'GET', req.path);
+          throw new Error('Board access is no longer available.');
+        }
+        return { type: 'board', data: listenerHealthy.value ? 'live' : 'degraded' };
+      }),
       takeUntil(merge(revoked$, timer(ttlMs))),
-      map(() => ({
-        type: 'board', data: listenerHealthy.value ? 'live' : 'degraded',
-      })),
+      catchError(() => EMPTY),
     );
   }
 
