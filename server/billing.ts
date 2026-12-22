@@ -1,9 +1,8 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { catalogKinds, estimateLines, feeLevels, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
-import { hasPermission } from '../shared/rbac.js';
-import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
 import { date, found, id, parse, required, version } from './validation.js';
 
@@ -224,10 +223,13 @@ export class EstimateController {
 
   @RequirePermission('charges.write')
   @Post('charges')
-  addCharge(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
+  async addCharge(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown, @Req() req: AuthedRequest) {
     const appointmentId = parse(id, rawId);
     const input = parse(charge, raw);
-    if (input.override && !hasPermission(user.role, 'billing.override')) throw new ForbiddenException('Price override is restricted.');
+    if (input.override && !user.permissions.includes('billing.override')) {
+      await auditPermissionDenied(user, 'billing.override', req.method, req.path);
+      throw new ForbiddenException('Price override is restricted.');
+    }
     return transaction(async db => {
       const { today, has_visit } = await appointment(db, appointmentId, true);
       if (!has_visit) throw new ConflictException('Check the patient in before recording completed work.');

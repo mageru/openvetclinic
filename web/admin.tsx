@@ -12,6 +12,7 @@ import {
   ROLES,
   ROLE_META,
   hasPermission,
+  type PermissionGrant,
   type Role,
 } from '../shared/rbac.js';
 import {
@@ -21,6 +22,8 @@ import {
   errorText,
   type AuthUser,
   type StaffMember,
+  type StaffSession,
+  type TokenInfo,
 } from './api.js';
 import { Alert, Dialog, Icon, RoleBadge, formValues } from './ui.js';
 
@@ -29,6 +32,7 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'edit'; member: StaffMember }>();
+  const [action, setAction] = useState<{ kind: 'grants' | 'link' | 'revoke'; member: StaffMember }>();
   const [revision, setRevision] = useState(0);
   const canManage = can(user, 'staff.manage');
 
@@ -64,11 +68,12 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
         <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>Staff member</th><th>Email</th><th>Role</th><th>Status</th>{canManage && <th>Actions</th>}</tr>
+              <tr><th>Staff member</th><th>Email</th><th>Role</th><th>Status</th><th>Active sessions</th>{canManage && <th>Actions</th>}</tr>
             </thead>
             <tbody>
               {staff.map(member => {
-                const lockedForNonAdmin = member.role === 'admin' && user.role !== 'admin';
+                const lockedForNonAdmin = user.role !== 'admin' && (member.role === 'admin' ||
+                  member.grants.some(grant => grant.effect === 'grant' && !can(user, grant.permission)));
                 return <tr key={member.id}>
                   <td><strong>{member.name}</strong>{member.id === user.id && <small>You</small>}</td>
                   <td>{member.email}</td>
@@ -78,12 +83,20 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
                       <i />{member.active ? 'Active' : 'Inactive'}
                     </span>
                   </td>
+                  <td>{member.active_session_count}</td>
                   {canManage && <td>
-                    <button className="btn compact" disabled={lockedForNonAdmin}
-                      title={lockedForNonAdmin ? 'Only an Admin can edit Admin accounts.' : undefined}
-                      onClick={() => setEditor({ mode: 'edit', member })}>
-                      Edit<span className="sr-only"> {member.name}</span>
-                    </button>
+                    <div className="billing-inline">
+                      <button className="btn compact" disabled={lockedForNonAdmin}
+                        onClick={() => setEditor({ mode: 'edit', member })}>
+                        Edit<span className="sr-only"> {member.name}</span>
+                      </button>
+                      {user.role === 'admin' && member.role !== 'admin' && <button className="btn compact"
+                        onClick={() => setAction({ kind: 'grants', member })}>Grants</button>}
+                      <button className="btn compact" disabled={lockedForNonAdmin}
+                        onClick={() => setAction({ kind: 'link', member })}>Invite / Reset link</button>
+                      <button className="btn compact" disabled={lockedForNonAdmin || !member.active_session_count}
+                        onClick={() => setAction({ kind: 'revoke', member })}>Revoke sessions</button>
+                    </div>
                   </td>}
                 </tr>;
               })}
@@ -137,6 +150,11 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
         setRevision(v => v + 1);
         if (editedSelf) onSelfUpdated?.();
       }} />}
+    {action && (action.kind === 'grants'
+      ? <GrantsDialog member={action.member} onClose={() => setAction(undefined)}
+        onSaved={() => { setAction(undefined); setRevision(v => v + 1); }} />
+      : <StaffActionDialog member={action.member} kind={action.kind} onClose={() => setAction(undefined)}
+        onRevoked={() => { setAction(undefined); setRevision(v => v + 1); }} />)}
   </>;
 }
 
@@ -169,7 +187,7 @@ function StaffEditor({ user, editor, onClose, onSaved }: {
           name: values.name,
           email: values.email,
           role: values.role as Role,
-          password: values.password,
+          ...(values.password ? { password: values.password } : {}),
         });
       }
       onSaved();
@@ -199,16 +217,147 @@ function StaffEditor({ user, editor, onClose, onSaved }: {
           </select>
         </label>}
       </div>
-      <label>{member ? 'Reset password (optional)' : 'Initial password'}
-        <input name="password" type="password" minLength={8} maxLength={200} required={!member}
-          placeholder={member ? 'Leave blank to keep current password' : 'At least 8 characters'} />
+      <label>{member ? 'Reset password (optional)' : 'Initial password (optional)'}
+        <input name="password" type="password" minLength={8} maxLength={200} autoComplete="new-password"
+          placeholder={member ? 'Leave blank to keep current password' : 'Leave blank to invite staff'} />
       </label>
+      {!member && <p className="muted">Without a password, the account stays inactive until the staff member accepts an invitation.</p>}
       <Alert error={error} />
       <div className="dialog-actions">
         <button type="button" className="btn" onClick={onClose} disabled={saving}>Cancel</button>
         <button className="btn primary" disabled={saving}>{saving ? 'Saving…' : member ? 'Save changes' : 'Create account'}</button>
       </div>
     </form>
+  </Dialog>;
+}
+
+function GrantsDialog({ member, onClose, onSaved }: { member: StaffMember; onClose: () => void; onSaved: () => void }) {
+  const [grants, setGrants] = useState<PermissionGrant[]>(member.grants);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const available = PERMISSION_GROUPS.map(group => ({
+    ...group, items: group.items.filter(item => !grants.some(grant => grant.permission === item.key)),
+  })).filter(group => group.items.length);
+  const label = (permission: PermissionGrant['permission']) =>
+    PERMISSION_GROUPS.flatMap(group => group.items).find(item => item.key === permission)?.label ?? permission;
+
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError(''); setBusy(true);
+    try {
+      await api('staff/' + member.id + '/grants', 'PUT', { grants });
+      onSaved();
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  return <Dialog title="Permission grants" hint={member.name + ' · clinic location overrides'} onClose={() => { if (!busy) onClose(); }}>
+    <form onSubmit={submit}>
+      {!grants.length && <p className="muted">No overrides. This staff member uses the default role permissions.</p>}
+      <fieldset disabled={busy}>
+        {grants.map((grant, i) => <div key={grant.permission} className="billing-stack">
+          <strong>{label(grant.permission)}</strong>
+          <div className="form-grid">
+            <label>Effect<select value={grant.effect} onChange={e => {
+              const effect = e.target.value as PermissionGrant['effect'];
+              setGrants(grants.map((entry, j) => j === i ? { ...entry, effect } : entry));
+            }}><option value="grant">Grant</option><option value="revoke">Revoke</option></select></label>
+            <label>Reason<input value={grant.reason ?? ''} maxLength={300} onChange={e => {
+              setGrants(grants.map((entry, j) => j === i ? { ...entry, reason: e.target.value } : entry));
+            }} /></label>
+          </div>
+          <div><button type="button" className="btn compact" onClick={() => setGrants(grants.filter((_, j) => j !== i))}>
+            Remove<span className="sr-only"> {label(grant.permission)}</span>
+          </button></div>
+        </div>)}
+        {available.length > 0 && <label>Add permission<select value="" onChange={e => {
+          if (e.target.value) setGrants([...grants, { permission: e.target.value as PermissionGrant['permission'], effect: 'grant' }]);
+        }}>
+          <option value="">Choose a permission</option>
+          {available.map(group => <optgroup key={group.group} label={group.group}>
+            {group.items.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
+          </optgroup>)}
+        </select></label>}
+      </fieldset>
+      <Alert error={error} />
+      <div className="dialog-actions"><button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save grants'}</button></div>
+    </form>
+  </Dialog>;
+}
+
+function StaffActionDialog({ member, kind, onClose, onRevoked }: {
+  member: StaffMember; kind: 'link' | 'revoke'; onClose: () => void; onRevoked: () => void;
+}) {
+  const [link, setLink] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const purpose = member.active ? 'recovery' : 'invite';
+
+  async function submit() {
+    setError(''); setBusy(true);
+    try {
+      if (kind === 'revoke') {
+        await api('staff/' + member.id + '/sessions/revoke', 'POST');
+        onRevoked();
+      } else {
+        const { path } = await api<TokenInfo & { path: string }>('staff/' + member.id + '/tokens', 'POST', { purpose });
+        setLink(new URL(path, location.href).href);
+      }
+    } catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  return <Dialog title={kind === 'revoke' ? 'Revoke sessions' : 'Invite / Reset link'} hint={member.name}
+    onClose={() => { if (!busy) onClose(); }}>
+    <div className="detail-form billing-stack">
+      <p>{kind === 'revoke' ? 'This signs the staff member out of all sessions.' :
+        'Share the one-time link securely with this staff member. It expires in 24 hours.'}</p>
+      {link && <label>One-time {purpose} link<input value={link} readOnly onFocus={event => event.target.select()} /></label>}
+      <Alert error={error} />
+      <div className="dialog-actions">
+        {link ? <button type="button" className="btn primary" onClick={async () => {
+          try { await navigator.clipboard.writeText(link); setCopied(true); }
+          catch { setError('Could not copy the link. Select and copy it manually.'); }
+        }}>{copied ? 'Copied' : 'Copy link'}</button> :
+          <button type="button" className="btn primary" disabled={busy} onClick={() => void submit()}>
+            {busy ? 'Working…' : kind === 'revoke' ? 'Revoke sessions' : `Generate ${purpose} link`}
+          </button>}
+      </div>
+    </div>
+  </Dialog>;
+}
+
+export function SessionsDialog({ onClose }: { onClose: () => void }) {
+  const [sessions, setSessions] = useState<StaffSession[]>();
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let current = true;
+    api<StaffSession[]>('auth/sessions').then(rows => { if (current) setSessions(rows); })
+      .catch(err => { if (current) setError(errorText(err)); });
+    return () => { current = false; };
+  }, [revision]);
+  return <Dialog title="Your active sessions" hint="Signing out other sessions keeps this device signed in." onClose={onClose}>
+    <div className="detail-form billing-stack">
+      <Alert error={error} />
+      {!sessions && !error && <p role="status">Loading sessions…</p>}
+      {sessions?.map((session, i) => <div key={i}>
+        <strong>{session.current ? 'This session' : 'Other session'}</strong>
+        <p className="muted">Last active {new Date(session.last_activity_at).toLocaleString()}</p>
+      </div>)}
+      {sessions?.length === 0 && <p>No active sessions.</p>}
+      <div className="dialog-actions">
+        <button type="button" className="btn primary" disabled={busy || !sessions?.some(session => !session.current)}
+          onClick={async () => {
+            setBusy(true); setError('');
+            try { await api('auth/sessions/revoke-others', 'POST'); setRevision(value => value + 1); }
+            catch (err) { setError(errorText(err)); }
+            finally { setBusy(false); }
+          }}>Sign out other sessions</button>
+      </div>
+    </div>
   </Dialog>;
 }
 

@@ -30,7 +30,7 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
   }, [mode]);
   useEffect(() => {
     let current = true;
-    api<Appointment>('appointments/' + id).then(a => { if (current) setAppointment(a); })
+    api<Appointment>('appointments/' + id, 'GET', undefined, { passive: true }).then(a => { if (current) setAppointment(a); })
       .catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
   }, [id, checkoutRevision, focused]);
@@ -139,17 +139,18 @@ const makeLine = (id: number): Line => ({ id, description: '', quantity: '1', pr
 type DraftCharges = { charges: Charge[]; approved: Estimate | null };
 const emptyCharges: DraftCharges = { charges: [], approved: null };
 
-function useCharges(id: string, revision: number) {
+function useCharges(id: string, revision: number, enabled = true) {
   const [draft, setDraft] = useState<DraftCharges>();
   const [error, setError] = useState('');
   const [changes, refresh] = useState(0);
   useEffect(() => {
+    if (!enabled) { setDraft(undefined); setError(''); return; }
     let current = true;
-    api<DraftCharges>('appointments/' + id + '/charges').then(next => {
+    api<DraftCharges>('appointments/' + id + '/charges', 'GET', undefined, { passive: true }).then(next => {
       if (current) { setDraft(next); setError(''); }
     }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, [id, changes, revision]);
+  }, [id, changes, revision, enabled]);
   return { draft, error, refresh: () => { setDraft(undefined); refresh(n => n + 1); } };
 }
 
@@ -171,7 +172,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
 }) {
   const canWrite = can(user, 'billing.write');
   const canOverride = can(user, 'billing.override');
-  const { draft: recorded, error: chargeError, refresh } = useCharges(appointment.id, revision);
+  const { draft: recorded, error: chargeError, refresh } = useCharges(appointment.id, revision, can(user, 'charges.write'));
   const { charges, approved } = recorded ?? emptyCharges;
   const draftKey = 'ovc:invoice:' + user.id + ':' + appointment.id;
   const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods }>(draftKey)
@@ -190,7 +191,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   useEffect(() => {
     if (busy) return;
     let current = true;
-    api<{ receipt: Receipt | null; note_signed: boolean }>(path).then(result => {
+    api<{ receipt: Receipt | null; note_signed: boolean }>(path, 'GET', undefined, { passive: true }).then(result => {
       if (!current) return;
       setReceipt(result.receipt); setNoteSigned(result.note_signed);
       if (result.receipt) writeDraft(draftKey);

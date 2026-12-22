@@ -1,10 +1,9 @@
-import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put } from '@nestjs/common';
+import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put, Req } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { amount, variance } from '../shared/billing.js';
-import { hasPermission } from '../shared/rbac.js';
 import { parseWeight, weightError } from '../shared/weight.js';
-import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
 import { recordTransition } from './scheduling.js';
@@ -72,18 +71,19 @@ export class VisitsController {
       const visit = await findVisit(db, appointmentId);
       const { rows: [current] } = await db.query(`SELECT ${fields} FROM clinical.note
         WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3`, [...scope, visit.id]);
-      await audit(db, user.id, 'visit.viewed', visit.id);
+      await audit(db, user.id, 'clinical.read', appointmentId, { subjectType: 'appointment' });
       return { note: current ?? null };
     });
   }
 
   @RequirePermission('clinical.write')
   @Put('visit/note')
-  saveNote(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
+  async saveNote(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown, @Req() req: AuthedRequest) {
     const appointmentId = parse(id, rawId);
     const n = parse(note, raw);
-    if (n.sign && !hasPermission(user.role, 'clinical.sign')) {
-      throw new ForbiddenException('Only veterinarians or admins can sign and lock SOAP notes.');
+    if (n.sign && !user.permissions.includes('clinical.sign')) {
+      await auditPermissionDenied(user, 'clinical.sign', req.method, req.path);
+      throw new ForbiddenException('You do not have permission to sign and lock SOAP notes.');
     }
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId, true);
@@ -114,9 +114,13 @@ export class VisitsController {
 
   @RequirePermission('billing.write')
   @Post('checkout')
-  pay(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
+  async pay(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown, @Req() req: AuthedRequest) {
     const appointmentId = parse(id, rawId);
     const input = parse(checkout, raw);
+    if (input.lines.length && !user.permissions.includes('billing.override')) {
+      await auditPermissionDenied(user, 'billing.override', req.method, req.path);
+      throw new ForbiddenException('Custom charges require billing override permission.');
+    }
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId, true);
       if (visit.status !== 'ready_for_checkout' || visit.version !== input.version) {
@@ -124,9 +128,6 @@ export class VisitsController {
       }
       if (!input.acknowledge_unsigned && !await signedNote(db, visit.id)) {
         throw new ConflictException('The SOAP note is unsigned. Confirm checkout without a signed note or return to Visit notes.');
-      }
-      if (input.lines.length && !hasPermission(user.role, 'billing.override')) {
-        throw new ForbiddenException('Custom charges require billing override permission.');
       }
       const approved = await currentEstimate(db, appointmentId, visit.today);
       const draft = await charges(db, appointmentId);

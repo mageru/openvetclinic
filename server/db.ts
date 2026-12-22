@@ -25,7 +25,13 @@ export async function transaction<T>(operation: (db: PoolClient) => Promise<T>) 
   }
 }
 
-export async function audit(db: PoolClient, actorId: string, action: string, id: string) {
-  await db.query('INSERT INTO audit.event (tenant_id, location_id, actor_id, action, subject_id) VALUES ($1,$2,$3,$4,$5)',
-    [...scope, actorId, action, id]);
+export async function audit(db: PoolClient | pg.Pool, actorId: string | null, action: string, subjectId: string, details: {
+  outcome?: 'success' | 'denied' | 'failure'; subjectType?: string; reason?: string; metadata?: Record<string, unknown>;
+} = {}) {
+  const { rows: [{ id }] } = await db.query<{ id: string }>(`INSERT INTO audit.event
+    (tenant_id, location_id, actor_id, action, subject_id, outcome, subject_type, reason, metadata)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+  [...scope, actorId, action, subjectId, details.outcome ?? 'success',
+    details.subjectType ?? null, details.reason ?? null, details.metadata ?? {}]);
+  return id;
 }

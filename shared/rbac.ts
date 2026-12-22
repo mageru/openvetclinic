@@ -5,6 +5,7 @@ export const ROLES = [
   'technician',
   'receptionist',
   'kennel',
+  'accounting',
 ] as const;
 
 export type Role = (typeof ROLES)[number];
@@ -36,9 +37,12 @@ export const PERMISSIONS = [
   'staff.manage',
   'branding.manage',
   'reminders.manage',
+  'audit.read',
+  'audit.export',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
+export type PermissionGrant = { permission: Permission; effect: 'grant' | 'revoke'; reason?: string };
 
 export const ROLE_META: Record<Role, { label: string; summary: string; permissions: readonly Permission[] }> = {
   admin: {
@@ -148,6 +152,11 @@ export const ROLE_META: Record<Role, { label: string; summary: string; permissio
       'boarding.manage',
     ],
   },
+  accounting: {
+    label: 'Accounting / Read-Only',
+    summary: 'Read-only access to client contacts, billing, the price catalog, and estimates.',
+    permissions: ['clients.read', 'billing.read', 'catalog.read', 'estimate.read'],
+  },
 };
 
 export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label: string }[] }[] = [
@@ -205,12 +214,20 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
       { key: 'staff.manage', label: 'Manage staff accounts' },
       { key: 'branding.manage', label: 'Customize logo & theme' },
       { key: 'reminders.manage', label: 'Configure appointment reminders' },
+      { key: 'audit.read', label: 'Review audit log' },
+      { key: 'audit.export', label: 'Export audit log' },
     ],
   },
 ];
 
-export function permissionsForRole(role: Role): readonly Permission[] {
-  return ROLE_META[role].permissions;
+export function resolvePermissions(role: Role, grants: readonly PermissionGrant[] = []): Permission[] {
+  if (role === 'admin') return [...PERMISSIONS];
+  const permissions = new Set(ROLE_META[role].permissions);
+  for (const { permission, effect } of grants) {
+    if (effect === 'grant') permissions.add(permission);
+    else permissions.delete(permission);
+  }
+  return PERMISSIONS.filter(permission => permissions.has(permission));
 }
 
 export function hasPermission(role: Role, permission: Permission): boolean {

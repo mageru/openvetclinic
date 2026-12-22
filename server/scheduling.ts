@@ -1,8 +1,8 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, Sse } from '@nestjs/common';
 import pg, { type PoolClient } from 'pg';
-import { BehaviorSubject, filter, interval, map, merge, Subject, takeUntil, timer } from 'rxjs';
+import { BehaviorSubject, EMPTY, catchError, exhaustMap, filter, interval, merge, Subject, takeUntil, timer } from 'rxjs';
 import { z } from 'zod';
-import { CurrentUser, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
+import { auditPermissionDenied, checkSession, CurrentUser, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
@@ -272,10 +272,16 @@ export class SchedulingController {
         || (Boolean(staffId) && ev.staffId === staffId && (!ev.keepTokenHash || ev.keepTokenHash !== tokenHash))),
     );
     return merge(changes, listenerHealthy, interval(15000)).pipe(
+      exhaustMap(async () => {
+        const { user } = await checkSession(tokenHash!, false);
+        if (!user.permissions.includes('appointments.read')) {
+          await auditPermissionDenied(user, 'appointments.read', 'GET', req.path);
+          throw new Error('Board access is no longer available.');
+        }
+        return { type: 'board', data: listenerHealthy.value ? 'live' : 'degraded' };
+      }),
       takeUntil(merge(revoked$, timer(ttlMs))),
-      map(() => ({
-        type: 'board', data: listenerHealthy.value ? 'live' : 'degraded',
-      })),
+      catchError(() => EMPTY),
     );
   }
 

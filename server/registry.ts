@@ -24,11 +24,17 @@ const patientFields = 'id, client_id, name, species, breed, sex, birth_date::tex
 export class RegistryController {
   @RequirePermission('clients.read')
   @Get()
-  async list(@Query('q') raw?: string) {
+  async list(@CurrentUser() user: AuthUser, @Query('q') raw?: string) {
     const query = parse(text(100).default(''), raw);
     const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
     const digits = query.replace(/\D/g, '');
     const phone = /^[\d()+ .-]+$/.test(query) ? digits : '';
+    if (user.role === 'accounting' && !user.permissions.includes('clinical.read') && !user.permissions.includes('clients.write')) {
+      return (await pool.query(`SELECT id, name, email, phone, '[]'::json AS patients
+        FROM registry.client WHERE tenant_id=$1 AND (
+          name ILIKE $2 OR email ILIKE $2 OR ($3 <> '' AND phone_digits LIKE '%' || $3 || '%'))
+        ORDER BY name, id LIMIT 100`, [tenant, pattern, phone])).rows;
+    }
     return (await pool.query(`
       SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms,
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
