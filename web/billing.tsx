@@ -41,7 +41,7 @@ function catalogPrice(item: CatalogItem, items: CatalogItem[], level: FeeLevel, 
   const base = { id: item.id, level, effective_on: today, unit_price_minor: 0,
     minimum_minor: 0, dispensing_minor: 0, discount_bps: 0, tax_bps: 0 };
   const details = { code: item.code, description: item.description, tax_category: item.tax_category };
-  if (item.kind === 'bundle') {
+  if (item.kind === 'bundle' && item.components.length) {
     const components = item.components.flatMap(part => {
       const row = items.find(row => row.id === part.item_id && row.kind !== 'bundle');
       const price = row && catalogPrice(row, items, level, today);
@@ -168,13 +168,13 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
           <button className="btn" disabled={busy} onClick={() => void mutate(() => api('catalog/' + item.id, 'PUT', {
             ...item, components: undefined, active: !item.active,
           }), item.active ? 'Catalog item retired.' : 'Catalog item reactivated.')}>{item.active ? 'Retire' : 'Reactivate'}</button></div>}</div>
-      {item.kind === 'bundle' && <ul className="detail-form">{item.components.map(part =>
+      {item.components.length > 0 && <ul className="detail-form">{item.components.map(part =>
         <li key={part.item_id}>{part.quantity} × {items.find(row => row.id === part.item_id)?.description}</li>)}</ul>}
-      {item.kind !== 'bundle' && <div className="table-scroll"><table><thead><tr><th>Fee level</th><th>Effective date</th><th>Unit price</th><th>Minimum</th><th>Dispensing</th><th>Discount</th><th>Tax</th></tr></thead>
+      {item.components.length === 0 && <div className="table-scroll"><table><thead><tr><th>Fee level</th><th>Effective date</th><th>Unit price</th><th>Minimum</th><th>Dispensing</th><th>Discount</th><th>Tax</th></tr></thead>
         <tbody>{item.fees.map(fee => <tr key={fee.id}><td>{levelLabel(fee.level)}</td><td>{fee.effective_on}</td>
           <td>{money(fee.unit_price_minor, clinic.currency)}</td><td>{money(fee.minimum_minor, clinic.currency)}</td>
           <td>{money(fee.dispensing_minor, clinic.currency)}</td><td>{fee.discount_bps / 100}%</td><td>{fee.tax_bps / 100}%</td></tr>)}</tbody></table></div>}
-      {manage && item.kind !== 'bundle' && <form key={item.id} className="detail-form" onSubmit={e => {
+      {manage && item.components.length === 0 && <form key={item.id} className="detail-form" onSubmit={e => {
         const data = formData(e);
         const form = e.currentTarget;
         void mutate(async () => {

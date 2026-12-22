@@ -61,12 +61,12 @@ async function appointment(db: PoolClient, appointmentId: string, lock = false) 
 }
 
 async function pricing(db: PoolClient, itemId: string, feeLevel: FeeLevel, today: string) {
-  const price = (await db.query<Price & { kind: string }>(`
+  const price = (await db.query<Price & { kind: string; has_fee: boolean }>(`
     SELECT COALESCE(f.id,i.id) AS id,$4::text AS level,COALESCE(f.effective_on,$5)::text AS effective_on,
       COALESCE(f.unit_price_minor,round(i.purchase_cost_minor::numeric / i.units_per_purchase * (1 + i.markup_bps / 10000.0))::int,0)
         AS unit_price_minor,COALESCE(f.minimum_minor,0) AS minimum_minor,COALESCE(f.dispensing_minor,0) AS dispensing_minor,
       COALESCE(f.discount_bps,0) AS discount_bps,
-      COALESCE(f.tax_bps,0) AS tax_bps,i.code,i.description,i.category,i.kind,i.tax_category
+      COALESCE(f.tax_bps,0) AS tax_bps,i.code,i.description,i.category,i.kind,i.tax_category,f.id IS NOT NULL AS has_fee
     FROM billing.catalog_item i LEFT JOIN LATERAL (
       SELECT * FROM billing.fee f WHERE (f.tenant_id,f.location_id,f.item_id)=(i.tenant_id,i.location_id,i.id)
         AND f.level=$4 AND f.effective_on <= $5 ORDER BY f.effective_on DESC LIMIT 1
@@ -75,13 +75,16 @@ async function pricing(db: PoolClient, itemId: string, feeLevel: FeeLevel, today
       AND (f.id IS NOT NULL OR (i.kind='product' AND i.markup_bps IS NOT NULL AND $4='standard') OR i.kind='bundle')`,
   [...scope, itemId, feeLevel, today])).rows[0];
   if (!price) throw new BadRequestException('Select an active item with a current fee at this price level.');
-  const { kind, ...snapshot } = price;
+  const { kind, has_fee, ...snapshot } = price;
   if (kind === 'bundle') {
     const components = (await db.query<{ item_id: string; quantity: number }>(`
       SELECT b.item_id,b.quantity FROM billing.bundle_component b JOIN billing.catalog_item i
         ON (i.tenant_id,i.location_id,i.id)=(b.tenant_id,b.location_id,b.item_id)
       WHERE (b.tenant_id,b.location_id,b.bundle_id)=($1,$2,$3) ORDER BY i.code`, [...scope,itemId])).rows;
-    if (!components.length) throw new BadRequestException('Configure the bundle components before using this item.');
+    if (!components.length) {
+      if (has_fee) return snapshot;
+      throw new BadRequestException('Configure bundle components or schedule a fee before using this item.');
+    }
     snapshot.components = [];
     for (const part of components) {
       snapshot.components.push({ ...part, price: await pricing(db, part.item_id, feeLevel, today) });

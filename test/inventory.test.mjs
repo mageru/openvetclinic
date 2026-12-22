@@ -86,6 +86,15 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     const { id: bundle } = await request('catalog', 201, 'POST', kit);
     await request('catalog', 400, 'POST', { ...kit, code: 'NESTED', components: [{ item_id: bundle, quantity: 1 }] });
     const path = 'appointments/' + visit.id;
+    const { id: legacyBundle } = await request('catalog', 201, 'POST', { ...kit, code: 'LEGACY-KIT', components: [] });
+    const legacyFee = await request('catalog/' + legacyBundle + '/fees', 201, 'POST', {
+      level: 'standard', effective_on: today, unit_price_minor: 500, minimum_minor: 0, dispensing_minor: 0,
+      discount_bps: 0, tax_bps: 0,
+    });
+    const legacyCharge = await request(path + '/charges', 201, 'POST', { item_id: legacyBundle, level: 'standard', quantity: 1 });
+    assert.equal(legacyCharge.price.id, legacyFee.id);
+    assert.equal(legacyCharge.price.components, undefined);
+    await request(path + '/charges/' + legacyCharge.id + '/exclude', 201, 'POST', { reason: 'Compatibility check' });
     const { id: singleDose } = await request('catalog', 201, 'POST', {
       ...product, code: 'SINGLE-DOSE', barcode: null, units_per_purchase: 1,
     });
