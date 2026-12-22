@@ -29,12 +29,17 @@ WHERE l.id='00000000-0000-4000-8000-000000000002'
 ON CONFLICT (tenant_id, location_id, id) DO UPDATE SET
   email = CASE WHEN identity.staff.email LIKE '%@clinic.local' THEN EXCLUDED.email ELSE identity.staff.email END,
   password_hash = CASE WHEN identity.staff.password_hash = '' THEN EXCLUDED.password_hash ELSE identity.staff.password_hash END;
-INSERT INTO scheduling.appointment_type VALUES
-  ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30),
-  ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45),
-  ('00000000-0000-4000-8000-000000000001', 'recheck', 'Recheck', 20),
-  ('00000000-0000-4000-8000-000000000001', 'vaccines', 'Vaccination', 20)
-ON CONFLICT DO NOTHING;
+INSERT INTO scheduling.appointment_type (tenant_id, id, name, duration_minutes, provider_role, requires_technician, color) VALUES
+  ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30, 'veterinarian', false, '#286348'),
+  ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45, 'veterinarian', false, '#2e6f95'),
+  ('00000000-0000-4000-8000-000000000001', 'recheck', 'Recheck', 20, 'veterinarian', false, '#5c6f82'),
+  ('00000000-0000-4000-8000-000000000001', 'vaccines', 'Vaccination', 20, 'veterinarian', false, '#3a7d5c'),
+  ('00000000-0000-4000-8000-000000000001', 'tech_visit', 'Technician visit', 20, 'technician', false, '#1c7c72'),
+  ('00000000-0000-4000-8000-000000000001', 'dental', 'Dental / procedure', 60, 'veterinarian', true, '#7c4d96')
+ON CONFLICT (tenant_id, id) DO UPDATE SET
+  provider_role = EXCLUDED.provider_role,
+  requires_technician = EXCLUDED.requires_technician,
+  color = EXCLUDED.color;
 INSERT INTO registry.client (tenant_id, id, name, email, phone)
 SELECT '00000000-0000-4000-8000-000000000001',
   ('00000000-0000-4000-8000-00000000001' || n)::uuid, name, email, phone
@@ -87,3 +92,84 @@ WITH demo AS (
 INSERT INTO clinical.visit (tenant_id, location_id, appointment_id, patient_id)
 SELECT tenant_id, location_id, id, patient_id FROM booked
 WHERE status IN ('checked_in', 'with_doctor', 'ready_for_checkout');
+
+WITH demo AS (
+  SELECT l.*, (now() AT TIME ZONE time_zone)::date AS today
+  FROM identity.location l WHERE id='00000000-0000-4000-8000-000000000002'
+)
+INSERT INTO scheduling.staff_shift (tenant_id, location_id, id, staff_id, shift_date, start_time, end_time, kind, notes)
+SELECT d.tenant_id, d.id,
+  md5(d.today::text || ':ovc-shift:' || s.n || ':' || day_offset)::uuid,
+  ('00000000-0000-4000-8000-00000000000' || s.n)::uuid,
+  d.today + day_offset,
+  s.start_t,
+  s.end_t,
+  'shift',
+  s.note
+FROM demo d
+CROSS JOIN generate_series(0, 4) AS day_offset
+CROSS JOIN (VALUES
+  (3, time '08:00', time '18:00', 'Clinic doctor shift'),
+  (4, time '08:00', time '18:00', 'Clinic doctor shift'),
+  (5, time '08:00', time '18:00', 'Treatment & surgery tech shift'),
+  (9, time '07:30', time '17:30', 'Boarding & kennel care shift')
+) s(n, start_t, end_t, note)
+ON CONFLICT DO NOTHING;
+
+INSERT INTO boarding.kennel (tenant_id, location_id, id, code, name, size, species_allowed, daily_rate_minor, notes)
+SELECT '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002',
+  ('00000000-0000-4000-8000-00000000010' || k.n)::uuid,
+  k.code, k.name, k.size, k.species, k.rate, k.notes
+FROM (VALUES
+  (1, 'K-1', 'Small Kennel 1', 'small', 'any', 4500, 'Quiet lower bank for small pets'),
+  (2, 'K-2', 'Medium Kennel 1', 'medium', 'dog', 5500, 'Standard dog kennel'),
+  (3, 'R-1', 'Large Run 1', 'large', 'dog', 6800, 'Walk-in run with raised cot'),
+  (4, 'R-2', 'Large Run 2', 'large', 'dog', 6800, 'Walk-in run near yard door'),
+  (5, 'CAT-1', 'Cat Condo 1', 'cat_condo', 'cat', 4200, 'Two-tier feline suite away from dogs'),
+  (6, 'ISO-1', 'Isolation Suite 1', 'isolation', 'any', 7500, 'Negative-pressure isolation / inpatient overflow')
+) k(n, code, name, size, species, rate, notes)
+ON CONFLICT DO NOTHING;
+
+WITH demo AS (
+  SELECT l.*, (now() AT TIME ZONE time_zone)::date AS today
+  FROM identity.location l WHERE id='00000000-0000-4000-8000-000000000002'
+), res AS (
+  INSERT INTO boarding.reservation (
+    tenant_id, location_id, id, client_id, patient_id, kennel_id, assigned_staff_id,
+    check_in_date, check_out_date, status, feeding_instructions, medication_instructions,
+    belongings, emergency_contact, vaccines_verified, notes, checked_in_at
+  )
+  SELECT d.tenant_id, d.id,
+    md5(d.today::text || ':ovc-board:' || b.n)::uuid,
+    p.client_id, p.id,
+    ('00000000-0000-4000-8000-00000000010' || b.kennel_n)::uuid,
+    '00000000-0000-4000-8000-000000000009'::uuid,
+    d.today + b.in_offset,
+    d.today + b.out_offset,
+    b.status, b.feeding, b.meds, b.belongings, b.emergency, b.vax, b.notes,
+    CASE WHEN b.status = 'checked_in' THEN now() - interval '1 day' ELSE NULL END
+  FROM demo d
+  CROSS JOIN (VALUES
+    (1, 1, 3, -1, 2, 'checked_in', '1.5 cups kibble AM & PM', 'Joint chew with breakfast', 'Blue leash, favorite plush duck', 'Olivia Bennett (312) 555-0101', true, 'Friendly, enjoys morning yard time'),
+    (2, 2, 5, 1, 4, 'reserved', '1/2 can wet food AM & PM', '', 'Carrying crate, fleece blanket', 'Marcus Lee (312) 555-0102', true, 'Prefers quiet condo')
+  ) b(n, patient_n, kennel_n, in_offset, out_offset, status, feeding, meds, belongings, emergency, vax, notes)
+  JOIN registry.patient p ON p.id = ('00000000-0000-4000-8000-00000000002' || b.patient_n)::uuid AND p.tenant_id = d.tenant_id
+  ON CONFLICT DO NOTHING
+  RETURNING *
+)
+INSERT INTO boarding.care_log (tenant_id, location_id, reservation_id, category, status, notes, recorded_by)
+SELECT tenant_id, location_id, id, 'feeding', 'completed', 'Ate full breakfast with joint chew.', '00000000-0000-4000-8000-000000000009'::uuid
+FROM res WHERE status = 'checked_in';
+
+WITH demo AS (
+  SELECT l.*, (now() AT TIME ZONE time_zone)::date AS today
+  FROM identity.location l WHERE id='00000000-0000-4000-8000-000000000002'
+)
+INSERT INTO boarding.kennel_block (tenant_id, location_id, id, kennel_id, starts_on, ends_on, block_type, reason, created_by)
+SELECT d.tenant_id, d.id,
+  md5(d.today::text || ':ovc-block:iso1')::uuid,
+  '00000000-0000-4000-8000-000000000106'::uuid,
+  d.today, d.today + 1, 'cleaning', 'Deep sanitization cycle',
+  '00000000-0000-4000-8000-000000000009'::uuid
+FROM demo d
+ON CONFLICT DO NOTHING;
