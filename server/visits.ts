@@ -211,8 +211,12 @@ export class VisitsController {
       for (const [index, line] of posted.entries()) {
         await db.query(`INSERT INTO billing.invoice_line
           (tenant_id,location_id,invoice_id,position,description,quantity,unit_price_minor,charge_id,price_snapshot,
-            override_reason,fee_minor,discount_minor,tax_minor)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [...scope, invoice.id, index + 1, line.description,
+            override_reason,fee_minor,discount_minor,tax_minor,report_category)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,(
+            SELECT i.category FROM billing.charge c JOIN billing.catalog_item i
+              ON (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.item_id)
+            WHERE (c.tenant_id,c.location_id,c.id)=($1,$2,$8)
+          ))`, [...scope, invoice.id, index + 1, line.description,
           line.quantity, line.unit_price_minor, line.id, line.price, line.override_reason, line.fee_minor, line.discount_minor, line.tax_minor]);
       }
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);

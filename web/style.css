@@ -89,6 +89,14 @@ h3 { font-size: 15px; }
 .metric-icon, .pet-icon { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; flex: none; }
 .metric strong { font-size: 28px; letter-spacing: -.05em; line-height: 1.1; margin-top: 4px; }
 .metric > span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.dashboard-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
+.metric .dashboard-unavailable { font-size: 16px; letter-spacing: -.01em; line-height: 1.5; }
+.reports-page .page-head { margin-bottom: 0; }
+.report-nav .btn[aria-current="page"] { border-color: var(--green); }
+.reports-page .report-filter, .reports-page .report-email-fields { align-items: end; }
+.report-period { font-size: 13px; }
+.report-email summary { cursor: pointer; padding: 16px 19px; font-weight: 680; }
+.report-email summary .badge { margin-left: 8px; }
 .tone-neutral, .pet-icon { background: var(--soft); color: var(--green); }
 .tone-blue, .pet-cat { background: #e6f0f6; color: #2e5870; }
 .tone-violet, .pet-rabbit { background: #efeaf8; color: #604283; }

@@ -2,27 +2,46 @@ import nodemailer from 'nodemailer';
 import { appointmentMessageEmail } from './appointment-message-email.js';
 import { messagePath, publicMessageOrigin } from './appointment-message-links.js';
 import { DeliveryFailure, type ReminderProviders } from './reminder-worker.js';
+import type { ReportEmail } from './report-worker.js';
+
+function configuredEmail(env: NodeJS.ProcessEnv) {
+  const sender = env.REMINDER_EMAIL_FROM;
+  if (!env.REMINDER_SMTP_URL && !sender) return;
+  if (!env.REMINDER_SMTP_URL || !sender) throw new Error('Set REMINDER_SMTP_URL and REMINDER_EMAIL_FROM together.');
+  const url = new URL(env.REMINDER_SMTP_URL);
+  const secure = url.protocol === 'smtps:';
+  if (!secure && url.protocol !== 'smtp:') throw new Error('Use smtp: or smtps: for REMINDER_SMTP_URL.');
+  const smtp = nodemailer.createTransport({
+    host: url.hostname,
+    port: Number(url.port || (secure ? 465 : 587)),
+    secure,
+    requireTLS: !secure && !['localhost', '127.0.0.1'].includes(url.hostname),
+    auth: url.username ? { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } : undefined,
+    connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
+    disableFileAccess: true, disableUrlAccess: true,
+  });
+  return { sender, smtp };
+}
+
+export function reportEmailProvider(env: NodeJS.ProcessEnv): ReportEmail | undefined {
+  const email = configuredEmail(env);
+  if (!email) return;
+  const { sender, smtp } = email;
+  return async ({ to, clinic, subject, text, filename, csv }) => {
+    const result = await smtp.sendMail({ from: { name: clinic, address: sender }, to, subject, text,
+      attachments: [{ filename, content: csv, contentType: 'text/csv; charset=utf-8' }] });
+    if (!result.accepted.length) throw new Error('Email provider did not accept the report');
+  };
+}
 
 export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
   const providers: ReminderProviders = {
     email: async ({ id }) => { console.info('Simulated email appointment reminder:', id); },
     sms: async ({ id }) => { console.info('Simulated SMS appointment reminder:', id); },
   };
-  const sender = env.REMINDER_EMAIL_FROM;
-  if (env.REMINDER_SMTP_URL || sender) {
-    if (!env.REMINDER_SMTP_URL || !sender) throw new Error('Set REMINDER_SMTP_URL and REMINDER_EMAIL_FROM together.');
-    const url = new URL(env.REMINDER_SMTP_URL);
-    const secure = url.protocol === 'smtps:';
-    if (!secure && url.protocol !== 'smtp:') throw new Error('Use smtp: or smtps: for REMINDER_SMTP_URL.');
-    const smtp = nodemailer.createTransport({
-      host: url.hostname,
-      port: Number(url.port || (secure ? 465 : 587)),
-      secure,
-      requireTLS: !secure && !['localhost', '127.0.0.1'].includes(url.hostname),
-      auth: url.username ? { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } : undefined,
-      connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
-      disableFileAccess: true, disableUrlAccess: true,
-    });
+  const email = configuredEmail(env);
+  if (email) {
+    const { sender, smtp } = email;
     providers.email = async message => {
       const { id, to, clinic } = message;
       try {
