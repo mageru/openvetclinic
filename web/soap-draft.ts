@@ -8,7 +8,7 @@ type Attempt = { id: string; revision: string; note: Note; sign: boolean };
 type Draft = { note: Note; revision: string; attempt?: Attempt };
 const changed = 'The saved note changed. Your draft is still available below; copy any text you need before opening the saved note.';
 
-export function useSoapDraft(path: string, prefix: string, legacyKey: string, canWrite: boolean, confirming: boolean, onSave: () => void) {
+export function useSoapDraft(path: string, prefix: string, legacyKey: string, authorId: string, canWrite: boolean, confirming: boolean, onSave: () => void) {
   const key = useRef('');
   const current = useRef<Draft | undefined>(undefined);
   const writing = useRef(false);
@@ -106,6 +106,7 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, ca
     try {
       const updated = await api<Note>(path + '/note', 'PUT', {
         ...attempt.note, sign: attempt.sign, weight_kg: weight || null, exam: attempt.note.exam ?? defaultExam, draft_write_id: attempt.id,
+        expected_author_id: authorId,
       }, { passive: mode === 'auto' && !attempt.sign, signal: AbortSignal.timeout(12000) });
       if (!live.current) return false;
       const latest = current.current;
@@ -134,7 +135,7 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, ca
       writing.current = false;
       if (live.current) { setSaving(false); setBusy(false); }
     }
-  }, [canWrite, conflict, loaded, note, path, persist]);
+  }, [authorId, canWrite, conflict, loaded, note, path, persist]);
 
   useEffect(() => {
     if (!dirty || !loaded || saving || conflict || confirming || (error && !current.current?.attempt)) return;

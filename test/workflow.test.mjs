@@ -573,6 +573,20 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(draft.weight_kg, '27.500');
     const leadingDecimal = await request(path + '/visit/note', 200, 'PUT', { ...note, version: draft.version, weight_kg: '.5' });
     assert.equal(leadingDecimal.weight_kg, '0.500');
+    const doctorLogin = await fetch(base + 'auth/login', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'maya@willowcreek.vet', password: 'demo1234' }),
+    });
+    assert.equal(doctorLogin.status, 200);
+    const wrongAccountCookie = doctorLogin.headers.get('set-cookie').split(';')[0];
+    const signingCookie = cookie;
+    cookie = wrongAccountCookie;
+    for (const sign of [false, true]) {
+      assert.match((await request(path + '/visit/note', 403, 'PUT', {
+        ...note, sign, version: leadingDecimal.version, expected_author_id: actor.id,
+      })).message, /signed-in account changed/);
+    }
+    cookie = signingCookie;
     const signed = await request(path + '/visit/note', 200, 'PUT', { ...note, version: leadingDecimal.version, sign: true });
     assert.ok(signed.signed_at);
     assert.equal(signed.signer_name, actor.name);
@@ -592,6 +606,11 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     cookie = adminCookie;
     await request(path + '/visit/addenda', 400, 'POST', { body: '  ' });
     const correction = { id: randomUUID(), body: 'Correction: skin finding was on the left flank.' };
+    cookie = wrongAccountCookie;
+    assert.match((await request(path + '/visit/addenda', 403, 'POST', {
+      ...correction, expected_author_id: actor.id,
+    })).message, /signed-in account changed/);
+    cookie = signingCookie;
     const amendment = await request(path + '/visit/addenda', 201, 'POST', correction);
     assert.equal(amendment.author_id, actor.id);
     assert.equal(amendment.author_name, actor.name);

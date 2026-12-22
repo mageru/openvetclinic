@@ -14,14 +14,14 @@ import { found, id, noRawCardData, parse, required, text, version } from './vali
 const fields = 'version, subjective, objective, assessment, plan, weight_kg, vitals, exam, author_id, signer_name, signed_at, updated_at, draft_write_id';
 const soapText = z.object({ subjective: text(12000), objective: text(12000), assessment: text(12000), plan: text(12000) });
 const exam = z.record(z.enum(Object.keys(examSystems) as (keyof typeof examSystems)[]), z.enum(examStatuses));
-const addendum = z.object({ id: id.optional(), body: required(12000) });
+const addendum = z.object({ id: id.optional(), body: required(12000), expected_author_id: id.optional() });
 const addendumFields = 'id, author_id, author_name, body, signed_at';
 function vital(key: VitalKey) {
   const { min, max, step } = vitalsFields[key];
   return z.number().min(min).max(max).multipleOf(step).optional();
 }
 const note = soapText.extend({
-  version, exam: exam.optional(), draft_write_id: id.optional(),
+  version, exam: exam.optional(), draft_write_id: id.optional(), expected_author_id: id.optional(),
   vitals: z.strictObject({
     temperature_c: vital('temperature_c'), heart_rate: vital('heart_rate'), respiratory_rate: vital('respiratory_rate'),
     mucous_membranes: text(100).optional(), crt_seconds: vital('crt_seconds'), pain_score: vital('pain_score'),
@@ -35,6 +35,12 @@ const note = soapText.extend({
   }).nullable(), sign: z.boolean().default(false),
 }).refine(n => !n.sign || [n.subjective, n.objective, n.assessment, n.plan].some(Boolean),
   { message: 'Enter some clinical notes before signing.' });
+
+function requireExpectedAuthor(user: AuthUser, expected?: string) {
+  if (expected && expected !== user.id) {
+    throw new ForbiddenException('The signed-in account changed. Sign back in as the original author to continue.');
+  }
+}
 
 const checkout = z.object({
   version, method: z.enum(['cash', 'check', 'external_card']).optional(), acknowledge_unsigned: z.boolean().default(false),
@@ -148,6 +154,7 @@ export class VisitsController {
   async saveNote(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown, @Req() req: AuthedRequest) {
     const appointmentId = parse(id, rawId);
     const n = parse(note, raw);
+    requireExpectedAuthor(user, n.expected_author_id);
     if (n.sign && !user.permissions.includes('clinical.sign')) {
       await auditPermissionDenied(user, 'clinical.sign', req.method, req.path);
       throw new ForbiddenException('You do not have permission to sign and lock SOAP notes.');
@@ -204,6 +211,7 @@ export class VisitsController {
   appendAddendum(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
     const correction = parse(addendum, raw);
+    requireExpectedAuthor(user, correction.expected_author_id);
     return transaction(async db => {
       const visit = await findVisit(db, appointmentId, true);
       if (!await signedNote(db, visit.id)) throw new ConflictException('Sign the SOAP note before adding an addendum.');

@@ -40,7 +40,7 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
       <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species} status={appointment.status}
         revision={identityRevision + checkoutRevision + focused} chartLink={can(user, 'clinical.read')}
         showDetails={can(user, 'clients.read') && (user.role !== 'accounting' || patientRegistryPermissions.some(permission => can(user, permission)))} />
-      {mode === 'visit' ? <div className="billing-stack"><SoapNote appointment={appointment} user={user} clinic={clinic} onSave={() => refreshIdentity(value => value + 1)} />
+      {mode === 'visit' ? <div className="billing-stack"><SoapNote key={user.id} appointment={appointment} user={user} clinic={clinic} onSave={() => refreshIdentity(value => value + 1)} />
         {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
         : <Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
           revision={checkoutRevision + focused} onPaid={() => {

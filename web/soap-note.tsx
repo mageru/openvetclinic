@@ -33,7 +33,7 @@ export function SoapNote({ appointment, user, clinic, onSave }: {
   const [editingTemplate, setEditingTemplate] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [toolMessage, setToolMessage] = useState('');
-  const draft = useSoapDraft(path, prefix + 'soap:', 'ovc:soap:' + user.id + ':' + appointment.id, canWrite, confirm, onSave);
+  const draft = useSoapDraft(path, prefix + 'soap:', 'ovc:soap:' + user.id + ':' + appointment.id, user.id, canWrite, confirm, onSave);
   const { load } = draft;
   useEffect(() => {
     let live = true;
@@ -176,7 +176,7 @@ export function SoapNote({ appointment, user, clinic, onSave }: {
     {editingTemplate && template && <TemplateDialog path={path} type={appointment.type} template={template}
       onClose={() => setEditingTemplate(false)} onSaved={value => { setTemplate(value); setEditingTemplate(false); setToolMessage('Clinic SOAP template saved.'); }} />}
     {note.signed_at && <Addenda path={path} draftKey={prefix + 'addendum'} clinic={clinic} appointment={appointment}
-      initial={record?.addenda ?? []} canSign={canSign} />}
+      initial={record?.addenda ?? []} authorId={user.id} canSign={canSign} />}
   </section>;
 }
 
@@ -208,8 +208,8 @@ function TemplateDialog({ path, type, template, onClose, onSaved }: {
   </Dialog>;
 }
 
-function Addenda({ path, draftKey, clinic, appointment, initial, canSign }: {
-  path: string; draftKey: string; clinic: Clinic; appointment: Appointment; initial: NoteAddendum[]; canSign: boolean;
+function Addenda({ path, draftKey, clinic, appointment, initial, authorId, canSign }: {
+  path: string; draftKey: string; clinic: Clinic; appointment: Appointment; initial: NoteAddendum[]; authorId: string; canSign: boolean;
 }) {
   const [posted, setPosted] = useState<NoteAddendum[]>([]);
   const addenda = [...initial, ...posted.filter(item => !initial.some(entry => entry.id === item.id))];
@@ -237,7 +237,9 @@ function Addenda({ path, draftKey, clinic, appointment, initial, canSign }: {
       <form className="billing-stack" onSubmit={async e => {
         e.preventDefault(); setBusy(true); setError('');
         try {
-          const entry = await api<NoteAddendum>(path + '/addenda', 'POST', draft, { signal: AbortSignal.timeout(12000) });
+          const entry = await api<NoteAddendum>(path + '/addenda', 'POST', {
+            ...draft, expected_author_id: authorId,
+          }, { signal: AbortSignal.timeout(12000) });
           setPosted(all => [...all, entry]);
           writeDraft(draftKey, undefined, true);
           setDraft({ id: crypto.randomUUID(), body: '' }); setVisible(false);
