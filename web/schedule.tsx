@@ -102,7 +102,7 @@ function AppointmentActions({ appointment: a, onChange, primaryAction = false }:
   }
   return <>
     <div className="actions appointment-actions">
-      {a.has_visit && a.status !== 'cancelled' && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
+      {a.has_visit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
       {available.length > 0 && (primaryAction
