@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { entryKinds, type EntryKind } from '../shared/clinical.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
-import { certificatePdf } from './pdf.js';
+import { clinicalPdf } from './pdf.js';
 import { date, found, id, parse } from './validation.js';
 
 const range = z.object({ from: date.optional(), to: date.optional() })
@@ -82,6 +82,6 @@ export class ClinicalExportController {
         entry.date + ' - ' + entry.title,
         ...detailLines({ ...entry.fields, category: entryKinds[entry.fields.category as EntryKind] }), '',
       ]) : ['No clinical records in this date range.'])];
-    res.attachment('clinical-record.pdf').type('application/pdf').send(certificatePdf('Clinical record export', lines));
+    res.attachment('clinical-record.pdf').type('application/pdf').send(await clinicalPdf('Clinical record export', lines));
   }
 }

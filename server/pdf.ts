@@ -1,3 +1,25 @@
+import { createRequire } from 'node:module';
+import PDFDocument from 'pdfkit';
+
+const clinicalFont = createRequire(import.meta.url).resolve('@fontpkg/unifont/unifont-15.0.01.ttf');
+
+export function clinicalPdf(title: string, lines: string[]) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const pdf = new PDFDocument({ size: 'LETTER', margin: 50, font: clinicalFont, info: { Title: title } });
+    const chunks: Buffer[] = [];
+    pdf.on('data', chunk => chunks.push(chunk));
+    pdf.on('error', reject);
+    pdf.on('end', () => resolve(Buffer.concat(chunks)));
+    pdf.fontSize(19).text(title).moveDown();
+    pdf.fontSize(11);
+    for (const line of lines) {
+      if (line) pdf.text(line, { lineGap: 3 });
+      else pdf.moveDown();
+    }
+    pdf.end();
+  });
+}
+
 function literal(value: string) {
   const winAnsi = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
   const codes = [128, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 142, 145, 146, 147, 148,

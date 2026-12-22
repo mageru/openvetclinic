@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { extractText } from 'unpdf';
 
 test('clinical consent, discharge, tasks and record export', { timeout: 30000 }, async t => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
@@ -36,7 +37,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       const res = await fetch(origin + '/api/v1/' + path, { method, headers: {
         ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}),
       }, body: body ? JSON.stringify(body) : undefined });
-      const raw = await res.text();
+      const raw = res.headers.get('content-type') === 'application/pdf' ? new Uint8Array(await res.arrayBuffer()) : await res.text();
       assert.equal(res.status, status, `${method} ${path}: ${raw}${res.status === 500 ? '\n' + logs : ''}`);
       return { res, data: res.headers.get('content-type')?.includes('json') ? JSON.parse(raw) : raw };
     }
@@ -59,13 +60,13 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       await request(docs, reception, 403);
       const { data: templates } = await request('clinical-document-templates', tech);
       assert.deepEqual(templates.map(row => row.kind), ['anesthesia', 'surgery', 'euthanasia', 'discharge']);
-      const formInput = { kind: 'surgery', title: 'Surgery consent', body: 'Consent for a routine dental extraction.' };
+      const formInput = { kind: 'surgery', title: 'Surgery consent', body: 'Consent for a routine dental extraction. 牙科手术。' };
       const { data: form } = await request(docs + '/consent', tech, 201, 'POST', formInput);
       const formPath = docs + '/consent/' + form.id;
       await request(formPath + '/archive.pdf', tech, 409);
       await request('clinical-document-templates/surgery', tech, 403, 'PUT', formInput);
       await request('clinical-document-templates/surgery', cookie, 200, 'PUT', { ...formInput, body: 'Replacement template.' });
-      const sign = { signer_name: 'Demo Owner', signer_capacity: 'Owner', accepted: true };
+      const sign = { signer_name: 'Мария 王', signer_capacity: 'Owner', accepted: true };
       await request(formPath + '/sign', tech, 400, 'POST', { ...sign, accepted: false });
       await request('appointments/' + other.id + '/clinical-documents/consent/' + form.id + '/sign', tech, 404, 'POST', sign);
       const signing = await request(formPath + '/sign', tech, 201, 'POST', sign);
@@ -75,10 +76,11 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       const { res, data: pdf } = await request(formPath + '/archive.pdf', tech);
       assert.equal(res.headers.get('content-type'), 'application/pdf');
       assert.match(res.headers.get('content-disposition'), /signed-consent.pdf/);
-      assert.match(pdf, /^%PDF-1.4/);
-      assert.match(pdf, /routine dental extraction/);
-      assert.match(pdf, /Signed by: Demo Owner/);
-      assert.equal((await request(formPath + '/archive.pdf', tech)).data, pdf);
+      const { text } = await extractText(pdf, { mergePages: true });
+      assert.match(text, /routine dental extraction/);
+      assert.match(text, /牙科手术。/);
+      assert.match(text, /Signed by: Мария 王/);
+      assert.deepEqual((await request(formPath + '/archive.pdf', tech)).data, pdf);
       await assert.rejects(db.query('UPDATE clinical.consent_form SET body=$2 WHERE id=$1', [form.id, 'tampered']), /cannot be changed/);
     });
 
@@ -140,11 +142,14 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
         version: encounter.note?.version ?? 0, subjective: 'Owner reports normal appetite', objective: '',
         assessment: '', plan: 'Recheck as scheduled', weight_kg: null, sign: true,
       });
-      const { res, data } = await request(exportPath + 'pdf', vet);
+      const { res, data: pdf } = await request(exportPath + 'pdf', vet);
       assert.equal(res.headers.get('content-type'), 'application/pdf');
+      const { text: data } = await extractText(pdf, { mergePages: true });
       assert.match(data, /Clinical record export/);
       assert.match(data, /Dental aftercare/);
       assert.match(data, /Surgery consent/);
+      assert.match(data, /Мария 王/);
+      assert.match(data, /牙科手术。/);
       if (!encounter.note?.signed_at) assert.match(data, /Owner reports normal appetite/);
       assert.doesNotMatch(data, /Internal case discussion|Call owner/);
       const structured = (await request(exportPath + 'json?from=' + today + '&to=' + today, vet)).data;

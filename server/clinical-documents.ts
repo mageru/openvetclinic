@@ -7,7 +7,7 @@ import { publicMessageOrigin } from './appointment-message-links.js';
 import { CurrentUser, Public, RequirePermission, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
 import { escapeHtml } from './message-presentation.js';
-import { certificatePdf } from './pdf.js';
+import { clinicalPdf } from './pdf.js';
 import { clinicalEmailProvider } from './reminder-providers.js';
 import { found, id, parse, required } from './validation.js';
 
@@ -116,7 +116,7 @@ export class ClinicalDocumentsController {
         WHERE (tenant_id,location_id,visit_id,id)=($1,$2,$3,$4) FOR UPDATE`, args)).rows[0], 'Consent form');
       if (signed_at) throw new ConflictException('This consent form is already signed.');
       const { rows: [{ signedAt }] } = await db.query<{ signedAt: Date }>('SELECT clock_timestamp() AS "signedAt"');
-      const pdf = certificatePdf('Signed clinical consent', [
+      const pdf = await clinicalPdf('Signed clinical consent', [
         title, visit.clinic, 'Patient: ' + visit.patient, 'Client: ' + visit.client, 'Consent ID: ' + formId, '',
         ...body.split(/\r?\n/), '', 'I agree to the consent above and intend my typed name to serve as my electronic signature.',
         'Signed by: ' + input.signer_name, 'Capacity: ' + input.signer_capacity, 'Signed at (UTC): ' + signedAt.toISOString(),
