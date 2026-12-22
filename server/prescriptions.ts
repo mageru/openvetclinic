@@ -23,7 +23,8 @@ const prescription = medication.extend({
 type Medication = z.infer<typeof medication>;
 type Prescription = z.infer<typeof prescription>;
 type Patient = { name: string; species: string; deceased: boolean };
-const normalize = (name: string) => name.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const normalize = (name: string) => name.normalize('NFKC').toLowerCase().replace(/[^a-z0-9]+/g, ' ')
+  .replace(/\bnon steroidal\b/g, 'nonsteroidal').trim();
 const contains = (text: string, term: string) => Boolean(term) && (' ' + text + ' ').includes(' ' + term + ' ');
 const groups = [
   { names: ['carprofen', 'rimadyl', 'novox', 'vetprofen', 'quellin'], classes: ['nsaid', 'nsaids', 'nonsteroidal anti inflammatory'] },

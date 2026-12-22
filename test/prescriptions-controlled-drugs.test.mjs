@@ -98,6 +98,18 @@ test('issuing prescriptions, dose checks and witnessed controlled drug ledger', 
       assert.match(noRange.warnings.join(), /No verified dose range/);
     });
 
+    await t.test('hyphenated NSAID allergy blocks a recognized drug class member', async () => {
+      await json(patientPath(dog.id) + '/chart/entries', 201, 'POST', {
+        kind: 'allergy', title: 'Non-steroidal anti-inflammatory drugs', occurred_on: today,
+      }, tech);
+      const carprofen = { ...dosage, drug: 'Rimadyl', ingredients: 'carprofen', rate_mg_kg: '4.4' };
+      const result = await calculate(dog.id, carprofen);
+      assert.equal(result.dose_mg, null);
+      assert.match(result.blocks.join(), /Active chart allergy: Non-steroidal anti-inflammatory drugs/);
+      assert.match((await json(rxPath(dog.id), 409, 'POST', { ...rx, drug: 'Rimadyl', ingredients: 'carprofen' })).message,
+        /Active chart allergy: Non-steroidal anti-inflammatory drugs/);
+    });
+
     let issued;
     await t.test('signing permission, signed patient timeline and printable normalized PDF label', async () => {
       await json(rxPath(dog.id), 403, 'POST', rx, tech);
