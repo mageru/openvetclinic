@@ -192,10 +192,10 @@ export async function publishBoardChange(db: PoolClient) {
   await db.query("SELECT pg_notify('ovc_board', '')");
 }
 
-export async function recordTransition(db: PoolClient, actorId: string, appointmentId: string, revision: number, status: Status, reason?: string) {
+export async function recordTransition(db: PoolClient, actorId: string | null, appointmentId: string, revision: number, status: Status, reason?: string) {
   await db.query(`INSERT INTO scheduling.transition (tenant_id, location_id, appointment_id, version, actor_id, status, reason)
     VALUES ($1,$2,$3,$4,$5,$6,$7)`, [...scope, appointmentId, revision, actorId, status, reason]);
-  await audit(db, actorId, 'appointment.' + status, appointmentId);
+  await audit(db, actorId, 'appointment.' + status + (actorId === null ? '.client_link' : ''), appointmentId);
   await publishBoardChange(db);
 }
 
@@ -251,8 +251,8 @@ export class SchedulingController {
   @Get('appointments/:appointmentId/reminders')
   async reminders(@Param('appointmentId') rawId: string) {
     const { rows: [row] } = await pool.query(`
-      SELECT COALESCE((SELECT json_agg(r ORDER BY r.booking_version DESC, r.channel)
-        FROM (SELECT id, channel, status, scheduled_at, sent_at, attempts, last_error, booking_version
+      SELECT COALESCE((SELECT json_agg(r ORDER BY r.booking_version DESC, r.kind, r.channel)
+        FROM (SELECT id, kind, channel, status, scheduled_at, sent_at, delivered_at, attempts, last_error, booking_version
           FROM scheduling.reminder
           WHERE (tenant_id,location_id,appointment_id)=(a.tenant_id,a.location_id,a.id)) r), '[]') AS reminders
       FROM scheduling.appointment a WHERE (tenant_id,location_id,id)=($1,$2,$3)`,
@@ -431,16 +431,20 @@ export class SchedulingController {
       const overrideReason = conflicts.length && input.override_reason ? input.override_reason : '';
       const { rows: [updated] } = await db.query(`
         WITH original AS (
-          SELECT starts_at FROM scheduling.appointment
+          SELECT starts_at, provider_id, technician_id FROM scheduling.appointment
           WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND version=$8 AND status IN ('booked', 'confirmed')
           FOR UPDATE
         )
         UPDATE scheduling.appointment a
         SET starts_at=$4, ends_at=$5, provider_id=$6, technician_id=$7,
-          needs_scheduling_review=false, scheduling_review_note='', shift_override_reason=$9, version=a.version+1
+          needs_scheduling_review=false, scheduling_review_note='', shift_override_reason=$9, version=a.version+1,
+          message_revision=a.message_revision + CASE WHEN
+            ROW(original.starts_at,original.provider_id,original.technician_id) IS DISTINCT FROM ROW($4,$6,$7)
+            THEN 1 ELSE 0 END
         FROM original WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
         RETURNING a.id, a.status, a.version, a.starts_at, a.ends_at, a.provider_id, a.technician_id, a.shift_override_reason,
-          original.starts_at<>a.starts_at AS time_changed`,
+          ROW(original.starts_at,original.provider_id,original.technician_id) IS DISTINCT FROM
+            ROW(a.starts_at,a.provider_id,a.technician_id) AS schedule_changed`,
         [...scope, appointmentId, start, endsAt, provider.id, tech?.id ?? null, input.version, overrideReason]);
       if (!updated) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
@@ -448,9 +452,9 @@ export class SchedulingController {
       if (overrideReason) {
         await audit(db, user.id, 'appointment.shift_override', appointmentId);
       }
-      const { time_changed, ...appointment } = updated;
+      const { schedule_changed, ...appointment } = updated;
       await audit(db, user.id, 'appointment.rescheduled', appointmentId);
-      if (time_changed) {
+      if (schedule_changed) {
         await suppressReminders(db, appointmentId, 'Appointment rescheduled');
         await queueReminders(db, appointmentId);
       }

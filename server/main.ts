@@ -6,6 +6,8 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { Request, Response, NextFunction } from 'express';
 import { fileURLToPath } from 'node:url';
 import { AdminController } from './admin.js';
+import { messagePath } from './appointment-message-links.js';
+import { AppointmentMessagesController } from './appointment-messages.js';
 import { AuthController, AuthGuard } from './auth.js';
 import { BoardingController } from './boarding.js';
 import { CatalogController, EstimateController, ReconciliationController } from './billing.js';
@@ -17,7 +19,7 @@ import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { VisitsController } from './visits.js';
 
 @Module({
-  controllers: [AuthController, AdminController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
+  controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
     CatalogController, EstimateController, ReconciliationController, PatientChartController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
@@ -25,14 +27,22 @@ class AppModule {}
 
 const app = await NestFactory.create<NestExpressApplication>(AppModule);
 app.useBodyParser('json', { limit: '1mb' });
+app.useBodyParser('urlencoded', { limit: '16kb', extended: false });
 const prefix = 'api/v1';
 app.setGlobalPrefix(prefix);
 app.use((req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (req.path.toLowerCase().startsWith('/api/')) {
     res.setHeader('Cache-Control', 'no-store');
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
-        (req.get('sec-fetch-site') === 'cross-site' || !req.is('application/json'))) {
+    const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+    const crossSite = req.get('sec-fetch-site') === 'cross-site';
+    const publicPath = req.path.startsWith(messagePath + '/') ? req.path.slice(messagePath.length + 1) : '';
+    const provider = /^twilio\/(?:inbound|status\/[A-Za-z0-9-]+)$/.test(publicPath);
+    const messageForm = /^(?:manage|unsubscribe)\/[A-Za-z0-9_.-]+$/.test(publicPath);
+    const accepted = provider || (messageForm && !crossSite)
+      ? req.is('application/x-www-form-urlencoded')
+      : !publicPath && !crossSite && req.is('application/json');
+    if (!safeMethod && !accepted) {
       res.status(415).json({ message: 'Use a same-origin JSON request.' });
       return;
     }
