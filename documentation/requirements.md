@@ -1,0 +1,399 @@
+# OpenVetClinic: Product Requirements
+
+**Status:** Draft v0.3 · **Date:** 2026-12-22 · **Target repo:** mageru/openvetclinic
+
+## 1. Purpose and scope
+
+OpenVetClinic is a practice information management system (PIMS) for a single small-animal or mixed-practice veterinary clinic (one location). Multi-location support is deferred; the data model keeps a `Location` entity so it can be added later without migration pain. It covers the full clinic workflow: client and patient records, medical appointments, staff scheduling, clinical notes, inpatient tracking, inventory, billing and payments, client communication and reporting.
+
+**Out of scope for v1:** equine/large-animal field service routing, full lab instrument (LIS) and imaging (PACS) software of our own (we integrate instead), general ledger accounting (we export to QuickBooks/Xero), payroll, multi-location groups (deferred, see AD-2).
+
+## 2. Market analysis
+
+### 2.1 Products reviewed
+
+| Product | Deployment | Strengths worth matching | Common complaints to avoid |
+|---|---|---|---|
+| **IDEXX Cornerstone** | On-prem Windows (cloud add-ons) | Deep billing, inventory, reminders; tight IDEXX lab integration; mature reporting | Dated UI, server upkeep, slow to change, add-on costs |
+| **Covetrus AVImark** | On-prem Windows | Fast keyboard-driven workflows, flexible fee setup, large install base | Steep learning curve, dated UI, unreliable updates |
+| **IDEXX Neo** | Cloud | Simple setup, browser-based, built-in payments | Limited depth for large practices, weaker reporting |
+| **ezyVet (IDEXX)** | Cloud | Strong multi-location, configurable workflows, inpatient whiteboard, API and integrations, specialty/referral support | Complexity, long onboarding, price |
+| **Covetrus Pulse** | Cloud | Integrated pharmacy, payments and supply ordering | Vendor lock-in to Covetrus ecosystem |
+| **Shepherd** | Cloud | Clinician-friendly SOAP workflow, one-screen patient chart, quick charges from notes | Younger product, fewer integrations |
+| **Digitail** | Cloud | Modern UI, pet-parent app, two-way texting, telemedicine, AI-assisted notes | Reporting depth, maturity for large groups |
+| **Vetspire** | Cloud | Multi-site/enterprise focus, modern scheduling, strong API, AI scribe | Built for groups; heavy for single clinics |
+| **Provet Cloud** | Cloud | International (multi-currency, multi-language, tax regimes), strong configurability | Configuration burden |
+| **Instinct Science** | Cloud | Best-in-class inpatient treatment sheets and whiteboard | Inpatient only; must integrate with a PIMS |
+| **Add-ons: Vetstoria, PetDesk, Weave, Rhapsody, ScribbleVet** | SaaS | Online booking, client apps, two-way SMS, AI scribing | Clinics juggle 4-6 vendors and duplicate data |
+
+### 2.2 Takeaways that shape these requirements
+
+1. **Cloud-first, browser-based, works on tablets.** Every newer entrant is cloud; on-prem pain (servers, backups, VPN) is the top reason clinics switch.
+2. **One-screen patient chart.** Shepherd and Digitail win clinicians by keeping history, notes, charges and orders on one screen.
+3. **Charges flow from clinical work.** Entering a treatment, vaccine or lab order must create the invoice line automatically; missed charges are a well-known revenue leak (industry estimates often cite 5-10% of revenue).
+4. **Built-in client communication.** Online booking, two-way SMS, reminders and a client portal are now expected, not add-ons.
+5. **Inpatient whiteboard and treatment sheets** (ezyVet, Instinct) are a key differentiator for hospitals.
+6. **Open API and integrations** (labs, imaging, payments, pharmacy) matter more than building everything.
+7. **AI-assisted notes** (Digitail, Vetspire, ScribbleVet) are becoming standard; design notes so AI drafting is a natural add.
+8. **Simplicity beats configurability for small clinics;** make advanced setup optional with good defaults.
+
+## 3. Users and roles
+
+| Role | Primary jobs |
+|---|---|
+| Veterinarian (DVM) | Examine, diagnose, prescribe, write SOAP notes, approve treatment plans, sign records |
+| Veterinary technician / nurse | Triage, vitals, treatments, anesthesia monitoring, lab sample collection, inpatient care |
+| Receptionist / CSR | Book appointments, check-in/out, take payments, answer calls/texts, manage waitlist |
+| Practice manager | Staff schedules, inventory, pricing, reports, user access, clinic settings |
+| Owner / admin | Clinic settings, financial reporting, permissions, integrations |
+| Kennel / boarding staff | Boarding/grooming check-in, feeding and medication logs |
+| Pet owner (client) | Book online, view records and vaccine certificates, pay, message clinic, request refills |
+
+**R-ROLE-1** Role-based access control with configurable roles and per-permission toggles (e.g. void invoice, edit signed record, dispense controlled drugs, view financial reports).
+**R-ROLE-2** (P2, with multi-location) Users can belong to multiple locations, with role per location.
+
+## 4. Functional requirements
+
+Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
+
+### 4.1 Clients (pet owners)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| CL-1 | Client record: names, multiple phones/emails, addresses, preferred contact method, communication consent (SMS/email/marketing), notes, alerts (e.g. "payment required at booking") | P0 |
+| CL-2 | Households: multiple people linked to one account with roles (primary, authorized to approve treatment, authorized to pick up) | P1 |
+| CL-3 | Fast search by client name, phone, pet name, microchip, invoice number | P0 |
+| CL-4 | Account balance, credit, deposits and payment history on the client view | P0 |
+| CL-5 | Merge duplicate clients and patients with audit trail | P1 |
+| CL-6 | Referral source and referring clinic/vet tracking | P1 |
+| CL-7 | Client tags/flags (VIP, aggressive pet warning, collections, discount plan) | P0 |
+
+### 4.2 Patients (pets)
+
+| ID | Requirement | Pri |
+|---|---|---|
+| PT-1 | Patient record: name, species, breed, sex, reproductive status, DOB/estimated age, color/markings, microchip, rabies tag, photo, insurance policy | P0 |
+| PT-2 | Weight history with chart and unit conversion (kg/lb) | P0 |
+| PT-3 | Allergies, chronic conditions (problem list), current medications, alerts (bites, fear-free notes) shown prominently on every patient screen | P0 |
+| PT-4 | Patient status lifecycle: active, inactive, deceased (with date and cause; suppresses all reminders and marketing), transferred | P0 |
+| PT-5 | Patient can be transferred between owners keeping full history | P1 |
+| PT-6 | Vaccination history and generated vaccine/rabies certificates (PDF, signed) | P0 |
+| PT-7 | Configurable species/breed lists; support for exotics (avian, reptile, small mammal) | P1 |
+| PT-8 | Wellness plan / membership enrollment and usage tracking | P2 |
+
+### 4.3 Medical appointments
+
+| ID | Requirement | Pri |
+|---|---|---|
+| AP-1 | Calendar views by day/week, by provider column, by room/resource column, and by location | P0 |
+| AP-2 | Appointment types with default duration, color, required resources (room, equipment, tech), and allowed providers (e.g. surgery, dental, wellness, sick visit, recheck, euthanasia, tech appointment, grooming) | P0 |
+| AP-3 | Book with client + one or more patients + provider + reason; multi-pet appointments | P0 |
+| AP-4 | Drag-and-drop reschedule and resize; conflict and double-booking warnings; booking only within provider's scheduled hours unless overridden | P0 |
+| AP-5 | Appointment statuses: booked, confirmed, checked in, in room, with doctor, ready for checkout, checked out, no-show, cancelled (with reason) | P0 |
+| AP-6 | Recurring appointments (e.g. weekly allergy injections) | P1 |
+| AP-7 | Waitlist and "call me if earlier slot opens" with automatic offer by SMS | P1 |
+| AP-8 | Surgery/procedure scheduling with drop-off and pick-up times, pre-op instructions sent automatically, and fasting reminders | P1 |
+| AP-9 | Online booking for clients with clinic-controlled rules (which types, which providers, lead time, new-client restrictions, deposit required) | P1 |
+| AP-10 | Automated confirmations and reminders by SMS/email with confirm/cancel links | P0 |
+| AP-11 | Walk-in / emergency queue with triage priority (critical, urgent, stable) | P1 |
+| AP-12 | Telemedicine appointment type with video link | P2 |
+| AP-13 | No-show and late-cancel tracking per client, with optional fee | P1 |
+
+### 4.4 Staff scheduling
+
+| ID | Requirement | Pri |
+|---|---|---|
+| ST-1 | Staff profiles: role, credentials and license numbers with expiry, DEA number, skills (e.g. dental, ultrasound, exotics) | P0 |
+| ST-2 | Shift templates and rotating schedules; weekly roster grid for the clinic | P0 |
+| ST-3 | Provider schedules drive bookable appointment availability (blocks for surgery, appointments, admin, lunch) | P0 |
+| ST-4 | Time-off requests with approval flow and calendar visibility | P1 |
+| ST-5 | Coverage rules and warnings (e.g. at least 1 DVM and 2 techs on shift; surgery days need anesthesia tech) | P1 |
+| ST-6 | Shift swap requests between staff, manager approval | P2 |
+| ST-7 | Time clock (clock in/out, breaks) with export for payroll | P1 |
+| ST-8 | On-call / emergency rota | P2 |
+| ST-9 | License/CE expiry reminders to staff and managers | P2 |
+| ST-10 | Staff can view their own schedule on mobile and receive change notifications | P1 |
+
+### 4.5 Visit workflow and clinical records
+
+| ID | Requirement | Pri |
+|---|---|---|
+| MR-1 | Single patient chart: timeline of visits, notes, labs, images, prescriptions, vaccines, communications and invoices, filterable | P0 |
+| MR-2 | SOAP note editor (Subjective, Objective, Assessment, Plan) with per-clinic templates by visit type, macros/quick text, and body-system exam checklist (normal/abnormal with defaults) | P0 |
+| MR-3 | Vitals capture: weight, temperature, heart rate, respiratory rate, mucous membranes, CRT, pain score, body condition score | P0 |
+| MR-4 | Problem list and diagnoses with standard coding (VeNom codes; SNOMED-CT veterinary extension optional) | P1 |
+| MR-5 | Record signing and locking; edits after signing create addenda with author and timestamp (legal medical record requirement) | P0 |
+| MR-6 | Attachments: photos, PDFs, lab reports, radiographs (via integration), consent forms; capture from tablet camera | P0 |
+| MR-7 | Treatment plans / estimates with low-high ranges, client approval by e-signature (in clinic or remotely), convert to orders and invoice | P0 |
+| MR-8 | Consent forms (anesthesia, euthanasia, surgery) with templates and e-signature | P1 |
+| MR-9 | Dental chart (tooth-by-tooth, species-specific) | P2 |
+| MR-10 | Anesthesia record (drugs, doses, monitoring intervals) | P2 |
+| MR-11 | Discharge instructions from templates, emailed/texted to client and visible in client portal | P1 |
+| MR-12 | Communication log: calls, texts, emails tied to patient and visit | P0 |
+| MR-13 | Internal notes and tasks (e.g. "call owner with lab results") assignable to staff with due dates | P0 |
+| MR-14 | AI-assisted note drafting from dictation or ambient recording, always reviewed and signed by clinician | P2 |
+| MR-15 | Record sharing: send full or partial history to another clinic or the owner (PDF and structured export) | P1 |
+
+### 4.6 Patient tracking and inpatient care
+
+| ID | Requirement | Pri |
+|---|---|---|
+| PS-1 | Live clinic status board: every patient on site with location (lobby, exam room 2, treatment, surgery, kennel 4), status, assigned DVM/tech and time in status | P0 |
+| PS-2 | Hospitalization admission with cage/kennel assignment, reason, estimate and deposit | P1 |
+| PS-3 | Treatment sheet / flowsheet: scheduled meds, fluids, feeding, walks and vitals on an hourly grid; techs mark done/skipped with notes; overdue items highlighted | P1 |
+| PS-4 | Treatments marked done auto-charge to the patient's invoice | P1 |
+| PS-5 | Patient status updates to owner by SMS (e.g. "Bella is out of surgery and waking up") | P1 |
+| PS-6 | Boarding and grooming: reservations by run size, check-in/out, feeding and medication logs, belongings | P2 |
+| PS-7 | Whiteboard view optimized for wall-mounted TV display | P1 |
+
+### 4.7 Prescriptions, pharmacy and inventory
+
+| ID | Requirement | Pri |
+|---|---|---|
+| RX-1 | Prescriptions with drug, strength, dose, route, frequency, duration, quantity, refills, prescriber; label printing | P0 |
+| RX-2 | Dose calculator by weight (mg/kg) with min/max warnings, species contraindication and allergy checks | P1 |
+| RX-3 | Refill requests from client portal routed to DVM approval queue | P1 |
+| RX-4 | Controlled substance log: per-bottle running balance, dispensing and waste with witness, DEA-compliant reports, discrepancy alerts | P1 |
+| RX-5 | Online pharmacy integration (e.g. Vetsource, Chewy Pharmacy, Covetrus Vetsource) for home delivery scripts | P2 |
+| IN-1 | Product catalog: medications, supplies, retail items, services; SKU, barcode, units (buy vs dispense units, e.g. box of 100 tabs), cost, markup rules | P0 |
+| IN-2 | Stock levels per location, automatic decrement when dispensed/used/sold | P0 |
+| IN-3 | Lot numbers and expiry dates; expiry alerts; lot recorded on vaccine administration for recalls | P1 |
+| IN-4 | Reorder points, purchase orders, receiving, vendor catalogs | P1 |
+| IN-5 | Stock counts and adjustments with reasons; transfers between locations (with multi-location) | P2 |
+| IN-6 | Bundles / service kits (e.g. "Spay package" = surgery + anesthesia + meds + e-collar) expanding into line items | P0 |
+
+### 4.8 Billing and payments
+
+| ID | Requirement | Pri |
+|---|---|---|
+| BL-1 | Invoice built automatically from charges entered during the visit (services, treatments, Rx, inventory, bundles); manual line add/edit with permissions | P0 |
+| BL-2 | Fee schedules with multiple price levels (standard, after-hours, staff, shelter/rescue), dispensing fees, minimum charges, and discounts with reason codes | P0 |
+| BL-3 | Taxes: per-item tax categories, multiple tax rates per jurisdiction, tax-exempt clients | P0 |
+| BL-4 | Estimates convert to invoices; show variance vs approved estimate | P0 |
+| BL-5 | Payments: card (card-present terminal and card-not-present), cash, check, gift card, account credit; split payments across methods and across household members | P0 |
+| BL-6 | Deposits and prepayments applied to invoices | P0 |
+| BL-7 | Refunds, voids and credit notes with permissions and audit log | P0 |
+| BL-8 | Client accounts receivable, aging (30/60/90), statements, payment plans, interest/late fees, collections flag | P1 |
+| BL-9 | Text-to-pay / pay link and stored card on file (tokenized; PCI DSS handled by payment processor) | P1 |
+| BL-10 | Pet insurance: store policy, generate claim form with invoice and records, track claim status; direct-pay integrations where available (e.g. Trupanion Express) | P2 |
+| BL-11 | Third-party financing options (CareCredit, Scratchpay) at checkout | P2 |
+| BL-12 | Missed-charge detection: flag treatments/notes without matching charges at checkout | P1 |
+| BL-13 | End-of-day reconciliation: payments by method, cash drawer count, deposits | P0 |
+| BL-14 | Provider production attribution per line (for DVM compensation reports) | P1 |
+| BL-15 | Accounting export / sync to QuickBooks Online and Xero | P1 |
+
+### 4.9 Reminders and client communication
+
+| ID | Requirement | Pri |
+|---|---|---|
+| CM-1 | Reminder rules tied to products/services (e.g. rabies vaccine creates 1- or 3-year reminder; dental creates 12-month reminder) | P0 |
+| CM-2 | Reminder delivery by SMS, email and postcard export, with escalation (e.g. 4 weeks before, 1 week before, overdue) | P0 |
+| CM-3 | Two-way SMS inbox shared by front desk, threaded per client, with assignment and templates | P1 |
+| CM-4 | Client portal / mobile web: pets, upcoming appointments, vaccine certificates, invoices, pay balance, book, request refills, message clinic, upload documents | P1 |
+| CM-5 | Pre-visit forms (new client, history questionnaire) sent before appointment, filled into the record | P1 |
+| CM-6 | Post-visit surveys and review requests (Google) | P2 |
+| CM-7 | Bulk/marketing messages with segmentation, respecting consent and excluding deceased patients | P2 |
+| CM-8 | Bereavement workflow: on deceased status, cancel reminders/appointments and optionally send sympathy card | P1 |
+
+### 4.10 Labs, imaging and devices
+
+| ID | Requirement | Pri |
+|---|---|---|
+| LB-1 | Lab orders to in-house analyzers and reference labs (IDEXX, Antech, Zoetis) with results returned into the chart, abnormal values flagged, trend charts | P1 |
+| LB-2 | Pending results queue per doctor; results to client communication | P1 |
+| LB-3 | Imaging: DICOM modality worklist and links/viewer into PACS for radiographs and ultrasound | P2 |
+| LB-4 | Hardware: receipt and label printers, barcode scanners, card terminals, scales (weight auto-capture) | P1 |
+
+### 4.11 Reporting and analytics
+
+| ID | Requirement | Pri |
+|---|---|---|
+| RP-1 | Dashboard: today's revenue, appointments, no-shows, patients on site, overdue tasks | P0 |
+| RP-2 | Financial: revenue by period, category, provider; average transaction value; discounts given; AR aging; payments by method | P0 |
+| RP-3 | Operational: appointment utilization per provider, booking lead time, no-show rate, new vs returning clients, active patients (seen in 18 months) | P1 |
+| RP-4 | Clinical/compliance: vaccine compliance, reminder response rate, controlled drug reports, record unsigned > 24h | P1 |
+| RP-5 | Inventory: stock value, turnover, expiring stock, shrinkage | P1 |
+| RP-6 | Export any report to CSV; scheduled email reports | P1 |
+
+### 4.12 Administration and multi-location
+
+| ID | Requirement | Pri |
+|---|---|---|
+| AD-1 | Clinic settings: hours, holidays, rooms, resources, appointment types, templates, fee schedules, tax, branding | P0 |
+| AD-2 | Multi-location (deferred): shared client/patient records across locations; per-location inventory, schedules, pricing and reporting; group roll-up reports | P2 |
+| AD-3 | Data import from common PIMS (Cornerstone, AVImark, ezyVet, CSV) for clients, patients, history, reminders, balances | P1 |
+| AD-4 | Full audit log of record views/edits, financial changes and permission changes | P0 |
+| AD-5 | Public REST API and webhooks for integrations | P1 |
+| AD-6 | Localization: currency, date/time formats, units, languages; US first | P2 |
+
+## 5. UI/UX best practices for medical applications
+
+This section summarizes published research and guidance on clinical software usability and turns it into design requirements. Most of the research is on human-medicine EHRs. It applies directly to veterinary software: vet staff face the same time pressure and documentation load, with the added complication of many species.
+
+### 5.1 Research and guidance reviewed
+
+| Source | Key finding relevant to us |
+|---|---|
+| **NIST IR 7804** (Technical Evaluation, Testing and Validation of the Usability of EHRs, 2012) and **NISTIR 7741** (EHR user-centered design guide) | Usability failures cause patient-safety risks: wrong-patient selection, wrong-unit entry, and information hidden behind tabs. Use iterative user-centered design and summative usability testing on critical tasks. |
+| **ONC SAFER Guides** and **ONC 2015 Certification §170.315(g)(3) Safety-Enhanced Design** | Certified EHRs must document user-centered design and run usability tests on medication ordering, allergy lists and alerts. This is a useful checklist even though vet software is not certified. |
+| **ISMP** (Institute for Safe Medication Practices): error-prone abbreviations list, Tall Man lettering, guidelines for safe electronic communication of medication info | Never use a trailing zero (1.0 mg); always use a leading zero (0.5 mg). Avoid "U", "QD" and "cc". Use Tall Man lettering for look-alike drug names. Show dose and units unambiguously. |
+| **Alert fatigue research** (van der Sijs et al., JAMIA 2006; Nanji et al., JAMIA 2018) | Clinicians override 49-96% of drug-safety alerts. Too many low-value alerts train users to ignore all alerts, including critical ones. |
+| **Documentation burden studies** (Sinsky et al., Annals of Internal Medicine 2016; Arndt et al., Annals of Family Medicine 2017) | Physicians spend about 2 hours on the EHR for every hour of direct patient care, plus 1-2 hours after hours. EHR burden is a leading driver of burnout. |
+| **Veterinary burnout and wellbeing** (Merck Animal Health Veterinary Wellbeing Study, 2018-2024 editions; AVMA) | Vet teams report high burnout and staff turnover. Inefficient software and after-hours charting add to it. Fast onboarding of new staff is a business need. |
+| **IEC 62366-1** (usability engineering for medical devices) and **FDA Human Factors guidance (2016)** | Identify use-related hazards and design to prevent them. Validate critical tasks with representative users in realistic conditions. |
+| **Nielsen Norman Group** (10 usability heuristics; research on enterprise and data-dense apps) | Recognition over recall, visible system status, error prevention over error messages, consistency, and support for expert accelerators. |
+| **WCAG 2.1 / 2.2** | Contrast, keyboard access, target size and no colour-only signalling. This matters on busy screens and for users with colour-vision deficiency (about 8% of men). |
+| **Microsoft Common User Interface (CUI) for health** and **NHS Digital design system** | Patient-banner patterns, standard date and dose formats, and consistent patient-identification layouts reduce wrong-patient errors. |
+| **Market evidence** (Shepherd, Digitail, ezyVet user reviews on Capterra/G2) | Users praise one-screen charts, few clicks and fast search. They criticize dated UIs, slow load times, deep menus and hard-to-find features. |
+
+### 5.2 Principles and resulting requirements
+
+**Patient identification and safety**
+
+| ID | Requirement |
+|---|---|
+| UX-1 | A persistent patient banner on every clinical screen shows the pet's name, photo, species and breed, age, weight with its date, sex/neuter status, owner's surname and alerts (allergies, aggression, DNR). It is never hidden by scrolling or tabs. |
+| UX-2 | Before signing, prescribing or charging, show a confirmation if the user switched patients within the last 60 seconds. Show a distinct visual cue (colour band + name) when more than one patient chart is open. |
+| UX-3 | Species-aware safety: dose calculator and normal ranges keyed to species. Warn on species-contraindicated drugs (e.g. permethrin in cats, NSAIDs, xylitol-containing products). |
+| UX-4 | Medication display follows ISMP rules: leading zeros, no trailing zeros, no error-prone abbreviations, Tall Man lettering for look-alike names, and units always shown next to every number. |
+| UX-5 | Use weight in kg internally. Show the unit next to every weight field and highlight a weight change of more than 10% since the last visit to catch lb/kg mix-ups. |
+
+**Reducing documentation burden**
+
+| ID | Requirement |
+|---|---|
+| UX-6 | Default to "normal" for exam body systems so clinicians record only exceptions. Use templates, macros and smart phrases that pull in vitals, weight and patient data. |
+| UX-7 | Entering clinical actions (vaccine, treatment, Rx) records the note, the charge and the inventory use in one step. Never re-enter the same data. |
+| UX-8 | Autosave drafts continuously. No work is ever lost on timeout, network loss or tab close. |
+| UX-9 | Design for speech: dictation into any text field, and an optional AI scribe (MR-14) that produces a draft the clinician must review. AI-generated content is visually marked until accepted. |
+| UX-10 | Target 3 clicks or fewer for the top 10 tasks. Measure clicks and time on task for each release (see 5.3). |
+
+**Alerts that are trusted**
+
+| ID | Requirement |
+|---|---|
+| UX-11 | Use three alert tiers. *Hard stop* is only for dangerous errors, such as a dose above the maximum or a known allergy. *Interruptive warning* requires a reason to override. *Passive info* is inline and needs no click. |
+| UX-12 | Alert content says what is wrong, why it matters and what to do, with a one-click fix (e.g. "Use 2.5 mg/kg max: set dose"). |
+| UX-13 | Log alert overrides and report override rates per alert. Retire or retune alerts that are overridden more than 90% of the time. |
+
+**Information display**
+
+| ID | Requirement |
+|---|---|
+| UX-14 | The patient chart opens to a summary: problems, active meds, alerts, last visit, due reminders, recent labs and weight trend. Details are one click away (progressive disclosure). |
+| UX-15 | Show lab results with reference ranges, flag abnormal values with an icon and text (not colour alone), and show trend charts for repeated values. |
+| UX-16 | Use one date/time format throughout (e.g. 22 Dec 2026 14:30) and show relative times where it helps ("3 h ago"). Avoid ambiguous formats like 03/04. |
+| UX-17 | Status colours are consistent app-wide and always paired with an icon or label: red = critical/overdue, amber = attention, green = done. They meet WCAG AA contrast. |
+
+**Speed and efficiency**
+
+| ID | Requirement |
+|---|---|
+| UX-18 | A global search / command palette (Ctrl+K) finds clients, pets, invoices and actions. Results match on partial name, phone digits or microchip. |
+| UX-19 | Keyboard shortcuts for all front-desk and charting actions, shown in tooltips. Expert speed and novice discoverability can coexist. |
+| UX-20 | Interactions feel instant: optimistic UI updates and skeleton loaders. Keep to the performance budgets in NF-2. |
+
+**Context of use**
+
+| ID | Requirement |
+|---|---|
+| UX-21 | Exam-room and treatment-area screens are tablet-first. Touch targets are at least 44×44 px, usable with gloves and one hand, and controls are reachable in landscape and portrait. |
+| UX-22 | The whiteboard/status board is readable from 3 m on a wall TV, with high-contrast large type and auto-refresh with no interaction. |
+| UX-23 | The front-desk layout supports multitasking, such as taking a phone call while checking out another client. Users can park and resume tasks without losing state. |
+| UX-24 | Optional dark mode for overnight and emergency shifts. |
+
+**Error prevention and recovery**
+
+| ID | Requirement |
+|---|---|
+| UX-25 | Prevent errors through constraints (pickers, unit-locked inputs, validated ranges) rather than error messages after submit. |
+| UX-26 | Allow undo for reversible actions (move appointment, remove line item). Destructive or legal actions (void invoice, edit signed record, mark deceased) need explicit confirmation that names the patient. |
+| UX-27 | Error messages are plain language, say how to fix the problem and keep the user's input. |
+
+**Learnability and onboarding**
+
+| ID | Requirement |
+|---|---|
+| UX-28 | Sensible defaults out of the box: a new clinic can book, chart and check out on day one without configuration. |
+| UX-29 | In-app guided tours per role and contextual help. A new receptionist can complete check-in and check-out unaided after 30 minutes of training. |
+| UX-30 | A consistent design system (components, spacing, terminology) is used across the whole product. Use terms vet teams use ("patient" for the pet, "client" for the owner). |
+
+**Client-facing UX**
+
+| ID | Requirement |
+|---|---|
+| UX-31 | Client portal and online booking are mobile-first, need no account to book (magic link / SMS code), and are written at about a grade 6-8 reading level. |
+| UX-32 | Sensitive moments (euthanasia, deceased pet) use compassionate wording and suppress all automated cheerful messaging. |
+
+### 5.3 How we measure UX
+
+| Measure | Target |
+|---|---|
+| System Usability Scale (SUS), per role, each major release | ≥ 75 (the average across products is about 68) |
+| Time on task: check-in, SOAP note for a wellness visit, checkout with payment | Benchmarked each release; no regressions above 10% |
+| Clicks for the top 10 tasks | ≤ 3 |
+| Alert override rate | < 50% overall; no single alert > 90% |
+| Charting completed after hours | Trending down; records signed within 24 h ≥ 95% (see §10) |
+| Usability testing | At least 5 representative users per role on critical tasks before each major release (NIST/IEC 62366 style), plus in-clinic observation |
+
+## 6. Non-functional requirements
+
+| ID | Requirement |
+|---|---|
+| NF-1 | **Platform:** web app, responsive for tablet use in exam rooms and treatment area; current Chrome, Edge, Safari |
+| NF-2 | **Performance:** search results < 300 ms p95; page loads < 1.5 s p95; calendar for 15 providers renders < 1 s |
+| NF-3 | **Availability:** 99.9% uptime; read-only offline mode for schedule and patient summaries during internet outages, with queued check-in |
+| NF-4 | **Security:** TLS everywhere, encryption at rest, MFA, SSO (Google/Microsoft) optional, session timeout, least-privilege roles |
+| NF-5 | **Payments:** PCI DSS scope minimized by using a processor's hosted fields/terminals; never store raw card data |
+| NF-6 | **Data retention:** medical records retained per state rules (commonly 3-7 years after last visit; configurable); controlled drug logs ≥ 2 years (DEA) |
+| NF-7 | **Privacy:** client data handled per applicable law (CCPA, GDPR where relevant); data export and deletion on request, except records legally required to keep |
+| NF-8 | **Backups:** automated daily backups, point-in-time recovery, tested restores; RPO ≤ 15 min, RTO ≤ 4 h |
+| NF-9 | **Accessibility:** WCAG 2.1 AA for staff and client-facing UI |
+| NF-10 | **Usability:** common tasks (book appointment, check in, check out with payment) in ≤ 3 screens; full keyboard shortcuts for front desk |
+| NF-11 | **Scalability:** support a clinic of up to 15 vets and 50 concurrent users; keep the data model location-aware so multi-location can be added later |
+| NF-12 | **Auditability:** immutable audit trail for signed records, invoices, and controlled drugs |
+
+## 7. Core data model (summary)
+
+`Tenant` → `Location` → `Room`/`Resource`, `Staff` (roles, credentials, shifts)
+`Client` (household members) → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, lab, treatment) / `Attachment`
+`Appointment` (patients, provider, resources, type, status)
+`Hospitalization` → `TreatmentSheetItem`
+`Product`/`Service` → `PriceLevel`, `Bundle`, `StockItem` (location, lot, expiry)
+`Estimate` → `Invoice` → `InvoiceLine` (provider, product, patient) → `Payment` / `Refund`
+`ReminderRule` → `Reminder` → `Message`
+`AuditEvent`
+
+## 8. Key workflows (acceptance-level)
+
+1. **Wellness visit:** client books online → confirmation SMS → reminder 24h before → client completes pre-visit form → CSR checks in (status board updates) → tech records vitals and history → DVM exam and SOAP note; vaccines given with lot numbers → charges added automatically → checkout: invoice, payment, receipt, vaccine certificate emailed → next reminders created.
+2. **Surgery day:** estimate approved and deposit taken → consent signed → admit with kennel assignment → anesthesia and surgery notes → treatment sheet for recovery → owner SMS updates → discharge instructions → invoice compared to estimate → pick-up and payment.
+3. **Sick walk-in:** added to triage queue → seen by available DVM → labs ordered to in-house analyzer → results flow into chart → diagnosis and Rx with dose calculator → label printed, inventory decremented → follow-up recheck booked.
+4. **Staff week:** manager builds roster from templates → coverage warnings resolved → provider availability opens booking slots → staff view schedules on phone → time-off request approved and blocks bookings.
+5. **End of day:** reconcile payments and cash drawer → unsigned records report → pending lab results reviewed → AR follow-ups.
+6. **Euthanasia / deceased:** consent signed → patient marked deceased → all reminders and future appointments cancelled → optional sympathy card and cremation tracking.
+
+## 9. Suggested release plan
+
+| Phase | Scope |
+|---|---|
+| **MVP (P0)** | Clients, patients, calendar and appointment types, provider schedules, SOAP notes with templates and signing, vitals, status board, Rx basics, product catalog and stock decrement, invoicing, payments, deposits, taxes, EOD reconciliation, reminders (SMS/email), RBAC, audit log, core dashboard |
+| **v1 (P1)** | Online booking, waitlist, staff roster and time-off, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
+| **Later (P2)** | Telemedicine, insurance claims, financing, dental and anesthesia charts, boarding/grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
+
+## 10. Success metrics
+
+- Front-desk check-out time median < 2 minutes.
+- Missed charges reduced ≥ 50% vs clinic's previous system (measured by BL-12 flags).
+- No-show rate reduced ≥ 25% after automated reminders.
+- Records signed within 24 hours ≥ 95%.
+- Online bookings ≥ 30% of appointments within 6 months of enabling.
+
+## 11. Open questions
+
+~~Target market first~~ **Decided:** single clinic for now; multi-location (AD-2) moved to P2.
+
+1. Build own payment processing integration (e.g. Stripe Terminal) or partner with a vet-specific processor?
+2. Open source model: self-hostable community edition plus hosted SaaS? (Affects NF-3 offline mode and deployment requirements.)
+3. Which reference labs and analyzers to integrate first (IDEXX vs Antech vs Zoetis)?
+4. US-only at launch, or support Canada/UK (tax, units, regulations) from day one?

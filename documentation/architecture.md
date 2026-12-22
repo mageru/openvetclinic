@@ -1,0 +1,299 @@
+# OpenVetClinic architecture proposal
+
+**Status:** Proposed · **Scope:** Single-clinic MVP and path to v1 · **Input:** [Product requirements v0.3](requirements.md)
+
+Start with a **modular monolith on PostgreSQL**. Run a web API and a separate worker from the same TypeScript codebase. Keep charting, charges, and stock in one database transaction; isolate vendor calls and background work so they cannot block that transaction. Keep clinic and location boundaries in the data model without building a multi-location product (AD-2, NF-11).
+
+## 1. Decisions at a glance
+
+| Area | Proposal | Why not the alternative yet? |
+|---|---|---|
+| Staff web app | React + Vite responsive SPA, installable as a PWA; shared components with a separately served client portal entry point in v1 | No server-rendering requirement for staff workflows; no native tablet app to maintain (NF-1, UX-21) |
+| API | TypeScript and NestJS on Node.js, versioned REST and generated OpenAPI | NestJS modules and guards give clear dependency and access boundaries; bare Fastify would require defining those conventions ourselves |
+| Data | PostgreSQL 16+; schema per domain, single primary for transactional writes | Splitting databases now would make clinical-to-billing consistency harder |
+| Background work | Graphile Worker in PostgreSQL; transactional outbox for cross-module events and provider dispatch | No Redis or broker to operate at MVP scale; use separate API/worker connection pools and cap worker concurrency |
+| Status updates | Server-sent events (SSE), signaled by PostgreSQL LISTEN/NOTIFY | Board traffic is server-to-client; WebSockets add two-way session handling without a current need |
+| Search | PostgreSQL exact/prefix indexes, `pg_trgm`, and full-text search where appropriate | No external search cluster or indexing pipeline at one clinic's scale |
+| Files | Private S3-compatible object storage; PostgreSQL stores metadata and links | Keeps photos, PDFs and exports out of database backups and query paths |
+| Identity | Staff OIDC, clinic-managed permissions; separate passwordless client sessions in v1 | Delegate staff credential security to an identity provider without coupling clinic permissions to IdP groups |
+
+## 2. System context and containers
+
+```mermaid
+flowchart LR
+    Staff["Clinic staff and tablet users"] --> StaffWeb["Staff PWA"]
+    Board["Wall display (v1)"] --> StaffWeb
+    Owners["Pet owners"] --> Portal["Mobile portal and booking (v1)"]
+    StaffWeb -->|"HTTPS REST / SSE"| API["NestJS API"]
+    Portal -->|"HTTPS REST"| API
+    API <-->|"OIDC"| IdP["Staff identity provider"]
+    API <-->|"SQL and LISTEN/NOTIFY"| DB[("PostgreSQL")]
+    Worker["Graphile Worker process"] <-->|"Jobs, outbox and SQL"| DB
+    API --> Objects[("Private object storage")]
+    Worker --> Objects
+    Worker --> Comms["SMS / email providers"]
+    Worker --> Vendors["Lab and accounting vendors (v1)"]
+    StaffWeb -->|"Hosted fields / terminal"| Pay["Payment processor"]
+    Portal -->|"Hosted checkout (v1)"| Pay
+    Pay -->|"Signed webhook"| API
+    Comms -->|"Delivery / inbound webhook"| API
+    Vendors -->|"Inbound results (v1)"| API
+```
+
+The API is authoritative for permissions, business rules and durable writes. The worker handles provider calls, PDF generation, reminders, imports and exports; provider outages must not prevent non-dependent work such as charting. Use the same deployable image with distinct API and worker entry points and a one-off migration command. No separate service is needed for an individual module at launch.
+
+### Request paths
+
+| Path | Contract |
+|---|---|
+| Interactive read | Staff web app requests a patient summary or a calendar window. The API checks scope, fetches a bounded read model, and records an access event for medical-record views. The chart timeline loads separately in pages. |
+| Interactive write | The API validates the caller and current record version, executes a domain command, and returns the committed state. On rejection, the UI retains input and explains what to do next. |
+| Long or unreliable work | The API accepts the request and records a job or outbox event. The worker performs the work and publishes a durable result; the UI shows status without holding the original request open. |
+| Vendor callback | Verify the callback, durably record the provider event, and acknowledge it without retrying a vendor call inline. Process duplicates and out-of-order events against the affected aggregate's current state. Acknowledgment means accepted, not applied. |
+
+## 3. Modules and contracts
+
+| Module / schema | Owns | Exposes to other modules |
+|---|---|---|
+| Identity and clinic admin / `identity` | Clinic and location settings, staff profiles and credentials, role grants, room/resource catalog | Actor and scope resolution, authorization checks, settings |
+| Clients and patients / `registry` | Contacts, consent, household relationships, patient identity, ownership and lifecycle | Patient summary, contact eligibility, search; `PatientDeceased` |
+| Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
+| Clinical / `clinical` | Visits, notes, vitals, orders, prescriptions, vaccines, tasks, attachments | Chart and clinical action commands; `ClinicalActionRecorded` |
+| Inpatient / `inpatient` | Admissions, cages and treatment schedules (v1) | Admission and execution commands; reuses clinical action and board contracts |
+| Inventory / `inventory` | Product/service catalog, bundles, stock ledger, lots (v1), receiving and controlled drug register (v1) | Catalog snapshots and stock consumption; item/bottle movements |
+| Billing / `billing` | Price levels, estimates, invoices, taxes, payments, credits and refunds | Estimate and checkout commands; charge, allocation and reconciliation interfaces |
+| Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
+| Integrations / `integrations` | Provider adapters, external IDs, inbound receipt/dedupe, import staging | Payment, messaging, lab and accounting adapters; provider events normalized into domain commands |
+| Reporting / `reporting` | Read models and export jobs | Clinic dashboards and authorized reports; no transactional writes |
+| Audit / `audit` | Access, clinical, financial, inventory and permission history | Append and authorized read/export; no edit/delete API |
+
+```mermaid
+flowchart LR
+    API["API and application commands"] --> Access["Identity / clinic admin"]
+    API --> Registry["Clients / patients"]
+    API --> Schedule["Scheduling / status"]
+    API --> Clinical["Clinical"]
+    API --> Inpatient["Inpatient"]
+    API --> Reporting["Reporting queries"]
+    Inpatient --> Clinical
+    Inpatient --> Schedule
+    Clinical --> Charge["Visit action coordinator"]
+    Charge --> Stock["Inventory"]
+    Charge --> Billing["Billing"]
+    Charge --> Audit["Audit"]
+    Charge --> Events[("Outbox")]
+    Registry --> Events
+    Schedule --> Events
+    Billing --> Events
+    Events --> Worker["Worker"]
+    Worker --> Comms["Communications"]
+    Worker --> Adapter["Integration adapters"]
+    Worker --> Reporting
+```
+
+- Modules own their writes. Call typed in-process commands for synchronous work, passing a shared transaction context when consistency is required. Do not write another module's tables directly; chart composition and reporting can use explicitly published read contracts.
+- Keep an infrastructure outbox alongside authoritative writes. Commit event ID, tenant scope, schema version, aggregate ID and minimal payload in the same transaction. A worker dispatcher enqueues handlers, tracks delivery and retries with backoff; handlers deduplicate by event ID and use provider idempotency keys where supported. Persist failed jobs for review and replay; delivery is at least once, not exactly once.
+- After a board revision changes, notify with an opaque scope/revision signal, not chart data. SSE clients fetch an authorized snapshot on connection, revision gaps and reconnect; periodic refresh recovers from dropped signals. A dedicated listener connection avoids transaction pool issues. A wall display gets a restricted, minimal view (PS-1, PS-7, UX-22).
+- Publish scoped, versioned API endpoints and signed outbound webhooks in v1 (AD-5). Use pagination, rate limits, idempotency keys for retriable commands and explicit error/conflict responses. External contracts do not expose storage schemas.
+
+### Integration boundary
+
+| Adapter | What crosses the boundary |
+|---|---|
+| Payments | Send the local attempt ID, amount and currency. Map the external ID back to the attempt; permissions, invoices and allocations remain in Billing. |
+| Communications | Send the minimum contact and message content needed. Store provider delivery IDs and inbound events; keep patient linkage and consent in the clinic system. |
+| Labs and imaging | Link results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. Keep DICOM storage/viewing in PACS (LB-3). |
+| Accounting and import | Send summarized sales, tax and payment mappings to accounting, not medical records. Stage imported PIMS data for validation, duplicate review and reconciliation before applying it (AD-3, BL-15). |
+
+Keep each adapter behind a typed interface. Develop against a simulator or a provider sandbox; contract-test payloads, retries and callbacks before enabling a provider in the pilot.
+
+## 4. PostgreSQL data model
+
+### Core schema sketch (§7)
+
+| Owner | Entities and key relationships |
+|---|---|
+| Identity | `tenant` 1:N `location` 1:N `room`/`resource`; `staff` attaches to tenant and location via membership and permission grants; credentials attach to staff |
+| Registry | `client` 1:N contact/consent; household member and ownership history model client-to-`patient` relationships; a patient retains identity across transfers |
+| Scheduling | `shift` references staff/location; `appointment` belongs to a location and client, joins to one or more patients, type, provider and resource reservations; transitions timestamped |
+| Clinical | `visit` references patient and location, optionally appointment; visit 1:N `clinical_note`/`vital`/`order`/`attachment`; signed note revisions and addenda link to their parent; vaccine administration can reference a stock lot |
+| Inpatient | `hospitalization` references a visit and cage resource; 1:N `treatment_sheet_item`, linked to a clinical action once performed |
+| Inventory | `product` represents stock or service items; `bundle` expands to product/service quantities; `stock_item` scoped to location and optional lot/expiry, with append-only `stock_movement` as history |
+| Billing | `price_level` and effective-dated prices reference catalog IDs; `estimate` can convert to `invoice`; `invoice_line` records patient, provider, product, source action and price/tax snapshots; `payment` allocations support splits, credits and deposits; `refund` references the original payment |
+| Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
+| Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
+
+### Scope, types and integrity
+
+- Seed one tenant and one location. Carry `tenant_id` on all clinic-owned rows and `location_id` on site-scoped rows (appointments, visits, stock, invoices, shifts); keep clients and patients tenant-wide. Composite tenant-aware foreign keys prevent cross-tenant references; location-aware constraints apply where the association must be site-local. Resolve scope from the authenticated actor, never just the request body.
+- MVP hosts one clinic per deployment/database. Keep application-level authorization mandatory; PostgreSQL row-level security (RLS) is optional for MVP. Before any pooled SaaS launch, require RLS or an equivalently tested isolation design, including jobs, storage prefixes, exports and support tooling.
+- Use UUIDs for immutable entity identifiers, `bigint` minor units and currency codes for money, and `numeric` for weights in kg, unit conversions, fractional stock quantities and tax rates. Define tax rounding centrally and snapshot final amounts/rates on posted lines. Store events as `timestamptz`; retain the location's IANA time zone for calendar recurrence and local business days.
+- Validate staff availability and book reservations in one transaction. Use overlap constraints on exclusive resources; any permitted double-booking or off-hours override must be permissioned, explicit and audited (AP-4). Test rescheduling across daylight-saving changes.
+- Unique constraints guard source-action charge and stock movement creation, processor event IDs and invoice numbers within their numbering scope. Use aggregate versions for editable documents and row-level concurrency controls for invoice finalization, stock balances and payment allocations.
+- In RX-4, record per-bottle receipts, dispensing, waste, witness and corrections as movements. Lock the bottle balance while appending movements, retain the history and flag discrepancies. Verify reports and state-specific retention with clinic/legal reviewers; architecture is not a compliance certification.
+
+### Search and reporting
+
+Normalize phones, microchips and invoice identifiers into indexed lookup fields. Use tenant-scoped trigram indexes for partial client/patient names and full-text indexes for supported text searches. Return bounded, permission-filtered results to the Ctrl+K palette (CL-3, UX-18). Use exact identifier matches ahead of fuzzy results.
+
+Start with reporting views over approved read models; use materialized views for heavier aggregates with explicit freshness timestamps. Keep cash-drawer and payment reconciliation on current transactional data. Export large reports via the worker; if measured report load competes with clinic queries, move latency-tolerant reads to a replica. Benchmark search <300 ms p95, page loads <1.5 s p95 and a 15-provider calendar <1 s at 50 concurrent users with realistic clinic history (NF-2, NF-11).
+
+### State and history
+
+| Record | Transition and concurrency rule |
+|---|---|
+| Appointment | A command moves the appointment through explicit status transitions (AP-5). Keep the current state for board reads and append transitions with actor/time and any required reason. Check-in and room changes update the board revision in the same transaction. |
+| Clinical note | Autosave versions only while the note is a draft. Signing checks the expected version and freezes its content and author/time. A later correction refers to the signed revision and preserves the original. |
+| Inventory | A locked balance row supports fast available-quantity checks. Append a corresponding movement in the same transaction so the balance can be reconciled back to history. Convert buy/dispense quantities before posting. |
+| Estimate and invoice | Preserve the client-approved estimate version for checkout variance. Finalization freezes prices, tax and discounts; corrections post a reversal or credit note against the original. |
+| Payment | Separate processor attempt status from allocations to an invoice. Lock the invoice or credit balance when allocating deposits or split payments so concurrent requests cannot apply the same funds twice. |
+| Reminder | Persist eligibility, due time and delivery outcome separately. Use uniqueness for each reminder/rule/delivery stage, and let staff see failed or suppressed messages without re-sending on page refresh. |
+
+## 5. Key flow: wellness visit and checkout
+
+MVP starts with staff booking; both phases send appointment confirmations and reminders. In v1, mobile booking creates the appointment through the same scheduling command, and pre-visit forms populate the chart before arrival (AP-9, AP-10, CM-5). The shared flow below begins at check-in.
+
+```mermaid
+sequenceDiagram
+    actor CSR as Receptionist
+    actor DVM as Clinician
+    participant API as Clinic API
+    participant PG as PostgreSQL
+    participant W as Worker
+    participant PSP as Payment processor
+
+    CSR->>API: Check in appointment (version and request ID)
+    API->>PG: Commit status and signal board revision
+    DVM->>API: Save vitals and SOAP draft
+    DVM->>API: Record vaccine administration
+    API->>PG: Commit note entry, charge, stock movement, audit and outbox
+    PG-->>API: Commit
+    API-->>DVM: Refreshed chart and invoice preview
+    DVM->>API: Sign note
+    API->>PG: Lock signed revision and append audit
+    CSR->>API: Review estimate variance and finalize invoice
+    API->>PG: Save invoice snapshot and payment attempt
+    CSR->>PSP: Pay via terminal or hosted fields
+    PSP->>API: Verified payment event
+    API->>PG: Persist incoming event and acknowledge receipt
+    W->>PG: Deduplicate, post allocation and queue receipt
+    W->>PG: Claim receipt, vaccine certificate and reminder jobs
+    CSR->>API: Refresh checkout status and receipt link
+    API-->>CSR: Posted payment and receipt when ready
+```
+
+- **One clinical action, one transaction (UX-7, BL-1, PS-4):** A coordinator writes the structured note entry, draft invoice line and any relevant stock movement using one idempotent command. The clinician confirms patient, quantity, and units. An administered vaccine or dispensed medication consumes stock; a service-only lab order can create a charge without stock, and an unfilled Rx does not deplete inventory. Correct via addenda and reversing entries, not edits to signed notes or posted invoices.
+- **Reconciliation (BL-12, v1):** Compare expected billable actions with their linked invoice lines and surface unmatched actions at checkout, including already-performed work documented without a charge. Distinguish a missing line from an intentional non-billable action or write-off with recorded reason and actor. Evaluate free-text-only actions separately from deterministic structured matches.
+- **External settlement (BL-5–BL-7, BL-13, NF-5):** Keep a durable local attempt before provider calls; never hold a database transaction open across the network. Verify webhook signatures with the provider library, dedupe deliveries and verify amount/currency and payment state before allocating funds. Do not infer settlement from a browser redirect or a terminal timeout. Reconcile uncertain attempts with the processor; record cash/check locally. Refunds and voids are permissioned reversals, not deletions. Hosted fields/terminals handle card data; store only needed provider references and allowed display metadata.
+- **Follow-through (PT-6, CM-1–CM-2):** Generate the signed certificate from the vaccine record; delivery and reminders retry independently. For MVP, support traceability from the administered vaccine; full lot inventory/expiry workflows and recall reporting are P1 (IN-3).
+
+For surgery, approval and deposit precede admission; inpatient execution uses the same action API. A lab result attaches to the original order and enters the clinician's review queue (LB-1–LB-2), not a new billable action. For deceased patients, cancel applicable scheduled messages and suppress automated delivery even if a job was already queued (PT-4, CM-8, UX-32).
+
+## 6. Staff UX, offline behavior and access
+
+**Clinical safety.** Build shared components for the persistent identity banner, recent patient-switch confirmation and unit-aware input (UX-1–UX-5). Enforce permissions, ranges and alert tiers server-side as well as in the UI; audit overrides with a reason (UX-11–UX-13). Use signed revisions, templates and conflict-aware autosave (MR-2, MR-5). Keep chart tabs pinned by patient ID; never redirect a pending action to the newly selected patient. Show draft/saved/conflict state, keyboard shortcuts and recoverable errors. Test the top ten workflows with representative staff, current Chrome/Edge/Safari and tablets; WCAG 2.1 AA, 44×44 px targets and visual status cues not based on color alone (NF-1, NF-9, NF-10, UX-10, UX-17, UX-19, UX-21).
+
+**Offline (NF-3, UX-8).** A service worker caches the app shell; IndexedDB holds only explicitly scoped schedules, minimal patient summaries, unsynced in-progress draft text and queued check-ins. No offline signing, prescribing, billing or unrestricted chart reads. Save in-progress notes locally to survive timeout, disconnect or tab close; keep them private to the same actor and reconcile against the server draft version after re-authentication. On conflicts preserve both drafts for resolution rather than silently taking the last writer.
+
+Show cache age and pending check-ins. Replay check-ins with appointment/version and a client-generated idempotency key after re-authentication and scope validation; surface conflicts if an appointment was moved, cancelled, or already advanced. Scope data per staff user, tenant and device; use managed devices with disk encryption, short read-cache lifetime and logout cleanup, and disable offline clinical caching on shared or unmanaged devices. Unsynced drafts are not shared with another user; require a deliberate discard or protected recovery by the same actor. Offline revocation is not instantaneous: limit local exposure and test browser storage eviction, private mode and expiry before rollout.
+
+**Access (R-ROLE-1, NF-4, UX-31).** Staff OIDC with enforced MFA, optional Google/Microsoft SSO, secure HTTP-only session cookies, inactivity timeout and server-side permission checks. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links or SMS codes with attempt limits; authorize against explicit client-to-record relationships. No account creation required for booking; household permissions do not follow from possession of a patient URL.
+
+Keep staff and portal sessions separate, with same-origin API routing and CSRF protection for session-backed mutations. Audit permission grants and retire sessions when staff access is revoked. The worker acts as a service identity and carries the initiating actor in event metadata for traceability.
+
+### When the app cannot complete a request
+
+| Situation | Staff or client sees |
+|---|---|
+| No network | A dated schedule/summary view and a clear queued indicator on check-in. Actions requiring online validation are disabled with a reason. |
+| Draft changed elsewhere | Both versions can be recovered by the original author; no implicit overwrite or signing of stale content. |
+| Terminal timeout or delayed webhook | Payment pending, not paid. Reconcile the original attempt before offering a retry; staff can continue unrelated work. |
+| Message provider unavailable | Checkout can finish and staff can provide the certificate directly. The delivery status remains queued or failed in the communication log. |
+| Booking race | Return the conflict with alternatives; keep patient, reason and appointment type populated rather than requiring re-entry. |
+
+## 7. Privacy, audit and recovery
+
+- **Transport and storage:** TLS everywhere, encryption at rest for PostgreSQL, object storage and backups; separate least-privilege runtime, worker, reporting and migration credentials. Keep secrets in deployment secret storage. Authorize attachments by record, issue short-lived upload/download URLs, validate type/size, quarantine uploads pending scan and audit access.
+- **Audit and immutability (AD-4, MR-5, NF-12):** Record clinical/financial/permission writes and medical record views with actor ID, scope and correlation ID. Record writes with their domain transaction and do not serve an audited view if its audit write fails. Database permissions and write guards prohibit runtime updates/deletes to signed note revisions, posted invoice snapshots and controlled drug movements; future changes are addenda or compensating events.
+- **Tamper evidence:** Append audit records in per-tenant sequence using a serialized chain head, hashing a canonical representation and prior digest with a standard library. Restrict the writer to append and periodically export chain checkpoints to separately controlled immutable storage. Verify continuity periodically and after restores. A hash chain detects tampering against a trusted checkpoint; it does not make events immune to privileged database changes.
+- **Retention (NF-6, NF-7):** Make retention policy configurable by jurisdiction, including state medical-record minimums and at least two years for controlled drug logs. Support legal holds and scoped subject export, and delete/anonymize eligible data without altering signed records or audit history. Keep unnecessary personal data out of audit payloads and handle deletions across exports, attachments and restored backups.
+- **Recovery (NF-8):** Take automated daily backups and continuously archive PostgreSQL WAL for point-in-time recovery. Use object versioning and backups with coordinated recovery windows; protect them with separate credentials. Run timed restore drills, including attachments, audit chain verification and payment/outbox reconciliation before enabling workers. Meet RPO ≤15 minutes and RTO ≤4 hours against measured archive lag and timed restore, not just service settings.
+
+## 8. Deployment and operations
+
+| Environment | Shape |
+|---|---|
+| Development | Docker Compose for API, worker, PostgreSQL and S3-compatible storage; test provider adapters and seed data |
+| Hosted production | Containerized API and worker behind TLS ingress; managed PostgreSQL with PITR and failover, private object storage, OIDC, alerting and health checks. Use rolling API deployment and migration compatibility. Validate the 99.9% target in NF-3 against staff-facing availability |
+| Self-host evaluation | Same images, migrations and Compose reference deployment; operator supplies TLS, OIDC, backup/WAL archive monitoring, storage and update ownership. A single-node Compose install does not by itself satisfy NF-3 or NF-8 |
+
+Use OpenTelemetry traces and metrics plus structured logs with request/event IDs and patient/client text redacted. Alert on database saturation, backup/WAL lag, outbox age, retry/dead-letter growth, payment mismatches, reminder failures and unsigned-record backlog. Maintain runbooks for restores, vendor outages and safe replays. Capacity-test the board and audit writes alongside chart reads, clinic searches and worker jobs; keep observability separate from the legal audit store.
+
+### Operational checks
+
+| Signal | Interpretation and response |
+|---|---|
+| Staff API success and latency | Use synthetic schedule/search probes plus measured request percentiles; measure hosted availability separately from degraded-site operation. |
+| Oldest job age by kind | Surface unanswered payment events and late reminders even when the API is healthy; isolate heavy exports and bulk imports from time-sensitive jobs. |
+| Restore age and duration | Check the age of the latest recoverable point continuously. At a drill, record the time to restore PostgreSQL and attachments and to resume safe external dispatch. |
+| Transactional mismatches | Compare unpaid or pending invoices, processor settlement and drawer totals without including sensitive details in telemetry. Apply corrections through authorized, audited commands. |
+
+Apply schema migrations separately from API startup. Use additive migrations and backfills before tightening constraints or removing old fields, and keep API and worker compatible while old jobs drain. Pause workers during recovery and verify provider state before replaying restored payment or notification jobs.
+
+## 9. Release plan and service extraction
+
+| Phase | Architectural scope |
+|---|---|
+| **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx and stock/bundles, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. Validate offline check-in and restore targets before rollout. |
+| **v1 / P1** | Online booking/portal/forms, waitlist, roster enhancements and time off, inpatient sheets and TV board, purchasing and full lot tracking, controlled drugs, missed-charge flags, lab results, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
+| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, dental/anesthesia, AI drafts, boarding, telemedicine, insurance, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
+
+### MVP build order
+
+1. **Book and find a patient.** Seed a clinic, assign permissions and configure bookable staff and resources. Deliver client/patient search, calendar, check-in and the board with audit events.
+2. **Document and charge a visit.** Add the chart, vitals, draft/signing, prescriptions and the transaction that creates a charge and decrements applicable stock. Exercise retries and corrections before adding a live payment adapter.
+3. **Close the visit and the day.** Finalize and reconcile invoices, integrate the pilot terminal/hosted processor, and deliver receipts, certificates and reminders independently of checkout.
+4. **Prove degraded operation.** Test offline check-in, unsynced drafts, restore, vendor failure, authorization and accessibility on pilot devices using the full visit flow.
+
+### When to split a service
+
+Split out a service only when instrumentation shows a boundary needs independent scaling, a vendor failure or compliance boundary needs independent isolation, or an independently owned release cadence repeatedly blocks clinic releases. First test cheaper measures such as worker concurrency limits and a read replica. Before extraction define a versioned contract, data ownership, replay/idempotency, authorization and support ownership.
+
+| First candidates | Evidence that would justify extraction |
+|---|---|
+| Communications | Provider delays or campaign spikes make reminder queue age miss targets despite separate job concurrency; run delivery independently against versioned events |
+| Integrations gateway | Lab, imaging or payment webhook traffic or vendor release cadence threatens API availability; isolate intake and retry but keep order, stock and invoice writes under domain ownership |
+| Reporting / analytics | Sustained report scans hurt NF-2 under realistic load; first route eligible reads to a replica, then consider a projection store if replica lag or analytics workload warrants it |
+
+Keep clinical action, billing and inventory transaction boundaries together unless the product explicitly accepts asynchronous reconciliation and redesigns that workflow.
+
+## 10. Main risks and validation gates
+
+| Risk | Mitigation / validation before release |
+|---|---|
+| Duplicate charge, stock decrement or payment after retry | Inject network failures and duplicate/reordered webhooks; verify atomic action rollback, stock and invoices, and end-of-day reconciliation |
+| Wrong patient, wrong units or lost draft | Observe representative staff completing check-in, SOAP and checkout; test A→B chart switch, kg/lb entry, reconnect and conflicting draft versions |
+| Private data on a tablet or wall display | Review exposed fields and roles; test multi-user logout/login, lost devices, expiry and revoked sessions |
+| Reminder sent after a deceased flag | Exercise consent revocation, deceased status and outstanding jobs; revalidate before dispatch and suppress inappropriate templates |
+| Vendor or backup failure disrupts care | Exercise SMS, payment and lab outages independently; time a complete restore and confirm latest recoverable data |
+| One-clinic assumptions leak into future multi-location | Test site-local resource and stock scoping with seeded additional location data, without exposing multi-location workflows |
+
+### Pilot measurements (§5.3 and §10)
+
+| Measure | Target / evidence |
+|---|---|
+| Checkout | Median <2 minutes, measured from opening checkout to posting the payment or completing an unpaid checkout |
+| Signing | ≥95% of records signed within 24 hours, using visit and note revision timestamps |
+| Reminder impact | ≥25% reduction in no-shows against the pilot clinic's pre-reminder baseline |
+| Missed charges | ≥50% reduction vs. the previous system once BL-12 is available; separate waived charges from confirmed omissions |
+| Online bookings | ≥30% of appointments within six months of enabling self-serve booking |
+| Staff usability | SUS ≥75 per role, ≤3 clicks for the top ten tasks, and time on critical tasks within 10% of the previous benchmark |
+
+## 11. Decisions still open (§11 of requirements)
+
+| Question | Architectural recommendation and decision needed |
+|---|---|
+| Generic vs. veterinary payment processor | Pilot one adapter. Decide based on terminal reliability, refunds and reconciliation, token portability, fees, and clinic support. Require hosted entry, verified events and an integration sandbox; no custom card handling. |
+| Self-hostable community edition plus SaaS? | Start with a hosted single-clinic pilot and portable containers/data exports; keep Compose viable for evaluation. Product must decide license, distribution, upgrades and support ownership. Self-hosting can preserve LAN access during a WAN outage but does not replace PWA offline behavior for LAN/device outages, and external auth/payment/SMS may still fail without internet. Do not promise pooled SaaS or supported self-hosting until isolation and operational requirements are validated separately. |
+| Which labs first? | Choose the pilot clinic's highest-volume lab/analyzer after validating partner access, hardware/connectivity and sandbox data. Normalize orders/result codes and ranges at the adapter edge; retain source reports and never build a full LIS or PACS. |
+| US vs. Canada/UK at launch? | Recommend US first; keep currency, time zone, units, tax and retention configurable. Validate jurisdiction-specific privacy, prescribing, controlled-drug reporting and tax before entering another market. |
