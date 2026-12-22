@@ -138,25 +138,26 @@ export function VisitDocuments({ appointmentId, patient, kind, clinic, user }: {
 
 type Task = { id: string; title: string; notes: string; assignee: string; due_on: string; completed_at: string | null;
   overdue: boolean; patient: string; appointment_id: string };
-type VisitTasks = { tasks: Task[]; staff: { id: string; name: string }[] };
+type VisitTasks = { patient: string; tasks: Task[]; staff: { id: string; name: string }[] };
 
 function TaskList({ rows, user, busy, complete }: { rows: Task[]; user: AuthUser; busy: boolean; complete: (id: string) => void }) {
   if (!rows.length) return <Empty>No tasks match this view.</Empty>;
   return <div className="billing-stack">{rows.map(task => <section key={task.id} className="panel chart-card">
     <header><h2>{task.title}</h2><strong className={task.overdue ? 'clinical-overdue' : 'muted'}>
       {task.completed_at ? 'Completed' : task.overdue ? 'Overdue' : 'Open'}</strong></header>
-    <p>{can(user, 'clinical.read') ? <a href={'#visit/' + task.appointment_id}>{task.patient}</a> : task.patient}
+    <p><a href={(can(user, 'clinical.read') ? '#visit/' : '#tasks/') + task.appointment_id}>{task.patient}</a>
       {' · Assigned to ' + task.assignee + ' · Due ' + formatDay(task.due_on)}</p>
     {task.notes && <p className="clinical-body">{task.notes}</p>}
     {!task.completed_at && <button className="btn" disabled={busy} onClick={() => complete(task.id)}>Mark complete</button>}
   </section>)}</div>;
 }
 
-export function TaskWorkspace({ appointmentId, today, user, onChange }: {
-  appointmentId?: string; today: string; user: AuthUser; onChange: () => void;
+export function TaskWorkspace({ appointmentId, standalone, today, user, onChange }: {
+  appointmentId?: string; standalone?: boolean; today: string; user: AuthUser; onChange: () => void;
 }) {
   const [rows, setRows] = useState<Task[]>();
   const [staff, setStaff] = useState<VisitTasks['staff']>([]);
+  const [patient, setPatient] = useState('');
   const [status, setStatus] = useState('open');
   const [mine, setMine] = useState(false);
   const [revision, refresh] = useState(0);
@@ -168,7 +169,7 @@ export function TaskWorkspace({ appointmentId, today, user, onChange }: {
     api<Task[] | VisitTasks>(path).then(result => {
       if (!active) return;
       if (Array.isArray(result)) setRows(result);
-      else { setRows(result.tasks); setStaff(result.staff); }
+      else { setRows(result.tasks); setStaff(result.staff); setPatient(result.patient); }
     }).catch(e => { if (active) setError(errorText(e)); });
     return () => { active = false; };
   }, [path, revision]);
@@ -179,6 +180,9 @@ export function TaskWorkspace({ appointmentId, today, user, onChange }: {
     finally { setBusy(false); }
   }
   return <div className="billing-stack">
+    {standalone && appointmentId && <><a className="back-link" href="#tasks">Back to staff task queue</a>
+      <header className="page-head"><div><div className="eyebrow">VISIT FOLLOW-UP</div>
+        <h1>Staff tasks{patient && ' for ' + patient}</h1><p>Assign a follow-up or review open tasks for this visit.</p></div></header></>}
     {!appointmentId && <header className="page-head"><div><div className="eyebrow">CLINIC WORK QUEUE</div>
       <h1>Staff tasks</h1><p>Review assigned clinical follow-ups and due dates.</p></div></header>}
     <section className="panel chart-card">

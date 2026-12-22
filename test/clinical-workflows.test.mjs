@@ -110,14 +110,16 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
 
     await t.test('staff assign and complete clinic-local tasks; internal notes stay off exports', async () => {
       const taskPath = 'clinical-tasks/visit/' + visit.id;
-      const { data: { staff } } = await request(taskPath, tech);
+      const { data: { staff, patient } } = await request(taskPath, reception);
+      assert.equal(patient, visit.patient);
+      await request(taskPath, kennel, 403);
       const assignee = staff.find(row => row.name === 'Avery Brooks');
       assert.ok(assignee);
       assert.ok(!staff.some(row => row.name === 'Sam Patel'));
       const taskInput = { title: 'Call owner', notes: 'Internal case discussion only', assignee_id: assignee.id, due_on: '2020-01-01' };
       await request(taskPath, tech, 400, 'POST', { ...taskInput, due_on: '2026-02-30' });
       await request(taskPath, tech, 400, 'POST', { ...taskInput, assignee_id: crypto.randomUUID() });
-      const { data: task } = await request(taskPath, tech, 201, 'POST', taskInput);
+      const { data: task } = await request(taskPath, reception, 201, 'POST', taskInput);
       assert.equal(task.due_on, taskInput.due_on);
       assert.equal(task.overdue, true);
       await request('clinical-tasks', kennel, 403);

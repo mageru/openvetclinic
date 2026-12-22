@@ -280,7 +280,7 @@ function App() {
                 pending={appointments?.path !== appointmentPath && !error} showSnapshot={appointments?.path === appointmentPath} />
             : <AccessDenied />)}
           {page === 'tasks' && (can(user, 'clinical.tasks')
-            ? <TaskWorkspace today={clinic.today} user={user} onChange={refresh} /> : <AccessDenied />)}
+            ? <TaskWorkspace key={id ?? 'queue'} appointmentId={id} standalone today={clinic.today} user={user} onChange={refresh} /> : <AccessDenied />)}
           {page === 'roster' && (can(user, 'schedules.read')
             ? <RosterScreen clinic={clinic} user={user} />
             : <AccessDenied />)}

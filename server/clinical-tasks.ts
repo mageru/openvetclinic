@@ -48,7 +48,7 @@ export class ClinicalTasksController {
     const appointment = parse(id, raw);
     return transaction(async db => {
       const visit = await documentVisit(db, appointment);
-      return { staff: await eligibleStaff(db),
+      return { patient: visit.patient, staff: await eligibleStaff(db),
         tasks: (await db.query(taskQuery + ' AND k.visit_id=$3' + order, [...scope, visit.id])).rows };
     });
   }
