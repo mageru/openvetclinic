@@ -1,0 +1,151 @@
+export const ROLES = [
+  'admin',
+  'manager',
+  'veterinarian',
+  'technician',
+  'receptionist',
+  'kennel',
+] as const;
+
+export type Role = (typeof ROLES)[number];
+
+export const PERMISSIONS = [
+  'clients.read',
+  'clients.write',
+  'appointments.read',
+  'appointments.book',
+  'appointments.status',
+  'clinical.read',
+  'clinical.write',
+  'clinical.sign',
+  'billing.read',
+  'billing.write',
+  'staff.read',
+  'staff.manage',
+  'branding.manage',
+] as const;
+
+export type Permission = (typeof PERMISSIONS)[number];
+
+export const ROLE_META: Record<Role, { label: string; summary: string; permissions: readonly Permission[] }> = {
+  admin: {
+    label: 'Admin',
+    summary: 'Full access to all clinical, operational, billing, staff, and branding features.',
+    permissions: PERMISSIONS,
+  },
+  manager: {
+    label: 'Practice Manager',
+    summary: 'Clinic operations, scheduling, billing, staff management (non-admin), and clinic branding.',
+    permissions: [
+      'clients.read',
+      'clients.write',
+      'appointments.read',
+      'appointments.book',
+      'appointments.status',
+      'clinical.read',
+      'billing.read',
+      'billing.write',
+      'staff.read',
+      'staff.manage',
+      'branding.manage',
+    ],
+  },
+  veterinarian: {
+    label: 'Veterinarian (DVM)',
+    summary: 'Patient care, SOAP charting, signing medical records, scheduling, and viewing receipts.',
+    permissions: [
+      'clients.read',
+      'clients.write',
+      'appointments.read',
+      'appointments.book',
+      'appointments.status',
+      'clinical.read',
+      'clinical.write',
+      'clinical.sign',
+      'billing.read',
+    ],
+  },
+  technician: {
+    label: 'Veterinary Technician',
+    summary: 'Triage, vitals, drafting SOAP notes (cannot sign), status board, and client/pet records.',
+    permissions: [
+      'clients.read',
+      'clients.write',
+      'appointments.read',
+      'appointments.status',
+      'clinical.read',
+      'clinical.write',
+    ],
+  },
+  receptionist: {
+    label: 'Receptionist / CSR',
+    summary: 'Front desk: clients & pets, booking, check-in/out, status updates, and checkout payments.',
+    permissions: [
+      'clients.read',
+      'clients.write',
+      'appointments.read',
+      'appointments.book',
+      'appointments.status',
+      'billing.read',
+      'billing.write',
+    ],
+  },
+  kennel: {
+    label: 'Kennel / Boarding Staff',
+    summary: 'Boarding and patient tracking: read-only client/pet lookup and status board updates.',
+    permissions: [
+      'clients.read',
+      'appointments.read',
+      'appointments.status',
+    ],
+  },
+};
+
+export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label: string }[] }[] = [
+  {
+    group: 'Clients & Pets',
+    items: [
+      { key: 'clients.read', label: 'View clients & pets' },
+      { key: 'clients.write', label: 'Create & edit clients/pets' },
+    ],
+  },
+  {
+    group: 'Scheduling & Board',
+    items: [
+      { key: 'appointments.read', label: 'View schedule & status board' },
+      { key: 'appointments.book', label: 'Book & reschedule appointments' },
+      { key: 'appointments.status', label: 'Update visit status' },
+    ],
+  },
+  {
+    group: 'Clinical Records',
+    items: [
+      { key: 'clinical.read', label: 'View visit & SOAP notes' },
+      { key: 'clinical.write', label: 'Draft SOAP notes & weight' },
+      { key: 'clinical.sign', label: 'Sign & lock SOAP notes' },
+    ],
+  },
+  {
+    group: 'Billing & Checkout',
+    items: [
+      { key: 'billing.read', label: 'View checkout & receipts' },
+      { key: 'billing.write', label: 'Create invoices & record payments' },
+    ],
+  },
+  {
+    group: 'Administration',
+    items: [
+      { key: 'staff.read', label: 'View staff & roles' },
+      { key: 'staff.manage', label: 'Manage staff accounts' },
+      { key: 'branding.manage', label: 'Customize logo & theme' },
+    ],
+  },
+];
+
+export function permissionsForRole(role: Role): readonly Permission[] {
+  return ROLE_META[role].permissions;
+}
+
+export function hasPermission(role: Role, permission: Permission): boolean {
+  return role === 'admin' || ROLE_META[role].permissions.includes(permission);
+}

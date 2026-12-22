@@ -3,7 +3,6 @@ import type { PoolClient } from 'pg';
 
 export const tenant = '00000000-0000-4000-8000-000000000001';
 export const location = '00000000-0000-4000-8000-000000000002';
-export const actor = '00000000-0000-4000-8000-000000000003';
 export const scope = [tenant, location];
 export const databaseConfig = {
   connectionString: process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic',
@@ -26,7 +25,7 @@ export async function transaction<T>(operation: (db: PoolClient) => Promise<T>) 
   }
 }
 
-export async function audit(db: PoolClient, action: string, id: string) {
+export async function audit(db: PoolClient, actorId: string, action: string, id: string) {
   await db.query('INSERT INTO audit.event (tenant_id, location_id, actor_id, action, subject_id) VALUES ($1,$2,$3,$4,$5)',
-    [...scope, actor, action, id]);
+    [...scope, actorId, action, id]);
 }

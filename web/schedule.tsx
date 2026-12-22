@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, ApiError, errorText, formatDay, formatTime, labels } from './api.js';
-import type { Appointment, Client, Clinic, Patient, Status } from './api.js';
+import { api, ApiError, can, errorText, formatDay, formatTime } from './api.js';
+import type { Appointment, AuthUser, Client, Clinic, Patient, Status } from './api.js';
 import { Alert, Badge, Dialog, Empty, Icon, PetIcon, formValues } from './ui.js';
 
 const flow: Partial<Record<Status, [Status, string][]>> = {
@@ -23,8 +23,8 @@ const boardLanes: { name: string; statuses: Status[]; color: string }[] = [
   { name: 'Checked out', statuses: ['checked_out'], color: 'green' },
 ];
 
-export function AppointmentTable({ rows, clinic, onChange, onRescheduled }: {
-  rows: Appointment[]; clinic: Clinic; onChange: () => void; onRescheduled?: (date: string) => void;
+export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }: {
+  rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
 }) {
   if (!rows.length) return <Empty>No appointments for this day.</Empty>;
   return <div className="table-scroll"><table>
@@ -34,13 +34,13 @@ export function AppointmentTable({ rows, clinic, onChange, onRescheduled }: {
       <td><div className="table-patient"><PetIcon species={a.species} /><div><strong>{a.patient}</strong><small>{a.client}</small>
         {a.alerts && <small className="patient-alert">Alert: {a.alerts}</small>}</div></div></td>
       <td><strong>{a.type}</strong><small>{a.provider}</small></td><td><Badge status={a.status} /></td>
-      <td><AppointmentActions appointment={a} clinic={clinic} onChange={onChange} onRescheduled={onRescheduled} /></td>
+      <td><AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={onRescheduled} /></td>
     </tr>)}</tbody>
   </table></div>;
 }
 
-export function Schedule({ rows, clinic, day, setDay, book, onChange }: {
-  rows: Appointment[]; clinic: Clinic; day: string; setDay: (date: string) => void; book: () => void; onChange: () => void;
+export function Schedule({ rows, clinic, user, day, setDay, book, onChange }: {
+  rows: Appointment[]; clinic: Clinic; user?: AuthUser; day: string; setDay: (date: string) => void; book: () => void; onChange: () => void;
 }) {
   function shift(offset: number) {
     const date = new Date(day);
@@ -50,7 +50,7 @@ export function Schedule({ rows, clinic, day, setDay, book, onChange }: {
   return <>
     <header className="page-head"><div><div className="eyebrow">CLINIC OPERATIONS</div><h1>Schedule</h1>
       <p>Book appointments and manage the day’s schedule.</p></div>
-      <button className="btn primary" onClick={book}><Icon name="plus" /> Book appointment</button></header>
+      {can(user, 'appointments.book') && <button className="btn primary" onClick={book}><Icon name="plus" /> Book appointment</button>}</header>
     <section className="panel">
       <div className="panel-head"><div><h2>{formatDay(day)}</h2><p>{rows.length} appointments · {clinic.location}</p></div>
         <div className="date-controls">
@@ -60,15 +60,15 @@ export function Schedule({ rows, clinic, day, setDay, book, onChange }: {
           <button className="btn" onClick={() => setDay('')}>Today</button>
         </div>
       </div>
-      <AppointmentTable rows={rows} clinic={clinic} onChange={onChange} onRescheduled={setDay} />
+      <AppointmentTable rows={rows} clinic={clinic} user={user} onChange={onChange} onRescheduled={setDay} />
     </section>
   </>;
 }
 
 const boardConnection = { connecting: 'Connecting…', live: 'Live board', degraded: 'Delayed updates · reconnecting', reconnecting: 'Reconnecting…' };
 
-export function Board({ rows, clinic, onChange, connection = 'live', pending = false, showSnapshot = true }: {
-  rows: Appointment[]; clinic: Clinic; onChange: () => void;
+export function Board({ rows, clinic, user, onChange, connection = 'live', pending = false, showSnapshot = true }: {
+  rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void;
   connection?: keyof typeof boardConnection; pending?: boolean; showSnapshot?: boolean;
 }) {
   const today = formatDay(clinic.today);
@@ -94,7 +94,7 @@ export function Board({ rows, clinic, onChange, connection = 'live', pending = f
             <small>{a.provider}</small>
             <p className="board-status"><Badge status={a.status} /></p>
             {locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
-            <AppointmentActions appointment={a} clinic={clinic} onChange={() => { setMoveError(''); onChange(); }}
+            <AppointmentActions appointment={a} clinic={clinic} user={user} onChange={() => { setMoveError(''); onChange(); }}
               onConflict={message => { setMoveError(message); onChange(); }} primaryAction />
           </article>;
         })}
@@ -104,8 +104,8 @@ export function Board({ rows, clinic, onChange, connection = 'live', pending = f
   </>;
 }
 
-function AppointmentActions({ appointment: a, clinic, onChange, onRescheduled, onConflict, primaryAction = false }: {
-  appointment: Appointment; clinic: Clinic; onChange: () => void; onRescheduled?: (date: string) => void;
+function AppointmentActions({ appointment: a, clinic, user, onChange, onRescheduled, onConflict, primaryAction = false }: {
+  appointment: Appointment; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
   onConflict?: (message: string) => void; primaryAction?: boolean;
 }) {
   const [error, setError] = useState('');
@@ -113,7 +113,11 @@ function AppointmentActions({ appointment: a, clinic, onChange, onRescheduled, o
   const [cancel, setCancel] = useState(false);
   const [early, setEarly] = useState(false);
   const [reschedule, setReschedule] = useState<Pick<Appointment, 'version' | 'local_date' | 'local_time'>>();
-  const available = flow[a.status] ?? [];
+  const canBook = can(user, 'appointments.book');
+  const canStatus = can(user, 'appointments.status');
+  const canVisit = can(user, 'clinical.read');
+  const canBilling = can(user, 'billing.read');
+  const available = canStatus ? (flow[a.status] ?? []) : [];
   async function update(status: Status, reason?: string, acknowledgeFuture = false) {
     if (status === 'cancelled' && reason === undefined) { setCancel(true); return; }
     if (status === 'checked_in' && a.local_date > clinic.today && !acknowledgeFuture) { setEarly(true); return; }
@@ -141,19 +145,23 @@ function AppointmentActions({ appointment: a, clinic, onChange, onRescheduled, o
   function closeDialog(close: () => void) {
     if (!busy) { close(); setError(''); }
   }
+  const hasAnyAction = (a.has_visit && canVisit)
+    || ((a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling)
+    || (!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed'))
+    || available.length > 0;
   return <>
     <div className="actions appointment-actions">
-      {a.has_visit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
-      {(a.status === 'ready_for_checkout' || a.status === 'checked_out') &&
+      {a.has_visit && canVisit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
+      {(a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
-      {!primaryAction && (a.status === 'booked' || a.status === 'confirmed') &&
+      {!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed') &&
         <button className="btn compact" onClick={() => { setError(''); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
       {available.length > 0 && (primaryAction
         ? <button className="btn compact soft" disabled={busy} onClick={() => update(available[0][0])}>{available[0][1]}</button>
         : <select aria-label={'Change status for ' + a.patient} className="compact action-select" disabled={busy} value=""
           onChange={e => { if (e.target.value) void update(e.target.value as Status); }}>
           <option value="">Change status</option>{available.map(([status, label]) => <option key={status} value={status}>{label}</option>)}</select>)}
-      {!available.length && !a.has_visit && <small>—</small>}
+      {!hasAnyAction && <small>—</small>}
     </div>
     {!cancel && !early && !reschedule && <Alert error={error} />}
     {early && <Dialog title={'Check in ' + a.patient + ' early?'}

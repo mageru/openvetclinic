@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, errorText } from './api.js';
-import type { Client, Patient } from './api.js';
+import { api, can, errorText } from './api.js';
+import type { AuthUser, Client, Patient } from './api.js';
 import { Alert, Dialog, Empty, Icon, PetIcon, formValues } from './ui.js';
 
 type Editor = { kind: 'client'; client?: Client } | { kind: 'patient'; owner: Client; patient?: Patient };
 
-export function Registry({ book }: { book: (patient: Patient) => void }) {
+export function Registry({ book, user }: { book: (patient: Patient) => void; user?: AuthUser }) {
   const [query, setQuery] = useState('');
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<Editor>();
   const [revision, setRevision] = useState(0);
+  const canWrite = can(user, 'clients.write');
+  const canBook = can(user, 'appointments.book');
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {
@@ -25,7 +27,7 @@ export function Registry({ book }: { book: (patient: Patient) => void }) {
   return <>
     <header className="page-head"><div><div className="eyebrow">PATIENT REGISTRY</div><h1>Clients &amp; pets</h1>
       <p>Find a client, manage their contact information, or add a patient.</p></div>
-      <button className="btn primary" onClick={() => setEditor({ kind: 'client' })}><Icon name="plus" /> New client</button></header>
+      {canWrite && <button className="btn primary" onClick={() => setEditor({ kind: 'client' })}><Icon name="plus" /> New client</button>}</header>
     <label className="search"><Icon name="search" />
       <input aria-label="Search clients and pets" placeholder="Search by name, phone or microchip…" value={query}
         onChange={e => { setQuery(e.target.value); setLoading(true); }} /></label>
@@ -35,17 +37,19 @@ export function Registry({ book }: { book: (patient: Patient) => void }) {
     {!loading && <div className="registry-grid">{clients.map(client => <article className="panel client-card" key={client.id}>
       <div className="client-head"><div className="avatar">{client.name.split(/\s+/).slice(0, 2).map(n => n[0]).join('')}</div>
         <div><h2>{client.name}</h2><p>{[client.phone, client.email].filter(Boolean).join(' · ') || 'No contact details yet'}</p></div>
-        <button className="btn compact" onClick={() => setEditor({ kind: 'client', client })}>Edit client<span className="sr-only"> {client.name}</span></button>
+        {canWrite && <button className="btn compact" onClick={() => setEditor({ kind: 'client', client })}>Edit client<span className="sr-only"> {client.name}</span></button>}
       </div>
       <div className="client-pets"><div className="eyebrow">PATIENTS</div>
         {!client.patients.length && <p className="muted">No patients yet.</p>}
         {client.patients.map(p => <div className="pet-row" key={p.id}><PetIcon species={p.species} />
           <div><strong>{p.name}</strong><small>{p.species}{p.breed && ' · ' + p.breed}</small>
             {p.alerts && <small className="patient-alert">{p.alerts}</small>}</div>
-          <div className="actions"><button className="btn compact" onClick={() => setEditor({ kind: 'patient', owner: client, patient: p })}>Edit<span className="sr-only"> {p.name}</span></button>
-            <button className="btn compact soft" onClick={() => book(p)}>Book<span className="sr-only"> {p.name}</span></button></div>
+          <div className="actions">
+            {canWrite && <button className="btn compact" onClick={() => setEditor({ kind: 'patient', owner: client, patient: p })}>Edit<span className="sr-only"> {p.name}</span></button>}
+            {canBook && <button className="btn compact soft" onClick={() => book(p)}>Book<span className="sr-only"> {p.name}</span></button>}
+          </div>
         </div>)}
-        <button className="btn link-btn" onClick={() => setEditor({ kind: 'patient', owner: client })}><Icon name="plus" size={16} /> Add pet<span className="sr-only"> for {client.name}</span></button>
+        {canWrite && <button className="btn link-btn" onClick={() => setEditor({ kind: 'patient', owner: client })}><Icon name="plus" size={16} /> Add pet<span className="sr-only"> for {client.name}</span></button>}
       </div>
     </article>)}</div>}
     {editor && <RegistryEditor editor={editor} onClose={() => setEditor(undefined)} onSaved={() => {

@@ -1,18 +1,24 @@
 import 'reflect-metadata';
 import { Module } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
+import { APP_GUARD, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { Request, Response, NextFunction } from 'express';
 import { fileURLToPath } from 'node:url';
+import { AdminController } from './admin.js';
+import { AuthController, AuthGuard } from './auth.js';
 import { RegistryController } from './registry.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { VisitsController } from './visits.js';
 
-@Module({ controllers: [RegistryController, SchedulingController, VisitsController] })
+@Module({
+  controllers: [AuthController, AdminController, RegistryController, SchedulingController, VisitsController],
+  providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
+})
 class AppModule {}
 
 const app = await NestFactory.create<NestExpressApplication>(AppModule);
+app.useBodyParser('json', { limit: '1mb' });
 const prefix = 'api/v1';
 app.setGlobalPrefix(prefix);
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -29,6 +35,6 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 });
 app.useStaticAssets(fileURLToPath(new URL('../web/', import.meta.url)));
 SwaggerModule.setup('api/docs', app, () => SwaggerModule.createDocument(app,
-  new DocumentBuilder().setTitle('OpenVetClinic demo API').setVersion('1').build()));
+  new DocumentBuilder().setTitle('OpenVetClinic API').setVersion('1').build()));
 await listenForBoardChanges();
 await app.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1');

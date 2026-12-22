@@ -1,5 +1,6 @@
 import { Body, ConflictException, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
+import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, pool, tenant, transaction } from './db.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
@@ -15,6 +16,7 @@ const patientFields = 'id, client_id, name, species, breed, sex, birth_date::tex
 
 @Controller('clients')
 export class RegistryController {
+  @RequirePermission('clients.read')
   @Get()
   async list(@Query('q') raw?: string) {
     const query = parse(text(100).default(''), raw);
@@ -32,40 +34,44 @@ export class RegistryController {
       ORDER BY c.name, c.id LIMIT 100`, [tenant, pattern, phone])).rows;
   }
 
+  @RequirePermission('clients.write')
   @Post()
-  create(@Body() raw: unknown) {
+  create(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const { name, email, phone } = parse(client, raw);
     return transaction(async (db) => {
       const { rows: [row] } = await db.query(`INSERT INTO registry.client (tenant_id,name,email,phone)
         VALUES ($1,$2,$3,$4) RETURNING ${clientFields}`, [tenant, name, email, phone]);
-      await audit(db, 'client.created', row.id);
+      await audit(db, user.id, 'client.created', row.id);
       return row;
     });
   }
 
+  @RequirePermission('clients.write')
   @Put(':clientId')
-  update(@Param('clientId') rawId: string, @Body() raw: unknown) {
+  update(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Body() raw: unknown) {
     const { name, email, phone } = parse(client, raw);
     return transaction(async (db) => {
       const { rows: [result] } = await db.query(`UPDATE registry.client SET name=$3,email=$4,phone=$5
         WHERE tenant_id=$1 AND id=$2 RETURNING ${clientFields}`, [tenant, parse(id, rawId), name, email, phone]);
       const row = found(result, 'Client');
-      await audit(db, 'client.updated', row.id);
+      await audit(db, user.id, 'client.updated', row.id);
       return row;
     });
   }
 
+  @RequirePermission('clients.write')
   @Post(':clientId/patients')
-  addPatient(@Param('clientId') rawId: string, @Body() raw: unknown) {
-    return this.writePatient(rawId, raw);
+  addPatient(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Body() raw: unknown) {
+    return this.writePatient(user.id, rawId, raw);
   }
 
+  @RequirePermission('clients.write')
   @Put(':clientId/patients/:patientId')
-  editPatient(@Param('clientId') rawId: string, @Param('patientId') patientId: string, @Body() raw: unknown) {
-    return this.writePatient(rawId, raw, parse(id, patientId));
+  editPatient(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Param('patientId') patientId: string, @Body() raw: unknown) {
+    return this.writePatient(user.id, rawId, raw, parse(id, patientId));
   }
 
-  private writePatient(rawId: string, raw: unknown, patientId?: string) {
+  private writePatient(actorId: string, rawId: string, raw: unknown, patientId?: string) {
     const p = parse(patient, raw);
     const values = [tenant, parse(id, rawId), p.name, p.species, p.breed, p.sex, p.birth_date, p.microchip, p.alerts];
     return transaction(async (db) => {
@@ -76,7 +82,7 @@ export class RegistryController {
             SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9 FROM registry.client WHERE tenant_id=$1 AND id=$2
             RETURNING ${patientFields}`, values);
       const row = found(result, patientId ? 'Patient' : 'Client');
-      await audit(db, patientId ? 'patient.updated' : 'patient.created', row.id);
+      await audit(db, actorId, patientId ? 'patient.updated' : 'patient.created', row.id);
       return row;
     }).catch((error: { constraint?: string }) => {
       if (error.constraint === 'unique_patient_microchip') {

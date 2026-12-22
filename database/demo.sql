@@ -4,14 +4,25 @@ INSERT INTO identity.location VALUES (
   '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002',
   'Main Clinic', 'America/Chicago', 'USD'
 ) ON CONFLICT DO NOTHING;
-INSERT INTO identity.staff
-SELECT l.tenant_id, l.id, ('00000000-0000-4000-8000-00000000000' || n)::uuid, s.name, s.role
-FROM identity.location l CROSS JOIN (VALUES
-  (3, 'Dr. Maya Chen', 'veterinarian'), (4, 'Dr. Ellis Morgan', 'veterinarian'),
-  (5, 'Jamie Rivera', 'technician'), (6, 'Avery Brooks', 'receptionist')
-) s(n, name, role)
-WHERE l.id='00000000-0000-4000-8000-000000000002'
+INSERT INTO identity.branding (tenant_id)
+VALUES ('00000000-0000-4000-8000-000000000001')
 ON CONFLICT DO NOTHING;
+INSERT INTO identity.staff (tenant_id, location_id, id, name, role, email, password_hash)
+SELECT l.tenant_id, l.id, ('00000000-0000-4000-8000-00000000000' || n)::uuid, s.name, s.role, s.email,
+  'scrypt$6f76632d64656d6f2d73616c742d3031$80d03f3bef897d72a39ae1477a060d5a2b3abacf3c2ec066ec9ac4e42d859045df56fe8af85075fb022fdde18dfeba57cf40f900eabcff8ea07605d435295483'
+FROM identity.location l CROSS JOIN (VALUES
+  (3, 'Dr. Maya Chen', 'veterinarian', 'maya@willowcreek.vet'),
+  (4, 'Dr. Ellis Morgan', 'veterinarian', 'ellis@willowcreek.vet'),
+  (5, 'Jamie Rivera', 'technician', 'jamie@willowcreek.vet'),
+  (6, 'Avery Brooks', 'receptionist', 'avery@willowcreek.vet'),
+  (7, 'Alex Rivera', 'admin', 'admin@willowcreek.vet'),
+  (8, 'Jordan Kim', 'manager', 'manager@willowcreek.vet'),
+  (9, 'Sam Patel', 'kennel', 'sam@willowcreek.vet')
+) s(n, name, role, email)
+WHERE l.id='00000000-0000-4000-8000-000000000002'
+ON CONFLICT (tenant_id, location_id, id) DO UPDATE SET
+  email = EXCLUDED.email,
+  password_hash = CASE WHEN identity.staff.password_hash = '' THEN EXCLUDED.password_hash ELSE identity.staff.password_hash END;
 INSERT INTO scheduling.appointment_type VALUES
   ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30),
   ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45),

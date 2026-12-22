@@ -1,0 +1,238 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  ForbiddenException,
+  Get,
+  Param,
+  Post,
+  Put,
+} from '@nestjs/common';
+import { z } from 'zod';
+import {
+  DEFAULT_BRANDING,
+  HEX_COLOR_RE,
+  LOGO_DATA_URL_RE,
+  MAX_LOGO_BYTES,
+  MAX_LOGO_DATA_URL_LENGTH,
+  THEME_PRESET_IDS,
+  type ClinicBranding,
+} from '../shared/branding.js';
+import { ROLES, type Role } from '../shared/rbac.js';
+import { CurrentUser, hashPassword, Public, RequirePermission, type AuthUser } from './auth.js';
+import { audit, pool, scope, tenant, transaction } from './db.js';
+import { found, id, parse, required, text } from './validation.js';
+
+const roleSchema = z.enum(ROLES);
+
+const createStaffSchema = z.object({
+  name: required(100),
+  email: z.string().trim().email().max(254),
+  role: roleSchema,
+  password: z.string().min(8).max(200),
+});
+
+const updateStaffSchema = z.object({
+  name: required(100),
+  email: z.string().trim().email().max(254),
+  role: roleSchema,
+  active: z.boolean(),
+  password: z.union([z.literal(''), z.string().min(8).max(200)]).optional(),
+});
+
+const brandingSchema = z.object({
+  clinic_name: required(100),
+  location_name: required(100),
+  tagline: required(60),
+  logo_data_url: z.string().max(MAX_LOGO_DATA_URL_LENGTH).nullable(),
+  theme_preset: z.enum(THEME_PRESET_IDS),
+  primary_color: z.string().regex(HEX_COLOR_RE),
+  sidebar_color: z.string().regex(HEX_COLOR_RE),
+  accent_color: z.string().regex(HEX_COLOR_RE),
+}).superRefine((value, ctx) => {
+  if (value.logo_data_url !== null) {
+    if (!LOGO_DATA_URL_RE.test(value.logo_data_url)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['logo_data_url'],
+        message: 'Logo must be a PNG, JPEG, WebP, or GIF image.',
+      });
+      return;
+    }
+    const base64 = value.logo_data_url.slice(value.logo_data_url.indexOf(',') + 1);
+    const decodedBytes = Buffer.byteLength(base64, 'base64');
+    if (decodedBytes > MAX_LOGO_BYTES) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['logo_data_url'],
+        message: 'Logo image must be 512 KB or smaller.',
+      });
+    }
+  }
+});
+
+const staffFields = 'id, name, email, role, active, created_at';
+
+export async function loadBranding(): Promise<ClinicBranding> {
+  const { rows: [row] } = await pool.query<ClinicBranding>(`
+    SELECT t.name AS clinic_name,
+      l.name AS location_name,
+      COALESCE(b.tagline, $3) AS tagline,
+      b.logo_data_url,
+      COALESCE(b.theme_preset, $4) AS theme_preset,
+      COALESCE(b.primary_color, $5) AS primary_color,
+      COALESCE(b.sidebar_color, $6) AS sidebar_color,
+      COALESCE(b.accent_color, $7) AS accent_color
+    FROM identity.location l
+    JOIN identity.tenant t ON t.id = l.tenant_id
+    LEFT JOIN identity.branding b ON b.tenant_id = t.id
+    WHERE l.tenant_id = $1 AND l.id = $2
+  `, [
+    ...scope,
+    DEFAULT_BRANDING.tagline,
+    DEFAULT_BRANDING.theme_preset,
+    DEFAULT_BRANDING.primary_color,
+    DEFAULT_BRANDING.sidebar_color,
+    DEFAULT_BRANDING.accent_color,
+  ]);
+  return found(row, 'Clinic branding');
+}
+
+function handleStaffError(error: unknown): never {
+  const pgError = error as { code?: string; constraint?: string };
+  if (pgError.code === '23505' || pgError.constraint === 'staff_tenant_email') {
+    throw new ConflictException('A staff account with this email already exists.');
+  }
+  throw error;
+}
+
+@Controller()
+export class AdminController {
+  @Public()
+  @Get('branding')
+  getBranding() {
+    return loadBranding();
+  }
+
+  @RequirePermission('branding.manage')
+  @Put('branding')
+  async updateBranding(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
+    const input = parse(brandingSchema, raw);
+    await transaction(async (db) => {
+      await db.query('UPDATE identity.tenant SET name=$2 WHERE id=$1', [tenant, input.clinic_name]);
+      await db.query('UPDATE identity.location SET name=$3 WHERE tenant_id=$1 AND id=$2', [...scope, input.location_name]);
+      await db.query(`
+        INSERT INTO identity.branding (tenant_id, tagline, logo_data_url, theme_preset, primary_color, sidebar_color, accent_color, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+        ON CONFLICT (tenant_id) DO UPDATE SET
+          tagline = EXCLUDED.tagline,
+          logo_data_url = EXCLUDED.logo_data_url,
+          theme_preset = EXCLUDED.theme_preset,
+          primary_color = EXCLUDED.primary_color,
+          sidebar_color = EXCLUDED.sidebar_color,
+          accent_color = EXCLUDED.accent_color,
+          updated_at = now()
+      `, [
+        tenant,
+        input.tagline,
+        input.logo_data_url,
+        input.theme_preset,
+        input.primary_color.toLowerCase(),
+        input.sidebar_color.toLowerCase(),
+        input.accent_color.toLowerCase(),
+      ]);
+      await audit(db, user.id, 'branding.updated', tenant);
+    });
+    return loadBranding();
+  }
+
+  @RequirePermission('staff.read')
+  @Get('staff')
+  async listStaff() {
+    return (await pool.query(`
+      SELECT ${staffFields}
+      FROM identity.staff
+      WHERE tenant_id=$1 AND location_id=$2
+      ORDER BY CASE role
+        WHEN 'admin' THEN 1
+        WHEN 'manager' THEN 2
+        WHEN 'veterinarian' THEN 3
+        WHEN 'technician' THEN 4
+        WHEN 'receptionist' THEN 5
+        WHEN 'kennel' THEN 6
+        ELSE 7
+      END, name, id
+    `, scope)).rows;
+  }
+
+  @RequirePermission('staff.manage')
+  @Post('staff')
+  async createStaff(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
+    const input = parse(createStaffSchema, raw);
+    if (input.role === 'admin' && user.role !== 'admin') {
+      throw new ForbiddenException('Only an Admin can assign the Admin role.');
+    }
+    return transaction(async (db) => {
+      const { rows: [created] } = await db.query(`
+        INSERT INTO identity.staff (tenant_id, location_id, name, email, role, password_hash)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        RETURNING ${staffFields}
+      `, [...scope, input.name, input.email.toLowerCase(), input.role, hashPassword(input.password)]);
+      await audit(db, user.id, 'staff.created', created.id);
+      return created;
+    }).catch(handleStaffError);
+  }
+
+  @RequirePermission('staff.manage')
+  @Put('staff/:staffId')
+  async updateStaff(@CurrentUser() user: AuthUser, @Param('staffId') rawId: string, @Body() raw: unknown) {
+    const staffId = parse(id, rawId);
+    const input = parse(updateStaffSchema, raw);
+    return transaction(async (db) => {
+      const { rows: [existing] } = await db.query<{ id: string; role: Role; active: boolean }>(
+        'SELECT id, role, active FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+        [...scope, staffId],
+      );
+      const target = found(existing, 'Staff member');
+
+      if ((target.role === 'admin' || input.role === 'admin') && user.role !== 'admin') {
+        throw new ForbiddenException('Only an Admin can manage Admin accounts or assign the Admin role.');
+      }
+
+      const removingAdmin = target.role === 'admin' && target.active && (input.role !== 'admin' || !input.active);
+      if (removingAdmin) {
+        const { rows: [{ count }] } = await db.query<{ count: string }>(
+          "SELECT count(*)::text AS count FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND role='admin' AND active=true",
+          scope,
+        );
+        if (Number(count) <= 1) {
+          throw new ConflictException('At least one active Admin account is required.');
+        }
+      }
+
+      if (staffId === user.id && !input.active) {
+        throw new BadRequestException('You cannot deactivate your own account while signed in.');
+      }
+
+      const newPassword = input.password && input.password.length > 0 ? hashPassword(input.password) : null;
+      const { rows: [updated] } = await db.query(`
+        UPDATE identity.staff
+        SET name=$4, email=$5, role=$6, active=$7,
+          password_hash = COALESCE($8, password_hash)
+        WHERE tenant_id=$1 AND location_id=$2 AND id=$3
+        RETURNING ${staffFields}
+      `, [...scope, staffId, input.name, input.email.toLowerCase(), input.role, input.active, newPassword]);
+
+      if (!input.active || newPassword !== null) {
+        await db.query(
+          'UPDATE identity.session SET revoked_at=now() WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 AND revoked_at IS NULL',
+          [...scope, staffId],
+        );
+      }
+
+      await audit(db, user.id, 'staff.updated', staffId);
+      return updated;
+    }).catch(handleStaffError);
+  }
+}
