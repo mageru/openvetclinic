@@ -4,6 +4,7 @@ import { BehaviorSubject, filter, interval, map, merge, Subject, takeUntil, time
 import { z } from 'zod';
 import { CurrentUser, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
+import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
 
 const transitions = {
@@ -247,6 +248,19 @@ export class SchedulingController {
   }
 
   @RequirePermission('appointments.read')
+  @Get('appointments/:appointmentId/reminders')
+  async reminders(@Param('appointmentId') rawId: string) {
+    const { rows: [row] } = await pool.query(`
+      SELECT COALESCE((SELECT json_agg(r ORDER BY r.booking_version DESC, r.channel)
+        FROM (SELECT id, channel, status, scheduled_at, sent_at, attempts, last_error, booking_version
+          FROM scheduling.reminder
+          WHERE (tenant_id,location_id,appointment_id)=(a.tenant_id,a.location_id,a.id)) r), '[]') AS reminders
+      FROM scheduling.appointment a WHERE (tenant_id,location_id,id)=($1,$2,$3)`,
+    [...scope, parse(id, rawId)]);
+    return found(row, 'Appointment').reminders;
+  }
+
+  @RequirePermission('appointments.read')
   @Sse('board/events')
   events(@Req() req: AuthedRequest) {
     const tokenHash = req.sessionTokenHash;
@@ -346,6 +360,7 @@ export class SchedulingController {
       if (overrideReason) {
         await audit(db, user.id, 'appointment.shift_override', row.id);
       }
+      await queueReminders(db, row.id);
       await recordTransition(db, user.id, row.id, row.version, 'booked');
       return row;
     }).catch(bookingConflict);
@@ -415,11 +430,17 @@ export class SchedulingController {
 
       const overrideReason = conflicts.length && input.override_reason ? input.override_reason : '';
       const { rows: [updated] } = await db.query(`
-        UPDATE scheduling.appointment
+        WITH original AS (
+          SELECT starts_at FROM scheduling.appointment
+          WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND version=$8 AND status IN ('booked', 'confirmed')
+          FOR UPDATE
+        )
+        UPDATE scheduling.appointment a
         SET starts_at=$4, ends_at=$5, provider_id=$6, technician_id=$7,
-          needs_scheduling_review=false, scheduling_review_note='', shift_override_reason=$9, version=version+1
-        WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND version=$8 AND status IN ('booked', 'confirmed')
-        RETURNING id, status, version, starts_at, ends_at, provider_id, technician_id, shift_override_reason`,
+          needs_scheduling_review=false, scheduling_review_note='', shift_override_reason=$9, version=a.version+1
+        FROM original WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
+        RETURNING a.id, a.status, a.version, a.starts_at, a.ends_at, a.provider_id, a.technician_id, a.shift_override_reason,
+          original.starts_at<>a.starts_at AS time_changed`,
         [...scope, appointmentId, start, endsAt, provider.id, tech?.id ?? null, input.version, overrideReason]);
       if (!updated) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
@@ -427,9 +448,14 @@ export class SchedulingController {
       if (overrideReason) {
         await audit(db, user.id, 'appointment.shift_override', appointmentId);
       }
+      const { time_changed, ...appointment } = updated;
       await audit(db, user.id, 'appointment.rescheduled', appointmentId);
+      if (time_changed) {
+        await suppressReminders(db, appointmentId, 'Appointment rescheduled');
+        await queueReminders(db, appointmentId);
+      }
       await publishBoardChange(db);
-      return updated;
+      return appointment;
     }).catch(bookingConflict);
   }
 
@@ -480,6 +506,7 @@ export class SchedulingController {
         await db.query('INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id) VALUES ($1,$2,$3,$4)',
           [...values, row.patient_id]);
       }
+      if (next.status !== 'confirmed') await suppressReminders(db, appointmentId, 'Appointment is no longer upcoming');
       await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason);
       return updated;
     });

@@ -181,6 +181,11 @@ dialog::backdrop { background: #122b22a3; }
 .dialog-actions, .detail-actions { justify-content: flex-end; margin-top: 14px; }
 dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .form-grid, .soap-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+.reminder-options { margin: 0 0 12px; padding: 8px 12px; border: 1px solid currentColor; border-radius: 8px; }
+.reminder-options label { display: flex; align-items: center; gap: 8px; }
+.reminder-options input { width: auto; min-height: auto; }
+.reminder-settings { padding: 20px; max-width: 680px; }
+.reminder-settings form > label { margin-bottom: 12px; }
 .back-link { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--green); font-weight: 700; min-height: 44px; margin-top: -9px; text-decoration: none; }
 .back-link:hover { text-decoration: underline; }
 .identity { display: flex; align-items: center; gap: 11px; padding: 13px 15px; margin-bottom: 15px; }
@@ -198,6 +203,13 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .note-state { background: #f4f0e6; color: #664d1a; }
 .note-state.signed { color: #225c3a; background: #e5f2e8; }
 .invoice-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
+.billing-stack { display: grid; gap: 16px; min-width: 0; }
+.billing-fields, .estimate-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); align-items: end; }
+.estimate-fields { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.billing-inline, .billing-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.billing-check input { width: auto; min-height: 0; }
+.price-source { display: block; margin-top: 3px; color: var(--muted); }
+.variance-review { background: var(--soft); border-radius: 9px; padding: 14px; margin-top: 16px; display: grid; gap: 8px; }
 .invoice-line { display: grid; grid-template-columns: minmax(0, 3fr) minmax(75px, 1fr) minmax(100px, 1fr) 44px; align-items: end; gap: 10px; margin-bottom: 12px; }
 .invoice-total { padding: 14px 0; margin: 14px 0; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .detail-panel > .invoice-total { margin: 0; padding: 14px 19px; }

@@ -1,0 +1,375 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { amount, catalogKinds, estimateLines, feeLevels, range, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
+import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic } from './api.js';
+import { Alert, Dialog, PatientBanner } from './ui.js';
+
+const levelLabel = (level: FeeLevel) => ({ standard: 'Standard', after_hours: 'After hours', staff: 'Staff', shelter: 'Shelter / rescue' })[level];
+const cents = (input: FormData, key: string) => Math.round(Number(input.get(key)) * 100);
+const formData = (event: FormEvent<HTMLFormElement>) => {
+  event.preventDefault();
+  return new FormData(event.currentTarget);
+};
+
+function LevelSelect({ value, onChange }: { value: FeeLevel; onChange: (next: FeeLevel) => void }) {
+  return <label>Fee level<select name="level" value={value} onChange={e => onChange(e.target.value as FeeLevel)}>
+    {feeLevels.map(level => <option key={level} value={level}>{levelLabel(level)}</option>)}
+  </select></label>;
+}
+
+function PriceSource({ price }: { price: Price }) {
+  return <small className="price-source">{price.code} · {levelLabel(price.level)} · {price.effective_on}
+    {price.override_reason && ' · Override: ' + price.override_reason}</small>;
+}
+
+function Adjustment({ price, quantity, currency }: { price: Price; quantity: number; currency: string }) {
+  const { fee_minor, discount_minor, tax_minor } = amount(price, quantity);
+  return <small className="price-source">
+    Fee {money(fee_minor, currency)} · Discount {money(discount_minor, currency)} · Tax {money(tax_minor, currency)}
+  </small>;
+}
+
+function effective(item: CatalogItem, level: FeeLevel, today: string) {
+  return item.fees.find(fee => fee.level === level && fee.effective_on <= today);
+}
+
+function Options({ items, level, clinic }: { items: CatalogItem[]; level: FeeLevel; clinic: Clinic }) {
+  return <><option value="">Select an item</option>{items.filter(item => item.active && effective(item, level, clinic.today)).map(item =>
+    <option key={item.id} value={item.id}>{item.code} · {item.description} · {money(effective(item, level, clinic.today)!.unit_price_minor, clinic.currency)}</option>)}</>;
+}
+
+export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
+  const [items, setItems] = useState<CatalogItem[]>([]);
+  const [selected, setSelected] = useState('');
+  const [editing, setEditing] = useState(false);
+  const [level, setLevel] = useState<FeeLevel>('standard');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const item = items.find(row => row.id === selected);
+  const manage = can(user, 'catalog.manage');
+  const load = async () => setItems(await api<CatalogItem[]>('catalog'));
+  useEffect(() => { void load().catch(e => setError(errorText(e))); }, []);
+  async function mutate(work: () => Promise<unknown>, success: string) {
+    setError(''); setNotice(''); setBusy(true);
+    try { await work(); await load(); setNotice(success); }
+    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  return <div className="billing-stack">
+    <header className="page-head"><div><div className="eyebrow">BILLING ADMINISTRATION</div><h1>Price catalog</h1>
+      <p>Manage standard items, dated fee schedules, discounts, and taxes.</p></div>
+      {can(user, 'billing.reconcile') && <a className="btn" href="#reconciliation">End-of-day reconciliation</a>}</header>
+    <Alert error={error} />{notice && <p role="status" className="reconnecting">{notice}</p>}
+    <section className="panel detail-panel">
+      <div className="panel-head"><div><h2>Services &amp; products</h2><p>Historical fees are retained for provenance.</p></div>
+        {manage && <button className="btn primary" onClick={() => { setSelected(''); setEditing(value => !value); }}>New item</button>}</div>
+      <div className="table-scroll"><table><thead><tr><th>Code</th><th>Item</th><th>Category</th><th>Standard fee</th><th>Status</th><th>Details</th></tr></thead>
+        <tbody>{items.map(row => {
+          const fee = effective(row, 'standard', clinic.today);
+          return <tr key={row.id}><td>{row.code}</td><td>{row.description}<small className="price-source">{row.kind} · {row.unit}</small></td>
+            <td>{row.category}</td><td>{fee ? money(fee.unit_price_minor, clinic.currency) : '—'}</td>
+            <td>{row.active ? 'Active' : 'Retired'}</td><td><button className="btn compact" aria-label={'View fees for ' + row.code} onClick={() => {
+              setEditing(false); setSelected(row.id);
+            }}>View fees</button></td></tr>;
+        })}</tbody></table></div>
+      {!items.length && <p className="detail-form muted">No catalog items yet.</p>}
+    </section>
+    {manage && editing && <section className="panel detail-panel">
+      <div className="panel-head"><h2>{item ? 'Edit ' + item.code : 'New catalog item'}</h2></div>
+      <form key={selected} className="detail-form" onSubmit={e => {
+        const data = formData(e);
+        void mutate(async () => {
+          const body = Object.fromEntries(data);
+          const saved = item ? await api<{ id: string }>('catalog/' + item.id, 'PUT', { ...body, active: item.active })
+            : await api<{ id: string }>('catalog', 'POST', body);
+          setSelected(saved.id); setEditing(false);
+        }, 'Catalog item saved.');
+      }}>
+        <div className="billing-fields">
+          <label>Code<input name="code" defaultValue={item?.code} disabled={!!item} required maxLength={32} /></label>
+          <label>Description<input name="description" defaultValue={item?.description} required maxLength={160} /></label>
+          <label>Kind<select name="kind" defaultValue={item?.kind}>{catalogKinds.map(kind => <option key={kind}>{kind}</option>)}</select></label>
+          <label>Category<input name="category" defaultValue={item?.category} required maxLength={60} /></label>
+          <label>Unit<input name="unit" defaultValue={item?.unit} placeholder="each, dose, visit" required maxLength={40} /></label>
+        </div>
+        <div className="detail-actions"><button className="btn" type="button" onClick={() => setEditing(false)}>Cancel</button>
+          <button className="btn primary" disabled={busy}>Save item</button></div>
+      </form>
+    </section>}
+    {item && !editing && <section className="panel detail-panel">
+      <div className="panel-head"><div><h2>{item.description}</h2><p>{item.code} · Fee history</p></div>
+        {manage && <div className="billing-inline"><button className="btn" onClick={() => setEditing(true)}>Edit item</button>
+          <button className="btn" disabled={busy} onClick={() => void mutate(() => api('catalog/' + item.id, 'PUT', {
+            ...item, active: !item.active,
+          }), item.active ? 'Catalog item retired.' : 'Catalog item reactivated.')}>{item.active ? 'Retire' : 'Reactivate'}</button></div>}</div>
+      <div className="table-scroll"><table><thead><tr><th>Fee level</th><th>Effective date</th><th>Unit price</th><th>Minimum</th><th>Dispensing</th><th>Discount</th><th>Tax</th></tr></thead>
+        <tbody>{item.fees.map(fee => <tr key={fee.id}><td>{levelLabel(fee.level)}</td><td>{fee.effective_on}</td>
+          <td>{money(fee.unit_price_minor, clinic.currency)}</td><td>{money(fee.minimum_minor, clinic.currency)}</td>
+          <td>{money(fee.dispensing_minor, clinic.currency)}</td><td>{fee.discount_bps / 100}%</td><td>{fee.tax_bps / 100}%</td></tr>)}</tbody></table></div>
+      {manage && <form key={item.id} className="detail-form" onSubmit={e => {
+        const data = formData(e);
+        const form = e.currentTarget;
+        void mutate(async () => {
+          await api('catalog/' + item.id + '/fees', 'POST', {
+            level, effective_on: data.get('effective_on'), unit_price_minor: cents(data, 'price'), minimum_minor: cents(data, 'minimum'),
+            dispensing_minor: cents(data, 'dispensing'), discount_bps: cents(data, 'discount'), tax_bps: cents(data, 'tax'),
+          });
+          form.reset();
+        }, 'Fee schedule entry saved.');
+      }}>
+        <div className="billing-fields"><LevelSelect value={level} onChange={setLevel} />
+          <label>Effective date<input type="date" name="effective_on" defaultValue={clinic.today} required /></label>
+          {['price', 'minimum', 'dispensing', 'discount', 'tax'].map(key =>
+            <label key={key}>{({ price: 'Unit price', minimum: 'Minimum', dispensing: 'Dispensing fee', discount: 'Discount %', tax: 'Tax % (0 = exempt)' })[key]}
+              <input type="number" name={key} min="0" max={['discount', 'tax'].includes(key) ? 100 : 100000} step="0.01"
+                defaultValue={key === 'price' ? '' : '0'} required /></label>)}</div>
+        <div className="detail-actions"><button className="btn primary" disabled={busy}>Schedule fee</button></div>
+      </form>}
+    </section>}
+  </div>;
+}
+
+const emptyLine = (key: number) => ({ key, item_id: '', low_quantity: 1, high_quantity: 1, optional: false });
+
+export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clinic; user: AuthUser }) {
+  const path = 'appointments/' + id;
+  const [appointment, setAppointment] = useState<Appointment>();
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [history, setHistory] = useState<Estimate[]>([]);
+  const [selected, setSelected] = useState<number>();
+  const [editing, setEditing] = useState(false);
+  const [lines, setLines] = useState([emptyLine(1)]);
+  const [level, setLevel] = useState<FeeLevel>('standard');
+  const [expiry, setExpiry] = useState(clinic.today);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const latest = history[0];
+  const show = history.find(row => row.version === selected) ?? latest;
+  const closed = !appointment || ['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
+  const ready = !closed && can(user, 'estimate.write');
+  const editable = editing && ready;
+  const preview = lines.flatMap(line => {
+    const row = catalog.find(item => item.id === line.item_id);
+    const fee = row && effective(row, level, clinic.today);
+    return row && fee ? [{ ...line, price: { ...fee, code: row.code, description: row.description } }] : [];
+  });
+  useEffect(() => {
+    let current = true;
+    Promise.all([api<Appointment>(path), api<Estimate[]>(path + '/estimates'), api<CatalogItem[]>('catalog')]).then(([visit, estimates, items]) => {
+      if (current) { setAppointment(visit); setHistory(estimates); setCatalog(items); }
+    }).catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, [path]);
+  function edit() {
+    setLines(latest?.lines.map((line, i) => ({ ...line, key: i + 1 })) ?? [emptyLine(1)]);
+    setExpiry(latest && latest.expires_on >= clinic.today ? latest.expires_on : clinic.today);
+    setLevel(latest?.lines[0]?.price.level ?? 'standard'); setEditing(true);
+  }
+  async function save(endpoint: string, body: unknown) {
+    setError(''); setBusy(true);
+    try {
+      const next = await api<Estimate>(path + '/estimates' + endpoint, 'POST', body);
+      setHistory(rows => [next, ...rows.filter(row => row.version !== next.version)]);
+      setSelected(next.version);
+      setEditing(false);
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  function recordDecision(form: HTMLFormElement | null, version: number, status: 'approved' | 'declined') {
+    if (busy || !form?.reportValidity()) return;
+    const data = new FormData(form);
+    void save('/decision', { version, status, signer: data.get('signer'), signature: data.get('signature'),
+      authorized: data.has('authorized'), selected_optional: data.getAll('optional') });
+  }
+  return <div className="billing-stack">
+    <a className="back-link" href="#board">← Back to status board</a>
+    <header className="page-head"><div><div className="eyebrow">BILLING</div><h1>Treatment estimate</h1>
+      <p>Build an itemized range and record the client’s decision on that exact version.</p></div>
+      {ready && !editable && <button className="btn primary" onClick={edit}>{latest ? 'Create revision' : 'Build estimate'}</button>}</header>
+    <Alert error={error} />
+    {appointment && <PatientBanner appointment={appointment} />}
+    {!latest && !editable && appointment && <p className="muted">No estimate has been saved for this appointment.</p>}
+    {editable && <section className="panel detail-panel">
+      <div className="panel-head"><div><h2>Estimate builder</h2><p>Version {(latest?.version ?? 0) + 1} · Prices are checked when the draft is saved.</p></div></div>
+      <form className="detail-form billing-stack" onSubmit={e => {
+        e.preventDefault(); void save('', { version: latest?.version ?? 0, expires_on: expiry, level, lines });
+      }}>
+        <div className="billing-fields"><LevelSelect value={level} onChange={setLevel} />
+          <label>Expires on<input type="date" required min={clinic.today} value={expiry} onChange={e => setExpiry(e.target.value)} /></label></div>
+        {lines.map((line, i) => {
+          const update = (patch: Partial<typeof line>) => setLines(rows => rows.map(row => row.key === line.key ? { ...row, ...patch } : row));
+          return <div key={line.key} className="estimate-fields">
+            <label>Catalog item<select aria-label={'Catalog item ' + (i + 1)} required value={line.item_id} onChange={e => update({ item_id: e.target.value })}>
+              <Options items={catalog} level={level} clinic={clinic} /></select></label>
+            <label>Low quantity<input type="number" min="1" max="999" required value={line.low_quantity || ''} onChange={e => update({ low_quantity: Number(e.target.value) })} /></label>
+            <label>High quantity<input type="number" min={line.low_quantity} max="999" required value={line.high_quantity || ''} onChange={e => update({ high_quantity: Number(e.target.value) })} /></label>
+            <label className="billing-check"><input type="checkbox" checked={line.optional} onChange={e => update({ optional: e.target.checked })} /> Optional</label>
+            <button type="button" className="btn compact" disabled={lines.length <= 1} onClick={() => setLines(rows => rows.filter(row => row.key !== line.key))}>Remove</button>
+          </div>;
+        })}
+        {preview.length > 0 && <EstimateTable estimate={{ lines: preview, currency: clinic.currency }} />}
+        <div className="detail-actions">
+          <button type="button" className="btn" disabled={lines.length >= 50} onClick={() => setLines(rows => [...rows, emptyLine(rows.at(-1)!.key + 1)])}>Add item</button>
+          <button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button>
+          <button className="btn primary" disabled={busy}>Save draft</button>
+        </div>
+      </form>
+    </section>}
+    {show && !editable && <section className="panel detail-panel">
+      <div className="panel-head"><div><h2>Version {show.version} · {show.status}</h2>
+        <p>Expires {show.expires_on}{show.signer && ' · ' + show.signer + ' · ' + new Date(show.decided_at!).toLocaleString()}</p></div>
+        {history.length > 1 && <label>Revision<select value={show.version} onChange={e => setSelected(Number(e.target.value))}>
+          {history.map(row => <option key={row.version} value={row.version}>Version {row.version} · {row.status}</option>)}</select></label>}</div>
+      <EstimateTable estimate={show} />
+      {!closed && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' &&
+        <form key={show.version} className="detail-form billing-stack" onSubmit={e => e.preventDefault()}>
+          <h3>Record the client’s decision</h3>
+          {show.lines.filter(row => row.optional).map(row => <label className="billing-check" key={row.item_id}>
+            <input type="checkbox" name="optional" value={row.item_id} /> Include {row.price.description}</label>)}
+          <div className="billing-fields"><label>Authorized signer<input name="signer" maxLength={120} required /></label>
+            <label>Client’s typed signature<input name="signature" maxLength={120} required /></label></div>
+          <label className="billing-check"><input type="checkbox" name="authorized" required /> I verified the signer is authorized for this patient.</label>
+          <div className="detail-actions"><button type="button" className="btn" disabled={busy}
+            onClick={e => recordDecision(e.currentTarget.form, show.version, 'declined')}>Record decline</button>
+            <button type="button" className="btn primary" disabled={busy}
+              onClick={e => recordDecision(e.currentTarget.form, show.version, 'approved')}>Record approval</button></div>
+        </form>}
+    </section>}
+  </div>;
+}
+
+function EstimateTable({ estimate }: { estimate: Pick<Estimate, 'lines' | 'currency'> & Partial<Estimate> }) {
+  const lines = estimate.status === 'approved' ? estimateLines(estimate as Estimate) : estimate.lines;
+  const [low, high] = range(lines);
+  return <>
+    <div className="table-scroll"><table><thead><tr><th>Item / price source</th><th>Quantity range</th><th>Low</th><th>High</th></tr></thead>
+      <tbody>{estimate.lines.map(row => <tr key={row.item_id}><td>{row.price.description}
+        {row.optional && (estimate.status === 'approved' && !lines.includes(row) ? ' (not approved)' : ' (optional)')}<PriceSource price={row.price} /></td>
+        <td>{row.low_quantity}–{row.high_quantity}</td>{[row.low_quantity, row.high_quantity].map((qty, i) =>
+          <td key={i}>{money(amount(row.price, qty).total_minor, estimate.currency)}
+            <Adjustment price={row.price} quantity={qty} currency={estimate.currency} /></td>)}</tr>)}</tbody></table></div>
+    <div className="invoice-total"><span>{estimate.status === 'approved' ? 'Approved' : 'Estimated (including optional items)'}</span>
+      <strong>{money(low, estimate.currency)} – {money(high, estimate.currency)}</strong></div>
+  </>;
+}
+
+export function ChargeEditor({ appointment, clinic, user, charges, approved, onChange }: {
+  appointment: Appointment; clinic: Clinic; user: AuthUser; charges: Charge[]; approved: Estimate | null; onChange: () => void;
+}) {
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [level, setLevel] = useState<FeeLevel>('standard');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [adjustments, setAdjustments] = useState(false);
+  const [duplicate, setDuplicate] = useState<{ description: string; add: () => void }>();
+  const path = 'appointments/' + appointment.id + '/charges';
+  useEffect(() => {
+    let current = true;
+    api<CatalogItem[]>('catalog').then(rows => { if (current) setCatalog(rows); }).catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, []);
+  async function mutate(endpoint: string, body: unknown, done?: () => void) {
+    setError(''); setBusy(true);
+    try { await api(path + endpoint, 'POST', body); onChange(); done?.(); }
+    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  const unrecorded = approved ? estimateLines(approved).filter(row => !charges.some(charge => charge.item_id === row.item_id)) : [];
+  const editable = can(user, 'charges.write') && appointment.has_visit && !['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
+  return <section className="panel detail-panel">
+    <div className="panel-head"><div><h2>Completed work</h2><p>Catalog fees are saved as a snapshot when a charge is recorded.</p></div>
+      <a className="btn" href={'#estimate/' + appointment.id}>Treatment estimate</a></div>
+    <Alert error={error} />
+    {!!charges.length && <div className="table-scroll"><table><thead><tr><th>Charge / source</th><th>Quantity</th><th>Amount</th>{editable && <th>Correction</th>}</tr></thead>
+      <tbody>{charges.map(row => <tr key={row.id}><td>{row.price.description}<PriceSource price={row.price} />
+        {row.estimate_version && <small className="price-source">Estimate v{row.estimate_version}{row.estimate_version !== approved?.version && ' · No longer current'}</small>}</td>
+        <td>{row.quantity}</td><td>{money(amount(row.price, row.quantity).total_minor, clinic.currency)}
+          <Adjustment price={row.price} quantity={row.quantity} currency={clinic.currency} /></td>
+        {editable && <td><form className="billing-inline" onSubmit={e => {
+          const data = formData(e); void mutate('/' + row.id + '/exclude', { reason: data.get('reason') });
+        }}><input name="reason" aria-label={'Reason for excluding ' + row.price.description} placeholder="Correction reason" maxLength={160} required />
+          <button className="btn compact" disabled={busy}>Exclude</button></form></td>}</tr>)}</tbody></table></div>}
+    {editable && <div className="detail-form billing-stack">
+      {!!unrecorded.length && <form key={approved?.version} className="billing-stack" onSubmit={e => {
+        const data = formData(e);
+        void mutate('/convert', { version: approved!.version, lines: unrecorded.filter(row => data.has('include_' + row.item_id))
+          .map(row => ({ item_id: row.item_id, quantity: Number(data.get(row.item_id)) })) });
+      }}>
+        <h3>Record completed items from approved estimate v{approved?.version}</h3>
+        {unrecorded.map(row => <div className="billing-inline" key={row.item_id}>
+          <label className="billing-check"><input type="checkbox" name={'include_' + row.item_id} /> {row.price.description}</label>
+          <label>Actual quantity<input type="number" name={row.item_id} min="1" max="999" defaultValue={row.low_quantity} required /></label></div>)}
+        <div><button className="btn" disabled={busy}>Record selected items</button></div>
+      </form>}
+      <form className="billing-stack" onSubmit={e => {
+        const data = formData(e);
+        if (busy || duplicate) return;
+        const form = e.currentTarget;
+        const item_id = data.get('item');
+        const add = () => void mutate('', { item_id, level, quantity: Number(data.get('quantity')),
+          ...(adjustments ? { override: { unit_price_minor: cents(data, 'price'), reason: data.get('reason') } } : {}),
+        }, () => { form.reset(); setAdjustments(false); });
+        const existing = charges.find(row => row.item_id === item_id);
+        if (existing) setDuplicate({ description: existing.price.description, add });
+        else add();
+      }}>
+        <div className="billing-fields"><LevelSelect value={level} onChange={setLevel} />
+          <label>Completed catalog item<select name="item" required defaultValue="" key={level}>
+            <Options items={catalog} level={level} clinic={clinic} /></select></label>
+          <label>Quantity<input type="number" name="quantity" min="1" max="999" defaultValue="1" required /></label></div>
+        {can(user, 'billing.override') && <label className="billing-check"><input type="checkbox" checked={adjustments} onChange={e => setAdjustments(e.target.checked)} /> Override unit price</label>}
+        {adjustments && <div className="billing-fields"><label>Override price<input name="price" type="number" min="0" max="100000" step=".01" required /></label>
+          <label>Override reason<input name="reason" maxLength={160} required /></label></div>}
+        <div><button className="btn" disabled={busy}>Add completed charge</button></div>
+      </form>
+    </div>}
+    {duplicate && <Dialog title="Add another charge for this item?"
+      hint={duplicate.description + ' is already charged on this visit. Add another charge only if this is additional completed work.'}
+      onClose={() => setDuplicate(undefined)}>
+      <div className="dialog-actions">
+        <button type="button" className="btn" autoFocus onClick={() => setDuplicate(undefined)}>Cancel</button>
+        <button type="button" className="btn primary" onClick={() => { setDuplicate(undefined); duplicate.add(); }}>Add another charge</button>
+      </div>
+    </Dialog>}
+  </section>;
+}
+
+export function ReconciliationScreen({ clinic }: { clinic: Clinic }) {
+  const [date, setDate] = useState(clinic.today);
+  const [totals, setTotals] = useState<Record<string, string>>();
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const path = 'billing/reconciliation';
+  useEffect(() => {
+    let current = true;
+    if (date) api<Record<string, string>>(path + '?date=' + date).then(value => { if (current) setTotals(value); })
+      .catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, [date]);
+  return <div className="billing-stack">
+    <a className="back-link" href="#catalog">← Back to price catalog</a>
+    <header className="page-head"><div><div className="eyebrow">BILLING</div><h1>End-of-day reconciliation</h1>
+      <p>Compare externally received payments with the amount recorded at checkout.</p></div></header>
+    <Alert error={error} />{saved && <p className="reconnecting" role="status">Reconciliation recorded.</p>}
+    <section className="panel detail-panel">
+      <div className="panel-head"><h2>Payments by method</h2></div>
+      <form className="detail-form billing-stack" onSubmit={async e => {
+        const data = formData(e);
+        setError(''); setSaved(false); setBusy(true);
+        try {
+          const result = await api<{ expected: Record<string, string> }>(path, 'POST', {
+            business_date: date, cash_count_minor: cents(data, 'cash'), deposit_minor: cents(data, 'deposit'),
+          });
+          setTotals(result.expected); setSaved(true);
+        } catch (error) { setError(errorText(error)); } finally { setBusy(false); }
+      }}>
+        <label>Business date<input type="date" value={date} disabled={busy} onChange={e => {
+          setTotals(undefined); setSaved(false); setError(''); setDate(e.target.value);
+        }} required /></label>
+        {totals && <div className="billing-inline">{Object.entries(methods).map(([key, label]) =>
+          <span key={key}>{label}: <strong>{money(totals[key], clinic.currency)}</strong></span>)}</div>}
+        <div key={date} className="billing-fields"><label>Cash drawer count<input type="number" name="cash" min="0" step=".01" required /></label>
+          <label>Bank deposit total<input type="number" name="deposit" min="0" step=".01" required /></label></div>
+        <div><button className="btn primary" disabled={!totals || busy}>Record reconciliation</button></div>
+      </form>
+    </section>
+  </div>;
+}

@@ -3,6 +3,7 @@ import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { api, ApiError, can, errorText, formatDay, formatTime, labels } from './api.js';
 import type { Appointment, AuthUser, Client, Clinic, Patient, RosterResponse, StaffShift, Status } from './api.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
+import { ReminderHistory } from './reminders.js';
 import { Alert, Badge, Dialog, Empty, Icon, PetIcon, RoleBadge, formValues } from './ui.js';
 
 const locationLabel: Partial<Record<Status, string>> = {
@@ -25,8 +26,9 @@ function shiftSummaryFor(shifts: StaffShift[], staffId: string): string {
 export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
 }) {
+  const [reminder, setReminder] = useState<Appointment>();
   if (!rows.length) return <Empty>No appointments for this day.</Empty>;
-  return <div className="table-scroll"><table>
+  return <><div className="table-scroll"><table>
     <thead><tr><th>Time</th><th>Patient / client</th><th>Visit type / staff</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>{rows.map(a => <tr key={a.id} className={a.needs_scheduling_review ? 'row-flagged' : ''}>
       <td className="time">{formatTime(a.starts_at, clinic)}</td>
@@ -37,10 +39,14 @@ export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }
         <small>{a.provider}{a.technician ? ` + ${a.technician} (Tech)` : ''}</small>
         {a.needs_scheduling_review && <small className="review-flag">Needs review: {a.scheduling_review_note || 'Staff shift changed'}</small>}
       </td>
-      <td><Badge status={a.status} /></td>
+      <td><Badge status={a.status} />
+        {can(user, 'appointments.read') && <button className="btn compact link-btn" onClick={() => setReminder(a)}>
+          Reminders<span className="sr-only"> for {a.patient}</span>
+        </button>}</td>
       <td><AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={onRescheduled} /></td>
     </tr>)}</tbody>
-  </table></div>;
+  </table></div>{reminder && <ReminderHistory id={reminder.id} patient={reminder.patient}
+    timeZone={clinic.time_zone} onClose={() => setReminder(undefined)} />}</>;
 }
 
 export function Schedule({ rows, clinic, user, day, setDay, book, onChange }: {
@@ -460,6 +466,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const canStatus = can(user, 'appointments.status');
   const canVisit = can(user, 'clinical.read');
   const canBilling = can(user, 'billing.read');
+  const canEstimate = can(user, 'estimate.read') && !['cancelled', 'no_show'].includes(a.status);
   const available = canStatus ? (flow[a.status] ?? []) : [];
   const isDisabled = busy || disabled;
   async function update(status: Status, reason?: string, acknowledgeFuture = false) {
@@ -510,10 +517,9 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   function closeDialog(close: () => void) {
     if (!busy) { close(); setError(''); setNeedsOverride(false); }
   }
-
   const eligibleProviders = reschedule?.provider_role === 'technician' ? clinic.technicians : clinic.doctors;
 
-  const hasAnyAction = (a.has_visit && canVisit)
+  const hasAnyAction = (a.has_visit && canVisit) || canEstimate
     || ((a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling)
     || (!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed'))
     || (!primaryAction && canBook && a.needs_scheduling_review)
@@ -521,6 +527,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   return <>
     <div className="actions appointment-actions">
       {a.has_visit && canVisit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
+      {canEstimate && <a className="btn compact" href={'#estimate/' + a.id}>Estimate<span className="sr-only"> for {a.patient}</span></a>}
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
       {!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed') &&

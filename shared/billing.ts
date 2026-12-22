@@ -1,0 +1,70 @@
+export const feeLevels = ['standard', 'after_hours', 'staff', 'shelter'] as const;
+export const catalogKinds = ['service', 'product', 'bundle'] as const;
+export type FeeLevel = typeof feeLevels[number];
+
+export interface Fee {
+  id: string; level: FeeLevel; effective_on: string; unit_price_minor: number;
+  minimum_minor: number; dispensing_minor: number; discount_bps: number; tax_bps: number;
+}
+
+export interface CatalogItem {
+  id: string; code: string; description: string; kind: typeof catalogKinds[number];
+  category: string; unit: string; active: boolean; fees: Fee[];
+}
+
+export interface Price extends Fee {
+  code: string; description: string; override_reason?: string; catalog_unit_price_minor?: number;
+}
+
+export function amount(price: Price, quantity: number) {
+  if (!quantity) return { fee_minor: 0, discount_minor: 0, tax_minor: 0, total_minor: 0 };
+  const base = price.unit_price_minor * quantity;
+  const fee_minor = price.dispensing_minor + Math.max(0, price.minimum_minor - base - price.dispensing_minor);
+  const discount_minor = Math.floor(((base + fee_minor) * price.discount_bps + 5000) / 10000);
+  const net = base + fee_minor - discount_minor;
+  const tax_minor = Math.floor((net * price.tax_bps + 5000) / 10000);
+  return { fee_minor, discount_minor, tax_minor, total_minor: net + tax_minor };
+}
+
+export interface EstimateLine {
+  item_id: string; low_quantity: number; high_quantity: number; optional: boolean; price: Price;
+}
+
+export interface Estimate {
+  version: number; currency: string; expires_on: string; lines: EstimateLine[];
+  status: 'draft' | 'approved' | 'declined' | 'expired';
+  signer: string | null; decided_at: string | null; selected_optional: string[] | null;
+}
+
+export interface Charge {
+  id: string; item_id: string; quantity: number; price: Price; estimate_version: number | null;
+}
+
+export function estimateLines(estimate: Estimate) {
+  return estimate.lines.filter(line => !line.optional || estimate.selected_optional?.includes(line.item_id));
+}
+
+export function range(lines: EstimateLine[]) {
+  return lines.reduce(([low, high], line) => [
+    low + amount(line.price, line.low_quantity).total_minor,
+    high + amount(line.price, line.high_quantity).total_minor,
+  ], [0, 0]);
+}
+
+export function variance(estimate: Estimate, charges: Charge[], customLines: { quantity: number; unit_price_minor: number }[]) {
+  const customTotal = customLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
+  const included = estimateLines(estimate);
+  const [low, high] = range(included);
+  const actual = charges.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, customTotal);
+  const items = [...new Set([...included.map(row => row.item_id), ...charges.map(row => row.item_id)])].map(id => {
+    const quoted = included.find(row => row.item_id === id);
+    const rows = charges.filter(row => row.item_id === id);
+    const quantity = rows.reduce((sum, row) => sum + row.quantity, 0);
+    const lineAmount = rows.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, 0);
+    const [lineLow, lineHigh] = range(quoted ? [quoted] : []);
+    return { code: quoted?.price.code ?? rows[0].price.code, quantity, actual: lineAmount, low: lineLow, high: lineHigh,
+      low_quantity: quoted?.low_quantity ?? 0, high_quantity: quoted?.high_quantity ?? 0 };
+  });
+  return { low, high, actual, custom_total: customTotal, custom_count: customLines.length, items,
+    overage: actual > high || customLines.length > 0 || items.some(row => row.quantity > row.high_quantity || row.actual > row.high) };
+}

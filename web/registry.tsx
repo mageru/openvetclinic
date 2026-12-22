@@ -64,15 +64,18 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
   const [saving, setSaving] = useState(false);
   const client = editor.kind === 'client' ? editor.client : undefined;
   const patient = editor.kind === 'patient' ? editor.patient : undefined;
+  const [emailOptIn, setEmailOptIn] = useState(client?.reminder_email ?? false);
+  const [smsOptIn, setSmsOptIn] = useState(client?.reminder_sms ?? false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     const values = formValues(event);
     setError(''); setSaving(true);
     try {
       if (editor.kind === 'client') {
-        await api(client ? 'clients/' + client.id : 'clients', client ? 'PUT' : 'POST', values);
+        await api(client ? 'clients/' + client.id : 'clients', client ? 'PUT' : 'POST',
+          { ...values, reminder_email: emailOptIn, reminder_sms: smsOptIn });
       } else {
         await api('clients/' + editor.owner.id + '/patients' + (patient ? '/' + patient.id : ''),
-          patient ? 'PUT' : 'POST', { ...values, birth_date: values.birth_date || null });
+          patient ? 'PUT' : 'POST', { ...values, birth_date: values.birth_date || null, deceased: values.deceased === 'on' });
       }
       onSaved();
     } catch (e) { setError(errorText(e)); } finally { setSaving(false); }
@@ -81,10 +84,18 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
     hint={editor.kind === 'patient' ? 'Client: ' + editor.owner.name : 'Enter the client’s contact information.'} onClose={onClose}>
     <form onSubmit={submit}>
       <label>{editor.kind === 'client' ? 'Full name' : 'Patient name'}<input name="name" required maxLength={100} defaultValue={client?.name ?? patient?.name} /></label>
-      {editor.kind === 'client' ? <div className="form-grid">
-        <label>Phone<input name="phone" type="tel" maxLength={40} defaultValue={client?.phone} /></label>
-        <label>Email<input name="email" type="email" maxLength={254} defaultValue={client?.email} /></label>
-      </div> : <>
+      {editor.kind === 'client' ? <>
+        <div className="form-grid">
+          <label>Phone<input name="phone" type="tel" maxLength={40} defaultValue={client?.phone} onChange={() => setSmsOptIn(false)} /></label>
+          <label>Email<input name="email" type="email" maxLength={254} defaultValue={client?.email}
+            onChange={() => setEmailOptIn(false)} required={emailOptIn} /></label>
+        </div>
+        <fieldset className="reminder-options"><legend>Appointment reminders</legend>
+          <p className="muted">Enable only channels the client has agreed to use. SMS numbers must include the country code (e.g. +13125550100).</p>
+          <label><input type="checkbox" checked={emailOptIn} onChange={e => setEmailOptIn(e.target.checked)} /> Email reminders</label>
+          <label><input type="checkbox" checked={smsOptIn} onChange={e => setSmsOptIn(e.target.checked)} /> SMS reminders</label>
+        </fieldset>
+      </> : <>
         <div className="form-grid">
           <label>Species<input name="species" list="species" required maxLength={50} defaultValue={patient?.species} />
             <datalist id="species">{['Dog', 'Cat', 'Rabbit', 'Bird', 'Reptile', 'Other'].map(s => <option key={s} value={s} />)}</datalist></label>
@@ -95,6 +106,9 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
         </div>
         <label>Microchip<input name="microchip" maxLength={50} defaultValue={patient?.microchip} /></label>
         <label>Patient alerts<textarea name="alerts" rows={2} maxLength={500} defaultValue={patient?.alerts} /></label>
+        {patient && <fieldset className="reminder-options"><legend>Patient status</legend>
+          <label><input name="deceased" type="checkbox" defaultChecked={patient.deceased} /> Patient is deceased (suppress appointment reminders)</label>
+        </fieldset>}
       </>}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose}>Cancel</button>
         <button className="btn primary" disabled={saving}>{saving ? 'Saving…' : editor.kind === 'patient' ? 'Save pet' : 'Save client'}</button></div>

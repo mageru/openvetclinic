@@ -82,6 +82,78 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     cookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
     assert.match(cookie, /^ovc_session=/);
     const { today, providers } = await request('clinic');
+    const futureDay = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0, 10);
+    const settings = await request('reminder-settings');
+    const wellnessRule = settings.find(rule => rule.type_id === 'wellness');
+    assert.equal(wellnessRule.lead_minutes, 1440);
+    const rule = await request('reminder-settings/wellness', 200, 'PUT', { ...wellnessRule, lead_minutes: 60 });
+    assert.equal(rule.lead_minutes, 60);
+    const owner = await request('clients', 201, 'POST', {
+      name: 'Reminder Test', email: 'reminder@example.test', phone: '+13125550100', reminder_email: true, reminder_sms: true,
+    });
+    const reminderPet = await request('clients/' + owner.id + '/patients', 201, 'POST', { name: 'Fern', species: 'Dog' });
+    const scheduled = await request('appointments', 201, 'POST', {
+      date: futureDay, time: '15:00', patient_id: reminderPet.id, provider_id: providers[0].id, type_id: 'wellness', reason: 'Private detail',
+    });
+    const reminderPath = 'appointments/' + scheduled.id;
+    const history = () => request(reminderPath + '/reminders');
+    const initial = await history();
+    assert.deepEqual(initial.map(row => [row.channel, row.status]).sort(), [['email', 'queued'], ['sms', 'queued']]);
+    const appointment = await request(reminderPath);
+    assert.equal(Date.parse(appointment.starts_at) - Date.parse(initial[0].scheduled_at), 3600000);
+    const latest = await request(reminderPath, 200, 'PATCH', { date: futureDay, time: '15:30', version: scheduled.version });
+    const movedHistory = await history();
+    assert.equal(movedHistory.filter(row => row.status === 'suppressed').length, 2);
+    assert.equal(movedHistory.filter(row => row.status === 'queued').length, 2);
+    assert.ok(movedHistory.filter(row => row.status === 'queued').every(row =>
+      Date.parse(row.scheduled_at) - Date.parse(initial[0].scheduled_at) === 30 * 60000));
+    await request('clients/' + owner.id, 200, 'PUT', { ...owner, reminder_sms: false });
+    assert.equal((await history()).filter(row => row.status === 'queued' && row.channel === 'sms').length, 0);
+    await request(reminderPath + '/status', 200, 'POST', { version: latest.version, status: 'cancelled', reason: 'Test' });
+    assert.equal((await history()).filter(row => row.status === 'queued').length, 0);
+    const deliveryBooking = { date: futureDay, time: '16:30', patient_id: reminderPet.id,
+      provider_id: providers[0].id, type_id: 'wellness', reason: 'Private detail' };
+    const delivery = await request('appointments', 201, 'POST', deliveryBooking);
+    const deliveryPath = 'appointments/' + delivery.id;
+    assert.deepEqual((await request(deliveryPath + '/reminders')).map(row => row.channel), ['email']);
+    await request(deliveryPath + '/status', 200, 'POST', { version: delivery.version, status: 'confirmed' });
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import { pool } from './dist/server/db.js';
+      import { deliverNext, DeliveryFailure } from './dist/server/reminder-worker.js';
+      const makeDue = () => pool.query("UPDATE scheduling.reminder SET next_attempt_at=now() WHERE appointment_id=$1",
+        [process.env.TEST_APPOINTMENT_ID]);
+      try {
+        await makeDue();
+        const providers = {
+          email: async () => { throw new DeliveryFailure('Temporary rejection', true); },
+          sms: async () => assert.fail('SMS was not opted in'),
+        };
+        assert.equal(await deliverNext(providers), true);
+        assert.equal(await deliverNext(providers), false);
+        await makeDue();
+        let sends = 0;
+        providers.email = async message => {
+          sends++;
+          assert.equal(message.to, 'reminder@example.test');
+          assert.match(message.body, /Willow Creek Veterinary/);
+          assert.doesNotMatch(message.body, /Private detail/);
+        };
+        assert.deepEqual((await Promise.all([deliverNext(providers), deliverNext(providers)])).sort(), [false, true]);
+        assert.equal(sends, 1);
+      } finally { await pool.end(); }
+    `], { env: { ...env, TEST_APPOINTMENT_ID: delivery.id } });
+    const sentHistory = await request(deliveryPath + '/reminders');
+    const [sent] = sentHistory;
+    assert.equal(sent.status, 'sent');
+    assert.equal(sent.attempts, 2);
+    assert.ok(sent.sent_at);
+    const { version: confirmedVersion } = await request(deliveryPath);
+    await request(deliveryPath, 200, 'PATCH', { date: futureDay, time: deliveryBooking.time, version: confirmedVersion });
+    assert.deepEqual(await request(deliveryPath + '/reminders'), sentHistory);
+    const pending = await request('appointments', 201, 'POST', { ...deliveryBooking, time: '17:30' });
+    await request('clients/' + owner.id + '/patients/' + reminderPet.id, 200, 'PUT', { ...reminderPet, deceased: true });
+    assert.equal((await request('appointments/' + pending.id + '/reminders'))[0].status, 'suppressed');
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
     const seeded = await request('appointments?date=' + today);
@@ -130,7 +202,9 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const earlyArrival = await request(earlyPath + '/status', 200, 'POST', { ...checkEarly, acknowledge_future: true });
     const earlyDoctor = await request(earlyPath + '/status', 200, 'POST', { version: earlyArrival.version, status: 'with_doctor' });
     const earlyReady = await request(earlyPath + '/status', 200, 'POST', { version: earlyDoctor.version, status: 'ready_for_checkout' });
-    const unsignedPayment = { version: earlyReady.version, method: 'cash', lines: [{ description: 'Exam', quantity: 1, unit_price_minor: 5500 }] };
+    const unsignedPayment = { version: earlyReady.version, method: 'cash', lines: [
+      { description: 'Exam', quantity: 1, unit_price_minor: 5500, override_reason: 'Early appointment special' },
+    ] };
     assert.match((await request(earlyPath + '/checkout', 409, 'POST', unsignedPayment)).message, /SOAP note is unsigned/);
     assert.equal((await request(earlyPath + '/checkout')).receipt, null);
     const acknowledged = await request(earlyPath + '/checkout', 201, 'POST', { ...unsignedPayment, acknowledge_unsigned: true });
@@ -159,8 +233,8 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const ready = await status(doctor.version, 'ready_for_checkout');
     assert.deepEqual(await request(path + '/checkout'), { receipt: null, note_signed: true });
     const charge = { version: ready.version, method: 'cash', lines: [
-      { description: 'Wellness exam', quantity: 1, unit_price_minor: 6500 },
-      { description: 'Nail trim', quantity: 2, unit_price_minor: 1050 },
+      { description: 'Wellness exam', quantity: 1, unit_price_minor: 6500, override_reason: 'Legacy exam rate' },
+      { description: 'Nail trim', quantity: 2, unit_price_minor: 1050, override_reason: 'Unlisted nail trim' },
     ] };
     const paid = await request(path + '/checkout', 201, 'POST', charge);
     assert.equal(paid.total_minor, '8600');
@@ -170,6 +244,105 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal((await request(path)).status, 'checked_out');
     assert.ok((await request('board')).some(row => row.id === id && row.status === 'checked_out'));
     assert.deepEqual((await request(path + '/checkout')).receipt, paid);
+
+    const { id: itemId } = await request('catalog', 201, 'POST', {
+      code: 'DRESS', description: 'Wound dressing', kind: 'product', category: 'Treatment', unit: 'each',
+    });
+    const feePath = 'catalog/' + itemId + '/fees';
+    const fee = { level: 'standard', effective_on: yesterday, unit_price_minor: 1000, minimum_minor: 0,
+      dispensing_minor: 100, discount_bps: 1000, tax_bps: 750 };
+    const originalFee = await request(feePath, 201, 'POST', fee);
+    await request(feePath, 409, 'POST', fee);
+    await request(feePath, 201, 'POST', { ...fee, effective_on: nextDay, unit_price_minor: 3000 });
+    const optional = (await request('catalog')).find(row => row.code === 'FLEA');
+    const bookedForEstimate = await request('appointments', 201, 'POST', { ...booking, time: '17:45' });
+    const estimateVisit = 'appointments/' + bookedForEstimate.id;
+    const estimates = estimateVisit + '/estimates';
+    const draftCharges = estimateVisit + '/charges';
+    const estimateInput = { version: 0, expires_on: nextDay, level: 'standard', lines: [
+      { item_id: itemId, low_quantity: 1, high_quantity: 2, optional: false },
+      { item_id: optional.id, low_quantity: 1, high_quantity: 1, optional: true },
+    ] };
+    await request(estimates, 400, 'POST', { ...estimateInput, expires_on: yesterday });
+    await request(estimates, 400, 'POST', { ...estimateInput, lines: [estimateInput.lines[0], estimateInput.lines[0]] });
+    const v1 = await request(estimates, 201, 'POST', estimateInput);
+    assert.equal(v1.lines[0].price.id, originalFee.id);
+    const approval = { status: 'approved', signer: 'Taylor Updated', signature: 'Taylor Updated', authorized: true,
+      selected_optional: [] };
+    await request(estimates + '/decision', 400, 'POST', { ...approval, version: 1, authorized: false });
+    const approvedV1 = await request(estimates + '/decision', 201, 'POST', { ...approval, version: 1 });
+    assert.ok(approvedV1.decided_at);
+    const v2 = await request(estimates, 201, 'POST', { ...estimateInput, version: 1 });
+    assert.equal(v2.status, 'draft');
+    assert.equal((await request(draftCharges)).approved, null);
+    await request(estimates + '/decision', 409, 'POST', { ...approval, version: 1 });
+    await request(estimates + '/decision', 201, 'POST', { ...approval, version: 2 });
+    await request(feePath, 201, 'POST', { ...fee, effective_on: today, unit_price_minor: 2000 });
+
+    const moveStatus = (version, status) => request(estimateVisit + '/status', 200, 'POST', { version, status });
+    const checked = await moveStatus(bookedForEstimate.version, 'checked_in');
+    const treating = await moveStatus(checked.version, 'with_doctor');
+    const checkoutReady = await moveStatus(treating.version, 'ready_for_checkout');
+    await request(draftCharges + '/convert', 400, 'POST', { version: 2, lines: [{ item_id: optional.id, quantity: 1 }] });
+    const converted = { version: 2, lines: [{ item_id: itemId, quantity: 3 }] };
+    const [frozen] = await request(draftCharges + '/convert', 201, 'POST', converted);
+    assert.equal(frozen.price.id, originalFee.id);
+    assert.deepEqual(await request(draftCharges + '/convert', 201, 'POST', converted), [frozen]);
+    const service = { item_id: optional.id, level: 'standard', quantity: 1, source_action: client.id };
+    const completed = await request(draftCharges, 201, 'POST', service);
+    assert.deepEqual(await request(draftCharges, 201, 'POST', service), completed);
+    await request(draftCharges, 409, 'POST', { ...service, quantity: 2 });
+    const excluded = await request(draftCharges + '/' + completed.id + '/exclude', 201, 'POST', { reason: 'Entered in error' });
+    assert.equal(excluded.excluded, true);
+    const stockNow = await request(draftCharges, 201, 'POST', { item_id: itemId, level: 'standard', quantity: 1 });
+    assert.equal(stockNow.price.unit_price_minor, 2000);
+    await request(draftCharges + '/' + stockNow.id + '/exclude', 201, 'POST', { reason: 'Work not performed' });
+
+    const catalogPayment = { version: checkoutReady.version, method: 'check', charge_ids: [frozen.id],
+      estimate_version: 2, acknowledge_unsigned: true };
+    assert.match((await request(estimateVisit + '/checkout', 409, 'POST', { ...catalogPayment, charge_ids: [] })).message, /Charges or the approved estimate/);
+    assert.match((await request(estimateVisit + '/checkout', 409, 'POST', catalogPayment)).message, /estimate overage/);
+    const billed = await request(estimateVisit + '/checkout', 201, 'POST', { ...catalogPayment, acknowledge_variance: true });
+    assert.equal(billed.total_minor, '2999');
+    assert.equal(billed.lines.reduce((sum, line) => sum + BigInt(line.total_minor), 0n).toString(), billed.total_minor);
+    assert.equal(billed.lines[0].fee_minor, '100');
+    assert.equal(billed.lines[0].discount_minor, '310');
+    assert.equal(billed.lines[0].tax_minor, '209');
+    assert.equal(billed.lines[0].price_snapshot.id, originalFee.id);
+    const dayTotals = await request('billing/reconciliation?date=' + today);
+    assert.deepEqual(dayTotals, { cash: '14100', check: '2999', external_card: '0' });
+    const reconciled = await request('billing/reconciliation', 201, 'POST', { business_date: today, cash_count_minor: 14100, deposit_minor: 17099 });
+    assert.deepEqual(reconciled.expected, dayTotals);
+
+    const compedVisit = 'appointments/' + checkedIn.id;
+    const compedDoctor = await request(compedVisit + '/status', 200, 'POST', { version: checkedIn.version, status: 'with_doctor' });
+    const compedReady = await request(compedVisit + '/status', 200, 'POST', { version: compedDoctor.version, status: 'ready_for_checkout' });
+    const compedPayment = { version: compedReady.version, acknowledge_unsigned: true };
+    await request(compedVisit + '/checkout', 409, 'POST', compedPayment);
+    await request(feePath, 201, 'POST', { ...fee, level: 'staff', discount_bps: 10000 });
+    const compedCharge = await request(compedVisit + '/charges', 201, 'POST', { item_id: itemId, level: 'staff', quantity: 1 });
+    const comped = await request(compedVisit + '/checkout', 201, 'POST', { ...compedPayment, charge_ids: [compedCharge.id] });
+    assert.equal(comped.total_minor, '0');
+    assert.equal(comped.method, null);
+    assert.equal(comped.amount_minor, null);
+    assert.equal((await request(compedVisit)).status, 'checked_out');
+    assert.deepEqual((await request(compedVisit + '/checkout')).receipt, comped);
+    assert.deepEqual(await request('billing/reconciliation?date=' + today), dayTotals);
+
+    const freeExtras = 'appointments/' + seeded.find(row => row.status === 'ready_for_checkout').id;
+    const freeVisit = await request(freeExtras);
+    const freeDraft = await request(freeExtras + '/estimates', 201, 'POST', { ...estimateInput, lines: [estimateInput.lines[0]] });
+    await request(freeExtras + '/estimates/decision', 201, 'POST', { ...approval, version: freeDraft.version });
+    const [inRange] = await request(freeExtras + '/charges/convert', 201, 'POST', {
+      version: freeDraft.version, lines: [{ item_id: itemId, quantity: 1 }],
+    });
+    const withFreeExtra = { version: freeVisit.version, method: 'check', acknowledge_unsigned: true,
+      charge_ids: [inRange.id], estimate_version: freeDraft.version,
+      lines: [{ description: 'Complimentary swab', quantity: 1, unit_price_minor: 0, override_reason: 'Courtesy' }],
+    };
+    assert.match((await request(freeExtras + '/checkout', 409, 'POST', withFreeExtra)).message, /estimate overage/);
+    const withAcknowledgment = await request(freeExtras + '/checkout', 201, 'POST', { ...withFreeExtra, acknowledge_variance: true });
+    assert.equal(withAcknowledgment.lines[1].total_minor, '0');
 
     const disconnected = await admin.query(
       "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND state='idle' AND query NOT LIKE 'LISTEN %'",

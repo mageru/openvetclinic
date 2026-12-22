@@ -1,4 +1,5 @@
 import type { ClinicBranding } from '../shared/branding.js';
+import type { Price } from '../shared/billing.js';
 import { hasPermission, type Permission, type Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
@@ -47,9 +48,12 @@ export interface Clinic {
 }
 export interface Patient {
   id: string; client_id: string; name: string; species: string; breed: string;
-  sex: string; birth_date: string | null; microchip: string; alerts: string;
+  sex: string; birth_date: string | null; microchip: string; alerts: string; deceased: boolean;
 }
-export interface Client { id: string; name: string; phone: string; email: string; patients: Patient[] }
+export interface Client {
+  id: string; name: string; phone: string; email: string; patients: Patient[];
+  reminder_email: boolean; reminder_sms: boolean;
+}
 export type Status = 'booked' | 'confirmed' | 'checked_in' | 'in_room' | 'with_doctor' | 'ready_for_checkout' | 'checked_out' | 'no_show' | 'cancelled';
 export const labels: Record<Status, string> = {
   booked: 'Booked', confirmed: 'Confirmed', checked_in: 'Checked in', in_room: 'In room',
@@ -182,9 +186,11 @@ export interface Note {
   weight_kg: string | null; signed_at: string | null; updated_at?: string;
 }
 export interface Receipt {
-  invoice_number: string; currency: string; total_minor: string; method: keyof typeof methods;
-  recorded_at: string;
-  lines: { position: number; description: string; quantity: number; unit_price_minor: string; total_minor: string }[];
+  invoice_number: string; currency: string; total_minor: string; method: keyof typeof methods | null;
+  posted_at: string; recorded_at: string | null;
+  lines: { position: number; description: string; quantity: number; unit_price_minor: string; total_minor: string;
+    amount_minor: string; fee_minor: string; discount_minor: string; tax_minor: string;
+    price_snapshot: Price | null; override_reason: string | null }[];
 }
 export const methods = { cash: 'Cash', check: 'Check', external_card: 'Card paid externally' };
 
