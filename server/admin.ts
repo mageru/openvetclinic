@@ -192,6 +192,12 @@ export class AdminController {
     const input = parse(updateStaffSchema, raw);
     const newPassword = input.password && input.password.length > 0 ? await hashPassword(input.password) : null;
     const result = await transaction(async (db) => {
+      const { rows: activeAdmins } = !input.active || input.role !== 'admin'
+        ? await db.query<{ id: string }>(
+            "SELECT id FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND role='admin' AND active=true ORDER BY id FOR UPDATE",
+            scope,
+          )
+        : { rows: [] as { id: string }[] };
       const { rows: [existing] } = await db.query<{ id: string; role: Role; active: boolean }>(
         'SELECT id, role, active FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [...scope, staffId],
@@ -203,14 +209,8 @@ export class AdminController {
       }
 
       const removingAdmin = target.role === 'admin' && target.active && (input.role !== 'admin' || !input.active);
-      if (removingAdmin) {
-        const { rows: [{ count }] } = await db.query<{ count: string }>(
-          "SELECT count(*)::text AS count FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND role='admin' AND active=true",
-          scope,
-        );
-        if (Number(count) <= 1) {
-          throw new ConflictException('At least one active Admin account is required.');
-        }
+      if (removingAdmin && activeAdmins.length <= 1) {
+        throw new ConflictException('At least one active Admin account is required.');
       }
 
       if (staffId === user.id && !input.active) {
