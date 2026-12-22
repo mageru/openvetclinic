@@ -214,7 +214,8 @@ export async function operationalMetrics(db: PoolClient, scope: string[], ctx: R
 export async function clinicalMetrics(db: PoolClient, scope: string[], ctx: ReportContext): Promise<ReportSection[]> {
   const { rows: [response] } = await db.query(`
     WITH sent AS (
-      SELECT r.appointment_id,r.message_revision,r.appointment_start,min(r.sent_at) AS sent_at
+      SELECT r.appointment_id,r.message_revision,r.appointment_start,
+        min(r.booking_version) AS booking_version,min(r.sent_at) AS sent_at
       FROM scheduling.reminder r WHERE (r.tenant_id,r.location_id)=($1,$2)
         AND r.kind='reminder' AND r.status IN ('sent','delivered')
       GROUP BY r.appointment_id,r.message_revision,r.appointment_start
@@ -224,12 +225,16 @@ export async function clinicalMetrics(db: PoolClient, scope: string[], ctx: Repo
       WHERE (r.tenant_id,r.location_id,r.appointment_id,r.message_revision)=($1,$2,s.appointment_id,s.message_revision)
         AND r.responded_at BETWEEN s.sent_at AND s.appointment_start
     ) OR EXISTS (
-      SELECT 1 FROM scheduling.transition t JOIN scheduling.appointment a
-        ON (a.tenant_id,a.location_id,a.id)=(t.tenant_id,t.location_id,t.appointment_id)
+      SELECT 1 FROM scheduling.transition t
       WHERE (t.tenant_id,t.location_id,t.appointment_id)=($1,$2,s.appointment_id)
-        AND a.message_revision=1 AND s.message_revision=1
+        AND t.version > s.booking_version
         AND t.actor_id IS NULL AND t.status IN ('confirmed','cancelled')
         AND t.occurred_at BETWEEN s.sent_at AND s.appointment_start
+        AND NOT EXISTS (
+          SELECT 1 FROM scheduling.reminder later
+          WHERE (later.tenant_id,later.location_id,later.appointment_id)=($1,$2,s.appointment_id)
+            AND later.message_revision > s.message_revision AND later.booking_version < t.version
+        )
     ))::int AS responses
     FROM sent s WHERE s.sent_at >= $3::date::timestamp AT TIME ZONE $5
       AND s.sent_at < ($4::date + 1)::timestamp AT TIME ZONE $5`, [...scope, ctx.from, ctx.to, ctx.time_zone]);

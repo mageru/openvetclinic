@@ -135,7 +135,8 @@ test('daily, financial, operational and clinical reporting, CSV and scheduled de
       { provider: 'Dr. Maya Chen', available: 710, booked: 90, utilization: 12.7 });
 
     assert.deepEqual(rows(await report('clinical'), 'Reminder response'), [{ sent: 1, responses: 0, rate: 0 }]);
-    const { rows: [reminder] } = await db.query(`SELECT id,appointment_start FROM scheduling.reminder WHERE channel='email'`);
+    const { rows: [reminder] } = await db.query(`SELECT id,appointment_id,appointment_start FROM scheduling.reminder WHERE channel='email'`);
+    await db.query("UPDATE scheduling.appointment SET status='booked' WHERE id=$1", [reminder.appointment_id]);
     const { appointmentMessageLinks } = await import('../dist/server/appointment-message-links.js');
     const link = appointmentMessageLinks(env)('manage', reminder.id, reminder.appointment_start.getTime(), null);
     for (let i = 0; i < 2; i++) {
@@ -151,6 +152,17 @@ test('daily, financial, operational and clinical reporting, CSV and scheduled de
     assert.match(clinicalCsv, /"Vaccine compliance","Vaccine compliance","Not yet tracked"/);
     assert.match(clinicalCsv, /"Controlled-drug totals","Controlled-drug totals","Not yet tracked"/);
     assert.match(clinicalCsv, /"Appointment ID","[\da-f-]{36}"/);
+
+    await db.query('DELETE FROM reporting.reminder_response WHERE appointment_id=$1', [reminder.appointment_id]);
+    assert.deepEqual(rows(await report('clinical'), 'Reminder response'), [{ sent: 1, responses: 1, rate: 100 }]);
+    const { rows: [booking] } = await db.query(`
+      SELECT a.version,(a.starts_at AT TIME ZONE l.time_zone)::date::text AS date
+      FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
+      WHERE a.id=$1`, [reminder.appointment_id]);
+    await request('appointments/' + reminder.appointment_id, {
+      cookie, method: 'PATCH', body: { ...booking, time: '13:00', override_reason: 'Reschedule reminder regression' },
+    });
+    assert.deepEqual(rows(await report('clinical'), 'Reminder response'), [{ sent: 1, responses: 1, rate: 100 }]);
 
     await request('reports/schedules/financial', { method: 'PUT', cookie: receptionist, body: { send_at: '08:00' }, status: 403 });
     await request('reports/schedules/clinical', { method: 'PUT', cookie, body: { send_at: '24:00' }, status: 400 });
