@@ -193,7 +193,34 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.match((await request(petPath, 400, 'PUT', { ...pet, estimated_age_months: 11 })).message, /birth date or an estimated age/);
     const estimated = await request(petPath, 200, 'PUT', { ...pet, birth_date: null, estimated_age_months: 60 });
     assert.equal(estimated.estimated_age_months, 60);
-    assert.ok(estimated.estimated_age_on);
+    assert.equal(estimated.estimated_age_on, today);
+    const zoneDb = new pg.Client({ connectionString: url.href });
+    await zoneDb.connect();
+    try {
+      const clock = await zoneDb.query(`SELECT (now() AT TIME ZONE 'UTC')::date::text AS utc,
+        (now() AT TIME ZONE 'Pacific/Kiritimati')::date::text AS east,
+        (now() AT TIME ZONE 'Etc/GMT+12')::date::text AS west`);
+      const { utc, east, west } = clock.rows[0];
+      const ahead = east > utc;
+      const clinicDay = ahead ? east : west;
+      assert.notEqual(clinicDay, utc);
+      try {
+        await zoneDb.query('UPDATE identity.location SET time_zone=$1 WHERE id=$2',
+          [ahead ? 'Pacific/Kiritimati' : 'Etc/GMT+12', actor.location_id]);
+        const dated = await request(petPath, 200, 'PUT', { ...pet, birth_date: clinicDay });
+        assert.equal(dated.birth_date, clinicDay);
+        if (!ahead) {
+          assert.match((await request(petPath, 400, 'PUT', { ...pet, birth_date: utc })).message, /Birth date must not be in the future/);
+        }
+        const localEstimate = await request(petPath, 200, 'PUT', { ...pet, birth_date: null, estimated_age_months: 61 });
+        assert.equal(localEstimate.estimated_age_on, clinicDay);
+        const newEstimate = await request('clients/' + client.id + '/patients', 201, 'POST',
+          { name: 'Dated Estimate', species: 'Cat', estimated_age_months: 12 });
+        assert.equal(newEstimate.estimated_age_on, clinicDay);
+      } finally {
+        await zoneDb.query('UPDATE identity.location SET time_zone=$1 WHERE id=$2', ['America/Chicago', actor.location_id]);
+      }
+    } finally { await zoneDb.end(); }
     await request(petPath, 200, 'PUT', { ...pet, estimated_age_months: null });
     const { patient: demographics, weights: initialWeights } = await request(chartPath);
     assert.deepEqual(initialWeights, []);
