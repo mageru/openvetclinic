@@ -37,6 +37,32 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
           ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000021', '00000000-0000-4000-8000-000000000011', 'Maple', 'Dog', 'Legacy-Chip'),
           ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000022', '00000000-0000-4000-8000-000000000012', 'Fig', 'Cat', ' legacy-chip '),
           ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000023', '00000000-0000-4000-8000-000000000013', 'Juniper', 'Dog', '985141000000003');
+        INSERT INTO registry.patient (tenant_id,id,client_id,name,species) VALUES
+          ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000011', 'Legacy Patient', 'Dog');
+        INSERT INTO scheduling.appointment_type VALUES ('00000000-0000-4000-8000-000000000001', 'legacy_exam', 'Legacy exam', 30);
+        WITH slots AS (
+          SELECT p.tenant_id, s.location_id, p.client_id, p.id AS patient_id, s.id AS provider_id, t.*
+          FROM registry.patient p JOIN identity.staff s USING (tenant_id)
+          CROSS JOIN (VALUES
+            ('2020-11-22 15:00Z'::timestamptz, '2020-12-22 16:00Z'::timestamptz, 25),
+            ('2020-12-22 15:00Z', '2020-12-22 15:00Z', 28),
+            ('2020-12-23 15:00Z', '2020-12-23 15:00Z', NULL)
+          ) t(starts_at, opened_at, weight_kg)
+          WHERE p.name='Legacy Patient'
+        ), booked AS (
+          INSERT INTO scheduling.appointment
+            (tenant_id,location_id,client_id,patient_id,provider_id,type_id,starts_at,ends_at,reason,status)
+          SELECT tenant_id,location_id,client_id,patient_id,provider_id,'legacy_exam',starts_at,starts_at+interval '30 minutes',
+            'Legacy weight history','checked_out'
+          FROM slots RETURNING *
+        ), opened AS (
+          INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id,opened_at)
+          SELECT b.tenant_id,b.location_id,b.id,b.patient_id,s.opened_at FROM booked b JOIN slots s USING (starts_at)
+          RETURNING *
+        )
+        INSERT INTO clinical.note (tenant_id,location_id,visit_id,weight_kg,author_id,signed_at)
+        SELECT v.tenant_id,v.location_id,v.id,s.weight_kg,b.provider_id,v.opened_at
+        FROM opened v JOIN booked b ON b.id=v.appointment_id JOIN slots s USING (starts_at) WHERE s.weight_kg IS NOT NULL;
         CREATE TABLE public.schema_migration (name text PRIMARY KEY);
         INSERT INTO public.schema_migration VALUES ('001_foundation.sql');
       `);
@@ -95,6 +121,17 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
       } finally { await db.end(); }
     }
     const { today, providers } = await request('clinic');
+    const legacyPatientPath = 'patients/00000000-0000-4000-8000-000000000099';
+    const legacyChart = await request(legacyPatientPath + '/chart');
+    assert.deepEqual(legacyChart.weights.map(({ weight_kg, date }) => ({ weight_kg, date })), [
+      { weight_kg: '28.000', date: '2020-12-22' },
+      { weight_kg: '25.000', date: '2020-11-22' },
+    ]);
+    const latestLegacyWeight = legacyChart.weights[0];
+    assert.deepEqual((await request(legacyPatientPath + '/identity')).latest_weight, latestLegacyWeight);
+    const legacyFollowUp = legacyChart.visits.find(visit => visit.starts_at.startsWith('2020-12-23'));
+    assert.deepEqual((await request('appointments/' + legacyFollowUp.appointment_id + '/visit')).previous_weight,
+      { weight_kg: '28.000', date: '2020-12-22' });
     const futureDay = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0, 10);
     const settings = await request('reminder-settings');
     const wellnessRule = settings.find(rule => rule.type_id === 'wellness');
