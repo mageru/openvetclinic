@@ -88,9 +88,10 @@ function Notes({ appointment }: { appointment: Appointment }) {
 type Line = { id: number; description: string; quantity: string; price: string };
 const makeLine = (id: number): Line => ({ id, description: '', quantity: '1', price: '' });
 function minor(value: string) {
-  if (!/^\d+(\.\d{1,2})?$/.test(value)) return 0;
+  if (!/^\d{1,6}(\.\d{1,2})?$/.test(value)) return null;
   const [whole, fraction = ''] = value.split('.');
-  return Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  const result = Number(whole) * 100 + Number(fraction.padEnd(2, '0'));
+  return result <= 10000000 ? result : null;
 }
 
 function Checkout({ appointment, clinic, onPaid }: { appointment: Appointment; clinic: Clinic; onPaid: () => void }) {
@@ -109,14 +110,22 @@ function Checkout({ appointment, clinic, onPaid }: { appointment: Appointment; c
   function update(index: number, key: 'description' | 'quantity' | 'price', value: string) {
     setLines(items => items.map((line, i) => i === index ? { ...line, [key]: value } : line));
   }
-  const total = lines.reduce((sum, line) => sum + Number(line.quantity) * minor(line.price), 0);
+  const invoiceLines = lines.flatMap(line => {
+    const description = line.description.trim();
+    const quantity = Number(line.quantity);
+    const unit_price_minor = minor(line.price);
+    return description && Number.isInteger(quantity) && quantity >= 1 && quantity <= 999 && unit_price_minor !== null
+      ? [{ description, quantity, unit_price_minor }] : [];
+  });
+  const total = invoiceLines.length === lines.length
+    ? invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0) : null;
   async function pay(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault(); setBusy(true); setError('');
+    e.preventDefault();
+    if (total === null || total <= 0) return;
+    setBusy(true); setError('');
     try {
       setReceipt(await api<Receipt>(path, 'POST', {
-        version: appointment.version, method, lines: lines.map(line => ({
-          description: line.description, quantity: Number(line.quantity), unit_price_minor: minor(line.price),
-        })),
+        version: appointment.version, method, lines: invoiceLines,
       }));
       onPaid();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
@@ -143,18 +152,19 @@ function Checkout({ appointment, clinic, onPaid }: { appointment: Appointment; c
           <label>Quantity<input aria-label={'Quantity ' + (i + 1)} type="number" min="1" max="999" step="1" value={line.quantity} required
             onChange={e => update(i, 'quantity', e.target.value)} /></label>
           <label>Unit price ({clinic.currency})<input aria-label={'Unit price ' + (i + 1)} inputMode="decimal" pattern="[0-9]{1,6}(\.[0-9]{1,2})?"
-            title="Enter a price such as 25 or 25.00" value={line.price} placeholder="0.00" required onChange={e => update(i, 'price', e.target.value)} /></label>
+            title="Enter a price from 0 to 100,000.00" value={line.price} placeholder="0.00" required onChange={e => update(i, 'price', e.target.value)} /></label>
           <button type="button" className="btn icon-btn" disabled={lines.length === 1} aria-label={'Remove line ' + (i + 1)}
             onClick={() => setLines(items => items.filter(item => item.id !== line.id))}><Icon name="trash" /></button>
         </div>)}
         <button type="button" className="btn" disabled={lines.length >= 50} onClick={() => setLines(items => [...items, makeLine(items.at(-1)!.id + 1)])}>
           <Icon name="plus" size={17} /> Add line item</button>
-        <div className="invoice-total"><span>Total due</span><strong>{money(total, clinic.currency)}</strong></div>
+        <div className="invoice-total"><span>Total due</span>
+          {total === null ? <small>Complete all line items to see the total.</small> : <strong>{money(total, clinic.currency)}</strong>}</div>
         <label className="method">Payment method<select value={method} onChange={e => setMethod(e.target.value as keyof typeof methods)}>
           {Object.entries(methods).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
           <small>Record a payment already received. This demo does not process cards.</small></label>
       </fieldset>
-      <Alert error={error} /><div className="detail-actions"><button className="btn primary" disabled={busy || total <= 0}>
+      <Alert error={error} /><div className="detail-actions"><button className="btn primary" disabled={busy || total === null || total <= 0}>
         <Icon name="check" /> {busy ? 'Recording…' : 'Record payment'}</button></div>
     </form>
   </section>;
