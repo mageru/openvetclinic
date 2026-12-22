@@ -66,14 +66,28 @@ function App() {
 
   useEffect(() => {
     if (!user || !can(user, 'appointments.read')) return;
+    let active = true;
+    let checkingAuth = false;
     const events = new EventSource('/api/v1/board/events');
     events.addEventListener('board', event => {
       setConnection(event.data === 'degraded' ? 'degraded' : 'live');
       refresh();
     });
-    events.onerror = () => setConnection('reconnecting');
-    return () => { events.close(); };
-  }, [user]);
+    events.onerror = () => {
+      setConnection('reconnecting');
+      if (checkingAuth) return;
+      checkingAuth = true;
+      api<{ user: AuthUser }>('auth/me').then(({ user: me }) => {
+        if (active) setUser(me);
+      }).catch(e => {
+        if (active && e instanceof ApiError && e.status === 401) {
+          events.close();
+          setUser(null);
+        }
+      }).finally(() => { checkingAuth = false; });
+    };
+    return () => { active = false; events.close(); };
+  }, [user?.id, user?.role]);
 
   useEffect(() => {
     if (!user) { setClinic(undefined); setAppointments(undefined); return; }
@@ -195,7 +209,9 @@ function App() {
           {page === 'clients' && (can(user, 'clients.read')
             ? <Registry user={user} book={patient => setBooking({ patient })} />
             : <AccessDenied />)}
-          {page === 'team' && (can(user, 'staff.read') ? <TeamScreen user={user} /> : <AccessDenied />)}
+          {page === 'team' && (can(user, 'staff.read') ? <TeamScreen user={user} onSelfUpdated={() => {
+            api<{ user: AuthUser }>('auth/me').then(({ user: me }) => setUser(me)).catch(() => {});
+          }} /> : <AccessDenied />)}
           {page === 'branding' && (can(user, 'branding.manage') && branding
             ? <BrandingScreen branding={branding} onUpdated={next => {
                 setBranding(next);

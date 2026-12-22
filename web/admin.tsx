@@ -24,7 +24,7 @@ import {
 } from './api.js';
 import { Alert, Dialog, Icon, RoleBadge, formValues } from './ui.js';
 
-export function TeamScreen({ user }: { user: AuthUser }) {
+export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpdated?: () => void }) {
   const [staff, setStaff] = useState<StaffMember[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -131,7 +131,12 @@ export function TeamScreen({ user }: { user: AuthUser }) {
     </section>
 
     {editor && <StaffEditor user={user} editor={editor} onClose={() => setEditor(undefined)}
-      onSaved={() => { setEditor(undefined); setRevision(v => v + 1); }} />}
+      onSaved={() => {
+        const editedSelf = editor.mode === 'edit' && editor.member.id === user.id;
+        setEditor(undefined);
+        setRevision(v => v + 1);
+        if (editedSelf) onSelfUpdated?.();
+      }} />}
   </>;
 }
 
