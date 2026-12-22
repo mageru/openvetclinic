@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { defaultExam, examSystems, examStatuses, vitalsFields, type ExamStatus, type NoteAddendum, type SoapText, type VitalKey, type Vitals } from '../shared/clinical.js';
+import { defaultExam, examSystems, examStatuses, hasExamExceptions, vitalsFields, type ExamStatus, type NoteAddendum, type SoapText, type VitalKey, type Vitals } from '../shared/clinical.js';
 import { isWeightWarning, parseWeight, weightDeviation } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type Appointment, type AuthUser, type Clinic, type Note } from './api.js';
 import { draftKeys, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
@@ -65,6 +65,7 @@ export function SoapNote({ appointment, user, clinic, onSave }: {
   const locked = Boolean(note.signed_at) || !canWrite;
   const editingLocked = locked || draft.busy || draft.signing;
   const currentExam = note.exam ?? (locked ? null : defaultExam);
+  const hasClinicalContent = sections.some(([key]) => note[key].trim()) || hasExamExceptions(currentExam);
   const previousWeight = record?.previous_weight;
   const weight = note.weight_kg ? parseWeight(note.weight_kg) : null;
   const priorKg = previousWeight ? Number(previousWeight.weight_kg) : null;
@@ -163,7 +164,7 @@ export function SoapNote({ appointment, user, clinic, onSave }: {
       {draft.otherKeys.length > 0 && <div className="billing-inline">{draft.otherKeys.map((key, index) => <button type="button"
         className="btn" key={key} disabled={draft.saving} onClick={() => draft.chooseKey(key)}>Open recovered draft {index + 1}</button>)}</div>}
       {!locked && <div className="detail-actions"><button className="btn" disabled={draft.saving || Boolean(draft.conflict)}>Save draft</button>
-        {canSign && <button className="btn primary" type="button" disabled={draft.saving || draft.signing || Boolean(draft.conflict) || !sections.some(([key]) => note[key].trim())}
+        {canSign && <button className="btn primary" type="button" disabled={draft.saving || draft.signing || Boolean(draft.conflict) || !hasClinicalContent}
           onClick={e => { if (e.currentTarget.form?.reportValidity()) setConfirm(true); }}><Icon name="check" /> Sign note</button>}</div>}
     </form>
     {confirm && <Dialog title={'Sign ' + appointment.patient + '’s note?'}

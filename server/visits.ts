@@ -2,7 +2,7 @@ import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Po
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { amount, variance } from '../shared/billing.js';
-import { examStatuses, examSystems, vitalsFields, type NoteAddendum, type SoapText, type VitalKey } from '../shared/clinical.js';
+import { examStatuses, examSystems, hasExamExceptions, vitalsFields, type NoteAddendum, type SoapText, type VitalKey } from '../shared/clinical.js';
 import { parseWeight, weightError } from '../shared/weight.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { charges, currentEstimate } from './billing.js';
@@ -33,8 +33,8 @@ const note = soapText.extend({
     ctx.addIssue({ code: 'custom', message: weightError });
     return z.NEVER;
   }).nullable(), sign: z.boolean().default(false),
-}).refine(n => !n.sign || [n.subjective, n.objective, n.assessment, n.plan].some(Boolean),
-  { message: 'Enter some clinical notes before signing.' });
+}).refine(n => !n.sign || [n.subjective, n.objective, n.assessment, n.plan].some(Boolean) || hasExamExceptions(n.exam),
+  { message: 'Enter clinical notes or record an exam exception before signing.' });
 
 function requireExpectedAuthor(user: AuthUser, expected?: string) {
   if (expected && expected !== user.id) {

@@ -45,6 +45,10 @@ export type ExamStatus = (typeof examStatuses)[number];
 export type Exam = Record<keyof typeof examSystems, ExamStatus>;
 export const defaultExam = Object.fromEntries(Object.keys(examSystems).map(key => [key, 'normal'])) as Exam;
 
+export function hasExamExceptions(exam?: Partial<Exam> | null) {
+  return Object.values(exam ?? {}).some(status => status === 'abnormal' || status === 'not_examined');
+}
+
 export interface NoteAddendum {
   id: string;
   author_id: string;

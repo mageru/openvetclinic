@@ -578,6 +578,12 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const exam = { ...defaultExam, skin_coat: 'abnormal', neurologic: 'not_examined' };
     await request(path + '/visit/note', 400, 'PUT', { ...note, exam: { ...exam, skin_coat: 'unrecognized' } });
     const draftInput = { ...note, vitals, exam, draft_write_id: randomUUID() };
+    const examOnly = { version: 0, subjective: '', objective: '', assessment: '', plan: '', weight_kg: null, sign: true };
+    const examPath = 'appointments/' + otherType.id + '/visit/note';
+    await request(examPath, 400, 'PUT', { ...examOnly, exam: defaultExam });
+    const signedExam = await request(examPath, 200, 'PUT', { ...examOnly, exam });
+    assert.ok(signedExam.signed_at);
+    assert.deepEqual(signedExam.exam, exam);
     const draft = await request(path + '/visit/note', 200, 'PUT', draftInput);
     assert.deepEqual(await request(path + '/visit/note', 200, 'PUT', draftInput), draft);
     assert.deepEqual(draft.exam, exam);
