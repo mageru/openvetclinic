@@ -7,6 +7,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 import { createServer } from 'vite';
+import { isWeightWarning, kgToLb } from '../dist/shared/weight.js';
+
+const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
 
 test('confirmation and reminder emails include branded HTML and a plain-text fallback', async () => {
   const { appointmentMessageEmail } = await import('../dist/server/appointment-message-email.js');
@@ -59,6 +62,32 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
           ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000021', '00000000-0000-4000-8000-000000000011', 'Maple', 'Dog', 'Legacy-Chip'),
           ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000022', '00000000-0000-4000-8000-000000000012', 'Fig', 'Cat', ' legacy-chip '),
           ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000023', '00000000-0000-4000-8000-000000000013', 'Juniper', 'Dog', '985141000000003');
+        INSERT INTO registry.patient (tenant_id,id,client_id,name,species) VALUES
+          ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000099', '00000000-0000-4000-8000-000000000011', 'Legacy Patient', 'Dog');
+        INSERT INTO scheduling.appointment_type VALUES ('00000000-0000-4000-8000-000000000001', 'legacy_exam', 'Legacy exam', 30);
+        WITH slots AS (
+          SELECT p.tenant_id, s.location_id, p.client_id, p.id AS patient_id, s.id AS provider_id, t.*
+          FROM registry.patient p JOIN identity.staff s USING (tenant_id)
+          CROSS JOIN (VALUES
+            ('2020-11-22 15:00Z'::timestamptz, '2020-12-22 16:00Z'::timestamptz, 25),
+            ('2020-12-22 15:00Z', '2020-12-22 15:00Z', 28),
+            ('2020-12-23 15:00Z', '2020-12-23 15:00Z', NULL)
+          ) t(starts_at, opened_at, weight_kg)
+          WHERE p.name='Legacy Patient'
+        ), booked AS (
+          INSERT INTO scheduling.appointment
+            (tenant_id,location_id,client_id,patient_id,provider_id,type_id,starts_at,ends_at,reason,status)
+          SELECT tenant_id,location_id,client_id,patient_id,provider_id,'legacy_exam',starts_at,starts_at+interval '30 minutes',
+            'Legacy weight history','checked_out'
+          FROM slots RETURNING *
+        ), opened AS (
+          INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id,opened_at)
+          SELECT b.tenant_id,b.location_id,b.id,b.patient_id,s.opened_at FROM booked b JOIN slots s USING (starts_at)
+          RETURNING *
+        )
+        INSERT INTO clinical.note (tenant_id,location_id,visit_id,weight_kg,author_id,signed_at)
+        SELECT v.tenant_id,v.location_id,v.id,s.weight_kg,b.provider_id,v.opened_at
+        FROM opened v JOIN booked b ON b.id=v.appointment_id JOIN slots s USING (starts_at) WHERE s.weight_kg IS NOT NULL;
         CREATE TABLE public.schema_migration (name text PRIMARY KEY);
         INSERT INTO public.schema_migration VALUES ('001_foundation.sql');
       `);
@@ -104,9 +133,30 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
       body: JSON.stringify({ email: 'admin@willowcreek.vet', password: 'demo1234' }),
     });
     assert.equal(loginRes.status, 200);
+    const { user: actor } = await loginRes.json();
     cookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
     assert.match(cookie, /^ovc_session=/);
+    async function assertViewAudit(action, subjectId) {
+      const db = new pg.Client({ connectionString: url.href });
+      await db.connect();
+      try {
+        const { rows: [event] } = await db.query(`SELECT actor_id,tenant_id,location_id FROM audit.event
+          WHERE action=$1 AND subject_id=$2 LIMIT 1`, [action, subjectId]);
+        assert.deepEqual(event, { actor_id: actor.id, tenant_id: actor.tenant_id, location_id: actor.location_id });
+      } finally { await db.end(); }
+    }
     const { today, providers } = await request('clinic');
+    const legacyPatientPath = 'patients/00000000-0000-4000-8000-000000000099';
+    const legacyChart = await request(legacyPatientPath + '/chart');
+    assert.deepEqual(legacyChart.weights.map(({ weight_kg, date }) => ({ weight_kg, date })), [
+      { weight_kg: '28.000', date: '2020-12-22' },
+      { weight_kg: '25.000', date: '2020-11-22' },
+    ]);
+    const latestLegacyWeight = legacyChart.weights[0];
+    assert.deepEqual((await request(legacyPatientPath + '/identity')).latest_weight, latestLegacyWeight);
+    const legacyFollowUp = legacyChart.visits.find(visit => visit.starts_at.startsWith('2020-12-23'));
+    assert.deepEqual((await request('appointments/' + legacyFollowUp.appointment_id + '/visit')).previous_weight,
+      { weight_kg: '28.000', date: '2020-12-22' });
     const futureDay = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0, 10);
     const settings = await request('reminder-settings');
     const wellnessRule = settings.find(rule => rule.type_id === 'wellness');
@@ -189,10 +239,14 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(sent.status, 'sent');
     assert.equal(sent.attempts, 2);
     assert.ok(sent.sent_at);
+    const communications = await request('patients/' + reminderPet.id + '/chart/timeline?kind=communication');
+    assert.equal(communications[0].title, 'Email reminder sent');
+    assert.equal(communications[0].appointment_id, delivery.id);
     const { version: confirmedVersion } = await request(deliveryPath);
     await request(deliveryPath, 200, 'PATCH', { date: futureDay, time: deliveryBooking.time, version: confirmedVersion });
     assert.deepEqual(await request(deliveryPath + '/reminders'), sentHistory);
     const pending = await request('appointments', 201, 'POST', { ...deliveryBooking, time: '17:30' });
+    assert.deepEqual((await request('patients/' + reminderPet.id + '/chart')).reminders.map(row => row.channel), ['email']);
     await request('clients/' + owner.id + '/patients/' + reminderPet.id, 200, 'PUT', { ...reminderPet, deceased: true });
     assert.equal((await request('appointments/' + pending.id + '/reminders'))[0].status, 'suppressed');
     const commsRule = await request('reminder-settings/wellness', 200, 'PUT', {
@@ -385,7 +439,56 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const client = await request('clients', 201, 'POST', { name: 'Taylor Test', phone: '(555) 0123', email: 'taylor@example.test' });
     await request('clients/' + client.id, 200, 'PUT', { ...client, name: 'Taylor Updated' });
     const pet = await request('clients/' + client.id + '/patients', 201, 'POST',
-      { name: 'Miso', species: 'Cat', microchip: '123456', birth_date: '2021-06-14' });
+      { name: 'Miso', species: 'Cat', sex: 'Female', microchip: '123456', birth_date: '2021-06-14',
+        reproductive_status: 'Spayed', markings: 'Seal point', rabies_tag: 'R-148',
+        insurer: 'Example Pet Insurance', insurance_policy: 'P-510', photo_data_url: photo });
+    const chartPath = 'patients/' + pet.id + '/chart';
+    const identityPath = 'patients/' + pet.id + '/identity';
+    const petPath = 'clients/' + client.id + '/patients/' + pet.id;
+    assert.match((await request(petPath, 400, 'PUT', { ...pet, estimated_age_months: 11 })).message, /birth date or an estimated age/);
+    const estimated = await request(petPath, 200, 'PUT', { ...pet, birth_date: null, estimated_age_months: 60 });
+    assert.equal(estimated.estimated_age_months, 60);
+    assert.equal(estimated.estimated_age_on, today);
+    const zoneDb = new pg.Client({ connectionString: url.href });
+    await zoneDb.connect();
+    try {
+      const clock = await zoneDb.query(`SELECT (now() AT TIME ZONE 'UTC')::date::text AS utc,
+        (now() AT TIME ZONE 'Pacific/Kiritimati')::date::text AS east,
+        (now() AT TIME ZONE 'Etc/GMT+12')::date::text AS west`);
+      const { utc, east, west } = clock.rows[0];
+      const ahead = east > utc;
+      const clinicDay = ahead ? east : west;
+      assert.notEqual(clinicDay, utc);
+      try {
+        await zoneDb.query('UPDATE identity.location SET time_zone=$1 WHERE id=$2',
+          [ahead ? 'Pacific/Kiritimati' : 'Etc/GMT+12', actor.location_id]);
+        const dated = await request(petPath, 200, 'PUT', { ...pet, birth_date: clinicDay });
+        assert.equal(dated.birth_date, clinicDay);
+        if (!ahead) {
+          assert.match((await request(petPath, 400, 'PUT', { ...pet, birth_date: utc })).message, /Birth date must not be in the future/);
+        }
+        const localEstimate = await request(petPath, 200, 'PUT', { ...pet, birth_date: null, estimated_age_months: 61 });
+        assert.equal(localEstimate.estimated_age_on, clinicDay);
+        const dateTestClient = await request('clients', 201, 'POST', { name: 'Date Boundary Test' });
+        const newEstimate = await request('clients/' + dateTestClient.id + '/patients', 201, 'POST',
+          { name: 'Dated Estimate', species: 'Cat', estimated_age_months: 12 });
+        assert.equal(newEstimate.estimated_age_on, clinicDay);
+      } finally {
+        await zoneDb.query('UPDATE identity.location SET time_zone=$1 WHERE id=$2', ['America/Chicago', actor.location_id]);
+      }
+    } finally { await zoneDb.end(); }
+    await request(petPath, 200, 'PUT', { ...pet, estimated_age_months: null });
+    const { patient: demographics, weights: initialWeights } = await request(chartPath);
+    assert.deepEqual(initialWeights, []);
+    for (const key of ['name', 'species', 'sex', 'birth_date', 'microchip', 'reproductive_status', 'markings', 'rabies_tag', 'insurer', 'insurance_policy']) {
+      assert.equal(demographics[key], pet[key], key);
+    }
+    const identity = await request(identityPath);
+    assert.equal(identity.client, 'Taylor Updated');
+    assert.equal(identity.photo_data_url, photo);
+    assert.equal(identity.insurance_policy, undefined);
+    assert.equal(identity.latest_weight, null);
+    await assertViewAudit('chart.identity.viewed', pet.id);
     const otherClient = await request('clients', 201, 'POST', { name: 'Other owner' });
     const duplicate = await request('clients/' + otherClient.id + '/patients', 409, 'POST',
       { name: 'Other cat', species: 'Cat', microchip: ' 123456 ' });
@@ -437,14 +540,19 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal((await request(path)).has_visit, true);
     assert.deepEqual(await request(path + '/visit'), { note: null });
     const note = { version: 0, subjective: 'Eating well.', objective: 'Bright and alert.', assessment: 'Healthy cat', plan: 'Annual follow-up', weight_kg: '27,5' };
+    const vitals = { temperature_c: 38.4, heart_rate: 120, respiratory_rate: 28, mucous_membranes: 'Pink and moist',
+      crt_seconds: 1.5, pain_score: 0, body_condition_score: 5 };
     assert.match((await request(path + '/visit/note', 400, 'PUT', { ...note, weight_kg: '2,7.5' })).message, /Enter a weight/);
-    const draft = await request(path + '/visit/note', 200, 'PUT', note);
+    await request(path + '/visit/note', 400, 'PUT', { ...note, vitals: { ...vitals, body_condition_score: 10 } });
+    const draft = await request(path + '/visit/note', 200, 'PUT', { ...note, vitals });
+    assert.deepEqual(draft.vitals, vitals);
     await request(path + '/visit/note', 409, 'PUT', note);
     assert.equal(draft.weight_kg, '27.500');
     const leadingDecimal = await request(path + '/visit/note', 200, 'PUT', { ...note, version: draft.version, weight_kg: '.5' });
     assert.equal(leadingDecimal.weight_kg, '0.500');
     const signed = await request(path + '/visit/note', 200, 'PUT', { ...note, version: leadingDecimal.version, sign: true });
     assert.ok(signed.signed_at);
+    assert.deepEqual(signed.vitals, vitals);
     await request(path + '/visit/note', 409, 'PUT', { ...note, version: signed.version });
     assert.equal((await request(path + '/visit')).note.weight_kg, '27.500');
     const doctor = await status(arrived.version, 'with_doctor');
@@ -462,6 +570,55 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal((await request(path)).status, 'checked_out');
     assert.ok((await request('board')).some(row => row.id === id && row.status === 'checked_out'));
     assert.deepEqual((await request(path + '/checkout')).receipt, paid);
+
+    const baseline = (await request(earlyPath + '/visit')).previous_weight;
+    assert.deepEqual(baseline, { weight_kg: '27.500', date: today });
+    assert.equal(isWeightWarning(30.25, Number(baseline.weight_kg)), false);
+    assert.equal(isWeightWarning(30.251, Number(baseline.weight_kg)), true);
+    assert.equal(isWeightWarning(24.749, Number(baseline.weight_kg)), true);
+    assert.equal(kgToLb(0.45359237), 1);
+    await request(earlyPath + '/visit/note', 200, 'PUT', { ...note, weight_kg: '30.251' });
+    const followUp = await request('appointments', 201, 'POST', { ...booking, date: today, time: '15:00' });
+    const followUpPath = 'appointments/' + followUp.id;
+    await request(followUpPath + '/status', 200, 'POST', { version: followUp.version, status: 'checked_in' });
+    assert.deepEqual((await request(followUpPath + '/visit')).previous_weight, { weight_kg: '30.251', date: today });
+
+    const entry = { title: 'Recorded item', occurred_on: today, appointment_id: id };
+    await request(chartPath + '/entries', 400, 'POST', { ...entry, kind: 'problem' });
+    await request(chartPath + '/entries', 404, 'POST', { ...entry, kind: 'allergy', appointment_id: checkedIn.id });
+    const entered = await Promise.all([
+      ['allergy', 'Penicillin reaction'], ['problem', 'Chronic dermatitis', '1000'], ['medication', 'Current medication'],
+      ['alert', 'DNR'], ['lab', 'CBC'], ['image', 'Chest radiograph'], ['diagnosis', 'Clinical diagnosis', '1001'],
+      ['prescription', 'Prescription history'], ['vaccine', 'Rabies vaccine'], ['communication', 'Follow-up call'],
+    ].map(([kind, title, venom_code]) => request(chartPath + '/entries', 201, 'POST', {
+      ...entry, kind, title, venom_code, ...(kind === 'image' ? { image_data_url: photo } : {}),
+    })));
+    const summary = await request(chartPath);
+    assert.deepEqual(summary.weights.map(row => row.weight_kg), ['30.251', '27.500']);
+    assert.equal(summary.visits[0].appointment_id, early.id);
+    assert.deepEqual(new Set(summary.entries.map(row => row.kind)), new Set(['allergy', 'problem', 'medication', 'alert', 'lab']));
+    const banner = await request(identityPath);
+    assert.equal(banner.latest_weight.date, today);
+    assert.deepEqual(new Set(banner.safety.map(row => row.kind)), new Set(['allergy', 'problem', 'medication', 'alert']));
+    const timeline = await request(chartPath + '/timeline');
+    assert.deepEqual(new Set(timeline.map(row => row.kind)), new Set([...entered.map(row => row.kind), 'visit', 'note', 'invoice']));
+    assert.ok(timeline.every((row, i) => !i || timeline[i - 1].occurred_on >= row.occurred_on));
+    const diagnosis = entered.find(row => row.kind === 'diagnosis');
+    assert.deepEqual(await request(chartPath + '/timeline?kind=diagnosis'), [diagnosis]);
+    await assertViewAudit('chart.timeline.viewed', pet.id);
+    const radiograph = entered.find(row => row.kind === 'image');
+    assert.equal((await request(chartPath + '/images/' + radiograph.id)).image_data_url, photo);
+    await assertViewAudit('chart.image.viewed', radiograph.id);
+    await request(chartPath + '/timeline?kind=bogus', 400);
+    await request(chartPath + '/entries/' + entered[0].id + '/resolve', 200, 'PATCH', {});
+    assert.ok(!(await request(identityPath)).safety.some(row => row.kind === 'allergy'));
+    assert.ok((await request(chartPath + '/timeline?kind=allergy'))[0].resolved_at);
+
+    await request(followUpPath + '/visit/note', 200, 'PUT', { ...note, weight_kg: '40' });
+    const reopened = await request(earlyPath + '/visit');
+    assert.equal(reopened.note.weight_kg, '30.251');
+    assert.deepEqual(reopened.previous_weight, { weight_kg: '40.000', date: today });
+    assert.equal(isWeightWarning(28, Number(reopened.previous_weight.weight_kg)), true);
 
     const { id: itemId } = await request('catalog', 201, 'POST', {
       code: 'DRESS', description: 'Wound dressing', kind: 'product', category: 'Treatment', unit: 'each',
@@ -563,7 +720,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(withAcknowledgment.lines[1].total_minor, '0');
 
     const disconnected = await admin.query(
-      "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND state='idle' AND query NOT LIKE 'LISTEN %'",
+      "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datname=$1 AND state='idle' AND query NOT LIKE 'LISTEN %'",
       [dbName],
     );
     assert.ok(disconnected.rowCount > 0);

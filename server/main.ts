@@ -11,6 +11,7 @@ import { AppointmentMessagesController } from './appointment-messages.js';
 import { AuthController, AuthGuard } from './auth.js';
 import { BoardingController } from './boarding.js';
 import { CatalogController, EstimateController, ReconciliationController } from './billing.js';
+import { PatientChartController } from './chart.js';
 import { RegistryController } from './registry.js';
 import { ReminderSettingsController } from './reminder-settings.js';
 import { RosterController } from './roster.js';
@@ -19,7 +20,7 @@ import { VisitsController } from './visits.js';
 
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
-    CatalogController, EstimateController, ReconciliationController],
+    CatalogController, EstimateController, ReconciliationController, PatientChartController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

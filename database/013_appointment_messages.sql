@@ -1,3 +1,9 @@
+DO $$
+BEGIN
+IF EXISTS (SELECT FROM public.schema_migration WHERE name = '009_appointment_messages.sql') THEN
+  RETURN;
+END IF;
+
 ALTER TABLE scheduling.appointment ADD COLUMN message_revision integer NOT NULL DEFAULT 1;
 ALTER TABLE scheduling.transition ALTER COLUMN actor_id DROP NOT NULL;
 ALTER TABLE audit.event ALTER COLUMN actor_id DROP NOT NULL;
@@ -33,3 +39,5 @@ CREATE TABLE scheduling.sms_opt_out (
   phone text,
   PRIMARY KEY (tenant_id, phone)
 );
+END;
+$$;

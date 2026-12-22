@@ -1,5 +1,6 @@
 import type { ClinicBranding } from '../shared/branding.js';
 import type { Price } from '../shared/billing.js';
+import type { Vitals } from '../shared/clinical.js';
 import { hasPermission, type Permission, type Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
@@ -49,6 +50,8 @@ export interface Clinic {
 export interface Patient {
   id: string; client_id: string; name: string; species: string; breed: string;
   sex: string; birth_date: string | null; microchip: string; alerts: string; deceased: boolean;
+  reproductive_status: string; estimated_age_months: number | null; estimated_age_on: string | null;
+  markings: string; rabies_tag: string; insurer: string; insurance_policy: string;
 }
 export interface Client {
   id: string; name: string; phone: string; email: string; patients: Patient[];
@@ -186,6 +189,7 @@ export interface BoardingCalendarResponse {
 export interface Note {
   version: number; subjective: string; objective: string; assessment: string; plan: string;
   weight_kg: string | null; signed_at: string | null; updated_at?: string;
+  vitals?: Vitals;
 }
 export interface Receipt {
   invoice_number: string; currency: string; total_minor: string; method: keyof typeof methods | null;
