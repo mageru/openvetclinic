@@ -20,6 +20,12 @@ FROM identity.location l CROSS JOIN (VALUES
   (9, 'Sam Patel', 'kennel', 'sam@willowcreek.vet')
 ) s(n, name, role, email)
 WHERE l.id='00000000-0000-4000-8000-000000000002'
+  AND NOT EXISTS (
+    SELECT 1 FROM identity.staff existing
+    WHERE existing.tenant_id = l.tenant_id
+      AND lower(existing.email) = lower(s.email)
+      AND existing.id <> ('00000000-0000-4000-8000-00000000000' || n)::uuid
+  )
 ON CONFLICT (tenant_id, location_id, id) DO UPDATE SET
   email = CASE WHEN identity.staff.email LIKE '%@clinic.local' THEN EXCLUDED.email ELSE identity.staff.email END,
   password_hash = CASE WHEN identity.staff.password_hash = '' THEN EXCLUDED.password_hash ELSE identity.staff.password_hash END;

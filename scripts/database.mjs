@@ -25,28 +25,44 @@ try {
   const adminEmail = process.env.OVC_ADMIN_EMAIL?.trim().toLowerCase();
   const adminPassword = process.env.OVC_ADMIN_PASSWORD;
   if (adminEmail && adminPassword) {
-    if (adminPassword.length < 8) {
-      throw new Error('OVC_ADMIN_PASSWORD must be at least 8 characters.');
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail) || adminEmail.length > 254) {
+      throw new Error('OVC_ADMIN_EMAIL must be a valid email address (max 254 characters).');
     }
-    const adminName = process.env.OVC_ADMIN_NAME?.trim() || 'Clinic Admin';
-    const salt = randomBytes(16).toString('hex');
-    const passwordHash = `scrypt$${salt}$${scryptSync(adminPassword, salt, 64).toString('hex')}`;
+    if (adminPassword.length < 8 || adminPassword.length > 200) {
+      throw new Error('OVC_ADMIN_PASSWORD must be between 8 and 200 characters.');
+    }
+    const adminName = (process.env.OVC_ADMIN_NAME?.trim() || 'Clinic Admin').slice(0, 100);
+    const forceReset = process.argv.includes('--reset-admin');
     const { rows: [loc] } = await client.query(
       'SELECT tenant_id, id AS location_id FROM identity.location ORDER BY id LIMIT 1',
     );
     if (loc) {
-      const { rowCount } = await client.query(`
-        UPDATE identity.staff
-        SET name = $3, role = 'admin', active = true, password_hash = $4
-        WHERE tenant_id = $1 AND location_id = $2 AND lower(email) = $5
-      `, [loc.tenant_id, loc.location_id, adminName, passwordHash, adminEmail]);
-      if (!rowCount) {
-        await client.query(`
-          INSERT INTO identity.staff (tenant_id, location_id, name, email, role, password_hash, active)
-          VALUES ($1, $2, $3, $4, 'admin', $5, true)
-        `, [loc.tenant_id, loc.location_id, adminName, adminEmail, passwordHash]);
+      const { rows: [{ count: activeAdmins }] } = await client.query(
+        "SELECT count(*)::int AS count FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND role='admin' AND active=true AND password_hash <> ''",
+        [loc.tenant_id, loc.location_id],
+      );
+      if (activeAdmins === 0 || forceReset) {
+        const salt = randomBytes(16).toString('hex');
+        const passwordHash = `scrypt$${salt}$${scryptSync(adminPassword, salt, 64).toString('hex')}`;
+        const { rows: [updated] } = await client.query(`
+          UPDATE identity.staff
+          SET name = $3, role = 'admin', active = true, password_hash = $4
+          WHERE tenant_id = $1 AND location_id = $2 AND lower(email) = $5
+          RETURNING id
+        `, [loc.tenant_id, loc.location_id, adminName, passwordHash, adminEmail]);
+        if (updated) {
+          await client.query(
+            'UPDATE identity.session SET revoked_at = now() WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 AND revoked_at IS NULL',
+            [loc.tenant_id, loc.location_id, updated.id],
+          );
+        } else {
+          await client.query(`
+            INSERT INTO identity.staff (tenant_id, location_id, name, email, role, password_hash, active)
+            VALUES ($1, $2, $3, $4, 'admin', $5, true)
+          `, [loc.tenant_id, loc.location_id, adminName, adminEmail, passwordHash]);
+        }
+        console.log('Provisioned admin account:', adminEmail);
       }
-      console.log('Provisioned admin account:', adminEmail);
     }
   }
   await client.query('COMMIT');
