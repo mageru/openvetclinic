@@ -82,8 +82,18 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
       body: JSON.stringify({ email: 'admin@willowcreek.vet', password: 'demo1234' }),
     });
     assert.equal(loginRes.status, 200);
+    const { user: actor } = await loginRes.json();
     cookie = loginRes.headers.get('set-cookie')?.split(';')[0] ?? '';
     assert.match(cookie, /^ovc_session=/);
+    async function assertViewAudit(action, subjectId) {
+      const db = new pg.Client({ connectionString: url.href });
+      await db.connect();
+      try {
+        const { rows: [event] } = await db.query(`SELECT actor_id,tenant_id,location_id FROM audit.event
+          WHERE action=$1 AND subject_id=$2 LIMIT 1`, [action, subjectId]);
+        assert.deepEqual(event, { actor_id: actor.id, tenant_id: actor.tenant_id, location_id: actor.location_id });
+      } finally { await db.end(); }
+    }
     const { today, providers } = await request('clinic');
     const futureDay = new Date(Date.parse(today) + 7 * 86400000).toISOString().slice(0, 10);
     const settings = await request('reminder-settings');
@@ -307,6 +317,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.ok(timeline.every((row, i) => !i || timeline[i - 1].occurred_on >= row.occurred_on));
     const diagnosis = entered.find(row => row.kind === 'diagnosis');
     assert.deepEqual(await request(chartPath + '/timeline?kind=diagnosis'), [diagnosis]);
+    await assertViewAudit('chart.timeline.viewed', pet.id);
     const radiograph = entered.find(row => row.kind === 'image');
     assert.equal((await request(chartPath + '/images/' + radiograph.id)).image_data_url, photo);
     await request(chartPath + '/timeline?kind=bogus', 400);

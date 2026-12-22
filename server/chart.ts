@@ -87,10 +87,12 @@ export class PatientChartController {
   @Get('chart/timeline')
   async timeline(@CurrentUser() user: AuthUser, @Param('patientId') raw: string, @Query('kind') rawKind?: string) {
     const kind = parse(z.enum(timelineKinds).optional(), rawKind);
-    const args = [...scope, parse(id, raw)];
+    const patientId = parse(id, raw);
+    const args = [...scope, patientId];
     const billing = hasPermission(user.role, 'billing.read');
-    found((await pool.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2', [args[0], args[2]])).rows[0], 'Patient');
-    return (await pool.query(`
+    return transaction(async db => {
+      found((await db.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2', [args[0], patientId])).rows[0], 'Patient');
+      const { rows } = await db.query(`
       WITH encounters AS (
         SELECT v.id, a.id AS appointment_id, a.reason,
           (a.starts_at AT TIME ZONE l.time_zone)::date AS occurred_on, a.starts_at
@@ -117,7 +119,10 @@ export class PatientChartController {
           WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.patient_id=$3 AND r.status='sent' AND r.sent_at IS NOT NULL
       )
       SELECT ${entries} FROM timeline WHERE ($4::text IS NULL OR kind=$4)
-      ORDER BY occurred_on DESC,created_at DESC,id`, [...args, kind ?? null])).rows;
+      ORDER BY occurred_on DESC,created_at DESC,id`, [...args, kind ?? null]);
+      await audit(db, user.id, 'chart.timeline.viewed', patientId);
+      return rows;
+    });
   }
 
   @RequirePermission('clinical.write')
