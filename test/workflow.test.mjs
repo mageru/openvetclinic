@@ -7,6 +7,24 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 
+test('confirmation and reminder emails include branded HTML and a plain-text fallback', async () => {
+  const { appointmentMessageEmail } = await import('../dist/server/appointment-message-email.js');
+  const manage = 'https://clinic.example.test/visit?first=1&second=2';
+  const unsubscribe = 'https://clinic.example.test/unsubscribe';
+  for (const kind of ['confirmation', 'reminder']) {
+    const email = appointmentMessageEmail({
+      id: 'test', to: 'test@example.test', clinic: 'Willow & Creek', body: 'A <visit> at 3 pm.',
+      logo: null, kind, manage, unsubscribe, primary: '#eeeeee', sidebar: '#123440', accent: '#bce3e6',
+    }, { APPOINTMENT_CLINIC_EMAIL: 'desk@clinic.example.test' });
+    assert.equal(email.subject, 'Appointment ' + kind);
+    assert.match(email.html, /Willow &amp; Creek/);
+    assert.match(email.html, /A &lt;visit&gt; at 3 pm/);
+    assert.match(email.html, /bgcolor="#eeeeee"[\s\S]*color:#000000[^"]*">Manage your appointment/);
+    assert.match(email.html, /first=1&amp;second=2/);
+    assert.ok(email.text.includes(manage) && email.text.includes(unsubscribe) && email.text.includes('A <visit>'));
+  }
+});
+
 test('a patient goes from registry to paid visit; conflicts preserve recorded state', { timeout: 30000 }, async () => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
   const dbName = 'ovc_test_' + randomBytes(8).toString('hex');
@@ -19,6 +37,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const port = process.env.TEST_PORT ?? '3001';
     const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
       APPOINTMENT_MESSAGE_ORIGIN: 'http://127.0.0.1:' + port, APPOINTMENT_MESSAGE_KEY: randomBytes(32).toString('hex'),
+      APPOINTMENT_CLINIC_PHONE: '(312) 555-0100', APPOINTMENT_CLINIC_EMAIL: 'desk@clinic.example.test',
       TWILIO_AUTH_TOKEN: randomBytes(16).toString('hex'), TWILIO_ACCOUNT_SID: 'AC' + '1'.repeat(32),
       TWILIO_FROM_NUMBER: '+13125550199' };
     const legacy = new pg.Client({ connectionString: url.href });
@@ -166,7 +185,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const contact = await request('clients', 201, 'POST', {
       name: 'Confirmation Test', email: 'confirm@example.test', phone: '+13125550110', reminder_email: true, reminder_sms: true,
     });
-    const commsPet = await request('clients/' + contact.id + '/patients', 201, 'POST', { name: 'Reed', species: 'Dog' });
+    const commsPet = await request('clients/' + contact.id + '/patients', 201, 'POST', { name: 'Reed & Clover', species: 'Dog' });
     const bookCommsVisit = time => request('appointments', 201, 'POST', { ...deliveryBooking, patient_id: commsPet.id, time });
     const commsBooking = await bookCommsVisit('15:00');
     const appointmentPath = 'appointments/' + commsBooking.id;
@@ -192,10 +211,28 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.match(email.body, /Booking notice from Willow Creek Veterinary/);
     assert.doesNotMatch(email.body, /Private detail/);
     const action = (link, action) => fetch(link, { method: 'POST', body: new URLSearchParams({ action }) });
-    assert.equal((await fetch(email.manage)).status, 200);
+    const publicPage = async (response, status, title, showSummary = true) => {
+      assert.equal(response.status, status);
+      assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+      assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+      const html = await response.text();
+      assert.ok(html.includes(title));
+      assert.match(html, /Willow Creek Veterinary/);
+      assert.match(html, /href="\/appointment-message.css"/);
+      assert.match(html, /href="tel:3125550100"/);
+      assert.match(html, /href="mailto:desk@clinic.example.test"/);
+      if (showSummary) {
+        assert.match(html, /Reed &amp; Clover/);
+        assert.match(html, /<time datetime="[^"]+">/);
+      } else assert.doesNotMatch(html, /Reed &amp; Clover|Appointment details/);
+    };
+    await publicPage(await fetch(email.manage), 200, 'Manage your appointment');
+    const stylesheet = await fetch(env.APPOINTMENT_MESSAGE_ORIGIN + '/appointment-message.css');
+    assert.equal(stylesheet.status, 200);
+    assert.match(await stylesheet.text(), /\.msg-summary/);
     assert.equal((await request(appointmentPath)).status, 'booked');
     assert.equal((await action(email.manage.slice(0, -43) + 'x'.repeat(43), 'confirm')).status, 410);
-    assert.equal((await action(email.manage, 'confirm')).status, 200);
+    await publicPage(await action(email.manage, 'confirm'), 200, 'Appointment confirmed.');
     const confirmed = await request(appointmentPath);
     assert.equal(confirmed.status, 'confirmed');
     assert.equal((await action(email.manage, 'confirm')).status, 200);
@@ -218,7 +255,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(deliveredMessage.status, 'delivered');
     assert.ok(deliveredMessage.delivered_at);
     const commsMoved = await request(appointmentPath, 200, 'PATCH', { date: futureDay, time: '15:30', version: confirmed.version });
-    assert.equal((await fetch(email.manage)).status, 410);
+    await publicPage(await fetch(email.manage), 410, 'This appointment link is no longer available.', false);
     assert.equal((await action(email.manage, 'cancel')).status, 410);
     assert.equal((await request(appointmentPath)).version, commsMoved.version);
     const stop = { From: contact.phone, To: env.TWILIO_FROM_NUMBER, Body: 'STOP', MessageSid: 'SM' + '4'.repeat(32) };
@@ -231,12 +268,13 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await request('clients/' + contact.id, 409, 'PUT', { ...contact, reminder_sms: true });
     assert.ok((await getMessages()).filter(row => row.channel === 'sms').every(row => !['queued', 'sending'].includes(row.status)));
     const fresh = runConfirmations().email;
-    assert.equal((await action(fresh.manage, 'cancel')).status, 200);
+    await publicPage(await action(fresh.manage, 'cancel'), 200, 'Appointment cancelled.');
     assert.equal((await request(appointmentPath)).status, 'cancelled');
     assert.equal((await action(fresh.manage, 'cancel')).status, 410);
-    assert.equal((await fetch(fresh.unsubscribe)).status, 200);
+    await publicPage(await fetch(fresh.unsubscribe), 200, 'Unsubscribe from appointment emails');
     assert.equal((await getContact()).reminder_email, true);
-    assert.equal((await action(fresh.unsubscribe, '')).status, 200);
+    await publicPage(await action(fresh.unsubscribe, ''), 200, 'You’re unsubscribed.');
+    await publicPage(await fetch(fresh.unsubscribe), 410, 'This unsubscribe link is no longer available.', false);
     assert.equal((await getContact()).reminder_email, false);
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');

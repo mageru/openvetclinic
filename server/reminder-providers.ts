@@ -1,10 +1,7 @@
 import nodemailer from 'nodemailer';
+import { appointmentMessageEmail } from './appointment-message-email.js';
 import { messagePath, publicMessageOrigin } from './appointment-message-links.js';
 import { DeliveryFailure, type ReminderProviders } from './reminder-worker.js';
-
-function escapeHtml(text: string) {
-  return text.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-}
 
 export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
   const providers: ReminderProviders = {
@@ -26,21 +23,13 @@ export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
       connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
       disableFileAccess: true, disableUrlAccess: true,
     });
-    providers.email = async ({ id, to, body, clinic, logo, kind, manage, unsubscribe }) => {
-      const image = logo?.match(/^data:(image\/(?:png|jpeg|webp));base64,([\w+/=]+)$/);
-      const links = [['Manage your appointment', manage], ['Unsubscribe from appointment emails', unsubscribe]];
+    providers.email = async message => {
+      const { id, to, clinic } = message;
       try {
         const delivery = await smtp.sendMail({
           from: { name: clinic, address: sender }, to,
-          subject: kind === 'confirmation' ? 'Appointment confirmation' : 'Appointment reminder',
-          text: body + links.map(([label, url]) => url ? '\n\n' + label + ': ' + url : '').join(''),
-          html: (image ? '<img src="cid:clinic-logo" alt="" width="96">' : '') +
-            '<p style="white-space:pre-line">' + escapeHtml(body) + '</p>' +
-            links.map(([label, url]) => url ? '<p><a href="' + escapeHtml(url) + '">' + label + '</a></p>' : '').join(''),
+          ...appointmentMessageEmail(message, env),
           messageId: `<${id}@${sender.split('@').at(-1)}>`,
-          ...(image ? {
-            attachments: [{ cid: 'clinic-logo', contentType: image[1], content: Buffer.from(image[2], 'base64') }],
-          } : {}),
         });
         if (!delivery.accepted.length) throw new DeliveryFailure('Email provider did not accept the message');
       } catch (error) {

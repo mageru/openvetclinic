@@ -3,6 +3,7 @@ import type { Request, Response } from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { messageTokenId, publicMessageOrigin, validMessageToken } from './appointment-message-links.js';
+import { appointmentMessagePage, type AppointmentSummary } from './appointment-message-page.js';
 import { Public } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { suppressReminders } from './reminders.js';
@@ -11,16 +12,6 @@ import { id, parse } from './validation.js';
 
 const phone = /^\+[1-9][0-9]{7,14}$/;
 const smsSid = /^(?:SM|MM)[0-9a-fA-F]{32}$/;
-
-function page(res: Response, status: number, title: string, buttons = '') {
-  res.set({
-    'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'",
-    'Referrer-Policy': 'no-referrer',
-  });
-  res.status(status).type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
-<main><h1>${title}</h1>${buttons ? '<form method="post">' + buttons + '</form>' : ''}</main></html>`);
-}
 
 function twilioForm(req: Request, raw: unknown): Record<string, string> {
   const origin = publicMessageOrigin();
@@ -45,21 +36,34 @@ async function suppressClientChannel(db: PoolClient, clientId: string, channel: 
   [...scope, clientId, channel, reason]);
 }
 
+const messageAppointment = `
+  FROM scheduling.reminder r
+  JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
+  JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
+  JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
+  JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
+  WHERE (r.tenant_id,r.location_id,r.id)=($1,$2,$3) AND r.sent_at IS NOT NULL`;
+
 async function eligibleAppointment(db: Pick<PoolClient, 'query'>, token: string, lock = false) {
   const messageId = messageTokenId(token);
   if (!messageId) return;
-  const { rows: [row] } = await db.query(`
-    SELECT a.id,a.status,a.version,
+  const { rows: [row] } = await db.query<AppointmentSummary & { id: string; status: string; revision: string | null }>(`
+    SELECT a.id,a.status,p.name AS patient,a.starts_at,l.time_zone,
       CASE WHEN r.channel='email' THEN c.reminder_email_changed_at ELSE c.reminder_sms_changed_at END::text AS revision
-    FROM scheduling.reminder r
-    JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
-    JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
-    JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
-    WHERE (r.tenant_id,r.location_id,r.id)=($1,$2,$3) AND r.sent_at IS NOT NULL
+    ${messageAppointment}
       AND a.message_revision=r.message_revision AND a.starts_at>clock_timestamp()
       AND a.status IN ('booked','confirmed') AND NOT p.deceased
     ${lock ? 'FOR UPDATE OF a FOR SHARE OF c,p' : ''}`, [...scope, messageId]);
   if (row && validMessageToken(token, 'manage', row.revision)) return row;
+}
+
+async function eligibleUnsubscribe(db: Pick<PoolClient, 'query'>, token: string, lock = false) {
+  const messageId = messageTokenId(token);
+  if (!messageId) return;
+  const { rows: [row] } = await db.query<AppointmentSummary & { id: string; revision: string | null }>(`
+    SELECT c.id,c.reminder_email_changed_at::text AS revision,p.name AS patient,r.appointment_start AS starts_at,l.time_zone
+    ${messageAppointment} AND r.channel='email' ${lock ? 'FOR UPDATE OF c' : ''}`, [...scope, messageId]);
+  if (row && validMessageToken(token, 'unsubscribe', row.revision)) return row;
 }
 
 @Public()
@@ -67,57 +71,49 @@ async function eligibleAppointment(db: Pick<PoolClient, 'query'>, token: string,
 export class AppointmentMessagesController {
   @Get('manage/:token')
   async managePage(@Param('token') token: string, @Res() res: Response) {
-    if (!await eligibleAppointment(pool, token)) return page(res, 410, 'This appointment link is no longer available.');
-    page(res, 200, 'Manage your appointment',
-      '<button name="action" value="confirm">Confirm appointment</button> ' +
-      '<button name="action" value="cancel">Cancel appointment</button>');
+    const appointment = await eligibleAppointment(pool, token);
+    if (!appointment) return appointmentMessagePage(res, 410, 'appointment-expired');
+    return appointmentMessagePage(res, 200, 'manage', appointment);
   }
 
   @Post('manage/:token')
   async manage(@Param('token') token: string, @Body('action') action: unknown, @Res() res: Response) {
-    if (action !== 'confirm' && action !== 'cancel') return page(res, 400, 'Choose an appointment action.');
+    if (action !== 'confirm' && action !== 'cancel') return appointmentMessagePage(res, 400, 'invalid-action');
     const applied = await transaction(async db => {
       const a = await eligibleAppointment(db, token, true);
-      if (!a) return false;
-      if (action === 'confirm' && a.status === 'confirmed') return true;
+      if (!a || (action === 'confirm' && a.status === 'confirmed')) return a;
       const status = action === 'confirm' ? 'confirmed' : 'cancelled';
       const { rows: [updated] } = await db.query(`
         UPDATE scheduling.appointment SET status=$4,status_at=now(),version=version+1
         WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING version`, [...scope, a.id, status]);
       if (status === 'cancelled') await suppressReminders(db, a.id, 'Cancelled by client');
       await recordTransition(db, null, a.id, updated.version, status, status === 'cancelled' ? 'Cancelled by client' : undefined);
-      return true;
+      return a;
     });
-    if (!applied) return page(res, 410, 'This appointment link is no longer available.');
-    page(res, 200, action === 'confirm' ? 'Appointment confirmed.' : 'Appointment cancelled.');
+    if (!applied) return appointmentMessagePage(res, 410, 'appointment-expired');
+    return appointmentMessagePage(res, 200, action === 'confirm' ? 'confirmed' : 'cancelled', applied);
   }
 
   @Get('unsubscribe/:token')
-  unsubscribePage(@Param('token') token: string, @Res() res: Response) {
-    if (!messageTokenId(token)) return page(res, 410, 'This unsubscribe link is no longer available.');
-    page(res, 200, 'Unsubscribe from appointment emails', '<button>Unsubscribe</button>');
+  async unsubscribePage(@Param('token') token: string, @Res() res: Response) {
+    const appointment = await eligibleUnsubscribe(pool, token);
+    if (!appointment) return appointmentMessagePage(res, 410, 'unsubscribe-expired');
+    return appointmentMessagePage(res, 200, 'unsubscribe', appointment);
   }
 
   @Post('unsubscribe/:token')
   async unsubscribe(@Param('token') token: string, @Res() res: Response) {
-    const messageId = messageTokenId(token);
-    const applied = messageId && await transaction(async db => {
-      const { rows: [client] } = await db.query(`
-        SELECT c.id,c.reminder_email_changed_at::text AS revision
-        FROM scheduling.reminder r
-        JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
-        JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
-        WHERE (r.tenant_id,r.location_id,r.id)=($1,$2,$3) AND r.channel='email' AND r.sent_at IS NOT NULL
-        FOR UPDATE OF c`, [...scope, messageId]);
-      if (!client || !validMessageToken(token, 'unsubscribe', client.revision)) return false;
+    const applied = await transaction(async db => {
+      const client = await eligibleUnsubscribe(db, token, true);
+      if (!client) return;
       await db.query('UPDATE registry.client SET reminder_email=false,reminder_email_changed_at=now() WHERE tenant_id=$1 AND id=$2',
         [tenant, client.id]);
       await suppressClientChannel(db, client.id, 'email', 'Client unsubscribed from appointment emails');
       await audit(db, null, 'client.reminder_email.opt_out.email_link', client.id);
-      return true;
+      return client;
     });
-    if (!applied) return page(res, 410, 'This unsubscribe link is no longer available.');
-    page(res, 200, 'You are unsubscribed from appointment emails.');
+    if (!applied) return appointmentMessagePage(res, 410, 'unsubscribe-expired');
+    return appointmentMessagePage(res, 200, 'unsubscribed', applied);
   }
 
   @Post('twilio/inbound')

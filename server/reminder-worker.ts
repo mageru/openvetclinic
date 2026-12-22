@@ -5,6 +5,7 @@ import { transaction } from './db.js';
 export type ReminderChannel = 'email' | 'sms';
 export type DeliveryMessage = {
   id: string; to: string; body: string; clinic: string; logo: string | null;
+  primary: string | null; sidebar: string | null; accent: string | null;
   kind: 'confirmation' | 'reminder'; manage?: string; unsubscribe?: string;
 };
 export type ReminderProviders = Record<ReminderChannel, (message: DeliveryMessage) => Promise<string | void>>;
@@ -50,6 +51,7 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
           AND a.message_revision=r.message_revision
           AND a.status IN ('booked','confirmed') AS upcoming,
         p.deceased, c.reminder_email, c.reminder_sms, c.email, c.phone, t.name AS clinic, b.logo_data_url AS logo,
+        b.primary_color,b.sidebar_color,b.accent_color,
         c.reminder_email_changed_at::text AS email_revision, c.reminder_sms_changed_at::text AS sms_revision,
         EXISTS (SELECT FROM scheduling.sms_opt_out WHERE tenant_id=c.tenant_id AND phone=c.phone) AS sms_blocked,
         to_char(a.starts_at AT TIME ZONE l.time_zone, 'FMMonth FMDD, YYYY') AS date,
@@ -80,7 +82,8 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
     let sid: string | void;
     try {
       sid = await providers[job.channel]({ id: job.id, to, body: renderReminder(appointment.template, appointment),
-        clinic: appointment.clinic, logo: appointment.logo, kind: appointment.kind, manage, unsubscribe });
+        clinic: appointment.clinic, logo: appointment.logo, kind: appointment.kind, manage, unsubscribe,
+        primary: appointment.primary_color, sidebar: appointment.sidebar_color, accent: appointment.accent_color });
     } catch (error) {
       const failure = error instanceof DeliveryFailure ? error : new DeliveryFailure('Delivery outcome unknown');
       const retry = failure.retryable && job.attempts < 4;
