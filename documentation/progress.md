@@ -176,12 +176,12 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` shows appointments and patients on site; no revenue, no-show or overdue-task KPI. |
-| RP-2 | Financial reports and AR aging | Partial | `server/billing.ts` totals daily payment methods; no broader revenue breakdowns, transaction averages, discount report or aging. |
-| RP-3 | Appointment, client and patient operational metrics | Missing | `web/app.tsx` shows same-day counts only; no utilization, lead-time, retention or no-show rates. |
-| RP-4 | Clinical and compliance reporting | Missing | No vaccine/recall, unsigned-note aging or drug report routes in `server/`. |
+| RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` and `server/report-metrics.ts` show clinic-local revenue, appointments, no-shows and current on-site patients. Overdue tasks are “Not yet tracked” pending MR-13. |
+| RP-2 | Financial reports and AR aging | Done | `server/report-metrics.ts` reports net invoiced revenue by day, category and provider, average transaction value, discounts, payments by method and current AR aging. |
+| RP-3 | Appointment, client and patient operational metrics | Done | `server/report-metrics.ts` reports provider utilization, booking lead time, no-show rates, new versus returning clients and patients seen in the last 18 months. |
+| RP-4 | Clinical and compliance reporting | Partial | `server/report-metrics.ts` reports reminder responses and records unsigned for more than 24 hours. Controlled-drug totals and vaccine compliance are “Not yet tracked” pending RX-4 and structured vaccine due dates. |
 | RP-5 | Stock value, turnover, expiry and shrinkage | Missing | No stock records or reports in `database/`. |
-| RP-6 | CSV export and scheduled reports | Missing | No report exporter or report delivery jobs in `server/`. |
+| RP-6 | CSV export and scheduled reports | Done | `server/reports.ts` provides permission-gated CSV export for each report. `server/report-worker.ts` emails scheduled CSVs to eligible staff accounts; patient-level clinical details stay in the workspace. |
 
 ### 4.12 Administration and multi-location
 
