@@ -85,6 +85,50 @@ function netPaid(invoice: Awaited<ReturnType<typeof openInvoice>>) {
   return Number(invoice.paid_minor) - Number(invoice.refunded_minor) - Number(invoice.credit_minor);
 }
 
+async function refundablePayment(db: PoolClient, invoiceId: string, paymentId: string) {
+  const { rows } = await db.query<{
+    kind: 'payment' | 'refund'; id: string; method: string; payment_id: string | null;
+    amount_minor: string; external_source_minor: string | null;
+  }>(`
+    SELECT 'payment' AS kind,id,method,NULL::uuid AS payment_id,amount_minor,NULL::bigint AS external_source_minor,recorded_at
+    FROM billing.payment WHERE tenant_id=$1 AND location_id=$2 AND invoice_id=$3
+    UNION ALL
+    SELECT 'refund',id,method,payment_id,amount_minor,external_source_minor,recorded_at
+    FROM billing.refund WHERE tenant_id=$1 AND location_id=$2 AND invoice_id=$3
+    ORDER BY recorded_at,kind,id`, [...scope, invoiceId]);
+  type Balance = { method: string; remaining: number };
+  const balances = new Map<string, Balance>();
+  const external: Balance[] = [];
+  const accountCredit: Balance[] = [];
+  // Replay existing allocations in order; unlinked refunds consume the oldest available payments of each source.
+  for (const entry of rows) {
+    const amount = Number(entry.amount_minor);
+    if (entry.kind === 'payment') {
+      const balance = { method: entry.method, remaining: amount };
+      balances.set(entry.id, balance);
+      (entry.method === 'account_credit' ? accountCredit : external).push(balance);
+      continue;
+    }
+    const linked = entry.payment_id ? balances.get(entry.payment_id) : undefined;
+    const externalAmount = Number(entry.external_source_minor);
+    for (const [source, sourceAmount] of [[external, externalAmount], [accountCredit, amount - externalAmount]] as const) {
+      let unallocated = sourceAmount;
+      if (linked && (linked.method === 'account_credit') === (source === accountCredit)) {
+        const applied = Math.min(linked.remaining, unallocated);
+        linked.remaining -= applied;
+        unallocated -= applied;
+      }
+      for (const balance of source) {
+        if (unallocated === 0) break;
+        const applied = Math.min(balance.remaining, unallocated);
+        balance.remaining -= applied;
+        unallocated -= applied;
+      }
+    }
+  }
+  return found(balances.get(paymentId), 'Payment');
+}
+
 @Controller()
 export class PaymentsController {
   @RequirePermission('billing.read')
@@ -185,12 +229,8 @@ export class PaymentsController {
       const creditRemaining = Number(invoice.paid_minor) - Number(invoice.refunded_minor) - externalRemaining;
       let externalSource = input.method === 'account_credit' ? Math.max(0, input.amount_minor - creditRemaining) : input.amount_minor;
       if (input.payment_id) {
-        const original = found((await db.query<{ method: string; refundable: string }>(`
-          SELECT p.method,p.amount_minor - COALESCE((SELECT SUM(r.amount_minor) FROM billing.refund r
-            WHERE (r.tenant_id,r.location_id,r.payment_id)=(p.tenant_id,p.location_id,p.id)),0) AS refundable
-          FROM billing.payment p WHERE p.tenant_id=$1 AND p.location_id=$2 AND p.invoice_id=$3 AND p.id=$4`,
-        [...scope, invoiceId, input.payment_id])).rows[0], 'Payment');
-        if (input.amount_minor > Number(original.refundable)) throw new ConflictException('Refund cannot exceed the selected payment.');
+        const original = await refundablePayment(db, invoiceId, input.payment_id);
+        if (input.amount_minor > original.remaining) throw new ConflictException('Refund cannot exceed the selected payment’s remaining balance.');
         if (original.method === 'account_credit' && input.method !== 'account_credit') {
           throw new ConflictException('Return account credit payments to account credit.');
         }

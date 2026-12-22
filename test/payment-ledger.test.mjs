@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 
-test('immutable client ledger reconciles deposits, split payments, tax and corrections', { timeout: 30000 }, async () => {
+test('immutable client ledger reconciles deposits, split payments, tax and corrections', { timeout: 30000 }, async t => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
   const dbName = 'ovc_ledger_' + randomBytes(8).toString('hex');
   const admin = new pg.Client({ connectionString: url.href });
@@ -191,6 +191,20 @@ test('immutable client ledger reconciles deposits, split payments, tax and corre
       'client.tax_exemption_updated', 'credit_note.issued', 'deposit.recorded', 'invoice.posted', 'invoice.voided', 'payment.recorded', 'refund.recorded',
     ]);
     assert.equal(audit.find(row => row.action === 'deposit.recorded').actor_id, recordedDeposit.recorded_by);
+
+    await t.test('an unlinked refund reduces the original payment even after replacement', async () => {
+      const refunds = other + '/refunds';
+      const refund = { method: 'card_not_present', reason: 'Original hosted payment reversed' };
+      const unlinked = await request(refunds, 201, 'POST', { ...refund, amount_minor: 2000 });
+      assert.equal(unlinked.payment_id, null);
+      const replacement = await request(other + '/payments', 201, 'POST', {
+        payments: [{ method: 'card_not_present', amount_minor: 2000 }],
+      });
+      const original = { ...refund, payment_id: hosted.payments[0].id };
+      assert.match((await request(refunds, 409, 'POST', { ...original, amount_minor: 7001 })).message, /selected payment’s remaining balance/);
+      await request(refunds, 201, 'POST', { ...original, amount_minor: 7000 });
+      await request(refunds, 201, 'POST', { ...refund, amount_minor: 500, payment_id: replacement.payments[0].id });
+    });
   } finally {
     await db?.end();
     if (server?.exitCode === null) {
