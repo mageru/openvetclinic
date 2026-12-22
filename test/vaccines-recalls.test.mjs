@@ -102,7 +102,7 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
       const recent = (await json('recalls?status=open&patient_id=' + fig.id))[0];
       const backdated = await json(vaccines, 201, 'POST', {
         vaccine_name: 'Historic vaccine', antigen: 'RABIES', catalog_item_id: rabiesItem,
-        administered_on: day(today, -120), due_on: day(today, -1), rabies_tag: 'HISTORIC-TAG',
+        administered_on: day(today, -120), due_on: day(today, 900), rabies_tag: 'HISTORIC-TAG',
       }, tech);
       const chart = await json(figPath + '/chart');
       assert.ok(chart.vaccinations.some(row => row.id === backdated.id));
@@ -114,6 +114,16 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
       assert.equal((await json(figPath + '/chart')).patient.rabies_tag, 'SAME-DAY-TAG');
     });
 
+    await t.test('an untagged newer rabies dose allows backfilling a tag', async () => {
+      const path = 'patients/' + clover.id;
+      assert.equal((await json(path + '/chart')).patient.rabies_tag, '');
+      await json(path + '/vaccines', 201, 'POST', { vaccine_name: 'Rabies', administered_on: today }, tech);
+      await json(path + '/vaccines', 201, 'POST', {
+        vaccine_name: 'Rabies', administered_on: day(today, -10), rabies_tag: 'BACKFILLED-TAG',
+      }, tech);
+      assert.equal((await json(path + '/chart')).patient.rabies_tag, 'BACKFILLED-TAG');
+    });
+
     await t.test('switching rabies products completes the prior recall for the same antigen', async () => {
       const vaccinePath = 'patients/' + biscuit.id + '/vaccines';
       const { id: rabies3 } = (await json('catalog')).find(item => item.code === 'RABIES-3Y');
@@ -121,11 +131,16 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
         vaccine_name: 'One-year formulation', antigen: 'Rabies', catalog_item_id: rabiesItem, administered_on: day(today, -3),
       }, tech);
       const renewal = await json(vaccinePath, 201, 'POST', {
-        vaccine_name: 'Three-year formulation', antigen: 'rabies', catalog_item_id: rabies3, administered_on: today,
+        vaccine_name: 'Three-year formulation', antigen: 'rabies', catalog_item_id: rabies3, administered_on: day(today, -1),
       }, tech);
       const records = await json('recalls?patient_id=' + biscuit.id);
       assert.equal(records.find(row => row.vaccination_id === first.id).status, 'completed');
       assert.deepEqual(records.filter(row => row.status === 'open').map(row => row.vaccination_id), [renewal.id]);
+      const shorter = await json(vaccinePath, 201, 'POST', {
+        vaccine_name: 'One-year formulation', antigen: 'Rabies', catalog_item_id: rabiesItem, administered_on: today,
+      }, tech);
+      assert.ok(shorter.due_on < renewal.due_on);
+      assert.deepEqual((await json('recalls?status=open&patient_id=' + biscuit.id)).map(row => row.vaccination_id), [shorter.id]);
     });
 
     await t.test('catalog rule management and a completed dental checkout', async () => {
@@ -143,14 +158,19 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
       const charge = await json(path + '/charges', 201, 'POST', { item_id: dentalItem, level: 'standard', quantity: 1 });
       assert.deepEqual(await json('recalls?patient_id=' + visit.patient_id), []);
       const vaccinePath = 'patients/' + visit.patient_id + '/vaccines';
-      const dhpp = (await json('catalog')).find(item => item.code === 'DHPP');
+      const catalog = await json('catalog');
+      const dhpp = catalog.find(item => item.code === 'DHPP');
+      const rabies3 = catalog.find(item => item.code === 'RABIES-3Y');
       const preserved = await Promise.all([
         json(vaccinePath, 201, 'POST', { vaccine_name: 'Rabies vaccine', antigen: 'Rabies', catalog_item_id: rabiesItem,
-          administered_on: day(today, -14), due_on: day(today, 100) }, tech),
-        json(vaccinePath, 201, 'POST', { vaccine_name: dhpp.description, antigen: 'DHPP',
+          administered_on: visit.local_date, due_on: day(today, 100) }, tech),
+        json(vaccinePath, 201, 'POST', { vaccine_name: dhpp.description, antigen: 'DHPP', appointment_id: visit.id,
           administered_on: day(today, -1), due_on: day(today, 120) }, tech),
       ]);
-      const vaccineCharges = await Promise.all([rabiesItem, dhpp.id].map(item_id =>
+      const previous = await json(vaccinePath, 201, 'POST', {
+        vaccine_name: 'Previous product', catalog_item_id: rabies3.id, administered_on: day(today, -2), due_on: day(today, 140),
+      }, tech);
+      const vaccineCharges = await Promise.all([rabiesItem, dhpp.id, rabies3.id].map(item_id =>
         json(path + '/charges', 201, 'POST', { item_id, level: 'standard', quantity: 1 })));
       await json(path + '/checkout', 201, 'POST', {
         version: visit.version, acknowledge_unsigned: true, charge_ids: [charge.id, ...vaccineCharges.map(row => row.id)], method: 'cash',
@@ -162,9 +182,14 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
         "SELECT ($1::date + interval '12 months')::date::text AS expected", [visit.local_date]);
       assert.equal(recall.due_on, expected);
       assert.equal(recall.rule_id, dental.id);
-      assert.equal(recalls.length, 3);
-      assert.deepEqual(recalls.filter(row => row.vaccination_id).map(row => [row.vaccination_id, row.status, row.due_on]),
+      assert.equal(recalls.length, 5);
+      assert.deepEqual(recalls.filter(row => row.vaccination_id && row.vaccination_id !== previous.id)
+        .map(row => [row.vaccination_id, row.status, row.due_on]),
         preserved.map(row => [row.id, 'open', row.due_on]));
+      assert.equal(recalls.find(row => row.vaccination_id === previous.id).status, 'completed');
+      const invoiceRecall = recalls.find(row => row.catalog_item_id === rabies3.id && !row.vaccination_id);
+      assert.equal(invoiceRecall.status, 'open');
+      assert.ok(invoiceRecall.due_on > previous.due_on);
     });
 
     await t.test('reassigning a rule does not supersede recalls for its old product', async () => {

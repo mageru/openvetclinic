@@ -41,12 +41,12 @@ export async function activeRecallRule(db: PoolClient, itemId: string | null | u
 
 interface NewRecall {
   patientId: string; deceased: boolean; actor: string; title: string; dueOn: string;
-  ruleId?: string; itemId?: string | null; vaccinationId?: string; vaccineName?: string; antigen?: string;
+  ruleId?: string; itemId?: string | null; vaccinationId?: string; administeredOn?: string; vaccineName?: string; antigen?: string;
 }
 export async function createRecall(db: PoolClient, r: NewRecall) {
   if (r.ruleId || r.itemId || r.vaccinationId) {
-    const matches = await db.query<{ id: string; due_on: string }>(`
-      SELECT p.id,p.due_on::text
+    const matches = await db.query<{ id: string; due_on: string; administered_on: string | null }>(`
+      SELECT p.id,p.due_on::text,v.administered_on::text
       FROM scheduling.patient_recall p
       LEFT JOIN clinical.vaccination v
         ON (v.tenant_id,v.location_id,v.id)=(p.tenant_id,p.location_id,p.vaccination_id)
@@ -56,7 +56,9 @@ export async function createRecall(db: PoolClient, r: NewRecall) {
           OR lower(NULLIF(v.antigen,''))=lower($7))
       FOR UPDATE OF p`,
     [...scope, r.patientId, r.itemId ?? null, r.ruleId ?? null, r.vaccineName ?? null, r.antigen ?? null]);
-    if (matches.rows.some(row => row.due_on > r.dueOn)) return;
+    if (matches.rows.some(row => r.administeredOn && row.administered_on
+      ? row.administered_on > r.administeredOn
+      : row.due_on > r.dueOn)) return;
     if (matches.rows.length) {
       const replaced = await db.query<{ id: string }>(`
         UPDATE scheduling.patient_recall SET status='completed',status_reason='Superseded by newer care',resolved_at=now()
@@ -89,10 +91,9 @@ export async function createInvoiceRecalls(db: PoolClient, actor: string, visit:
       LEFT JOIN scheduling.patient_recall p
         ON (p.tenant_id,p.location_id,p.vaccination_id)=(v.tenant_id,v.location_id,v.id) AND p.status='open'
       WHERE (v.tenant_id,v.location_id,v.patient_id)=($1,$2,$3) AND v.due_on IS NOT NULL
-        AND ((v.catalog_item_id=i.id AND (p.id IS NOT NULL OR v.appointment_id=$4))
-          OR (v.catalog_item_id IS NULL AND p.id IS NOT NULL
-            AND lower(v.vaccine_name) IN (lower(i.description),lower(i.code))
-            AND (v.appointment_id=$4 OR v.administered_on BETWEEN $6::date-1 AND $6::date+1)))
+        AND (v.appointment_id=$4 OR v.administered_on=$6::date)
+        AND (v.catalog_item_id=i.id OR (v.catalog_item_id IS NULL AND p.id IS NOT NULL
+          AND lower(v.vaccine_name) IN (lower(i.description),lower(i.code))))
       LIMIT 1`,
     [...scope, visit.patient_id, appointmentId, itemId, visit.visit_date]);
     if (recorded.rowCount) continue;

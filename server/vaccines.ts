@@ -85,10 +85,11 @@ export class VaccinesController {
         UPDATE registry.patient p SET rabies_tag=$3
         WHERE (p.tenant_id,p.id)=($1,$2) AND NOT EXISTS (
           SELECT 1 FROM clinical.vaccination v WHERE (v.tenant_id,v.patient_id)=(p.tenant_id,p.id)
-            AND v.administered_on>$4 AND concat_ws(' ',v.vaccine_name,v.antigen) ~* $5
+            AND v.administered_on>$4 AND v.rabies_tag<>'' AND concat_ws(' ',v.vaccine_name,v.antigen) ~* $5
         )`, [tenant, patientId, v.rabies_tag, v.administered_on, rabiesWord.source]);
       if (dueOn) await createRecall(db, { patientId, deceased, actor: user.id, title: rule?.name ?? v.vaccine_name,
-        dueOn, ruleId: rule?.id, itemId: v.catalog_item_id, vaccinationId: row.id, vaccineName: v.vaccine_name, antigen: v.antigen });
+        dueOn, ruleId: rule?.id, itemId: v.catalog_item_id, vaccinationId: row.id,
+        administeredOn: v.administered_on, vaccineName: v.vaccine_name, antigen: v.antigen });
       await audit(db, user.id, 'vaccination.created', row.id, { metadata: { patient_id: patientId } });
       return row;
     });
