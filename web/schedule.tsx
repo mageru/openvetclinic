@@ -120,11 +120,20 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
   useEffect(() => {
     if (!isTrackingDrag) return;
     function findLaneAt(clientX: number, clientY: number): string | null {
+      const scroller = lanesRef.current;
+      const boardRect = scroller?.getBoundingClientRect();
+      if (boardRect && (clientX < boardRect.left || clientX > boardRect.right || clientY < boardRect.top || clientY > boardRect.bottom)) {
+        return null;
+      }
       for (const lane of boardLanes) {
         const el = laneEls.current[lane.id];
         if (!el) continue;
         const rect = el.getBoundingClientRect();
-        if (clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom) {
+        const left = boardRect ? Math.max(rect.left, boardRect.left) : rect.left;
+        const right = boardRect ? Math.min(rect.right, boardRect.right) : rect.right;
+        const top = boardRect ? Math.max(rect.top, boardRect.top) : rect.top;
+        const bottom = boardRect ? Math.min(rect.bottom, boardRect.bottom) : rect.bottom;
+        if (left < right && top < bottom && clientX >= left && clientX <= right && clientY >= top && clientY <= bottom) {
           return lane.id;
         }
       }
@@ -155,7 +164,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       dragRef.current = null;
       setDrag(null);
       if (!current.active) return;
-      const targetLaneId = findLaneAt(e.clientX, e.clientY) ?? current.hoverLaneId;
+      const targetLaneId = findLaneAt(e.clientX, e.clientY);
       const targetLane = boardLanes.find(l => l.id === targetLaneId);
       if (!targetLane) return;
       const target = dropTargetForLane(current.appointment.status, targetLane);
