@@ -347,10 +347,12 @@ export function ReconciliationScreen({ clinic }: { clinic: Clinic }) {
           setTotals(result.expected); setSaved(true);
         } catch (error) { setError(errorText(error)); } finally { setBusy(false); }
       }}>
-        <label>Business date<input type="date" value={date} onChange={e => { setTotals(undefined); setSaved(false); setDate(e.target.value); }} required /></label>
+        <label>Business date<input type="date" value={date} disabled={busy} onChange={e => {
+          setTotals(undefined); setSaved(false); setError(''); setDate(e.target.value);
+        }} required /></label>
         {totals && <div className="billing-inline">{Object.entries(methods).map(([key, label]) =>
           <span key={key}>{label}: <strong>{money(totals[key], clinic.currency)}</strong></span>)}</div>}
-        <div className="billing-fields"><label>Cash drawer count<input type="number" name="cash" min="0" step=".01" required /></label>
+        <div key={date} className="billing-fields"><label>Cash drawer count<input type="number" name="cash" min="0" step=".01" required /></label>
           <label>Bank deposit total<input type="number" name="deposit" min="0" step=".01" required /></label></div>
         <div><button className="btn primary" disabled={!totals || busy}>Record reconciliation</button></div>
       </form>
