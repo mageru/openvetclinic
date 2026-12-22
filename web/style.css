@@ -233,6 +233,7 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .visit-vitals { border: 1px solid var(--line); border-radius: 8px; margin: 0; min-width: 0; padding: 9px 12px; }
 .visit-vitals legend { font-weight: 750; padding: 0 5px; }
 .visit-vitals .weight-warning { border-color: #a7482f; background: #fff2ee; }
+.addendum-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .detail-panel .panel-head { border-bottom: 1px solid var(--line); }
 .detail-form { padding: 15px 19px; }
 .soap-grid { margin-top: 13px; }

@@ -24,4 +24,33 @@ export const vitalsFields = {
 export type VitalKey = keyof typeof vitalsFields;
 export type Vitals = Partial<Record<VitalKey, number> & { mucous_membranes: string }>;
 
+export const soapSections = ['subjective', 'objective', 'assessment', 'plan'] as const;
+export type SoapSection = (typeof soapSections)[number];
+export type SoapText = Record<SoapSection, string>;
+
+export const examSystems = {
+  general: 'General appearance',
+  eyes_ears: 'Eyes & ears',
+  oral: 'Oral & dental',
+  cardiovascular: 'Cardiovascular',
+  respiratory: 'Respiratory',
+  abdomen: 'Abdomen',
+  skin_coat: 'Skin & coat',
+  musculoskeletal: 'Musculoskeletal',
+  neurologic: 'Neurologic',
+  urogenital: 'Urogenital',
+} as const;
+export const examStatuses = ['normal', 'abnormal', 'not_examined'] as const;
+export type ExamStatus = (typeof examStatuses)[number];
+export type Exam = Record<keyof typeof examSystems, ExamStatus>;
+export const defaultExam = Object.fromEntries(Object.keys(examSystems).map(key => [key, 'normal'])) as Exam;
+
+export interface NoteAddendum {
+  id: string;
+  author_id: string;
+  author_name: string;
+  body: string;
+  signed_at: string;
+}
+
 export const photoDataUrl = /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;

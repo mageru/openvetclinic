@@ -1,6 +1,6 @@
 import type { ClinicBranding } from '../shared/branding.js';
 import type { PaymentMethod, Price } from '../shared/billing.js';
-import type { Vitals } from '../shared/clinical.js';
+import type { Exam, Vitals } from '../shared/clinical.js';
 import type { Permission, PermissionGrant, Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
@@ -223,6 +223,9 @@ export interface Note {
   version: number; subjective: string; objective: string; assessment: string; plan: string;
   weight_kg: string | null; signed_at: string | null; updated_at?: string;
   vitals?: Vitals;
+  exam?: Exam | null;
+  signer_name?: string | null;
+  draft_write_id?: string | null;
 }
 export interface Receipt {
   invoice_id: string; client_id: string; tax_exempt: boolean; balance_due_minor: string;
@@ -278,11 +281,14 @@ export function can(user: AuthUser | undefined, permission: Permission): boolean
   return user ? user.permissions.includes(permission) : true;
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false } = {}): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false, signal }: {
+  passive?: boolean; signal?: AbortSignal;
+} = {}): Promise<T> {
   const payload = body !== undefined ? body : (!['GET', 'HEAD', 'OPTIONS'].includes(method) ? {} : undefined);
   const response = await fetch('/api/v1/' + path, {
     method,
     credentials: 'same-origin',
+    signal,
     headers: {
       ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(passive ? { 'X-OVC-Passive': '1' } : {}),

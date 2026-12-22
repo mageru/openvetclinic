@@ -1,22 +1,13 @@
 import { useEffect, useState } from 'react';
 import { amount, paymentMethods, variance, type Charge, type Estimate, type PaymentMethod } from '../shared/billing.js';
-import { vitalsFields, type VitalKey, type Vitals } from '../shared/clinical.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
-import { isWeightWarning, parseWeight, weightDeviation, weightError } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
-import type { Appointment, AuthUser, Clinic, ClinicBranding, Note, Receipt } from './api.js';
+import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
 import { ChargeEditor } from './billing.js';
-import { useConfirmPatient, usePatientWorkspace } from './patient-context.js';
-import { Alert, Dialog, Icon, PatientBanner, formValues, type WeightReading } from './ui.js';
+import { useConfirmPatient } from './patient-context.js';
+import { SoapNote } from './soap-note.js';
+import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
-
-const soap = [
-  ['subjective', 'Subjective', 'Owner’s concerns and history'],
-  ['objective', 'Objective', 'Physical exam findings and observations'],
-  ['assessment', 'Assessment', 'Clinical impression and working diagnosis'],
-  ['plan', 'Plan', 'Treatment, follow-up and instructions'],
-] as const;
-const blank: Note = { version: 0, subjective: '', objective: '', assessment: '', plan: '', weight_kg: null, signed_at: null };
 
 export function VisitScreen({ id, clinic, user, branding, mode, revision, onChange }: {
   id: string; clinic: Clinic; user: AuthUser; branding?: ClinicBranding; mode: 'visit' | 'checkout'; revision: number; onChange: () => void;
@@ -49,7 +40,7 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
       <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species} status={appointment.status}
         revision={identityRevision + checkoutRevision + focused} chartLink={can(user, 'clinical.read')}
         showDetails={can(user, 'clients.read') && (user.role !== 'accounting' || patientRegistryPermissions.some(permission => can(user, permission)))} />
-      {mode === 'visit' ? <div className="billing-stack"><Notes appointment={appointment} user={user} onSave={() => refreshIdentity(value => value + 1)} />
+      {mode === 'visit' ? <div className="billing-stack"><SoapNote appointment={appointment} user={user} clinic={clinic} onSave={() => refreshIdentity(value => value + 1)} />
         {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
         : <Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
           revision={checkoutRevision + focused} onPaid={() => {
@@ -57,118 +48,6 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
         }} />}
     </>}
   </>;
-}
-
-function Notes({ appointment, user, onSave }: { appointment: Appointment; user: AuthUser; onSave: () => void }) {
-  const [note, setNote] = useState<Note>();
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState(false);
-  const [message, setMessage] = useState('');
-  const [dirty, setDirty] = useState(false);
-  const [storageError, setStorageError] = useState(false);
-  const [conflict, setConflict] = useState('');
-  const [previousWeight, setPreviousWeight] = useState<WeightReading | null>(null);
-  const canWrite = can(user, 'clinical.write');
-  const canSign = can(user, 'clinical.sign');
-  const { recentlySwitched } = usePatientWorkspace();
-  const path = 'appointments/' + appointment.id + '/visit';
-  const draftKey = 'ovc:soap:' + user.id + ':' + appointment.id;
-  useNavigationWarning(dirty, storageError
-    ? 'Your SOAP edits could not be kept in this tab. Leave and lose them?'
-    : 'Your SOAP edits are not saved to the visit record. Leave and keep them in this tab?');
-  useEffect(() => {
-    let current = true;
-    const local = canWrite ? readDraft<Note>(draftKey) : null;
-    if (local) { setNote(local); setDirty(true); }
-    api<{ note: Note | null; previous_weight?: WeightReading }>(path).then(row => {
-      if (!current) return;
-      setPreviousWeight(row.previous_weight ?? null);
-      const saved = row.note ?? blank;
-      if (!local) setNote(saved);
-      else if (saved.version !== local.version || saved.signed_at) {
-        setConflict('The server note has changed. Your local text is preserved below. Copy it before opening the saved version.');
-      }
-    })
-      .catch(e => { if (current) setError(errorText(e)); });
-    return () => { current = false; };
-  }, [path, draftKey, canWrite]);
-  function edit(next: Note) {
-    if (!canWrite) return;
-    setMessage(''); setNote(next); setDirty(true);
-    setStorageError(!writeDraft(draftKey, next));
-  }
-  async function save(sign: boolean) {
-    if (!note || conflict || !canWrite) return;
-    const weight = note.weight_kg?.trim();
-    if (weight && parseWeight(weight) === null) { setError(weightError); setConfirm(false); return; }
-    setMessage(''); setError(''); setBusy(true);
-    try {
-      setNote(await api<Note>(path + '/note', 'PUT', { ...note, sign, weight_kg: weight || null }));
-      writeDraft(draftKey);
-      setDirty(false); setStorageError(false);
-      setMessage(sign ? 'Note signed and locked.' : 'Draft saved.');
-      onSave();
-    } catch (e) { setError(errorText(e)); } finally { setBusy(false); setConfirm(false); }
-  }
-  if (!note) return error ? <Alert error={error} /> : <p role="status">Loading note…</p>;
-  const locked = Boolean(note.signed_at) || !canWrite;
-  const weight = note.weight_kg ? parseWeight(note.weight_kg) : null;
-  const priorKg = previousWeight ? Number(previousWeight.weight_kg) : null;
-  const warn = weight !== null && priorKg !== null && isWeightWarning(weight, priorKg);
-  function editVital(key: keyof Vitals, value: string) {
-    const vitals = { ...note!.vitals };
-    if (!value) delete vitals[key];
-    else if (key === 'mucous_membranes') vitals.mucous_membranes = value;
-    else vitals[key] = Number(value);
-    edit({ ...note!, vitals });
-  }
-  return <section className="panel detail-panel">
-    <div className="panel-head"><div><h2>SOAP note</h2><p>Clinical observations, assessment and plan</p></div>
-      <span className={'note-state' + (note.signed_at ? ' signed' : '')}>{note.signed_at ? 'Signed · locked' : note.version ? 'Draft' : 'New draft'}</span></div>
-    <form className="detail-form" onSubmit={e => { e.preventDefault(); void save(false); }}>
-      {!canWrite && <p className="reconnecting" role="status">Read-only view. Your role can review clinical notes but cannot edit them.</p>}
-      {canWrite && !canSign && !note.signed_at && <p className="reconnecting" role="status">You can save drafts and vitals. Only veterinarians or admins can sign and lock SOAP notes.</p>}
-      <fieldset className="visit-vitals"><legend>Vitals</legend>
-        <div className="billing-fields">
-          <label>Weight (kg)<input type="text" inputMode="decimal" maxLength={12}
-            value={note.weight_kg ?? ''} readOnly={locked || busy} className={warn ? 'weight-warning' : undefined}
-            aria-describedby={warn ? 'weight-deviation' : undefined}
-            onChange={e => edit({ ...note, weight_kg: e.target.value || null })} /></label>
-          {(Object.keys(vitalsFields) as VitalKey[]).map(key => {
-            const { label, min, max, step } = vitalsFields[key];
-            return <label key={key}>{label}<input type="number" min={min} max={max} step={step}
-              value={note.vitals?.[key] ?? ''} readOnly={locked || busy} onChange={e => editVital(key, e.target.value)} /></label>;
-          })}
-          <label>Mucous membranes<input maxLength={100} value={note.vitals?.mucous_membranes ?? ''} readOnly={locked || busy}
-            onChange={e => editVital('mucous_membranes', e.target.value)} /></label>
-        </div>
-        {warn && previousWeight && <p className="reconnecting" id="weight-deviation" role="alert">
-          Weight changed by {weightDeviation(weight, priorKg).toFixed(1)}% from {priorKg} kg on {formatDay(previousWeight.date)}. Verify the weight and units.
-        </p>}
-      </fieldset>
-      <div className="soap-grid">{soap.map(([key, label, hint]) => <label key={key}>{label}<small>{hint}</small>
-        <textarea rows={4} maxLength={12000} value={note[key]} readOnly={locked || busy}
-          onChange={e => edit({ ...note, [key]: e.target.value })} /></label>)}</div>
-      <Alert error={conflict || error} />{message && <p className="success" role="status">{message}</p>}
-      {dirty && !conflict && <p className="reconnecting" role="status">{storageError
-        ? 'Unsaved edits could not be kept in this tab. Save before leaving.'
-        : 'Unsaved edits are kept in this tab. Save draft to add them to the visit record.'}</p>}
-      {conflict && <button className="btn" type="button" onClick={() => {
-        if (window.confirm('Discard the local draft and reopen the saved note?')) { writeDraft(draftKey); location.reload(); }
-      }}>Open saved note</button>}
-      {!note.signed_at && canWrite && <div className="detail-actions"><button className="btn" disabled={busy || Boolean(conflict)}>Save draft</button>
-        {canSign && <button className="btn primary" type="button" disabled={busy || Boolean(conflict) || !soap.some(([key]) => note[key].trim())}
-          onClick={e => { if (e.currentTarget.form?.reportValidity()) setConfirm(true); }}><Icon name="check" /> Sign note</button>}</div>}
-    </form>
-    {confirm && <Dialog title={'Sign ' + appointment.patient + '’s note?'}
-      hint={(recentlySwitched(appointment.patient_id) ? 'You switched patients within the last 60 seconds. Confirm this is the correct patient. ' : '')
-        + 'Signing locks the note against further changes.'}
-      onClose={() => { if (!busy) setConfirm(false); }}><div className="dialog-actions">
-        <button className="btn" disabled={busy} onClick={() => setConfirm(false)}>Keep draft</button>
-        <button className="btn primary" disabled={busy} onClick={() => save(true)}>Sign and lock</button>
-      </div></Dialog>}
-  </section>;
 }
 
 type Line = { id: number; description: string; quantity: string; price: string; reason: string };

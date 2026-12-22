@@ -1,0 +1,255 @@
+import { useEffect, useState } from 'react';
+import { defaultExam, examSystems, examStatuses, vitalsFields, type ExamStatus, type NoteAddendum, type SoapText, type VitalKey, type Vitals } from '../shared/clinical.js';
+import { isWeightWarning, parseWeight, weightDeviation } from '../shared/weight.js';
+import { api, can, errorText, formatDay, formatTime, type Appointment, type AuthUser, type Clinic, type Note } from './api.js';
+import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
+import { usePatientWorkspace } from './patient-context.js';
+import { useSoapDraft } from './soap-draft.js';
+import { Alert, Dialog, Icon, type WeightReading } from './ui.js';
+
+const sections = [
+  ['subjective', 'Subjective', 'Owner’s concerns and history'],
+  ['objective', 'Objective', 'Physical exam findings and observations'],
+  ['assessment', 'Assessment', 'Clinical impression and working diagnosis'],
+  ['plan', 'Plan', 'Treatment, follow-up and instructions'],
+] as const;
+const blank: Note = { version: 0, subjective: '', objective: '', assessment: '', plan: '', weight_kg: null, signed_at: null };
+const examLabels: Record<ExamStatus, string> = { normal: 'Normal', abnormal: 'Abnormal', not_examined: 'Not examined' };
+type VisitRecord = { note: Note | null; previous_weight?: WeightReading; addenda?: NoteAddendum[] };
+
+export function SoapNote({ appointment, user, clinic, onSave }: {
+  appointment: Appointment; user: AuthUser; clinic: Clinic; onSave: () => void;
+}) {
+  const path = 'appointments/' + appointment.id + '/visit';
+  const prefix = 'ovc:' + user.id + ':clinical:' + user.tenant_id + ':' + user.location_id + ':' + appointment.id + ':';
+  const canWrite = can(user, 'clinical.write');
+  const canSign = canWrite && can(user, 'clinical.sign');
+  const canManageTemplates = can(user, 'clinical.templates.manage');
+  const { recentlySwitched } = usePatientWorkspace();
+  const [record, setRecord] = useState<VisitRecord>();
+  const [loadError, setLoadError] = useState('');
+  const [template, setTemplate] = useState<SoapText>();
+  const [templateError, setTemplateError] = useState('');
+  const [editingTemplate, setEditingTemplate] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [toolMessage, setToolMessage] = useState('');
+  const draft = useSoapDraft(path, prefix + 'soap:', 'ovc:soap:' + user.id + ':' + appointment.id, canWrite, confirm, onSave);
+  const { load } = draft;
+  useEffect(() => {
+    let live = true;
+    api<VisitRecord>(path).then(value => { if (live) setRecord(value); })
+      .catch(e => { if (live) setLoadError(errorText(e)); });
+    return () => { live = false; };
+  }, [path]);
+  useEffect(() => {
+    if (record) load(record.note ?? blank);
+  }, [load, record]);
+  useEffect(() => {
+    if (!canWrite && !canManageTemplates) return;
+    let live = true;
+    api<SoapText>(path + '/template', 'GET', undefined, { passive: true })
+      .then(value => { if (live) setTemplate(value); })
+      .catch(e => { if (live) setTemplateError(errorText(e)); });
+    return () => { live = false; };
+  }, [canManageTemplates, canWrite, path, appointment.type_id]);
+  async function openSaved() {
+    if (!window.confirm('Discard this local draft and open the saved note?')) return;
+    try {
+      const fresh = await api<VisitRecord>(path);
+      draft.openSaved(fresh.note ?? blank);
+      setRecord(fresh);
+    } catch (e) { setLoadError(errorText(e)); }
+  }
+  const { note } = draft;
+  if (!note) return loadError ? <Alert error={loadError} /> : <p role="status">Loading note…</p>;
+  const locked = Boolean(note.signed_at) || !canWrite;
+  const editingLocked = locked || draft.busy || draft.signing;
+  const currentExam = note.exam ?? (locked ? null : defaultExam);
+  const previousWeight = record?.previous_weight;
+  const weight = note.weight_kg ? parseWeight(note.weight_kg) : null;
+  const priorKg = previousWeight ? Number(previousWeight.weight_kg) : null;
+  const warn = weight !== null && priorKg !== null && isWeightWarning(weight, priorKg);
+  function edit(next: Note) {
+    if (editingLocked) return;
+    setToolMessage('');
+    draft.edit({ ...next, exam: next.exam ?? defaultExam });
+  }
+  function editVital(key: keyof Vitals, value: string) {
+    const vitals = { ...note!.vitals };
+    if (!value) delete vitals[key];
+    else if (key === 'mucous_membranes') vitals.mucous_membranes = value;
+    else vitals[key] = Number(value);
+    edit({ ...note!, vitals });
+  }
+  function append(text: Partial<SoapText>) {
+    const next = { ...note! };
+    for (const [key] of sections) {
+      if (text[key]) next[key] += (next[key] ? '\n' : '') + text[key];
+      if (next[key].length > 12000) { setToolMessage('This text would exceed the section limit. Shorten the section before inserting it.'); return; }
+    }
+    edit(next);
+  }
+  function insertVitals() {
+    const values = weight === null ? [] : ['Weight: ' + weight + ' kg'];
+    for (const key of Object.keys(vitalsFields) as VitalKey[]) {
+      const value = note?.vitals?.[key];
+      if (value != null) values.push(vitalsFields[key].label + ': ' + value);
+    }
+    if (note?.vitals?.mucous_membranes) values.push('Mucous membranes: ' + note.vitals.mucous_membranes);
+    if (values.length) append({ objective: values.join('; ') + '.' });
+    else setToolMessage('Record weight or vitals before inserting them.');
+  }
+  return <section className="panel detail-panel">
+    <div className="panel-head"><div><h2>SOAP note</h2><p>Clinical observations, assessment and plan</p></div>
+      <span className={'note-state' + (note.signed_at ? ' signed' : '')}>{note.signed_at ? 'Signed · locked' : note.version ? 'Draft' : 'New draft'}</span></div>
+    <form className="detail-form" onSubmit={e => { e.preventDefault(); void draft.save('manual'); }}>
+      {!canWrite && <p className="reconnecting" role="status">Read-only view. Your role can review clinical notes but cannot edit them.</p>}
+      {canWrite && !canSign && !note.signed_at && <p className="reconnecting" role="status">You can save drafts and vitals, but do not have permission to sign SOAP notes.</p>}
+      {note.signed_at && <p>Signed by <strong>{note.signer_name ?? 'Unknown clinician'}</strong> · <RecordTime value={note.signed_at} clinic={clinic} />. The original record cannot be edited.</p>}
+      {(!locked || canManageTemplates) && <div className="billing-inline">
+        {!locked && <button type="button" className="btn" disabled={!template || editingLocked}
+          onClick={() => { if (template) append(template); }}>Insert {appointment.type} template</button>}
+        {canManageTemplates && <button type="button" className="btn" disabled={!template}
+          onClick={() => setEditingTemplate(true)}>Manage template</button>}
+      </div>}
+      <Alert error={templateError} />
+      <fieldset className="visit-vitals"><legend>Vitals</legend>
+        <div className="billing-fields">
+          <label>Weight (kg)<input type="text" inputMode="decimal" maxLength={12}
+            value={note.weight_kg ?? ''} readOnly={editingLocked} className={warn ? 'weight-warning' : undefined}
+            aria-describedby={warn ? 'weight-deviation' : undefined}
+            onChange={e => edit({ ...note, weight_kg: e.target.value || null })} /></label>
+          {(Object.keys(vitalsFields) as VitalKey[]).map(key => {
+            const { label, min, max, step } = vitalsFields[key];
+            return <label key={key}>{label}<input type="number" min={min} max={max} step={step}
+              value={note.vitals?.[key] ?? ''} readOnly={editingLocked} onChange={e => editVital(key, e.target.value)} /></label>;
+          })}
+          <label>Mucous membranes<input maxLength={100} value={note.vitals?.mucous_membranes ?? ''} readOnly={editingLocked}
+            onChange={e => editVital('mucous_membranes', e.target.value)} /></label>
+        </div>
+        {warn && previousWeight && <p className="reconnecting" id="weight-deviation" role="alert">
+          Weight changed by {weightDeviation(weight, priorKg).toFixed(1)}% from {priorKg} kg on {formatDay(previousWeight.date)}. Verify the weight and units.
+        </p>}
+      </fieldset>
+      <fieldset className="visit-vitals"><legend>Body-system exam</legend>
+        {!locked && <p className="muted">Systems default to normal. Record exceptions or mark any systems not examined.</p>}
+        {currentExam ? <div className="billing-fields">
+          {(Object.keys(examSystems) as (keyof typeof examSystems)[]).map(key => <label key={key}>{examSystems[key]}
+            <select value={currentExam[key]} disabled={editingLocked}
+              onChange={e => edit({ ...note, exam: { ...currentExam, [key]: e.target.value as ExamStatus } })}>
+              {examStatuses.map(status => <option key={status} value={status}>{examLabels[status]}</option>)}
+            </select></label>)}
+        </div> : <p className="muted">No structured exam was recorded.</p>}
+      </fieldset>
+      {!locked && <div className="billing-inline">
+        <span className="muted">Quick text</span>
+        <button type="button" className="btn compact" disabled={editingLocked} onClick={() =>
+          append({ subjective: [appointment.patient, appointment.species, appointment.breed].filter(Boolean).join(' · ') + '.' })}>Patient details → Subjective</button>
+        <button type="button" className="btn compact" disabled={editingLocked} onClick={insertVitals}>Recorded vitals → Objective</button>
+        <button type="button" className="btn compact" disabled={editingLocked} onClick={() => append({ plan: 'Follow-up date:\nReturn precautions:' })}>Follow-up prompts → Plan</button>
+      </div>}
+      {toolMessage && <p role="status" className="reconnecting">{toolMessage}</p>}
+      <div className="soap-grid">{sections.map(([key, label, hint]) => <label key={key}>{label}<small>{hint}</small>
+        <textarea rows={4} maxLength={12000} value={note[key]} readOnly={editingLocked}
+          onChange={e => edit({ ...note, [key]: e.target.value })} /></label>)}</div>
+      <Alert error={draft.conflict || draft.error || loadError} />
+      {draft.message && !draft.dirty && <p className="success" role="status">{draft.message}</p>}
+      {draft.dirty && !draft.conflict && <p className="reconnecting" role="status">{draft.saving ? 'Saving draft…' : draft.storageError
+        ? 'This browser could not keep these changes. Save before leaving.'
+        : 'Unsaved edits are kept in this browser until they can sync.'}</p>}
+      {draft.conflict && <button className="btn" type="button" onClick={openSaved}>Open saved note</button>}
+      {draft.otherKeys.length > 0 && <div className="billing-inline">{draft.otherKeys.map((key, index) => <button type="button"
+        className="btn" key={key} disabled={draft.saving} onClick={() => draft.chooseKey(key)}>Open recovered draft {index + 1}</button>)}</div>}
+      {!locked && <div className="detail-actions"><button className="btn" disabled={draft.saving || Boolean(draft.conflict)}>Save draft</button>
+        {canSign && <button className="btn primary" type="button" disabled={draft.saving || draft.signing || Boolean(draft.conflict) || !sections.some(([key]) => note[key].trim())}
+          onClick={e => { if (e.currentTarget.form?.reportValidity()) setConfirm(true); }}><Icon name="check" /> Sign note</button>}</div>}
+    </form>
+    {confirm && <Dialog title={'Sign ' + appointment.patient + '’s note?'}
+      hint={(recentlySwitched(appointment.patient_id) ? 'You switched patients within the last 60 seconds. Confirm this is the correct patient. ' : '')
+        + 'Review the exam defaults before signing. Signing locks the note; corrections are recorded as addenda.'}
+      onClose={() => { if (!draft.busy) setConfirm(false); }}><div className="dialog-actions">
+        <button className="btn" disabled={draft.busy} onClick={() => setConfirm(false)}>Keep draft</button>
+        <button className="btn primary" disabled={draft.saving} onClick={async () => { await draft.save('sign'); setConfirm(false); }}>Sign and lock</button>
+      </div></Dialog>}
+    {editingTemplate && template && <TemplateDialog path={path} type={appointment.type} template={template}
+      onClose={() => setEditingTemplate(false)} onSaved={value => { setTemplate(value); setEditingTemplate(false); setToolMessage('Clinic SOAP template saved.'); }} />}
+    {note.signed_at && <Addenda path={path} draftKey={prefix + 'addendum'} clinic={clinic} appointment={appointment}
+      initial={record?.addenda ?? []} canSign={canSign} />}
+  </section>;
+}
+
+function RecordTime({ value, clinic }: { value: string; clinic: Clinic }) {
+  return <time dateTime={value}>{formatDay(value, clinic.time_zone)} at {formatTime(value, clinic)}</time>;
+}
+
+function TemplateDialog({ path, type, template, onClose, onSaved }: {
+  path: string; type: string; template: SoapText; onClose: () => void; onSaved: (value: SoapText) => void;
+}) {
+  const [value, setValue] = useState(template);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return <Dialog title={type + ' SOAP template'}
+    hint="This template is available to the clinic for this visit type. Changes do not alter existing notes."
+    onClose={() => { if (!busy) onClose(); }}>
+    <form className="billing-stack" onSubmit={async e => {
+      e.preventDefault(); setBusy(true); setError('');
+      try { onSaved(await api<SoapText>(path + '/template', 'PUT', value)); }
+      catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    }}>
+      <div className="soap-grid">{sections.map(([key, label]) => <label key={key}>{label}
+        <textarea rows={3} maxLength={12000} readOnly={busy} value={value[key]} onChange={e => setValue({ ...value, [key]: e.target.value })} />
+      </label>)}</div>
+      <Alert error={error} />
+      <div className="dialog-actions"><button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={busy}>Save clinic template</button></div>
+    </form>
+  </Dialog>;
+}
+
+function Addenda({ path, draftKey, clinic, appointment, initial, canSign }: {
+  path: string; draftKey: string; clinic: Clinic; appointment: Appointment; initial: NoteAddendum[]; canSign: boolean;
+}) {
+  const [posted, setPosted] = useState<NoteAddendum[]>([]);
+  const addenda = [...initial, ...posted.filter(item => !initial.some(entry => entry.id === item.id))];
+  const [draft, setDraft] = useState(() => (canSign ? readDraft<{ id: string; body: string }>(draftKey, true) : undefined)
+    ?? { id: crypto.randomUUID(), body: '' });
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [storageError, setStorageError] = useState(false);
+  useNavigationWarning(storageError && Boolean(draft.body), 'Your addendum could not be kept in this browser. Leave and lose it?');
+  const restored = draft.body && !addenda.some(entry => entry.id === draft.id);
+  return <div className="detail-form billing-stack">
+    <h3>Legal addenda</h3>
+    {addenda.length ? addenda.map(entry => <article className="visit-vitals" key={entry.id}>
+      <strong>{entry.author_name}</strong> · <RecordTime value={entry.signed_at} clinic={clinic} />
+      <p className="addendum-body">{entry.body}</p>
+    </article>) : <p className="muted">No addenda have been signed.</p>}
+    {canSign && <div><button className="btn" onClick={() => {
+      if (!restored) setDraft({ id: crypto.randomUUID(), body: '' });
+      setVisible(true);
+    }}>{restored ? 'Resume addendum draft' : 'Add addendum'}</button></div>}
+    {visible && <Dialog title={'Add an addendum to ' + appointment.patient + '’s note'}
+      hint="Signing appends this correction to the legal record without changing the original note."
+      onClose={() => { if (!busy) setVisible(false); }}>
+      <form className="billing-stack" onSubmit={async e => {
+        e.preventDefault(); setBusy(true); setError('');
+        try {
+          const entry = await api<NoteAddendum>(path + '/addenda', 'POST', draft, { signal: AbortSignal.timeout(12000) });
+          setPosted(all => [...all, entry]);
+          writeDraft(draftKey, undefined, true);
+          setDraft({ id: crypto.randomUUID(), body: '' }); setVisible(false);
+        } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+      }}>
+        <label>Addendum<textarea rows={5} required maxLength={12000} readOnly={busy} value={draft.body}
+          onChange={e => {
+            const next = { ...draft, body: e.target.value };
+            setDraft(next); setStorageError(!writeDraft(draftKey, next.body ? next : undefined, true));
+          }} /></label>
+        <Alert error={error || (storageError ? 'This browser could not keep the addendum draft.' : '')} />
+        <div className="dialog-actions"><button type="button" className="btn" disabled={busy} onClick={() => setVisible(false)}>Close</button>
+          <button className="btn primary" disabled={busy || !draft.body.trim()}>Sign addendum</button></div>
+      </form>
+    </Dialog>}
+  </div>;
+}
