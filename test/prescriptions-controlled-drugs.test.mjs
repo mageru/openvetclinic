@@ -98,6 +98,15 @@ test('issuing prescriptions, dose checks and witnessed controlled drug ledger', 
       assert.match(noRange.warnings.join(), /No verified dose range/);
     });
 
+    await t.test('feline enrofloxacin percentage w/v is converted to mg before checking the daily limit', async () => {
+      const liquid = { ...rx, strength: '2.27', strength_unit: '%', dose: '1', dose_unit: 'mL',
+        weight_kg: '4.54', quantity: '2', quantity_unit: 'mL' };
+      await json(rxPath(cat.id), 201, 'POST', liquid);
+      assert.match((await json(rxPath(cat.id), 409, 'POST', { ...liquid, dose: '1.01' })).message, /feline maximum/);
+      assert.match((await json(rxPath(cat.id), 409, 'POST', { ...liquid, dose_unit: 'drops' })).message,
+        /weight and a dose convertible to mg/);
+    });
+
     await t.test('hyphenated NSAID allergy blocks a recognized drug class member', async () => {
       await json(patientPath(dog.id) + '/chart/entries', 201, 'POST', {
         kind: 'allergy', title: 'Non-steroidal anti-inflammatory drugs', occurred_on: today,

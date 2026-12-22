@@ -127,7 +127,8 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
       {writer && <fieldset disabled={busy} className="visit-vitals"><legend>Prescription directions</legend>
         <div className="form-grid" onChange={clearCalculation}>
           <label>Strength<input name="strength" inputMode="decimal" required onBlur={e => { e.target.value = normalizeInput(e.target.value); }} /></label>
-          <label>Strength unit<select name="strength_unit"><Options values={strengthUnits} /></select></label>
+          <label>Strength unit<select name="strength_unit">{strengthUnits.map(unit =>
+            <option key={unit} value={unit}>{unit === '%' ? '% (weight/volume)' : unit}</option>)}</select></label>
           <label>Dose per administration<input inputMode="decimal" required value={dose} onChange={e => setDose(e.target.value)}
             onBlur={e => setDose(normalizeInput(e.target.value))} /></label>
           <label>Dose unit<select value={doseUnit} onChange={e => setDoseUnit(e.target.value)}><Options values={doseUnits} /></select></label>

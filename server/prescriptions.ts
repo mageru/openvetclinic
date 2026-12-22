@@ -49,12 +49,23 @@ function decimalProduct(a: string, b: string) {
   return (digits.slice(0, -12) + '.' + digits.slice(-12)).replace(/\.?0+$/, '');
 }
 
+const milligramsPerMassUnit: Partial<Record<Prescription['dose_unit'], number>> = {
+  mg: 1, micrograms: 0.001, g: 1000,
+};
+const concentrationConversions: Partial<Record<Prescription['strength_unit'], { doseUnit: Prescription['dose_unit']; factor: number }>> = {
+  'mg/mL': { doseUnit: 'mL', factor: 1 },
+  'micrograms/mL': { doseUnit: 'mL', factor: 0.001 },
+  '%': { doseUnit: 'mL', factor: 10 },
+  'mg/tablet': { doseUnit: 'tablets', factor: 1 },
+  'mg/capsule': { doseUnit: 'capsules', factor: 1 },
+};
+
 function doseInMilligrams(input: Prescription) {
-  const massFactors = { mg: 1, micrograms: 0.001, g: 1000 };
-  if (Object.hasOwn(massFactors, input.dose_unit)) return Number(input.dose) * massFactors[input.dose_unit as keyof typeof massFactors];
-  const denominator = ({ mL: 'mL', tablets: 'tablet', capsules: 'capsule' } as Record<string, string>)[input.dose_unit];
-  if (input.strength_unit === 'mg/' + denominator) return Number(input.dose) * Number(input.strength);
-  if (input.strength_unit === 'micrograms/' + denominator) return Number(input.dose) * Number(input.strength) / 1000;
+  const dose = Number(input.dose);
+  const massFactor = milligramsPerMassUnit[input.dose_unit];
+  if (massFactor !== undefined) return dose * massFactor;
+  const conversion = concentrationConversions[input.strength_unit];
+  if (conversion?.doseUnit === input.dose_unit) return dose * (Number(input.strength) * conversion.factor);
 }
 
 async function patient(db: PoolClient, patientId: string, lock = false) {
