@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { amount, catalogKinds, estimateLines, feeLevels, range, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
 import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic } from './api.js';
-import { Alert, PatientBanner } from './ui.js';
+import { Alert, Dialog, PatientBanner } from './ui.js';
 
 const levelLabel = (level: FeeLevel) => ({ standard: 'Standard', after_hours: 'After hours', staff: 'Staff', shelter: 'Shelter / rescue' })[level];
 const cents = (input: FormData, key: string) => Math.round(Number(input.get(key)) * 100);
@@ -259,6 +259,7 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [adjustments, setAdjustments] = useState(false);
+  const [duplicate, setDuplicate] = useState<{ description: string; add: () => void }>();
   const path = 'appointments/' + appointment.id + '/charges';
   useEffect(() => {
     let current = true;
@@ -299,10 +300,15 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
       </form>}
       <form className="billing-stack" onSubmit={e => {
         const data = formData(e);
+        if (busy || duplicate) return;
         const form = e.currentTarget;
-        void mutate('', { item_id: data.get('item'), level, quantity: Number(data.get('quantity')),
+        const item_id = data.get('item');
+        const add = () => void mutate('', { item_id, level, quantity: Number(data.get('quantity')),
           ...(adjustments ? { override: { unit_price_minor: cents(data, 'price'), reason: data.get('reason') } } : {}),
         }, () => { form.reset(); setAdjustments(false); });
+        const existing = charges.find(row => row.item_id === item_id);
+        if (existing) setDuplicate({ description: existing.price.description, add });
+        else add();
       }}>
         <div className="billing-fields"><LevelSelect value={level} onChange={setLevel} />
           <label>Completed catalog item<select name="item" required defaultValue="" key={level}>
@@ -314,6 +320,14 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
         <div><button className="btn" disabled={busy}>Add completed charge</button></div>
       </form>
     </div>}
+    {duplicate && <Dialog title="Add another charge for this item?"
+      hint={duplicate.description + ' is already charged on this visit. Add another charge only if this is additional completed work.'}
+      onClose={() => setDuplicate(undefined)}>
+      <div className="dialog-actions">
+        <button type="button" className="btn" autoFocus onClick={() => setDuplicate(undefined)}>Cancel</button>
+        <button type="button" className="btn primary" onClick={() => { setDuplicate(undefined); duplicate.add(); }}>Add another charge</button>
+      </div>
+    </Dialog>}
   </section>;
 }
 
