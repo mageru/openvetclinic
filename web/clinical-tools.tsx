@@ -9,6 +9,50 @@ type Discharge = Document & { recipient: string | null; delivery_status: 'sent' 
 type Documents = { consent: Consent[]; discharge: Discharge[]; email: string };
 const kinds: Record<string, string> = { surgery: 'Surgery', anesthesia: 'Anesthesia', euthanasia: 'Euthanasia', discharge: 'Home care' };
 
+export function DocumentTemplatesScreen() {
+  const [templates, setTemplates] = useState<Template[]>([]);
+  const [draft, setDraft] = useState<Template>();
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const path = 'clinical-document-templates';
+  useEffect(() => {
+    let active = true;
+    api<Template[]>(path).then(data => { if (active) setTemplates(data); })
+      .catch(e => { if (active) setError(errorText(e)); });
+    return () => { active = false; };
+  }, []);
+  return <>
+    <header className="page-head"><div><div className="eyebrow">CLINIC SETTINGS</div>
+      <h1>Clinical templates</h1><p>Edit clinic-wide language for consent forms and discharge instructions.</p></div></header>
+    <section className="panel chart-card">
+      <Alert error={error} />
+      {message && <p className="success" role="status">{message}</p>}
+      <label>Template<select value={draft?.kind ?? ''} disabled={busy || !templates.length} onChange={event => {
+        setDraft(templates.find(t => t.kind === event.target.value)); setError(''); setMessage('');
+      }}><option value="">Choose a template</option>{templates.map(t =>
+        <option key={t.kind} value={t.kind}>{kinds[t.kind]}</option>)}</select></label>
+      {draft && <form onSubmit={async event => {
+        event.preventDefault();
+        setBusy(true); setError(''); setMessage('');
+        try {
+          const saved = await api<Template>(path + '/' + draft.kind, 'PUT', draft);
+          setTemplates(items => items.map(t => t.kind === saved.kind ? saved : t));
+          setDraft(saved); setMessage('Clinic template updated.');
+        } catch (e) { setError(errorText(e)); }
+        finally { setBusy(false); }
+      }}>
+        <p className="muted">Use generic text only. Keep patient-specific information in the visit.</p>
+        <label>Title<input name="title" required maxLength={100} disabled={busy}
+          value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} /></label>
+        <label>Template text<textarea required rows={8} maxLength={12000} disabled={busy}
+          value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} /></label>
+        <div className="form-actions"><button className="btn primary" disabled={busy}>Save template</button></div>
+      </form>}
+    </section>
+  </>;
+}
+
 export function VisitDocuments({ appointmentId, patient, kind, clinic, user }: {
   appointmentId: string; patient: string; kind: 'consent' | 'discharge'; clinic: Clinic; user: AuthUser;
 }) {
@@ -72,14 +116,6 @@ export function VisitDocuments({ appointmentId, patient, kind, clinic, user }: {
           <textarea rows={8} required maxLength={12000} value={draft.body} onChange={e => setDraft({ ...draft, body: e.target.value })} />
         </label>
         <div className="form-actions">
-          {can(user, 'clinical.templates.manage') && <button type="button" className="btn" disabled={busy || !draft.title.trim() || !draft.body.trim()}
-            onClick={() => {
-              if (!window.confirm('Replace this clinic-wide template? Use generic text only, without patient information.')) return;
-              void act(async () => {
-                const saved = await api<Template>('clinical-document-templates/' + draft.kind, 'PUT', draft);
-                setTemplates(templates.map(t => t.kind === saved.kind ? saved : t)); setDraft(saved); setMessage('Clinic template updated.');
-              });
-            }}>Save as clinic template</button>}
           <button className="btn primary" disabled={busy}>{kind === 'consent' ? 'Prepare consent form' : 'Save instructions'}</button>
         </div>
       </form>}</>}

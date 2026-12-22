@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { publicMessageOrigin } from './appointment-message-links.js';
-import { CurrentUser, Public, RequirePermission, type AuthUser } from './auth.js';
+import { CurrentUser, Public, RequireAnyPermission, RequirePermission, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
 import { escapeHtml } from './message-presentation.js';
 import { clinicalPdf } from './pdf.js';
@@ -41,7 +41,7 @@ function tokenHash(token: string) {
 
 @Controller('clinical-document-templates')
 export class DocumentTemplatesController {
-  @RequirePermission('clinical.read')
+  @RequireAnyPermission('clinical.read', 'clinical.templates.manage')
   @Get()
   async list() {
     return transaction(async db => {

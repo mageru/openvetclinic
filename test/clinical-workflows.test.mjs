@@ -44,7 +44,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
     const login = async name => (await request('auth/login', null, 200, 'POST', {
       email: name + '@willowcreek.vet', password: 'demo1234',
     })).res.headers.get('set-cookie').split(';')[0];
-    const [cookie, tech, vet, reception, kennel] = await Promise.all(['admin', 'jamie', 'maya', 'avery', 'sam'].map(login));
+    const [cookie, tech, vet, reception, kennel, manager] = await Promise.all(['admin', 'jamie', 'maya', 'avery', 'sam', 'manager'].map(login));
     const { data: { today } } = await request('clinic', cookie);
     const { data: appointments } = await request('appointments?date=' + today, cookie);
     const visit = appointments.find(row => row.status === 'ready_for_checkout');
@@ -58,6 +58,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
     await t.test('template changes cannot alter the consent a client reviews and signs', async () => {
       await request(docs, null, 401);
       await request(docs, reception, 403);
+      await request('clinical-document-templates', reception, 403);
       const { data: templates } = await request('clinical-document-templates', tech);
       assert.deepEqual(templates.map(row => row.kind), ['anesthesia', 'surgery', 'euthanasia', 'discharge']);
       const formInput = { kind: 'surgery', title: 'Surgery consent', body: 'Consent for a routine dental extraction. 牙科手术。' };
@@ -65,7 +66,13 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       const formPath = docs + '/consent/' + form.id;
       await request(formPath + '/archive.pdf', tech, 409);
       await request('clinical-document-templates/surgery', tech, 403, 'PUT', formInput);
-      await request('clinical-document-templates/surgery', cookie, 200, 'PUT', { ...formInput, body: 'Replacement template.' });
+      const { data: { user: delegate } } = await request('auth/me', manager);
+      await request('staff/' + delegate.id + '/grants', cookie, 200, 'PUT', {
+        grants: [{ permission: 'clinical.templates.manage', effect: 'grant' }, { permission: 'clinical.read', effect: 'revoke' }],
+      });
+      await request(docs, manager, 403);
+      await request('clinical-document-templates', manager);
+      await request('clinical-document-templates/surgery', manager, 200, 'PUT', { ...formInput, body: 'Replacement template.' });
       const sign = { signer_name: 'Мария 王', signer_capacity: 'Owner', accepted: true };
       await request(formPath + '/sign', tech, 400, 'POST', { ...sign, accepted: false });
       await request('appointments/' + other.id + '/clinical-documents/consent/' + form.id + '/sign', tech, 404, 'POST', sign);
