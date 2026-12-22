@@ -152,6 +152,22 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
           email: async () => { throw new DeliveryFailure('Temporary rejection', true); },
           sms: async () => assert.fail('SMS was not opted in'),
         };
+        const queueState = async () => (await pool.query(
+          'SELECT status, attempts, claimed_at FROM scheduling.reminder WHERE appointment_id=$1',
+          [process.env.TEST_APPOINTMENT_ID])).rows;
+        const before = await queueState();
+        assert.deepEqual(before, [{ status: 'queued', attempts: 0, claimed_at: null }]);
+        for (const [setting, value] of [
+          ['APPOINTMENT_MESSAGE_KEY', 'too-short'],
+          ['APPOINTMENT_MESSAGE_ORIGIN', 'http://clinic.example.test'],
+        ]) {
+          const previous = process.env[setting];
+          process.env[setting] = value;
+          try {
+            await assert.rejects(deliverNext(providers), new RegExp(setting));
+            assert.deepEqual(await queueState(), before, setting + ' must not consume a queued job');
+          } finally { process.env[setting] = previous; }
+        }
         assert.equal(await deliverNext(providers), true);
         assert.equal(await deliverNext(providers), false);
         await makeDue();

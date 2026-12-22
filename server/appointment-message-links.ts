@@ -26,12 +26,14 @@ function signature(key: string, purpose: Purpose, payload: string, consentRevisi
   return createHmac('sha256', key).update(JSON.stringify([purpose, payload, consentRevision])).digest('base64url');
 }
 
-export function messageLink(purpose: Purpose, id: string, expires: number, consentRevision: string | null, env = process.env) {
+export function appointmentMessageLinks(env = process.env) {
   const origin = publicMessageOrigin(env);
   const key = linkKey(env);
   if (!origin || !key) return;
-  const payload = id + '.' + Math.floor(expires / 1000);
-  return origin + messagePath + '/' + purpose + '/' + payload + '.' + signature(key, purpose, payload, consentRevision);
+  return (purpose: Purpose, id: string, expires: number, consentRevision: string | null) => {
+    const payload = id + '.' + Math.floor(expires / 1000);
+    return origin + messagePath + '/' + purpose + '/' + payload + '.' + signature(key, purpose, payload, consentRevision);
+  };
 }
 
 export function messageTokenId(token: string) {

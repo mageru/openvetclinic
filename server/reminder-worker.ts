@@ -1,5 +1,5 @@
 import { renderReminder } from '../shared/reminders.js';
-import { messageLink } from './appointment-message-links.js';
+import { appointmentMessageLinks } from './appointment-message-links.js';
 import { transaction } from './db.js';
 
 export type ReminderChannel = 'email' | 'sms';
@@ -24,6 +24,7 @@ interface Job {
 }
 
 export async function deliverNext(providers: ReminderProviders): Promise<boolean> {
+  const messageLink = appointmentMessageLinks();
   const job = await transaction(async db => {
     await db.query(`
       UPDATE scheduling.reminder SET status='failed', last_error='Delivery outcome unknown after an interrupted attempt'
@@ -77,8 +78,8 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
       return;
     }
     const consentRevision = job.channel === 'email' ? appointment.email_revision : appointment.sms_revision;
-    const manage = messageLink('manage', job.id, appointment.starts_at.getTime(), consentRevision);
-    const unsubscribe = job.channel === 'email' ? messageLink('unsubscribe', job.id, Date.now() + 30 * 86400000, consentRevision) : undefined;
+    const manage = messageLink?.('manage', job.id, appointment.starts_at.getTime(), consentRevision);
+    const unsubscribe = job.channel === 'email' ? messageLink?.('unsubscribe', job.id, Date.now() + 30 * 86400000, consentRevision) : undefined;
     let sid: string | void;
     try {
       sid = await providers[job.channel]({ id: job.id, to, body: renderReminder(appointment.template, appointment),
