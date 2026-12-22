@@ -1,0 +1,11 @@
+# Schedule
+
+Open **Schedule** to see the day view. Use the arrows, the date field, or **Today** to choose a clinic-local date.
+
+1. Select **Book appointment**, or start from **Book** on a pet's record.
+2. Select a patient if none is preselected, then choose the provider, visit type, date, and time. Enter the reason for the visit.
+3. Select **Book appointment** to save. If the time conflicts with an existing appointment, choose another time or provider.
+
+To move a **booked** or **confirmed** visit, select **Reschedule** beside it, set the new date and time, and save the change. Actions on each row reflect your role and the appointment state. The **Change status** menu offers available actions such as confirming, marking a no-show, or canceling with a reason. Checking in a future appointment asks you to confirm the patient is already there.
+
+See [Status board](Status-Board) to follow patients from check-in to checkout.
