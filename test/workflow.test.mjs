@@ -53,13 +53,17 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
       assert.equal(found.patients[0].breed, 'Siamese');
       assert.equal(found.patients[0].birth_date, '2021-06-14');
     }
-    const booking = { patient_id: pet.id, provider_id: providers[0].id, type_id: 'wellness', date: today, time: '16:15', reason: 'Wellness exam' };
+    const yesterday = new Date(Date.parse(today) - 86400000).toISOString().slice(0, 10);
+    const booking = { patient_id: pet.id, provider_id: providers[0].id, type_id: 'wellness', date: yesterday, time: '16:15', reason: 'Wellness exam' };
     const { id, version } = await request('appointments', 201, 'POST', booking);
     await request('appointments', 409, 'POST', booking);
     const path = 'appointments/' + id;
     const status = (version, status, expected = 200) => request(path + '/status', expected, 'POST', { version, status });
     await status(version, 'ready_for_checkout', 409);
+    assert.ok(!(await request('board')).some(row => row.id === id));
     const arrived = await status(version, 'checked_in');
+    assert.ok((await request('board')).some(row => row.id === id && row.status === 'checked_in'));
+    assert.ok(!(await request('appointments?date=' + today)).some(row => row.id === id));
     await status(version, 'checked_in', 409);
     assert.equal((await request(path)).has_visit, true);
     assert.deepEqual(await request(path + '/visit'), { note: null });
@@ -83,6 +87,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(paid.lines[1].total_minor, '2100');
     await request(path + '/checkout', 409, 'POST', charge);
     assert.equal((await request(path)).status, 'checked_out');
+    assert.ok((await request('board')).some(row => row.id === id && row.status === 'checked_out'));
     assert.deepEqual((await request(path + '/checkout')).receipt, paid);
 
     const disconnected = await admin.query(

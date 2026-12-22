@@ -90,6 +90,19 @@ export class SchedulingController {
     return merge(changes, interval(15000).pipe(map(() => ({ type: 'board', data: 'refresh' }))));
   }
 
+  @Get('board')
+  async board() {
+    return (await pool.query(appointments + `
+      AND (
+        a.status IN ('checked_in', 'in_room', 'with_doctor', 'ready_for_checkout')
+        OR (a.status IN ('booked', 'confirmed')
+          AND (a.starts_at AT TIME ZONE l.time_zone)::date = (now() AT TIME ZONE l.time_zone)::date)
+        OR (a.status = 'checked_out'
+          AND (a.status_at AT TIME ZONE l.time_zone)::date = (now() AT TIME ZONE l.time_zone)::date)
+      )
+      ORDER BY a.starts_at, a.id`, scope)).rows;
+  }
+
   @Post('appointments')
   async book(@Body() raw: unknown) {
     const entry = parse(booking, raw);

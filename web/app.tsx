@@ -20,7 +20,7 @@ function App() {
   const [[page, id], setRoute] = useState(route);
   const [clinic, setClinic] = useState<Clinic>();
   const [day, setDay] = useState('');
-  const [appointments, setAppointments] = useState<{ date: string; rows: Appointment[] }>();
+  const [appointments, setAppointments] = useState<{ path: string; rows: Appointment[] }>();
   const [booking, setBooking] = useState<{ patient?: Patient }>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
@@ -30,6 +30,8 @@ function App() {
   const activePage = page === 'visit' || page === 'checkout' ? 'board' : page;
   const scheduleDay = day || clinic?.today;
   const visibleDay = page === 'schedule' ? scheduleDay : clinic?.today;
+  const appointmentPath = page === 'board' ? 'board' : visibleDay && ['overview', 'schedule'].includes(page)
+    ? 'appointments?date=' + visibleDay : undefined;
   useEffect(() => {
     const hashChange = () => { setRoute(route()); window.scrollTo(0, 0); };
     window.addEventListener('hashchange', hashChange);
@@ -47,14 +49,14 @@ function App() {
     return () => { current = false; };
   }, [revision]);
   useEffect(() => {
-    if (!visibleDay || !['overview', 'board', 'schedule'].includes(page)) return;
+    if (!appointmentPath) return;
     let current = true;
-    api<Appointment[]>('appointments?date=' + visibleDay).then(rows => {
-      if (current) { setAppointments({ date: visibleDay, rows }); setError(''); }
+    api<Appointment[]>(appointmentPath).then(rows => {
+      if (current) { setAppointments({ path: appointmentPath, rows }); setError(''); }
     }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, [visibleDay, revision, page]);
-  const rows = appointments?.date === visibleDay ? appointments?.rows ?? [] : [];
+  }, [appointmentPath, revision]);
+  const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
   return <div className="shell">
     <aside className="sidebar">
       <a className="brand" href="#overview"><img src="/clinic.svg" alt="" /><div><strong>OpenVetClinic</strong><small>PRACTICE WORKSPACE</small></div></a>
