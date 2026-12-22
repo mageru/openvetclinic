@@ -19,7 +19,7 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
   try {
     await admin.query('CREATE DATABASE ' + dbName);
     url.pathname = '/' + dbName;
-    const port = String(Number(process.env.TEST_PORT ?? '3001') + 5);
+    const port = String(Number(process.env.TEST_PORT ?? '3001') + 6);
     const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
       REMINDER_SMTP_URL: '', REMINDER_EMAIL_FROM: '', TWILIO_ACCOUNT_SID: '', TWILIO_AUTH_TOKEN: '', TWILIO_FROM_NUMBER: '' };
     execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });

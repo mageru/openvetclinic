@@ -47,8 +47,10 @@ const messageAppointment = `
 async function eligibleAppointment(db: Pick<PoolClient, 'query'>, token: string, lock = false) {
   const messageId = messageTokenId(token);
   if (!messageId) return;
-  const { rows: [row] } = await db.query<AppointmentSummary & { id: string; status: string; revision: string | null }>(`
-    SELECT a.id,a.status,p.name AS patient,a.starts_at,l.time_zone,
+  const { rows: [row] } = await db.query<AppointmentSummary & {
+    id: string; status: string; revision: string | null; message_revision: number;
+  }>(`
+    SELECT a.id,a.status,a.message_revision,p.name AS patient,a.starts_at,l.time_zone,
       CASE WHEN r.channel='email' THEN c.reminder_email_changed_at ELSE c.reminder_sms_changed_at END::text AS revision
     ${messageAppointment}
       AND a.message_revision=r.message_revision AND a.starts_at>clock_timestamp()
@@ -81,7 +83,13 @@ export class AppointmentMessagesController {
     if (action !== 'confirm' && action !== 'cancel') return appointmentMessagePage(res, 400, 'invalid-action');
     const applied = await transaction(async db => {
       const a = await eligibleAppointment(db, token, true);
-      if (!a || (action === 'confirm' && a.status === 'confirmed')) return a;
+      if (!a) return a;
+      await db.query(`INSERT INTO reporting.reminder_response (tenant_id,location_id,appointment_id,message_revision)
+        SELECT $1,$2,$3,$4 WHERE EXISTS (SELECT FROM scheduling.reminder
+          WHERE (tenant_id,location_id,appointment_id,message_revision)=($1,$2,$3,$4)
+            AND kind='reminder' AND sent_at IS NOT NULL)
+        ON CONFLICT DO NOTHING`, [...scope, a.id, a.message_revision]);
+      if (action === 'confirm' && a.status === 'confirmed') return a;
       const status = action === 'confirm' ? 'confirmed' : 'cancelled';
       const { rows: [updated] } = await db.query(`
         UPDATE scheduling.appointment SET status=$4,status_at=now(),version=version+1
