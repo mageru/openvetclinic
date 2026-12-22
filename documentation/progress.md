@@ -114,10 +114,10 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| RX-1 | Prescriptions and labels | Missing | No prescription schema, API or label workflow in `database/` and `server/`. |
-| RX-2 | Species- and allergy-aware dose calculator | Missing | `shared/weight.ts` validates weight only; no dosing rules. |
+| RX-1 | Prescriptions and labels | Done | Patient chart prescribing with signing permissions, structured directions, prescriber attribution, and printable PDF labels. |
+| RX-2 | Species- and allergy-aware dose calculator | Done | Weight-based mg/kg calculator with active chart allergy blocks, selected species contraindications, and reference min/max warnings. The starter reference set is not a complete formulary; missing ranges are flagged. |
 | RX-3 | Portal refills and DVM approval queue | Missing | No client portal or prescription workflow in `web/app.tsx`. |
-| RX-4 | Controlled-substance witnessed log and reports | Missing | `database/001_foundation.sql` has general audits, not a controlled-drug ledger. |
+| RX-4 | Controlled-substance witnessed log and reports | Partial | Per-bottle receipts, running balances, independently witnessed dispensing, waste and physical counts, discrepancy alerts, and a DEA-oriented CSV export. Clinic-specific compliance and filing procedures require validation. |
 | RX-5 | Online pharmacy integrations | Missing | No pharmacy adapters in `server/`. |
 | IN-1 | Shared service/product catalog | Partial | `database/005_catalog_estimates.sql`, `server/billing.ts`: codes, categories, descriptions, units and retirement; no barcode, cost/markup or unit conversion. |
 | IN-2 | Per-location inventory and automatic decrement | Missing | `database/005_catalog_estimates.sql` stores catalog/prices, not stock balances or movements. |
@@ -204,8 +204,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | UX-1 | Persistent and comprehensive patient banner | In open PR | `web/ui.tsx`: sticky identity and safety banner with photo, age, dated weight, sex/reproductive status and owner; `test/workflow.test.mjs` covers the identity payload. |
 | UX-2 | Confirm recent patient switches | In open PR | `web/patient-context.tsx`, `web/visit.tsx`, `web/billing.tsx`, `web/chart.tsx`: named, color-coded open charts and a 60-second switch safeguard for signing, recording prescription history and charging; no prescription issuance workflow yet. |
-| UX-3 | Species-aware dose and normal-range warnings | Missing | No prescribing or species-specific clinical range logic in `server/`. |
-| UX-4 | ISMP medication notation and units | Missing | No medication entry/display workflow in `web/`. |
+| UX-3 | Species-aware dose and normal-range warnings | Done | Prescribing safety checks for selected drug/species combinations and SOAP rectal temperature reference ranges for dogs, cats and rabbits. |
+| UX-4 | ISMP medication notation and units | Done | Prescriptions and controlled movements use leading zeros, no trailing zeros, explicit units, spelled-out directions and Tall Man lettering for recognized look-alike names. |
 | UX-5 | kg units and prior-visit weight deviation | In open PR | `shared/weight.ts`, `web/visit.tsx`: kg-only capture and strictly >10% warning against the most recent prior-visit weight; `test/workflow.test.mjs`. |
 
 ### Reducing documentation burden
