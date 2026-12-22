@@ -51,7 +51,8 @@ export function range(lines: EstimateLine[]) {
   ], [0, 0]);
 }
 
-export function variance(estimate: Estimate, charges: Charge[], customTotal: number) {
+export function variance(estimate: Estimate, charges: Charge[], customLines: { quantity: number; unit_price_minor: number }[]) {
+  const customTotal = customLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
   const included = estimateLines(estimate);
   const [low, high] = range(included);
   const actual = charges.reduce((sum, row) => sum + amount(row.price, row.quantity).total_minor, customTotal);
@@ -64,6 +65,6 @@ export function variance(estimate: Estimate, charges: Charge[], customTotal: num
     return { code: quoted?.price.code ?? rows[0].price.code, quantity, actual: lineAmount, low: lineLow, high: lineHigh,
       low_quantity: quoted?.low_quantity ?? 0, high_quantity: quoted?.high_quantity ?? 0 };
   });
-  return { low, high, actual, custom_total: customTotal, items,
-    overage: actual > high || customTotal > 0 || items.some(row => row.quantity > row.high_quantity || row.actual > row.high) };
+  return { low, high, actual, custom_total: customTotal, custom_count: customLines.length, items,
+    overage: actual > high || customLines.length > 0 || items.some(row => row.quantity > row.high_quantity || row.actual > row.high) };
 }

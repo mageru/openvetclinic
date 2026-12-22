@@ -257,6 +257,21 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.deepEqual((await request(compedVisit + '/checkout')).receipt, comped);
     assert.deepEqual(await request('billing/reconciliation?date=' + today), dayTotals);
 
+    const freeExtras = 'appointments/' + seeded.find(row => row.status === 'ready_for_checkout').id;
+    const freeVisit = await request(freeExtras);
+    const freeDraft = await request(freeExtras + '/estimates', 201, 'POST', { ...estimateInput, lines: [estimateInput.lines[0]] });
+    await request(freeExtras + '/estimates/decision', 201, 'POST', { ...approval, version: freeDraft.version });
+    const [inRange] = await request(freeExtras + '/charges/convert', 201, 'POST', {
+      version: freeDraft.version, lines: [{ item_id: itemId, quantity: 1 }],
+    });
+    const withFreeExtra = { version: freeVisit.version, method: 'check', acknowledge_unsigned: true,
+      charge_ids: [inRange.id], estimate_version: freeDraft.version,
+      lines: [{ description: 'Complimentary swab', quantity: 1, unit_price_minor: 0, override_reason: 'Courtesy' }],
+    };
+    assert.match((await request(freeExtras + '/checkout', 409, 'POST', withFreeExtra)).message, /estimate overage/);
+    const withAcknowledgment = await request(freeExtras + '/checkout', 201, 'POST', { ...withFreeExtra, acknowledge_variance: true });
+    assert.equal(withAcknowledgment.lines[1].total_minor, '0');
+
     const disconnected = await admin.query(
       "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname=$1 AND state='idle' AND query NOT LIKE 'LISTEN %'",
       [dbName],

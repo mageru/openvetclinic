@@ -215,7 +215,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       ? [{ description, quantity, unit_price_minor, override_reason }] : [];
   });
   const customTotal = invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
-  const review = approved ? variance(approved, charges, customTotal) : null;
+  const review = approved ? variance(approved, charges, invoiceLines) : null;
   const reviewKey = JSON.stringify([approved?.version, charges.map(row => row.id), invoiceLines]);
   const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== approved?.version);
   const total = recorded && invoiceLines.length === lines.length
@@ -293,7 +293,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
           <div className="table-scroll"><table><thead><tr><th>Code</th><th>Approved quantity</th><th>Actual quantity</th><th>Approved amount</th><th>Actual amount</th></tr></thead>
             <tbody>{review.items.map(row => <tr key={row.code}><td>{row.code}</td><td>{row.low_quantity}–{row.high_quantity}</td><td>{row.quantity}</td>
               <td>{money(row.low, clinic.currency)} – {money(row.high, clinic.currency)}</td><td>{money(row.actual, clinic.currency)}</td></tr>)}</tbody></table></div>
-          {review.custom_total > 0 && <p>Unquoted custom charges: {money(review.custom_total, clinic.currency)}</p>}
+          {review.custom_count > 0 && <p>Unquoted custom charges: {money(review.custom_total, clinic.currency)}</p>}
           {review.overage && <label className="billing-check"><input type="checkbox" checked={acceptedReview === reviewKey}
             onChange={e => setAcceptedReview(e.target.checked ? reviewKey : '')} /> I reviewed the overage or unquoted charges.</label>}
         </div>}

@@ -138,8 +138,7 @@ export class VisitsController {
       if (draft.some(row => row.estimate_version !== null && row.estimate_version !== approved?.version)) {
         throw new ConflictException('Exclude converted lines from the superseded or expired estimate before recording payment.');
       }
-      const customTotal = input.lines.reduce((sum, row) => sum + row.quantity * row.unit_price_minor, 0);
-      const review = approved ? variance(approved, draft, customTotal) : null;
+      const review = approved ? variance(approved, draft, input.lines) : null;
       if (review?.overage && !input.acknowledge_variance) throw new ConflictException('Review and acknowledge the estimate overage before recording payment.');
       const posted = [
         ...draft.map(row => ({ id: row.id, price: row.price, quantity: row.quantity, description: row.price.description,
