@@ -21,7 +21,7 @@ FROM identity.location l CROSS JOIN (VALUES
 ) s(n, name, role, email)
 WHERE l.id='00000000-0000-4000-8000-000000000002'
 ON CONFLICT (tenant_id, location_id, id) DO UPDATE SET
-  email = EXCLUDED.email,
+  email = CASE WHEN identity.staff.email LIKE '%@clinic.local' THEN EXCLUDED.email ELSE identity.staff.email END,
   password_hash = CASE WHEN identity.staff.password_hash = '' THEN EXCLUDED.password_hash ELSE identity.staff.password_hash END;
 INSERT INTO scheduling.appointment_type VALUES
   ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30),
