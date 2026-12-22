@@ -77,10 +77,16 @@ export class PatientChartController {
 
   @RequirePermission('clinical.read')
   @Get('chart/images/:entryId')
-  async image(@Param('patientId') rawPatient: string, @Param('entryId') rawEntry: string) {
-    return found((await pool.query(`SELECT image_data_url FROM clinical.chart_entry
-      WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND id=$4 AND kind='image'`,
-    [...scope, parse(id, rawPatient), parse(id, rawEntry)])).rows[0], 'Imaging record');
+  async image(@CurrentUser() user: AuthUser, @Param('patientId') rawPatient: string, @Param('entryId') rawEntry: string) {
+    const patientId = parse(id, rawPatient);
+    const entryId = parse(id, rawEntry);
+    return transaction(async db => {
+      const row = found((await db.query(`SELECT image_data_url FROM clinical.chart_entry
+        WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND id=$4 AND kind='image'`,
+      [...scope, patientId, entryId])).rows[0], 'Imaging record');
+      await audit(db, user.id, 'chart.image.viewed', entryId);
+      return row;
+    });
   }
 
   @RequirePermission('clinical.read')

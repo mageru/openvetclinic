@@ -320,6 +320,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await assertViewAudit('chart.timeline.viewed', pet.id);
     const radiograph = entered.find(row => row.kind === 'image');
     assert.equal((await request(chartPath + '/images/' + radiograph.id)).image_data_url, photo);
+    await assertViewAudit('chart.image.viewed', radiograph.id);
     await request(chartPath + '/timeline?kind=bogus', 400);
     await request(chartPath + '/entries/' + entered[0].id + '/resolve', 200, 'PATCH', {});
     assert.ok(!(await request(identityPath)).safety.some(row => row.kind === 'allergy'));
