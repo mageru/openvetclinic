@@ -62,7 +62,8 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       const { data: templates } = await request('clinical-document-templates', tech);
       assert.deepEqual(templates.map(row => row.kind), ['anesthesia', 'surgery', 'euthanasia', 'discharge']);
       const formInput = { kind: 'surgery', title: 'Surgery consent',
-        body: 'Consent for a routine\tdental extrac\ftion. 牙科手术。\r\nCall if swelling\r persists.' };
+        body: 'Consent for a routine\tdental extrac\u0007tion. 牙科手术。\r\nCall if swelling\r persists.'
+          + '\nAftercare:\vRest.\fHydrate.\u0085Eat.\u2028Observe.\u2029Call.' };
       const { data: form } = await request(docs + '/consent', tech, 201, 'POST', formInput);
       const formPath = docs + '/consent/' + form.id;
       await request(formPath + '/archive.pdf', tech, 409);
@@ -88,6 +89,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       assert.match(text, /routine dental extraction/);
       assert.match(text, /牙科手术。/);
       assert.match(text, /牙科手术。\nCall if swelling persists\./);
+      assert.ok(text.includes(['Aftercare:', 'Rest.', 'Hydrate.', 'Eat.', 'Observe.', 'Call.'].join('\n')), text);
       assert.match(text, /Signed by: Мария 王/);
       assert.deepEqual((await request(formPath + '/archive.pdf', tech)).data, pdf);
       await assert.rejects(db.query('UPDATE clinical.consent_form SET body=$2 WHERE id=$1', [form.id, 'tampered']), /cannot be changed/);

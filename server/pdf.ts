@@ -4,7 +4,8 @@ import PDFDocument from 'pdfkit';
 const clinicalFont = createRequire(import.meta.url).resolve('@fontpkg/unifont/unifont-15.0.01.ttf');
 
 function clinicalPdfText(value: string) {
-  return value.replace(/\p{Cc}/gu, char => char === '\n' ? char : char === '\t' ? ' ' : '');
+  return value.replace(/[\v\f\u0085\u2028\u2029]/g, '\n')
+    .replace(/\p{Cc}/gu, char => char === '\n' ? char : char === '\t' ? ' ' : '');
 }
 
 export function clinicalPdf(title: string, lines: string[]) {
