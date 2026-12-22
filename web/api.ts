@@ -62,7 +62,7 @@ export const labels: Record<Status, string> = {
 };
 export interface Appointment {
   id: string; patient_id: string; client_id: string; patient: string; client: string;
-  tax_exempt: boolean;
+  tax_exempt?: boolean;
   provider_id: string; provider: string; provider_role: 'veterinarian' | 'technician';
   technician_id: string | null; technician: string | null;
   type_id: string; type: string; type_color: string; requires_technician: boolean;
