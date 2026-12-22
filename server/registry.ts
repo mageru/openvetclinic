@@ -25,14 +25,15 @@ const patient = z.object({
 }).refine(p => !p.birth_date || p.estimated_age_months == null, { message: 'Enter a birth date or an estimated age, not both.' })
   .refine(p => !p.birth_date || p.birth_date <= new Date().toISOString().slice(0, 10), { message: 'Birth date must not be in the future.' });
 const clientFields = 'id, name, email, phone, reminder_email, reminder_sms';
-export const patientFields = `id, client_id, name, species, breed, sex, birth_date::text, microchip, alerts, deceased,
-  reproductive_status, estimated_age_months, estimated_age_on::text, markings, rabies_tag, insurer, insurance_policy`;
+const patientDemographics = `id, client_id, name, species, breed, sex, birth_date::text, microchip, alerts, deceased,
+  reproductive_status, estimated_age_months, estimated_age_on::text, markings, rabies_tag`;
+export const patientFields = patientDemographics + ', insurer, insurance_policy';
 
 @Controller('clients')
 export class RegistryController {
   @RequirePermission('clients.read')
   @Get()
-  async list(@Query('q') raw?: string) {
+  async list(@CurrentUser() user: AuthUser, @Query('q') raw?: string) {
     const query = parse(text(100).default(''), raw);
     const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
     const digits = query.replace(/\D/g, '');
@@ -40,7 +41,8 @@ export class RegistryController {
     return (await pool.query(`
       SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms,
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
-          (SELECT ${patientFields} FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
+          (SELECT ${user.role === 'kennel' ? patientDemographics : patientFields}
+           FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
       FROM registry.client c WHERE c.tenant_id=$1 AND (
         c.name ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')
         OR EXISTS (SELECT FROM registry.patient p WHERE p.tenant_id=c.tenant_id AND p.client_id=c.id

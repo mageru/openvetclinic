@@ -96,6 +96,15 @@ test('login, RBAC across all clinic roles, staff management, and custom branding
     // Receptionist: can create clients & view checkout, cannot view/edit clinical SOAP notes or manage staff/branding
     const { result: newClient } = await call(receptionist.cookie, 'clients', 201, 'POST', { name: 'Front Desk Client' });
     const { result: newPet } = await call(receptionist.cookie, `clients/${newClient.id}/patients`, 201, 'POST', { name: 'Otis', species: 'Dog' });
+    await call(receptionist.cookie, `clients/${newClient.id}/patients/${newPet.id}`, 200, 'PUT', {
+      ...newPet, insurer: 'Example Insurer', insurance_policy: 'POL-123',
+    });
+    const { result: [frontDeskClient] } = await call(receptionist.cookie, 'clients?q=Otis');
+    const { result: [kennelClient] } = await call(kennel.cookie, 'clients?q=Otis');
+    assert.equal(frontDeskClient.patients[0].insurance_policy, 'POL-123');
+    assert.equal(kennelClient.patients[0].name, 'Otis');
+    assert.ok(!Object.hasOwn(kennelClient.patients[0], 'insurer'));
+    assert.ok(!Object.hasOwn(kennelClient.patients[0], 'insurance_policy'));
     await call(receptionist.cookie, 'appointments/' + checkedIn.id + '/visit', 403);
     const chartPath = 'patients/' + checkedIn.patient_id + '/chart';
     const clinicalEntry = { title: 'Test entry', occurred_on: today };
