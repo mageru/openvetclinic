@@ -77,6 +77,9 @@ test('issuing prescriptions, dose checks and witnessed controlled drug ledger', 
       assert.match(feline.blocks.join(), /feline maximum/);
       assert.match((await json(rxPath(cat.id), 409, 'POST',
         { ...rx, dose: '1', weight_kg: '4', frequency: 'Every 12 hours' })).message, /feline maximum/);
+      assert.match((await json(rxPath(cat.id), 409, 'POST', { ...rx, dose: '1' })).message, /weight and a dose convertible to mg/);
+      assert.match((await json(rxPath(cat.id), 409, 'POST',
+        { ...rx, weight_kg: '4', dose_unit: 'drops' })).message, /weight and a dose convertible to mg/);
       const unsafe = await calculate(cat.id, { ...dosage, drug: 'K9 Advantix', ingredients: 'permethrin, imidacloprid' });
       assert.match(unsafe.blocks.join(), /contraindicated/);
       assert.match((await calculate(dog.id, { ...dosage, ingredients: 'enrofloxacin, xylitol' })).blocks.join(), /Xylitol/);

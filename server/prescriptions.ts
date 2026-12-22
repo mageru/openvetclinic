@@ -97,7 +97,8 @@ async function assess(db: PoolClient, patientId: string, p: Patient, input: Medi
   if (enrofloxacin && species === 'cat') {
     warnings.push('Enrofloxacin can cause retinal toxicity in cats. Do not exceed the labeled total daily dose.');
     const dosesPerDay = ({ 'Every 12 hours': 2, 'Every 8 hours': 3, 'Every 6 hours': 4 } as Record<string, number>)[input.frequency] ?? 1;
-    if (rate !== undefined && rate * dosesPerDay > 5 + 1e-9) blocks.push('Enrofloxacin exceeds the feline maximum of 5 mg/kg in 24 hours.');
+    if (rate === undefined) blocks.push('A weight and a dose convertible to mg are required to check the feline enrofloxacin maximum.');
+    else if (rate * dosesPerDay > 5 + 1e-9) blocks.push('Enrofloxacin exceeds the feline maximum of 5 mg/kg in 24 hours.');
   }
   if (!range) warnings.push('No verified dose range for this drug, species, route and frequency. Check a current veterinary reference.');
   else if (rate === undefined) warnings.push('A weight and a mass dose are required to check the species-specific dose range.');
