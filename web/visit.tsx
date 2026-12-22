@@ -344,7 +344,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
               <label>Amount ({clinic.currency})<input aria-label={'Payment amount ' + (i + 1)} inputMode="decimal" value={row.amount} required
                 onChange={e => updatePayment({ amount: e.target.value })} /></label>
               <label>Payer name (optional)<input aria-label={'Payer name ' + (i + 1)} maxLength={120} value={row.payer} onChange={e => updatePayment({ payer: e.target.value })} /></label>
-              <label>Processor reference (optional)<input aria-label={'Processor reference ' + (i + 1)} maxLength={64} value={row.reference} onChange={e => updatePayment({ reference: e.target.value })} /></label>
+              <label>Processor reference (optional)<input aria-label={'Processor reference ' + (i + 1)} value={row.reference} onChange={e => updatePayment({ reference: e.target.value })} /></label>
               <button type="button" className="btn icon-btn" aria-label={'Remove payment ' + (i + 1)} onClick={() => setPayments(payments.filter(item => item.id !== row.id))}><Icon name="trash" /></button>
             </div>;
           })}
@@ -439,7 +439,7 @@ function ReceiptLedger({ receipt, user, availableCredit, refresh }: {
           {action !== 'void' && <label>Amount ({receipt.currency})<input name="amount" inputMode="decimal" placeholder="0.00" required /></label>}
           {(action === 'refunds' || action === 'payments') && <>
             <label>{action === 'refunds' ? 'Refund method' : 'Payment method'}<select name="method"><MethodOptions /></select></label>
-            <label>Processor reference (optional)<input name="reference" maxLength={64} placeholder="Token only; no card data" /></label>
+            <label>Processor reference (optional)<input name="reference" placeholder="Token only; no card data" /></label>
           </>}
           {action === 'payments' ? <label>Payer name (optional)<input name="payer" maxLength={120} /></label> :
             <label>Reason<input name="reason" maxLength={500} required /></label>}
