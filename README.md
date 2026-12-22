@@ -80,7 +80,7 @@ When upgrading a demo database with duplicate microchips, the migration clears t
 
 ## Appointment reminders
 
-Consent is off by default. In **Clients & pets**, edit a client and enable email and/or SMS only after they opt in. SMS requires an international number such as `+13125550100`. In **Reminders**, an Admin can set the channels, lead time, and message template by appointment type and preview the result. The default is 24 clinic-local hours before the visit; an appointment booked inside its lead time is queued immediately. Rule changes apply to new or rescheduled appointments. The schedule's **Reminders** button shows delivery attempts and suppression reasons for each appointment.
+Consent is off by default. In **Clients & pets**, edit a client and enable email and/or SMS only after they opt in. SMS requires an international number such as `+13125550100`. The default reminder is 24 clinic-local hours before the visit; an appointment booked inside its lead time is queued immediately. The schedule's **Messages** button shows delivery attempts and suppression reasons for each appointment.
 
 Run the worker separately from the app. For a local demo with real delivery to Mailpit and simulated SMS, run this after starting the demo:
 
@@ -88,9 +88,15 @@ Run the worker separately from the app. For a local demo with real delivery to M
 REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=reminders@example.test npm run reminders:work
 ```
 
-Use a fictional client, opt in to both channels, and book a future appointment within 24 hours. Open [Mailpit](http://localhost:8025) for the email and check the worker terminal for the simulated SMS. Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`; SMS uses `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER`. Without configuration, each channel logs only a simulation and a reminder ID; simulations are not replayed after switching providers.
+Use a fictional client, opt in to appointment messaging, and book a future appointment within 24 hours. Open [Mailpit](http://localhost:8025) for the email and check the worker terminal for the simulated SMS. In **Reminders**, an admin can enable booking confirmations per appointment type, configure each message and preview it. Confirmations are off by default; consent and preferred-channel routing apply to new bookings and reschedules.
 
-“Sent” means accepted by the provider, not confirmed delivered. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent. Staff must record opt-outs in the client record; the app does not process incoming STOP messages, email unsubscribe links, or delivery receipts. Verify sender registration and provider opt-out handling before connecting live providers.
+For appointment action and email unsubscribe links, set `APPOINTMENT_MESSAGE_ORIGIN` (the exact public HTTPS origin, or `http://127.0.0.1:3000` for a local demo) and the same random `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes in both the API and worker environments before startup. For example, in a local shell export the origin and `APPOINTMENT_MESSAGE_KEY="$(openssl rand -hex 32)"`, run `npm run demo`, then start the worker from a shell with the same two settings. Keep the key private and keep message URLs out of request logs. Opening a link does not change anything until the client submits the form. Booking links expire at the appointment start and stop working after cancellation or rescheduling.
+
+Set `APPOINTMENT_CLINIC_PHONE` and/or `APPOINTMENT_CLINIC_EMAIL` in both environments to show clickable public clinic contact details on appointment pages and in emails. Use the clinic front desk’s public contact information, not a staff sign-in address.
+
+Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`. For live SMS, set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` on the worker and API. On the Twilio number, configure incoming messages to POST to `<origin>/api/v1/appointment-messages/twilio/inbound`; the worker supplies the status callback URL on each send. Keep the public URL and form unchanged through the reverse proxy so the API can verify the Twilio signature. Verify sender registration and provider opt-out handling before connecting a live number. A signed STOP disables appointment SMS; after START clears the number block, staff must record fresh consent before messages resume.
+
+Without provider configuration, each channel logs only a simulation and message ID; simulations are not replayed after switching providers. “Sent” means the provider accepted the message, not that it was delivered. A signed Twilio receipt can mark SMS “Delivered” or “Failed” in appointment history; generic SMTP does not report delivery to the app. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent.
 
 ## Tests
 

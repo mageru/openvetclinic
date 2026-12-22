@@ -8,6 +8,12 @@ import { Alert, Dialog, Empty, Icon, PatientBanner, PetIcon, formValues } from '
 
 type Editor = { kind: 'client'; client?: Client } | { kind: 'patient'; owner: Client; patient?: Patient };
 
+type ConsentEdits = { reminder_email?: boolean; reminder_sms?: boolean };
+
+export function clientEditorPayload(values: ReturnType<typeof formValues>, client: Client | undefined, edits: ConsentEdits) {
+  return { ...values, version: client?.version, ...edits };
+}
+
 export function Registry({ book, user }: { book: (patient: Patient) => void; user?: AuthUser }) {
   const [query, setQuery] = useState('');
   const [clients, setClients] = useState<Client[]>([]);
@@ -162,8 +168,12 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
   const [saving, setSaving] = useState(false);
   const client = editor.kind === 'client' ? editor.client : undefined;
   const patient = editor.kind === 'patient' ? editor.patient : undefined;
-  const [emailOptIn, setEmailOptIn] = useState(client?.reminder_email ?? false);
-  const [smsOptIn, setSmsOptIn] = useState(client?.reminder_sms ?? false);
+  const [email, setEmail] = useState(client?.email ?? '');
+  const [phone, setPhone] = useState(client?.phone ?? '');
+  const [emailEdit, setEmailEdit] = useState<boolean>();
+  const [smsEdit, setSmsEdit] = useState<boolean>();
+  const emailOptIn = emailEdit ?? (email.trim() === client?.email && client.reminder_email);
+  const smsOptIn = smsEdit ?? (phone.trim() === client?.phone && client.reminder_sms);
   async function submit(event: FormEvent<HTMLFormElement>) {
     const data = new FormData(event.currentTarget);
     const values = formValues(event);
@@ -171,7 +181,7 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
     try {
       if (editor.kind === 'client') {
         await api(client ? 'clients/' + client.id : 'clients', client ? 'PUT' : 'POST',
-          { ...values, reminder_email: emailOptIn, reminder_sms: smsOptIn });
+          clientEditorPayload(values, client, { reminder_email: emailEdit, reminder_sms: smsEdit }));
       } else {
         const photo = data.get('photo');
         const photo_data_url = photo instanceof File && photo.size ? await readPhoto(photo)
@@ -190,14 +200,22 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
       <label>{editor.kind === 'client' ? 'Full name' : 'Patient name'}<input name="name" required maxLength={100} defaultValue={client?.name ?? patient?.name} /></label>
       {editor.kind === 'client' ? <>
         <div className="form-grid">
-          <label>Phone<input name="phone" type="tel" maxLength={40} defaultValue={client?.phone} onChange={() => setSmsOptIn(false)} /></label>
-          <label>Email<input name="email" type="email" maxLength={254} defaultValue={client?.email}
-            onChange={() => setEmailOptIn(false)} required={emailOptIn} /></label>
+          <label>Phone<input name="phone" type="tel" maxLength={40} value={phone} onChange={e => {
+            if (e.target.value.trim() !== phone.trim()) setSmsEdit(undefined);
+            setPhone(e.target.value);
+          }} /></label>
+          <label>Email<input name="email" type="email" maxLength={254} value={email} onChange={e => {
+            if (e.target.value.trim() !== email.trim()) setEmailEdit(undefined);
+            setEmail(e.target.value);
+          }} required={emailOptIn} /></label>
         </div>
-        <fieldset className="reminder-options"><legend>Appointment reminders</legend>
+        <fieldset className="reminder-options"><legend>Appointment messages</legend>
           <p className="muted">Enable only channels the client has agreed to use. SMS numbers must include the country code (e.g. +13125550100).</p>
-          <label><input type="checkbox" checked={emailOptIn} onChange={e => setEmailOptIn(e.target.checked)} /> Email reminders</label>
-          <label><input type="checkbox" checked={smsOptIn} onChange={e => setSmsOptIn(e.target.checked)} /> SMS reminders</label>
+          <label><input type="checkbox" checked={emailOptIn} onChange={e => setEmailEdit(e.target.checked)} /> Email confirmations and reminders</label>
+          <label><input type="checkbox" checked={smsOptIn} onChange={e => setSmsEdit(e.target.checked)} /> SMS confirmations and reminders</label>
+          <label>Preferred channel for new bookings<select name="appointment_contact" defaultValue={client?.appointment_contact ?? 'any'}>
+            <option value="any">Any opted-in channel</option><option value="email">Prefer email</option><option value="sms">Prefer SMS</option>
+          </select></label>
         </fieldset>
       </> : <>
         <div className="form-grid">

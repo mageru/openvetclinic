@@ -55,7 +55,9 @@ export interface Patient {
 }
 export interface Client {
   id: string; name: string; phone: string; email: string; patients: Patient[];
+  version: number;
   reminder_email: boolean; reminder_sms: boolean;
+  appointment_contact: 'any' | 'email' | 'sms';
 }
 export type Status = 'booked' | 'confirmed' | 'checked_in' | 'in_room' | 'with_doctor' | 'ready_for_checkout' | 'checked_out' | 'no_show' | 'cancelled';
 export const labels: Record<Status, string> = {

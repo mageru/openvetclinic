@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **7 Done**, **52 Partial**, **79 Missing**, **27 In open PR**.
+**Summary:** 165 requirements — **11 Done**, **48 Partial**, **79 Missing**, **27 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -56,7 +56,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | AP-7 | Waitlist and earlier-slot SMS offers | Missing | No waitlist in `server/scheduling.ts`; the worker sends booked-visit reminders only. |
 | AP-8 | Procedure drop-off, pickup and pre-op messages | Missing | `server/scheduling.ts` has one start/end window and no procedure-specific workflow. |
 | AP-9 | Rule-driven online client booking | Missing | Booking is staff-only in `server/scheduling.ts` and `web/app.tsx`. |
-| AP-10 | Automated confirmation/reminder and scoped action links | Partial | [Merged #6](https://github.com/mageru/openvetclinic/pull/6), `server/reminders.ts`: email/SMS reminders shipped; booking confirmations and client confirm/cancel links did not. |
+| AP-10 | Automated confirmation/reminder and scoped action links | Done | `server/reminders.ts`, `server/appointment-messages.ts`, `test/workflow.test.mjs`: queues configurable confirmations and reminders; signed client actions expire and are invalidated after rescheduling or cancellation. |
 | AP-11 | Walk-in emergency triage queue | Missing | `web/schedule.tsx` has appointment statuses, not a priority triage queue. |
 | AP-12 | Telemedicine appointment and video link | Missing | No video link model or telemedicine workflow in `server/scheduling.ts`. |
 | AP-13 | Client no-show/late-cancel tracking and fee | Partial | `server/scheduling.ts` records no-show and cancellation; no client history, late-window rule or fee. |
@@ -136,7 +136,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | BL-4 | Convert approved estimates and review overages | Done | `server/billing.ts`, `shared/billing.ts`, `server/visits.ts`, `test/workflow.test.mjs`: version linking, source deduplication, variance and audited acknowledgment. |
 | BL-5 | Card, cash, check, credit and split payments | In open PR | `server/visits.ts`, `web/visit.tsx`: split payments across methods and payers, account credit, gift card and external terminal/hosted processor references; tested in `test/payment-ledger.test.mjs`. No money moves in the app. |
 | BL-6 | Deposits and prepayments applied to invoices | In open PR | `server/payments.ts`, `web/registry.tsx`, `web/visit.tsx`: record client deposits and apply credit at or after checkout; concurrent over-allocation tested in `test/payment-ledger.test.mjs`. |
-| BL-7 | Refunds, voids and credit notes | In open PR | `server/payments.ts`, `web/visit.tsx`, `database/011_payment_ledger.sql`: restricted corrections with immutable records and staff audit events; `test/payment-ledger.test.mjs`. |
+| BL-7 | Refunds, voids and credit notes | In open PR | `server/payments.ts`, `web/visit.tsx`, `database/015_payment_ledger.sql`: restricted corrections with immutable records and staff audit events; `test/payment-ledger.test.mjs`. |
 | BL-8 | AR aging, statements and collections | Missing | No accounts-receivable ledger or collections workflow in `server/billing.ts`. |
 | BL-9 | Tokenized text-to-pay and saved cards | Missing | No processor or payment links in `server/visits.ts`. |
 | BL-10 | Insurance claims and direct pay | Missing | No policy/claims model in `database/`. |
@@ -159,9 +159,9 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | CM-6 | Post-visit surveys and review requests | Missing | `server/reminders.ts` only schedules pre-appointment reminders. |
 | CM-7 | Consent-aware segmented marketing | Missing | `server/registry.ts` records appointment opt-ins, not marketing choices or campaigns. |
 | CM-8 | Bereavement suppression and sympathy workflow | Partial | `server/registry.ts` suppresses queued reminders on deceased status; appointments are not cancelled and there is no sympathy action. |
-| CM-9 | Appointment confirmation/reminder templates and preview | Partial | [Merged #6](https://github.com/mageru/openvetclinic/pull/6), `web/reminders.tsx`: per-type reminder channels, offsets and preview; no confirmation template or send. |
-| CM-10 | Channel preference, opt-out intake and send-time checks | Partial | [Merged #6](https://github.com/mageru/openvetclinic/pull/6), `server/registry.ts`, `server/reminder-worker.ts`: staff-recorded consents and send-time suppression; no preferred channel, inbound STOP or email unsubscribe. |
-| CM-11 | Reminder history, retries and delivery outcomes | Partial | [Merged #6](https://github.com/mageru/openvetclinic/pull/6), `server/reminder-worker.ts`, `web/reminders.tsx`: history, safe retries and failure reasons; no provider delivery receipt ingestion. |
+| CM-9 | Appointment confirmation/reminder templates and preview | Done | `server/reminder-settings.ts`, `web/reminders.tsx`: both message kinds have per-type channel, timing and template controls and previews. |
+| CM-10 | Channel preference, opt-out intake and send-time checks | Done | `server/registry.ts`, `server/appointment-messages.ts`, `server/reminder-worker.ts`: appointment-only channel preference and audited consent, inbound STOP and email unsubscribe, and send-time eligibility checks. |
+| CM-11 | Reminder history, retries and delivery outcomes | Done | `server/reminder-worker.ts`, `server/appointment-messages.ts`, `web/reminders.tsx`: terminal failures and reasons, safe retries and signed Twilio delivery receipts in appointment history. SMTP acceptance is shown as sent. |
 
 ### 4.10 Labs, imaging and devices
 

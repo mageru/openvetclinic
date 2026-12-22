@@ -1,14 +1,35 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { createServer } from 'vite';
 import { isWeightWarning, kgToLb } from '../dist/shared/weight.js';
 
 const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
+
+test('confirmation and reminder emails include branded HTML and a plain-text fallback', async () => {
+  const { appointmentMessageEmail } = await import('../dist/server/appointment-message-email.js');
+  const manage = 'https://clinic.example.test/visit?first=1&second=2';
+  const unsubscribe = 'https://clinic.example.test/unsubscribe';
+  for (const kind of ['confirmation', 'reminder']) {
+    const email = appointmentMessageEmail({
+      id: 'test', to: 'test@example.test', clinic: 'Willow & Creek', body: 'A <visit> at 3 pm.',
+      logo: null, kind, manage, unsubscribe, primary: '#eeeeee', sidebar: '#123440', accent: '#bce3e6',
+    }, { APPOINTMENT_CLINIC_EMAIL: 'desk@clinic.example.test' });
+    assert.equal(email.subject, 'Appointment ' + kind);
+    assert.match(email.html, /Willow &amp; Creek/);
+    assert.match(email.html, /A &lt;visit&gt; at 3 pm/);
+    assert.match(email.html, /bgcolor="#eeeeee"[\s\S]*color:#000000[^"]*">Manage your appointment/);
+    assert.ok(email.html.includes(
+      'href="https://clinic.example.test/visit?first=1&amp;second=2" target="_blank" rel="noopener noreferrer"'));
+    assert.ok(email.html.includes(`href="${unsubscribe}" target="_blank" rel="noopener noreferrer"`));
+    assert.ok(email.text.includes(manage) && email.text.includes(unsubscribe) && email.text.includes('A <visit>'));
+  }
+});
 
 test('a patient goes from registry to paid visit; conflicts preserve recorded state', { timeout: 30000 }, async () => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
@@ -20,7 +41,11 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await admin.query('CREATE DATABASE ' + dbName);
     url.pathname = '/' + dbName;
     const port = process.env.TEST_PORT ?? '3001';
-    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1' };
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
+      APPOINTMENT_MESSAGE_ORIGIN: 'http://127.0.0.1:' + port, APPOINTMENT_MESSAGE_KEY: randomBytes(32).toString('hex'),
+      APPOINTMENT_CLINIC_PHONE: '(312) 555-0100', APPOINTMENT_CLINIC_EMAIL: 'desk@clinic.example.test',
+      TWILIO_AUTH_TOKEN: randomBytes(16).toString('hex'), TWILIO_ACCOUNT_SID: 'AC' + '1'.repeat(32),
+      TWILIO_FROM_NUMBER: '+13125550199' };
     const legacy = new pg.Client({ connectionString: url.href });
     await legacy.connect();
     try {
@@ -179,6 +204,22 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
           email: async () => { throw new DeliveryFailure('Temporary rejection', true); },
           sms: async () => assert.fail('SMS was not opted in'),
         };
+        const queueState = async () => (await pool.query(
+          'SELECT status, attempts, claimed_at FROM scheduling.reminder WHERE appointment_id=$1',
+          [process.env.TEST_APPOINTMENT_ID])).rows;
+        const before = await queueState();
+        assert.deepEqual(before, [{ status: 'queued', attempts: 0, claimed_at: null }]);
+        for (const [setting, value] of [
+          ['APPOINTMENT_MESSAGE_KEY', 'too-short'],
+          ['APPOINTMENT_MESSAGE_ORIGIN', 'http://clinic.example.test'],
+        ]) {
+          const previous = process.env[setting];
+          process.env[setting] = value;
+          try {
+            await assert.rejects(deliverNext(providers), new RegExp(setting));
+            assert.deepEqual(await queueState(), before, setting + ' must not consume a queued job');
+          } finally { process.env[setting] = previous; }
+        }
         assert.equal(await deliverNext(providers), true);
         assert.equal(await deliverNext(providers), false);
         await makeDue();
@@ -208,6 +249,191 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.deepEqual((await request('patients/' + reminderPet.id + '/chart')).reminders.map(row => row.channel), ['email']);
     await request('clients/' + owner.id + '/patients/' + reminderPet.id, 200, 'PUT', { ...reminderPet, deceased: true });
     assert.equal((await request('appointments/' + pending.id + '/reminders'))[0].status, 'suppressed');
+    const commsRule = await request('reminder-settings/wellness', 200, 'PUT', {
+      ...rule, confirmation_email: true, confirmation_sms: true, confirmation_lead_minutes: 0,
+      confirmation_template: 'Booking notice from {clinic} for {date} at {time}.',
+    });
+    assert.equal(commsRule.confirmation_email, true);
+    const smsSid = 'SM' + '2'.repeat(32);
+    const contact = await request('clients', 201, 'POST', {
+      name: 'Confirmation Test', email: 'confirm@example.test', phone: '+13125550110', reminder_email: true, reminder_sms: true,
+    });
+    const commsPet = await request('clients/' + contact.id + '/patients', 201, 'POST', { name: 'Reed & Clover', species: 'Dog' });
+    const bookCommsVisit = time => request('appointments', 201, 'POST', { ...deliveryBooking, patient_id: commsPet.id, time });
+    const commsBooking = await bookCommsVisit('15:00');
+    const appointmentPath = 'appointments/' + commsBooking.id;
+    const getMessages = () => request(appointmentPath + '/reminders');
+    const notices = await getMessages();
+    assert.deepEqual(notices.map(({ kind, channel, status }) => [kind, channel, status]), [
+      ['confirmation', 'email', 'queued'], ['confirmation', 'sms', 'queued'],
+      ['reminder', 'email', 'queued'], ['reminder', 'sms', 'queued'],
+    ]);
+    assert.ok(Date.parse(notices[0].scheduled_at) < Date.parse(notices[2].scheduled_at));
+    const runConfirmations = () => JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
+      import { pool } from './dist/server/db.js';
+      import { deliverNext } from './dist/server/reminder-worker.js';
+      const messages = {};
+      const providers = {
+        email: async message => { messages.email = message; },
+        sms: async message => { messages.sms = message; return process.env.TEST_SMS_SID; },
+      };
+      try { while (await deliverNext(providers)) {} console.log(JSON.stringify(messages)); }
+      finally { await pool.end(); }
+    `], { env: { ...env, TEST_SMS_SID: smsSid } }));
+    const { email, sms } = runConfirmations();
+    assert.match(email.body, /Booking notice from Willow Creek Veterinary/);
+    assert.doesNotMatch(email.body, /Private detail/);
+    const action = (link, action) => fetch(link, { method: 'POST', body: new URLSearchParams({ action }) });
+    const publicPage = async (response, status, title, showSummary = true) => {
+      assert.equal(response.status, status);
+      assert.match(response.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+      assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+      const html = await response.text();
+      assert.ok(html.includes(title));
+      assert.match(html, /Willow Creek Veterinary/);
+      assert.match(html, /href="\/appointment-message.css"/);
+      assert.match(html, /href="tel:3125550100"/);
+      assert.match(html, /href="mailto:desk@clinic.example.test"/);
+      if (showSummary) {
+        assert.match(html, /Reed &amp; Clover/);
+        assert.match(html, /<time datetime="[^"]+">/);
+      } else assert.doesNotMatch(html, /Reed &amp; Clover|Appointment details/);
+    };
+    await publicPage(await fetch(email.manage), 200, 'Manage your appointment');
+    const stylesheet = await fetch(env.APPOINTMENT_MESSAGE_ORIGIN + '/appointment-message.css');
+    assert.equal(stylesheet.status, 200);
+    assert.match(await stylesheet.text(), /\.msg-summary/);
+    assert.equal((await request(appointmentPath)).status, 'booked');
+    assert.equal((await action(email.manage.slice(0, -43) + 'x'.repeat(43), 'confirm')).status, 410);
+    await publicPage(await action(email.manage, 'confirm'), 200, 'Appointment confirmed.');
+    const confirmed = await request(appointmentPath);
+    assert.equal(confirmed.status, 'confirmed');
+    assert.equal((await action(email.manage, 'confirm')).status, 200);
+    assert.equal((await request(appointmentPath)).version, confirmed.version);
+    const hook = (path, fields, invalid = false) => {
+      const url = base + 'appointment-messages/twilio/' + path;
+      const form = { ...fields, AccountSid: env.TWILIO_ACCOUNT_SID };
+      const signature = createHmac('sha1', env.TWILIO_AUTH_TOKEN)
+        .update(url + Object.keys(form).sort().map(k => k + form[k]).join('')).digest('base64');
+      return fetch(url, { method: 'POST', headers: { 'X-Twilio-Signature': invalid ? 'invalid' : signature }, body: new URLSearchParams(form) });
+    };
+    const receipt = 'status/' + sms.id;
+    const delivered = { MessageSid: smsSid, MessageStatus: 'delivered' };
+    assert.equal((await hook(receipt, delivered, true)).status, 403);
+    assert.equal((await hook(receipt, { ...delivered, MessageSid: 'SM' + '3'.repeat(32) })).status, 204);
+    assert.equal((await getMessages()).find(row => row.id === sms.id).status, 'sent');
+    const chartCommunications = () => request('patients/' + commsPet.id + '/chart/timeline?kind=communication');
+    assert.deepEqual(new Set((await chartCommunications()).map(row => row.id)), new Set([email.id, sms.id]));
+    assert.equal((await hook(receipt, { ...delivered, MessageStatus: 'undelivered' })).status, 204);
+    assert.equal((await getMessages()).find(row => row.id === sms.id).status, 'failed');
+    const failedCommunication = (await chartCommunications()).find(row => row.id === sms.id);
+    assert.equal((await hook(receipt, delivered)).status, 204);
+    assert.equal((await hook(receipt, { ...delivered, MessageStatus: 'undelivered' })).status, 204);
+    const deliveredMessage = (await getMessages()).find(row => row.id === sms.id);
+    assert.equal(deliveredMessage.status, 'delivered');
+    assert.ok(deliveredMessage.delivered_at);
+    assert.deepEqual(new Set((await chartCommunications()).map(row => row.id)), new Set([email.id, sms.id]),
+      'A delivery receipt must not remove the SMS from the chart');
+    assert.equal(failedCommunication?.title, 'SMS delivery failed');
+    const commsMoved = await request(appointmentPath, 200, 'PATCH', { date: futureDay, time: '15:30', version: confirmed.version });
+    await publicPage(await fetch(email.manage), 410, 'This appointment link is no longer available.', false);
+    assert.equal((await action(email.manage, 'cancel')).status, 410);
+    assert.equal((await request(appointmentPath)).version, commsMoved.version);
+    const stop = { From: contact.phone, To: env.TWILIO_FROM_NUMBER, Body: 'STOP', MessageSid: 'SM' + '4'.repeat(32) };
+    assert.equal((await hook('inbound', stop, true)).status, 403);
+    const getContact = async () => (await request('clients?q=Confirmation%20Test'))[0];
+    assert.equal((await getContact()).reminder_sms, true);
+    assert.equal((await hook('inbound', stop)).status, 200);
+    assert.equal((await hook('inbound', stop)).status, 200);
+    assert.equal((await getContact()).reminder_sms, false);
+    const blockedSms = await request('clients/' + contact.id, 409, 'PUT', { ...await getContact(), reminder_sms: true });
+    assert.match(blockedSms.message, /opted out by SMS/);
+    assert.ok((await getMessages()).filter(row => row.channel === 'sms').every(row => !['queued', 'sending'].includes(row.status)));
+    const fresh = runConfirmations().email;
+    await publicPage(await action(fresh.manage, 'cancel'), 200, 'Appointment cancelled.');
+    assert.equal((await request(appointmentPath)).status, 'cancelled');
+    assert.equal((await action(fresh.manage, 'cancel')).status, 410);
+    await publicPage(await fetch(fresh.unsubscribe), 200, 'Unsubscribe from appointment emails');
+    const editorSnapshot = await getContact();
+    assert.equal(editorSnapshot.reminder_email, true);
+    await publicPage(await action(fresh.unsubscribe, ''), 200, 'You’re unsubscribed.');
+    await publicPage(await fetch(fresh.unsubscribe), 410, 'This unsubscribe link is no longer available.', false);
+    assert.equal((await getContact()).reminder_email, false);
+    const unsubscribed = await getContact();
+    assert.equal(unsubscribed.name, editorSnapshot.name);
+    assert.equal(unsubscribed.reminder_email, false, 'Unrelated staff edit must not restore stale email consent');
+
+    const otherStaffClient = await request('clients', 201, 'POST', {
+      name: 'Concurrent Contact', email: 'old@example.test', reminder_email: true,
+    });
+    const otherStaffPet = await request('clients/' + otherStaffClient.id + '/patients', 201, 'POST', {
+      name: 'Basil', species: 'Dog',
+    });
+    const otherBooking = await request('appointments', 201, 'POST', {
+      ...deliveryBooking, patient_id: otherStaffPet.id, time: '17:00',
+    });
+    await request('clients/' + otherStaffClient.id, 200, 'PUT', {
+      ...otherStaffClient, email: 'current@example.test',
+    });
+    const vite = await createServer({
+      configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false },
+    });
+    const consentDb = new pg.Client({ connectionString: url.href });
+    try {
+      const { clientEditorPayload } = await vite.ssrLoadModule('/web/registry.tsx');
+      await consentDb.connect();
+      const updates = (client, fields, edits) => {
+        const { name, email, phone, appointment_contact } = client;
+        return clientEditorPayload({ name, email, phone, appointment_contact, ...fields }, client, edits);
+      };
+      for (const [snapshot, readClient, expectedEmail, expectedConsent] of [
+        [editorSnapshot, getContact, editorSnapshot.email, false],
+        [otherStaffClient, async () => (await request('clients?q=Concurrent%20Contact'))[0], 'current@example.test', true],
+      ]) {
+        const conflict = await request('clients/' + snapshot.id, 409, 'PUT', updates(snapshot, { name: 'Unrelated edit' }, {}));
+        assert.match(conflict.message, /reload/i);
+        const current = await readClient();
+        assert.equal(current.name, snapshot.name);
+        assert.equal(current.email, expectedEmail);
+        assert.equal(current.reminder_email, expectedConsent);
+      }
+      const queued = await request('appointments/' + otherBooking.id + '/reminders');
+      assert.ok(queued.length && queued.every(message => message.status === 'queued'));
+      const optedIn = await request('clients/' + contact.id, 200, 'PUT', updates(unsubscribed, {}, { reminder_email: true }));
+      assert.equal(optedIn.reminder_email, true, 'Staff can still explicitly record email consent');
+
+      let consentClient = await request('clients', 201, 'POST', {
+        name: 'Consent Matrix', email: 'matrix@example.test', phone: '+13125550171',
+      });
+      const state = async () => (await consentDb.query(`
+        SELECT CASE WHEN reminder_email_changed_at IS NOT NULL THEN reminder_email END AS email,
+          CASE WHEN reminder_sms_changed_at IS NOT NULL THEN reminder_sms END AS sms
+        FROM registry.client WHERE id=$1`, [consentClient.id])).rows[0];
+      const audits = async () => (await consentDb.query(`
+        SELECT action FROM audit.event WHERE subject_id=$1 AND action LIKE 'client.reminder.%' ORDER BY action
+      `, [consentClient.id])).rows.map(row => row.action);
+
+      for (const [label, fields, edits, expected, event] of [
+        ['preference only', { appointment_contact: 'email' }, {}, { email: null, sms: null }],
+        ['name only', { name: 'Consent Matrix Renamed' }, {}, { email: null, sms: null }],
+        ['explicit email on', {}, { reminder_email: true }, { email: true, sms: null }, 'client.reminder.email.opted_in'],
+        ['explicit SMS on', {}, { reminder_sms: true }, { email: true, sms: true }, 'client.reminder.sms.opted_in'],
+        ['explicit email off', {}, { reminder_email: false }, { email: false, sms: true }, 'client.reminder.email.opted_out'],
+        ['explicit SMS off', {}, { reminder_sms: false }, { email: false, sms: false }, 'client.reminder.sms.opted_out'],
+        ['new email with consent', { email: 'opted-in@example.test' }, { reminder_email: true }, { email: true, sms: false }, 'client.reminder.email.opted_in'],
+        ['new phone with consent', { phone: '+13125550172' }, { reminder_sms: true }, { email: true, sms: true }, 'client.reminder.sms.opted_in'],
+        ['new email without consent', { email: 'unrecorded@example.test' }, {}, { email: null, sms: true }],
+        ['new phone without consent', { phone: '+13125550173' }, {}, { email: null, sms: null }],
+      ]) {
+        const previous = await audits();
+        consentClient = await request('clients/' + consentClient.id, 200, 'PUT', updates(consentClient, fields, edits));
+        assert.deepEqual(await state(), expected, label);
+        assert.deepEqual(await audits(), event ? [...previous, event].sort() : previous, label);
+      }
+    } finally {
+      await consentDb.end();
+      await vite.close();
+    }
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
     const seeded = await request('appointments?date=' + today);
