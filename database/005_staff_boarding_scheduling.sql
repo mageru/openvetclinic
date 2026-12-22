@@ -110,6 +110,9 @@ CREATE TABLE boarding.reservation (
   ) WHERE (status IN ('reserved', 'checked_in'))
 );
 CREATE INDEX boarding_reservation_dates ON boarding.reservation (tenant_id, location_id, check_in_date, check_out_date);
+CREATE UNIQUE INDEX boarding_one_checked_in_per_kennel
+  ON boarding.reservation (tenant_id, location_id, kennel_id)
+  WHERE status = 'checked_in';
 
 CREATE TABLE boarding.kennel_block (
   tenant_id uuid,

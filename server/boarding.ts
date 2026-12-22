@@ -366,8 +366,8 @@ export class BoardingController {
     const reservationId = parse(id, rawId);
     const input = parse(reservationStatusSchema, raw);
     return transaction(async db => {
-      const { rows: [existing] } = await db.query<{ id: string; status: string; version: number }>(
-        'SELECT id, status, version FROM boarding.reservation WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+      const { rows: [existing] } = await db.query<{ id: string; kennel_id: string; status: string; version: number }>(
+        'SELECT id, kennel_id, status, version FROM boarding.reservation WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [...scope, reservationId],
       );
       const res = found(existing, 'Boarding reservation');
@@ -376,6 +376,24 @@ export class BoardingController {
       }
       if (!reservationTransitions[res.status]?.includes(input.status)) {
         throw new ConflictException('This status transition is not allowed from the current boarding state.');
+      }
+      if (input.status === 'checked_in') {
+        const { rows: [kennel] } = await db.query<{ id: string; code: string }>(
+          'SELECT id, code FROM boarding.kennel WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+          [...scope, res.kennel_id],
+        );
+        const { rows: [occupant] } = await db.query<{ patient: string }>(
+          `SELECT p.name AS patient
+           FROM boarding.reservation r
+           JOIN registry.patient p ON (p.tenant_id, p.id) = (r.tenant_id, r.patient_id)
+           WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.kennel_id=$3
+             AND r.id<>$4 AND r.status='checked_in'
+           LIMIT 1`,
+          [...scope, res.kennel_id, reservationId],
+        );
+        if (occupant) {
+          throw new ConflictException(`Kennel ${kennel?.code ?? ''} is still occupied by ${occupant.patient}. Check them out before checking in the next boarder.`);
+        }
       }
       const { rows: [updated] } = await db.query(`
         UPDATE boarding.reservation
@@ -389,7 +407,7 @@ export class BoardingController {
         [...scope, reservationId, input.status, input.cancel_reason ?? null]);
       await audit(db, user.id, 'boarding.' + input.status, reservationId);
       return updated;
-    });
+    }).catch(boardingConflict);
   }
 
   @RequirePermission('boarding.read')
