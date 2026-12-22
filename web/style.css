@@ -131,13 +131,13 @@ td small, .table-patient small, .pet-row small { display: block; color: var(--mu
 .lane-drop-hint { margin-bottom: 8px; padding: 6px 8px; border-radius: 8px; font-size: 11px; font-weight: 600; text-align: center; color: var(--muted); background: #f7f9f6; border: 1px dashed #cad7cd; }
 .dot-neutral { color: #6d8477; }.dot-amber { color: #a86f23; }.dot-blue { color: #3d7896; }.dot-violet { color: #805ca8; }.dot-green { color: #518467; }
 .board-card { padding: 10px; margin-bottom: 7px; overflow-wrap: anywhere; transition: opacity .15s, box-shadow .15s, border-color .15s; }
-.board-card-draggable { cursor: grab; }
+.board-card-draggable { cursor: grab; user-select: none; -webkit-user-select: none; }
 .board-card-draggable:hover { border-color: #c2d3c6; }
 .board-card-dragging { opacity: .35; border-style: dashed; border-color: var(--green); }
 .board-card-moving { opacity: .65; }
 .board-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
 .board-card-head .table-patient { min-width: 0; flex: 1; }
-.drag-handle { display: inline-grid; place-items: center; width: 32px; height: 32px; margin: -4px -4px 0 0; border-radius: 7px; color: #7a8d82; cursor: grab; touch-action: none; flex: none; }
+.drag-handle { display: inline-grid; place-items: center; width: 32px; height: 32px; margin: -4px -4px 0 0; border-radius: 7px; color: #7a8d82; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; flex: none; }
 .drag-handle:hover { background: #edf3ee; color: var(--green); }
 .board-drag-ghost { position: fixed; top: 0; left: 0; z-index: 60; pointer-events: none; margin: 0; box-shadow: 0 14px 32px #16352736; border-color: var(--green); opacity: .96; transform: rotate(1deg); }
 .board-drag-ghost-target { margin-top: 8px; padding: 5px 8px; border-radius: 7px; background: var(--green); color: white; font-size: 11px; font-weight: 700; display: inline-block; }

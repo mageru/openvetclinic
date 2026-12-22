@@ -175,6 +175,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       const dist = Math.hypot(e.clientX - current.startX, e.clientY - current.startY);
       const threshold = current.fromHandle ? 4 : 6;
       if (!current.active && dist < threshold) return;
+      if (!current.active) window.getSelection()?.removeAllRanges();
       if (e.cancelable) e.preventDefault();
       const next: DragState = {
         ...current, active: true, x: e.clientX, y: e.clientY, hoverLaneId: findLaneAt(e.clientX, e.clientY),
@@ -237,6 +238,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
     } else {
       e.stopPropagation();
     }
+    if (e.pointerType !== 'touch') e.preventDefault();
     const cardEl = (e.currentTarget as HTMLElement).closest('article') ?? (e.currentTarget as HTMLElement);
     const rect = cardEl.getBoundingClientRect();
     const next: DragState = {
