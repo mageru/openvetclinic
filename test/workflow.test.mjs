@@ -6,6 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { createServer } from 'vite';
 
 test('confirmation and reminder emails include branded HTML and a plain-text fallback', async () => {
   const { appointmentMessageEmail } = await import('../dist/server/appointment-message-email.js');
@@ -296,15 +297,9 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await publicPage(await action(fresh.unsubscribe, ''), 200, 'You’re unsubscribed.');
     await publicPage(await fetch(fresh.unsubscribe), 410, 'This unsubscribe link is no longer available.', false);
     assert.equal((await getContact()).reminder_email, false);
-    const staleConsent = await request('clients/' + contact.id, 409, 'PUT', {
-      ...editorSnapshot, name: 'Updated contact name',
-    });
-    assert.match(staleConsent.message, /reload/i);
     const unsubscribed = await getContact();
     assert.equal(unsubscribed.name, editorSnapshot.name);
     assert.equal(unsubscribed.reminder_email, false, 'Unrelated staff edit must not restore stale email consent');
-    const optedIn = await request('clients/' + contact.id, 200, 'PUT', { ...unsubscribed, reminder_email: true });
-    assert.equal(optedIn.reminder_email, true, 'Staff can still explicitly record email consent');
 
     const otherStaffClient = await request('clients', 201, 'POST', {
       name: 'Concurrent Contact', email: 'old@example.test', reminder_email: true,
@@ -318,16 +313,65 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await request('clients/' + otherStaffClient.id, 200, 'PUT', {
       ...otherStaffClient, email: 'current@example.test',
     });
-    const conflict = await request('clients/' + otherStaffClient.id, 409, 'PUT', {
-      ...otherStaffClient, name: 'Unrelated edit', reminder_email: undefined,
+    const vite = await createServer({
+      configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false },
     });
-    assert.match(conflict.message, /reload/i);
-    const [current] = await request('clients?q=Concurrent%20Contact');
-    assert.equal(current.name, otherStaffClient.name);
-    assert.equal(current.email, 'current@example.test');
-    assert.equal(current.reminder_email, true);
-    const queued = await request('appointments/' + otherBooking.id + '/reminders');
-    assert.ok(queued.length && queued.every(message => message.status === 'queued'));
+    const consentDb = new pg.Client({ connectionString: url.href });
+    try {
+      const { clientEditorPayload } = await vite.ssrLoadModule('/web/registry.tsx');
+      await consentDb.connect();
+      const updates = (client, fields, edits) => {
+        const { name, email, phone, appointment_contact } = client;
+        return clientEditorPayload({ name, email, phone, appointment_contact, ...fields }, client, edits);
+      };
+      for (const [snapshot, readClient, expectedEmail, expectedConsent] of [
+        [editorSnapshot, getContact, editorSnapshot.email, false],
+        [otherStaffClient, async () => (await request('clients?q=Concurrent%20Contact'))[0], 'current@example.test', true],
+      ]) {
+        const conflict = await request('clients/' + snapshot.id, 409, 'PUT', updates(snapshot, { name: 'Unrelated edit' }, {}));
+        assert.match(conflict.message, /reload/i);
+        const current = await readClient();
+        assert.equal(current.name, snapshot.name);
+        assert.equal(current.email, expectedEmail);
+        assert.equal(current.reminder_email, expectedConsent);
+      }
+      const queued = await request('appointments/' + otherBooking.id + '/reminders');
+      assert.ok(queued.length && queued.every(message => message.status === 'queued'));
+      const optedIn = await request('clients/' + contact.id, 200, 'PUT', updates(unsubscribed, {}, { reminder_email: true }));
+      assert.equal(optedIn.reminder_email, true, 'Staff can still explicitly record email consent');
+
+      let consentClient = await request('clients', 201, 'POST', {
+        name: 'Consent Matrix', email: 'matrix@example.test', phone: '+13125550171',
+      });
+      const state = async () => (await consentDb.query(`
+        SELECT CASE WHEN reminder_email_changed_at IS NOT NULL THEN reminder_email END AS email,
+          CASE WHEN reminder_sms_changed_at IS NOT NULL THEN reminder_sms END AS sms
+        FROM registry.client WHERE id=$1`, [consentClient.id])).rows[0];
+      const audits = async () => (await consentDb.query(`
+        SELECT action FROM audit.event WHERE subject_id=$1 AND action LIKE 'client.reminder.%' ORDER BY action
+      `, [consentClient.id])).rows.map(row => row.action);
+
+      for (const [label, fields, edits, expected, event] of [
+        ['preference only', { appointment_contact: 'email' }, {}, { email: null, sms: null }],
+        ['name only', { name: 'Consent Matrix Renamed' }, {}, { email: null, sms: null }],
+        ['explicit email on', {}, { reminder_email: true }, { email: true, sms: null }, 'client.reminder.email.opted_in'],
+        ['explicit SMS on', {}, { reminder_sms: true }, { email: true, sms: true }, 'client.reminder.sms.opted_in'],
+        ['explicit email off', {}, { reminder_email: false }, { email: false, sms: true }, 'client.reminder.email.opted_out'],
+        ['explicit SMS off', {}, { reminder_sms: false }, { email: false, sms: false }, 'client.reminder.sms.opted_out'],
+        ['new email with consent', { email: 'opted-in@example.test' }, { reminder_email: true }, { email: true, sms: false }, 'client.reminder.email.opted_in'],
+        ['new phone with consent', { phone: '+13125550172' }, { reminder_sms: true }, { email: true, sms: true }, 'client.reminder.sms.opted_in'],
+        ['new email without consent', { email: 'unrecorded@example.test' }, {}, { email: null, sms: true }],
+        ['new phone without consent', { phone: '+13125550173' }, {}, { email: null, sms: null }],
+      ]) {
+        const previous = await audits();
+        consentClient = await request('clients/' + consentClient.id, 200, 'PUT', updates(consentClient, fields, edits));
+        assert.deepEqual(await state(), expected, label);
+        assert.deepEqual(await audits(), event ? [...previous, event].sort() : previous, label);
+      }
+    } finally {
+      await consentDb.end();
+      await vite.close();
+    }
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
     assert.equal(invalidClient.message, 'Name is required. Enter a valid email.');
     const seeded = await request('appointments?date=' + today);

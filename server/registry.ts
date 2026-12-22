@@ -81,31 +81,35 @@ export class RegistryController {
       const { rows: [result] } = await db.query(`
         WITH next AS (SELECT id, appointment_contact, COALESCE($6, reminder_email AND email=$4) AS email_ok,
           COALESCE($7, reminder_sms AND phone=$5) AS sms_ok,
-          ($6 IS NOT NULL AND reminder_email_changed_at IS NULL) OR reminder_email<>COALESCE($6, reminder_email AND email=$4)
-            OR (COALESCE($6,false) AND email<>$4) AS email_changed,
-          ($7 IS NOT NULL AND reminder_sms_changed_at IS NULL) OR reminder_sms<>COALESCE($7, reminder_sms AND phone=$5)
-            OR (COALESCE($7,false) AND phone<>$5) AS sms_changed
+          email<>$4 AS email_moved, phone<>$5 AS sms_moved,
+          $6 IS NOT NULL AND (reminder_email_changed_at IS NULL OR reminder_email<>$6 OR email<>$4) AS email_changed,
+          $7 IS NOT NULL AND (reminder_sms_changed_at IS NULL OR reminder_sms<>$7 OR phone<>$5) AS sms_changed
           FROM registry.client WHERE tenant_id=$1 AND id=$2)
         UPDATE registry.client c SET name=$3,email=$4,phone=$5,reminder_email=next.email_ok,reminder_sms=next.sms_ok,
           version=c.version+1,
           appointment_contact=COALESCE($8,c.appointment_contact),
-          reminder_email_changed_at=CASE WHEN next.email_changed THEN now() ELSE c.reminder_email_changed_at END,
-          reminder_sms_changed_at=CASE WHEN next.sms_changed THEN now() ELSE c.reminder_sms_changed_at END
+          reminder_email_changed_at=CASE WHEN next.email_changed THEN now() WHEN next.email_moved THEN NULL
+            ELSE c.reminder_email_changed_at END,
+          reminder_sms_changed_at=CASE WHEN next.sms_changed THEN now() WHEN next.sms_moved THEN NULL
+            ELSE c.reminder_sms_changed_at END
         FROM next WHERE c.tenant_id=$1 AND c.id=next.id
         RETURNING c.id,c.name,c.email,c.phone,c.reminder_email,c.reminder_sms,c.appointment_contact,c.version,
-          next.email_changed,next.sms_changed,c.appointment_contact<>next.appointment_contact AS preference_changed`,
+          next.email_changed,next.sms_changed,next.email_moved,next.sms_moved,
+          c.appointment_contact<>next.appointment_contact AS preference_changed`,
       [tenant, clientId, name, email, phone, reminder_email, reminder_sms, appointment_contact]);
-      const { email_changed, sms_changed, preference_changed, ...row } = found(result, 'Client');
-      if (row.reminder_sms) await ensureSmsAvailable(db, row.phone);
+      const { email_changed, sms_changed, email_moved, sms_moved, preference_changed, ...row } = found(result, 'Client');
+      if (reminder_sms && row.reminder_sms) await ensureSmsAvailable(db, row.phone);
       if (email_changed) await audit(db, user.id, consentAction('email', row.reminder_email), row.id);
       if (sms_changed) await audit(db, user.id, consentAction('sms', row.reminder_sms), row.id);
       if (preference_changed) await audit(db, user.id, 'client.appointment_contact.' + row.appointment_contact, row.id);
-      if (!row.reminder_email || !row.reminder_sms) {
+      const suppressEmail = !row.reminder_email && (email_changed || email_moved);
+      const suppressSms = !row.reminder_sms && (sms_changed || sms_moved);
+      if (suppressEmail || suppressSms) {
         await db.query(`UPDATE scheduling.reminder r SET status='suppressed', last_error='Client has not opted in'
           FROM scheduling.appointment a WHERE (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
             AND a.tenant_id=$1 AND a.client_id=$2 AND r.status IN ('queued','sending')
-            AND ((r.channel='email' AND NOT $3) OR (r.channel='sms' AND NOT $4))`,
-        [tenant, row.id, row.reminder_email, row.reminder_sms]);
+            AND ((r.channel='email' AND $3) OR (r.channel='sms' AND $4))`,
+        [tenant, row.id, suppressEmail, suppressSms]);
       }
       await audit(db, user.id, 'client.updated', row.id);
       return row;
