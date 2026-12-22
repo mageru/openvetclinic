@@ -58,7 +58,7 @@ The API is authoritative for permissions, business rules and durable writes. The
 | Identity and clinic admin / `identity` | Clinic and location settings, staff profiles and credentials, role grants, room/resource catalog | Actor and scope resolution, authorization checks, settings |
 | Clients and patients / `registry` | Contacts, consent, household relationships, patient identity, ownership and lifecycle | Patient summary, contact eligibility, search; `PatientDeceased` |
 | Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
-| Clinical / `clinical` | Visits, notes, vitals, orders, prescriptions, vaccines, tasks, attachments | Chart and clinical action commands; `ClinicalActionRecorded` |
+| Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, vitals, orders, prescriptions, vaccines, tasks, attachments | Chart and clinical action commands; `ClinicalActionRecorded` |
 | Inpatient / `inpatient` | Admissions, cages and treatment schedules (v1) | Admission and execution commands; reuses clinical action and board contracts |
 | Inventory / `inventory` | Product/service catalog, bundles, stock ledger, lots (v1), receiving and controlled drug register (v1) | Catalog snapshots and stock consumption; item/bottle movements |
 | Billing / `billing` | Price levels, estimates, invoices, taxes, payments, credits and refunds | Estimate and checkout commands; charge, allocation and reconciliation interfaces |
@@ -116,7 +116,7 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Identity | `tenant` 1:N `location` 1:N `room`/`resource`; `staff` attaches to tenant and location via membership and permission grants; credentials attach to staff |
 | Registry | `client` 1:N contact/consent; household member and ownership history model client-to-`patient` relationships; a patient retains identity across transfers |
 | Scheduling | `shift` references staff/location; `appointment` belongs to a location and client, joins to one or more patients, type, provider and resource reservations; transitions timestamped |
-| Clinical | `visit` references patient and location, optionally appointment; visit 1:N `clinical_note`/`vital`/`order`/`attachment`; signed note revisions and addenda link to their parent; vaccine administration can reference a stock lot |
+| Clinical | `visit` references patient and location. The demo stores one versioned SOAP note per visit in `clinical.note` (including vitals and structured exam findings), zero or more `clinical.note_addendum` rows linked to that note, and one `clinical.soap_template` per tenant/location/appointment type. The broader model includes orders and attachments; vaccine administration can reference a stock lot. |
 | Inpatient | `hospitalization` references a visit and cage resource; 1:N `treatment_sheet_item`, linked to a clinical action once performed |
 | Inventory | `product` represents stock or service items; `bundle` expands to product/service quantities; `stock_item` scoped to location and optional lot/expiry, with append-only `stock_movement` as history |
 | Billing | `price_level` and effective-dated prices reference catalog IDs; `estimate` can convert to `invoice`; `invoice_line` records patient, provider, product, source action and price/tax snapshots; `payment` allocations support splits, credits and deposits; `refund` references the original payment |
@@ -143,7 +143,7 @@ Start with reporting views over approved read models; use materialized views for
 | Record | Transition and concurrency rule |
 |---|---|
 | Appointment | A command moves the appointment through explicit status transitions (AP-5). Keep the current state for board reads and append transitions with actor/time and any required reason. Check-in and room changes update the board revision in the same transaction. |
-| Clinical note | Autosave versions only while the note is a draft. Signing checks the expected version and freezes its content and author/time. A later correction refers to the signed revision and preserves the original. |
+| Clinical note | Draft writes check the expected version; an acknowledged write advances it, and a repeated write ID can reconcile a lost response. Signing freezes the note with the signer's identity, name and time. Corrections append independently attributed and timestamped addenda. Database triggers require a signed parent and prevent changes or deletions of signed notes and addenda. |
 | Inventory | A locked balance row supports fast available-quantity checks. Append a corresponding movement in the same transaction so the balance can be reconciled back to history. Convert buy/dispense quantities before posting. |
 | Estimate and invoice | Preserve the client-approved estimate version for checkout variance. Finalization freezes prices, tax and discounts; corrections post a reversal or credit note against the original. |
 | Payment | Separate processor attempt status from allocations to an invoice. Lock the invoice or credit balance when allocating deposits or split payments so concurrent requests cannot apply the same funds twice. |
@@ -164,13 +164,18 @@ sequenceDiagram
 
     CSR->>API: Check in appointment (version and request ID)
     API->>PG: Commit status and signal board revision
-    DVM->>API: Save vitals and SOAP draft
+    DVM->>API: Get visit-type SOAP template
+    API-->>DVM: Location-specific template or built-in starter
+    loop While editing
+        DVM->>API: Autosave SOAP, vitals and exam (expected version and write ID)
+        API->>PG: Save draft if version matches and note is unsigned
+    end
     DVM->>API: Record vaccine administration
     API->>PG: Commit note entry, charge, stock movement, audit and outbox
     PG-->>API: Commit
     API-->>DVM: Refreshed chart and invoice preview
-    DVM->>API: Sign note
-    API->>PG: Lock signed revision and append audit
+    DVM->>API: Sign note with expected version
+    API->>PG: Freeze note and signer/time; append signing audit
     CSR->>API: Review estimate variance and finalize invoice
     API->>PG: Save invoice snapshot and payment attempt
     CSR->>PSP: Pay via terminal or hosted fields
@@ -180,6 +185,10 @@ sequenceDiagram
     W->>PG: Claim receipt, vaccine certificate and reminder jobs
     CSR->>API: Refresh checkout status and receipt link
     API-->>CSR: Posted payment and receipt when ready
+    opt Correction to a signed note
+        DVM->>API: Sign addendum (submission ID and correction)
+        API->>PG: Append attributed addendum and audit without changing note
+    end
 ```
 
 - **One clinical action, one transaction (UX-7, BL-1, PS-4):** A coordinator writes the structured note entry, draft invoice line and any relevant stock movement using one idempotent command. The clinician confirms patient, quantity, and units. An administered vaccine or dispensed medication consumes stock; a service-only lab order can create a charge without stock, and an unfilled Rx does not deplete inventory. Correct via addenda and reversing entries, not edits to signed notes or posted invoices.
@@ -193,11 +202,15 @@ For surgery, approval and deposit precede admission; inpatient execution uses th
 
 **Clinical safety.** Build shared components for the persistent identity banner, recent patient-switch confirmation and unit-aware input (UX-1–UX-5). Enforce permissions, ranges and alert tiers server-side as well as in the UI; audit overrides with a reason (UX-11–UX-13). Use signed revisions, templates and conflict-aware autosave (MR-2, MR-5). Keep chart tabs pinned by patient ID; never redirect a pending action to the newly selected patient. Show draft/saved/conflict state, keyboard shortcuts and recoverable errors. Test the top ten workflows with representative staff, current Chrome/Edge/Safari and tablets; WCAG 2.1 AA, 44×44 px targets and visual status cues not based on color alone (NF-1, NF-9, NF-10, UX-10, UX-17, UX-19, UX-21).
 
-**Offline (NF-3, UX-8).** A service worker caches the app shell; IndexedDB holds only explicitly scoped schedules, minimal patient summaries, unsynced in-progress draft text and queued check-ins. No offline signing, prescribing, billing or unrestricted chart reads. Save in-progress notes locally to survive timeout, disconnect or tab close; keep them private to the same actor and reconcile against the server draft version after re-authentication. On conflicts preserve both drafts for resolution rather than silently taking the last writer.
+**Shipped SOAP draft recovery (UX-8).** The editor keeps unsynced SOAP and addendum drafts in plaintext browser `localStorage`, keyed by staff account, tenant, location and visit. With browser storage available, edits survive network loss, idle timeout or tab close. The open SOAP editor retries after reconnect; otherwise the same staff account must reopen the visit in the same browser once the server is reachable. A note version mismatch or server-side signature stops autosave and leaves the local text available to copy. Deliberate sign-out clears unsynced drafts for that account. Recovery does not provide offline chart access or offline signing.
+
+**Proposed broader offline mode (NF-3).** A service worker caches the app shell; IndexedDB holds only explicitly scoped schedules, minimal patient summaries, unsynced in-progress draft text and queued check-ins. No offline signing, prescribing, billing or unrestricted chart reads. Keep unsynced drafts scoped to the same actor and reconcile against the server draft version after re-authentication. On conflicts preserve both drafts for resolution rather than silently taking the last writer.
 
 Show cache age and pending check-ins. Replay check-ins with appointment/version and a client-generated idempotency key after re-authentication and scope validation; surface conflicts if an appointment was moved, cancelled, or already advanced. Scope data per staff user, tenant and device; use managed devices with disk encryption, short read-cache lifetime and logout cleanup, and disable offline clinical caching on shared or unmanaged devices. Unsynced drafts are not shared with another user; require a deliberate discard or protected recovery by the same actor. Offline revocation is not instantaneous: limit local exposure and test browser storage eviction, private mode and expiry before rollout.
 
 **Access (R-ROLE-1, NF-4, UX-31).** Staff OIDC with enforced MFA, optional Google/Microsoft SSO, secure HTTP-only session cookies, inactivity timeout and server-side permission checks. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links or SMS codes with attempt limits; authorize against explicit client-to-record relationships. No account creation required for booking; household permissions do not follow from possession of a patient URL.
+
+The shipped SOAP API checks `clinical.read` for reads, `clinical.write` for draft saves, both `clinical.write` and `clinical.sign` for signing and addenda, and `clinical.templates.manage` for template writes. The default Admin role can manage templates; Admins and veterinarians can sign, and technicians can draft.
 
 Keep staff and portal sessions separate, with same-origin API routing and CSRF protection for session-backed mutations. Audit permission grants and retire sessions when staff access is revoked. The worker acts as a service identity and carries the initiating actor in event metadata for traceability.
 
@@ -206,7 +219,7 @@ Keep staff and portal sessions separate, with same-origin API routing and CSRF p
 | Situation | Staff or client sees |
 |---|---|
 | No network | A dated schedule/summary view and a clear queued indicator on check-in. Actions requiring online validation are disabled with a reason. |
-| Draft changed elsewhere | Both versions can be recovered by the original author; no implicit overwrite or signing of stale content. |
+| SOAP draft changed or signed elsewhere | The editor keeps the local text available to copy before the user discards that draft and loads the saved record. It does not overwrite the server version or sign stale content. |
 | Terminal timeout or delayed webhook | Payment pending, not paid. Reconcile the original attempt before offering a retry; staff can continue unrelated work. |
 | Message provider unavailable | Checkout can finish and staff can provide the certificate directly. The delivery status remains queued or failed in the communication log. |
 | Booking race | Return the conflict with alternatives; keep patient, reason and appointment type populated rather than requiring re-entry. |
