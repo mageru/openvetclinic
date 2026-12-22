@@ -1,11 +1,14 @@
 import { renderReminder } from '../shared/reminders.js';
+import { appointmentMessageLinks } from './appointment-message-links.js';
 import { transaction } from './db.js';
 
 export type ReminderChannel = 'email' | 'sms';
 export type DeliveryMessage = {
   id: string; to: string; body: string; clinic: string; logo: string | null;
+  primary: string | null; sidebar: string | null; accent: string | null;
+  kind: 'confirmation' | 'reminder'; manage?: string; unsubscribe?: string;
 };
-export type ReminderProviders = Record<ReminderChannel, (message: DeliveryMessage) => Promise<void>>;
+export type ReminderProviders = Record<ReminderChannel, (message: DeliveryMessage) => Promise<string | void>>;
 
 export class DeliveryFailure extends Error {
   constructor(message: string, readonly retryable = false) { super(message); }
@@ -21,6 +24,7 @@ interface Job {
 }
 
 export async function deliverNext(providers: ReminderProviders): Promise<boolean> {
+  const messageLink = appointmentMessageLinks();
   const job = await transaction(async db => {
     await db.query(`
       UPDATE scheduling.reminder SET status='failed', last_error='Delivery outcome unknown after an interrupted attempt'
@@ -44,9 +48,13 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
     await db.query(`SELECT id FROM scheduling.appointment WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`,
       [job.tenant_id, job.location_id, job.appointment_id]);
     const { rows: [appointment] } = await db.query(`
-      SELECT r.template, a.starts_at > clock_timestamp() AND a.starts_at=r.appointment_start
+      SELECT r.template, r.kind, a.starts_at, a.starts_at > clock_timestamp() AND a.starts_at=r.appointment_start
+          AND a.message_revision=r.message_revision
           AND a.status IN ('booked','confirmed') AS upcoming,
         p.deceased, c.reminder_email, c.reminder_sms, c.email, c.phone, t.name AS clinic, b.logo_data_url AS logo,
+        b.primary_color,b.sidebar_color,b.accent_color,
+        c.reminder_email_changed_at::text AS email_revision, c.reminder_sms_changed_at::text AS sms_revision,
+        EXISTS (SELECT FROM scheduling.sms_opt_out WHERE tenant_id=c.tenant_id AND phone=c.phone) AS sms_blocked,
         to_char(a.starts_at AT TIME ZONE l.time_zone, 'FMMonth FMDD, YYYY') AS date,
         to_char(a.starts_at AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS time
       FROM scheduling.reminder r
@@ -62,16 +70,21 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
     if (claim.status !== 'sending') return;
     const to = job.channel === 'email'
       ? (appointment.reminder_email && appointment.email)
-      : (appointment.reminder_sms && /^[+][1-9][0-9]{7,14}$/.test(appointment.phone) && appointment.phone);
+      : (appointment.reminder_sms && !appointment.sms_blocked && /^[+][1-9][0-9]{7,14}$/.test(appointment.phone) && appointment.phone);
     const reason = !appointment.upcoming ? 'Appointment is no longer upcoming'
       : appointment.deceased ? 'Patient marked deceased' : !to ? 'Contact or consent is no longer eligible' : null;
     if (reason) {
       await db.query(`UPDATE scheduling.reminder SET status='suppressed', last_error=$2 WHERE id=$1`, [job.id, reason]);
       return;
     }
+    const consentRevision = job.channel === 'email' ? appointment.email_revision : appointment.sms_revision;
+    const manage = messageLink?.('manage', job.id, appointment.starts_at.getTime(), consentRevision);
+    const unsubscribe = job.channel === 'email' ? messageLink?.('unsubscribe', job.id, Date.now() + 30 * 86400000, consentRevision) : undefined;
+    let sid: string | void;
     try {
-      await providers[job.channel]({ id: job.id, to, body: renderReminder(appointment.template, appointment),
-        clinic: appointment.clinic, logo: appointment.logo });
+      sid = await providers[job.channel]({ id: job.id, to, body: renderReminder(appointment.template, appointment),
+        clinic: appointment.clinic, logo: appointment.logo, kind: appointment.kind, manage, unsubscribe,
+        primary: appointment.primary_color, sidebar: appointment.sidebar_color, accent: appointment.accent_color });
     } catch (error) {
       const failure = error instanceof DeliveryFailure ? error : new DeliveryFailure('Delivery outcome unknown');
       const retry = failure.retryable && job.attempts < 4;
@@ -81,7 +94,8 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
       [job.id, retry ? 'queued' : 'failed', failure.message, 30 * 2 ** (job.attempts - 1)]);
       return;
     }
-    await db.query(`UPDATE scheduling.reminder SET status='sent',sent_at=clock_timestamp(),last_error=NULL WHERE id=$1`, [job.id]);
+    await db.query(`UPDATE scheduling.reminder SET status='sent',sent_at=clock_timestamp(),last_error=NULL,provider_sid=$2 WHERE id=$1`,
+      [job.id, sid ?? null]);
   });
   return true;
 }

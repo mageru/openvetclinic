@@ -41,7 +41,7 @@ export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }
       </td>
       <td><Badge status={a.status} />
         {can(user, 'appointments.read') && <button className="btn compact link-btn" onClick={() => setReminder(a)}>
-          Reminders<span className="sr-only"> for {a.patient}</span>
+          Messages<span className="sr-only"> for {a.patient}</span>
         </button>}</td>
       <td><AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={onRescheduled} /></td>
     </tr>)}</tbody>

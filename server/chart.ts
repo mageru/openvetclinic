@@ -124,12 +124,15 @@ export class PatientChartController {
           (i.posted_at AT TIME ZONE l.time_zone)::date,e.appointment_id,NULL,i.posted_at FROM encounters e
           JOIN billing.invoice i ON i.tenant_id=$1 AND i.location_id=$2 AND i.visit_id=e.id
           JOIN identity.location l ON (l.tenant_id,l.id)=(i.tenant_id,i.location_id)` : ''}
-        UNION ALL SELECT r.id,'communication',CASE r.channel WHEN 'email' THEN 'Email reminder sent' ELSE 'SMS reminder sent' END,
+        UNION ALL SELECT r.id,'communication',CASE
+          WHEN r.status='failed' THEN 'SMS delivery failed'
+          WHEN r.channel='email' THEN 'Email reminder sent' ELSE 'SMS reminder sent' END,
           a.reason,NULL,(r.sent_at AT TIME ZONE l.time_zone)::date,a.id,NULL,r.sent_at
           FROM scheduling.reminder r JOIN scheduling.appointment a
             ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
           JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
-          WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.patient_id=$3 AND r.status='sent' AND r.sent_at IS NOT NULL
+          WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.patient_id=$3
+            AND r.status IN ('sent','delivered','failed') AND r.sent_at IS NOT NULL
       )
       SELECT ${entries} FROM timeline WHERE ($4::text IS NULL OR kind=$4)
       ORDER BY occurred_on DESC,created_at DESC,id`, [...args, kind ?? null]);
