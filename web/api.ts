@@ -17,6 +17,7 @@ export const labels: Record<Status, string> = {
 export interface Appointment {
   id: string; patient_id: string; client_id: string; patient: string; client: string; provider: string;
   type: string; starts_at: string; reason: string; status: Status; status_at: string; version: number;
+  local_date: string; local_time: string;
   has_visit: boolean; species: string; breed: string; alerts: string;
 }
 export interface Note {
@@ -25,16 +26,21 @@ export interface Note {
 }
 export interface Receipt {
   invoice_number: string; currency: string; total_minor: string; method: keyof typeof methods;
+  recorded_at: string;
   lines: { position: number; description: string; quantity: number; unit_price_minor: string; total_minor: string }[];
 }
 export const methods = { cash: 'Cash', check: 'Check', external_card: 'Card paid externally' };
+
+export class ApiError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
 
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch('/api/v1/' + path, {
     method, ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.message ?? 'The operation could not be completed.');
+  if (!response.ok) throw new ApiError(result.message ?? 'The operation could not be completed.', response.status);
   return result;
 }
 export const errorText = (error: unknown) => error instanceof Error ? error.message : 'Try again.';

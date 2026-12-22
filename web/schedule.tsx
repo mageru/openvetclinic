@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, errorText, formatDay, formatTime, labels } from './api.js';
+import { api, ApiError, errorText, formatDay, formatTime, labels } from './api.js';
 import type { Appointment, Client, Clinic, Patient, Status } from './api.js';
 import { Alert, Badge, Dialog, Empty, Icon, PetIcon, formValues } from './ui.js';
 
@@ -23,15 +23,18 @@ const boardLanes: { name: string; statuses: Status[]; color: string }[] = [
   { name: 'Checked out', statuses: ['checked_out'], color: 'green' },
 ];
 
-export function AppointmentTable({ rows, clinic, onChange }: { rows: Appointment[]; clinic: Clinic; onChange: () => void }) {
+export function AppointmentTable({ rows, clinic, onChange, onRescheduled }: {
+  rows: Appointment[]; clinic: Clinic; onChange: () => void; onRescheduled?: (date: string) => void;
+}) {
   if (!rows.length) return <Empty>No appointments for this day.</Empty>;
   return <div className="table-scroll"><table>
     <thead><tr><th>Time</th><th>Patient / client</th><th>Visit type / provider</th><th>Status</th><th>Actions</th></tr></thead>
     <tbody>{rows.map(a => <tr key={a.id}>
       <td className="time">{formatTime(a.starts_at, clinic)}</td>
-      <td><div className="table-patient"><PetIcon species={a.species} /><div><strong>{a.patient}</strong><small>{a.client}</small></div></div></td>
+      <td><div className="table-patient"><PetIcon species={a.species} /><div><strong>{a.patient}</strong><small>{a.client}</small>
+        {a.alerts && <small className="patient-alert">Alert: {a.alerts}</small>}</div></div></td>
       <td><strong>{a.type}</strong><small>{a.provider}</small></td><td><Badge status={a.status} /></td>
-      <td><AppointmentActions appointment={a} onChange={onChange} /></td>
+      <td><AppointmentActions appointment={a} clinic={clinic} onChange={onChange} onRescheduled={onRescheduled} /></td>
     </tr>)}</tbody>
   </table></div>;
 }
@@ -57,59 +60,93 @@ export function Schedule({ rows, clinic, day, setDay, book, onChange }: {
           <button className="btn" onClick={() => setDay('')}>Today</button>
         </div>
       </div>
-      <AppointmentTable rows={rows} clinic={clinic} onChange={onChange} />
+      <AppointmentTable rows={rows} clinic={clinic} onChange={onChange} onRescheduled={setDay} />
     </section>
   </>;
 }
 
-export function Board({ rows, clinic, onChange }: { rows: Appointment[]; clinic: Clinic; onChange: () => void }) {
+const boardConnection = { connecting: 'Connecting…', live: 'Live board', degraded: 'Delayed updates · reconnecting', reconnecting: 'Reconnecting…' };
+
+export function Board({ rows, clinic, onChange, connection = 'live', pending = false, showSnapshot = true }: {
+  rows: Appointment[]; clinic: Clinic; onChange: () => void;
+  connection?: keyof typeof boardConnection; pending?: boolean; showSnapshot?: boolean;
+}) {
   const today = formatDay(clinic.today);
+  const [moveError, setMoveError] = useState('');
   return <>
     <header className="page-head"><div><div className="eyebrow">CLINIC OPERATIONS</div><h1>Status board</h1>
       <p>Track arrivals, visits and checkout across the clinic today.</p></div>
-      <span className="live"><i /> Live board</span></header>
-    <div className="lanes">{boardLanes.map(lane => {
+      <span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span></header>
+    <Alert error={moveError} />
+    {pending && <p role="status">Loading status board…</p>}
+    {showSnapshot && <><p className="board-scroll-hint">Scroll horizontally to see all five lanes <Icon name="arrow" size={16} /></p>
+    <div className="lanes" tabIndex={0} aria-label="Status board lanes" role="region">{boardLanes.map(lane => {
       const entries = rows.filter(a => lane.statuses.includes(a.status));
       return <section className="lane" key={lane.name} aria-label={lane.name}>
         <h2><i className={'dot-' + lane.color} />{lane.name}<span>{entries.length}</span></h2>
         {entries.map(a => {
           const appointmentDay = formatDay(a.starts_at, clinic.time_zone);
           return <article className="panel board-card" key={a.id}>
-            <div className="table-patient"><PetIcon species={a.species} /><div><h3>{a.patient}</h3><small>{a.client}</small></div></div>
+            <div className="table-patient"><PetIcon species={a.species} /><div><h3 title={a.patient}>{a.patient}</h3><small>{a.client}</small></div></div>
+            {a.alerts && <p className="patient-alert">Alert: {a.alerts}</p>}
             {appointmentDay !== today && <p><strong>{appointmentDay}</strong></p>}
             <p>{a.type} · {formatTime(a.starts_at, clinic)}</p>
             <small>{a.provider}</small>
             <p className="board-status"><Badge status={a.status} /></p>
             {locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
-            <AppointmentActions appointment={a} onChange={onChange} primaryAction />
+            <AppointmentActions appointment={a} clinic={clinic} onChange={() => { setMoveError(''); onChange(); }}
+              onConflict={message => { setMoveError(message); onChange(); }} primaryAction />
           </article>;
         })}
         {!entries.length && <p className="lane-empty">No patients</p>}
       </section>;
-    })}</div>
+    })}</div></>}
   </>;
 }
 
-function AppointmentActions({ appointment: a, onChange, primaryAction = false }: {
-  appointment: Appointment; onChange: () => void; primaryAction?: boolean;
+function AppointmentActions({ appointment: a, clinic, onChange, onRescheduled, onConflict, primaryAction = false }: {
+  appointment: Appointment; clinic: Clinic; onChange: () => void; onRescheduled?: (date: string) => void;
+  onConflict?: (message: string) => void; primaryAction?: boolean;
 }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [cancel, setCancel] = useState(false);
+  const [early, setEarly] = useState(false);
+  const [reschedule, setReschedule] = useState(false);
   const available = flow[a.status] ?? [];
-  async function update(status: Status, reason?: string) {
+  async function update(status: Status, reason?: string, acknowledgeFuture = false) {
     if (status === 'cancelled' && reason === undefined) { setCancel(true); return; }
+    if (status === 'checked_in' && a.local_date > clinic.today && !acknowledgeFuture) { setEarly(true); return; }
     setBusy(true); setError('');
     try {
-      await api('appointments/' + a.id + '/status', 'POST', { status, reason, version: a.version });
-      setCancel(false); onChange();
+      await api('appointments/' + a.id + '/status', 'POST', {
+        status, reason, version: a.version, acknowledge_future: acknowledgeFuture,
+      });
+      setCancel(false); setEarly(false); onChange();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 409 && onConflict && !cancel && !early) {
+        onConflict(a.patient + ': ' + errorText(e));
+      } else setError(errorText(e));
+    } finally { setBusy(false); }
+  }
+  async function move(event: FormEvent<HTMLFormElement>) {
+    const data = formValues(event);
+    setBusy(true); setError('');
+    try {
+      await api('appointments/' + a.id, 'PATCH', { ...data, version: a.version });
+      setReschedule(false); onRescheduled?.(data.date); onChange();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  function closeDialog(close: (open: boolean) => void) {
+    if (!busy) { close(false); setError(''); }
   }
   return <>
     <div className="actions appointment-actions">
       {a.has_visit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
+      {!primaryAction && (a.status === 'booked' || a.status === 'confirmed') &&
+        <button className="btn compact" onClick={() => { setError(''); setReschedule(true); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
       {available.length > 0 && (primaryAction
         ? <button className="btn compact soft" disabled={busy} onClick={() => update(available[0][0])}>{available[0][1]}</button>
         : <select aria-label={'Change status for ' + a.patient} className="compact action-select" disabled={busy} value=""
@@ -117,7 +154,22 @@ function AppointmentActions({ appointment: a, onChange, primaryAction = false }:
           <option value="">Change status</option>{available.map(([status, label]) => <option key={status} value={status}>{label}</option>)}</select>)}
       {!available.length && !a.has_visit && <small>—</small>}
     </div>
-    {!cancel && <Alert error={error} />}
+    {!cancel && !early && !reschedule && <Alert error={error} />}
+    {early && <Dialog title={'Check in ' + a.patient + ' early?'}
+      hint={'This appointment is scheduled for ' + formatDay(a.local_date) + '. Confirm only if the patient is here now.'}
+      onClose={() => closeDialog(setEarly)}>
+      <Alert error={error} /><div className="dialog-actions"><button className="btn" disabled={busy} onClick={() => closeDialog(setEarly)}>Keep scheduled</button>
+        <button className="btn primary" disabled={busy} onClick={() => update('checked_in', undefined, true)}>Confirm early check-in</button></div>
+    </Dialog>}
+    {reschedule && <Dialog title={'Reschedule ' + a.patient} hint={a.type + ' · ' + a.provider}
+      onClose={() => closeDialog(setReschedule)}>
+      <form onSubmit={move}><div className="form-grid">
+        <label>Date<input name="date" type="date" defaultValue={a.local_date} required /></label>
+        <label>Start time<input name="time" type="time" defaultValue={a.local_time} required /></label>
+      </div><Alert error={error} />
+      <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(setReschedule)}>Cancel</button>
+        <button className="btn primary" disabled={busy}>Save new time</button></div></form>
+    </Dialog>}
     {cancel && <Dialog title={'Cancel ' + a.patient + '’s appointment?'} onClose={() => { if (!busy) setCancel(false); }}>
       <form onSubmit={e => { const values = formValues(e); void update('cancelled', values.reason); }}>
         <label>Cancellation reason<textarea name="reason" rows={3} required maxLength={500} /></label>

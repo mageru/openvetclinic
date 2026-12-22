@@ -5,9 +5,10 @@ export const tenant = '00000000-0000-4000-8000-000000000001';
 export const location = '00000000-0000-4000-8000-000000000002';
 export const actor = '00000000-0000-4000-8000-000000000003';
 export const scope = [tenant, location];
-export const pool = new pg.Pool({
+export const databaseConfig = {
   connectionString: process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic',
-});
+};
+export const pool = new pg.Pool(databaseConfig);
 pool.on('error', (error) => console.error('Idle database connection lost:', error.message));
 
 export async function transaction<T>(operation: (db: PoolClient) => Promise<T>) {
