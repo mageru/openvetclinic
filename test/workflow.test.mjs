@@ -103,6 +103,19 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
         { name: 'Juniper', microchip: '985141000000003', original_microchip: null },
         { name: 'Maple', microchip: '', original_microchip: 'Legacy-Chip' },
       ]);
+      const { rows: [legacyNote] } = await legacy.query(`SELECT n.author_id,n.signer_name,v.appointment_id
+        FROM clinical.note n JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(n.tenant_id,n.location_id,n.visit_id)
+        WHERE n.signed_at IS NOT NULL ORDER BY n.signed_at LIMIT 1`);
+      assert.equal(legacyNote.signer_name, 'Dr. Maya Chen');
+      await legacy.query('UPDATE identity.staff SET name=$2 WHERE id=$1', [legacyNote.author_id, 'Dr. Maya Renamed']);
+      try {
+        assert.equal((await legacy.query('SELECT signer_name FROM clinical.note WHERE author_id=$1 LIMIT 1',
+          [legacyNote.author_id])).rows[0].signer_name, 'Dr. Maya Chen');
+        await assert.rejects(legacy.query('UPDATE clinical.note SET signer_name=$2 WHERE author_id=$1',
+          [legacyNote.author_id, 'Dr. Maya Renamed']), /Signed notes cannot be changed/);
+      } finally {
+        await legacy.query('UPDATE identity.staff SET name=$2 WHERE id=$1', [legacyNote.author_id, 'Dr. Maya Chen']);
+      }
     } finally { await legacy.end(); }
     server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let logs = '';

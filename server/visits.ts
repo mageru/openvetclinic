@@ -109,11 +109,6 @@ export class VisitsController {
       const visit = await findVisit(db, appointmentId);
       const { rows: [current] } = await db.query(`SELECT ${fields} FROM clinical.note
         WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3`, [...scope, visit.id]);
-      if (current?.signed_at && !current.signer_name) {
-        const { rows: [staff] } = await db.query('SELECT name FROM identity.staff WHERE (tenant_id,location_id,id)=($1,$2,$3)',
-          [...scope, current.author_id]);
-        current.signer_name = staff?.name ?? null;
-      }
       const addenda = current?.signed_at ? (await db.query<NoteAddendum>(`SELECT ${addendumFields} FROM clinical.note_addendum
         WHERE (tenant_id,location_id,visit_id)=($1,$2,$3) ORDER BY signed_at,id`, [...scope, visit.id])).rows : [];
       await audit(db, user.id, 'clinical.read', appointmentId, { subjectType: 'appointment' });

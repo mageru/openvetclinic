@@ -3,6 +3,18 @@ ALTER TABLE clinical.note
   ADD COLUMN signer_name text,
   ADD COLUMN draft_write_id uuid;
 
+ALTER TABLE clinical.note DISABLE TRIGGER protect_signed_note;
+UPDATE clinical.note n SET signer_name = COALESCE((
+  SELECT e.actor_name FROM audit.event e
+  WHERE (e.tenant_id,e.location_id,e.subject_id,e.actor_id)=(n.tenant_id,n.location_id,n.visit_id,n.author_id)
+    AND e.action='note.signed' AND e.actor_name IS NOT NULL
+  ORDER BY e.occurred_at DESC,e.id DESC LIMIT 1
+), s.name)
+FROM identity.staff s
+WHERE (s.tenant_id,s.location_id,s.id)=(n.tenant_id,n.location_id,n.author_id)
+  AND n.signed_at IS NOT NULL;
+ALTER TABLE clinical.note ENABLE TRIGGER protect_signed_note;
+
 CREATE TABLE clinical.soap_template (
   tenant_id uuid,
   location_id uuid,
