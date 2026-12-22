@@ -323,7 +323,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(isWeightWarning(24.749, Number(baseline.weight_kg)), true);
     assert.equal(kgToLb(0.45359237), 1);
     await request(earlyPath + '/visit/note', 200, 'PUT', { ...note, weight_kg: '30.251' });
-    const followUp = await request('appointments', 201, 'POST', { ...booking, date: today, time: '09:45' });
+    const followUp = await request('appointments', 201, 'POST', { ...booking, date: today, time: '15:00' });
     const followUpPath = 'appointments/' + followUp.id;
     await request(followUpPath + '/status', 200, 'POST', { version: followUp.version, status: 'checked_in' });
     assert.deepEqual((await request(followUpPath + '/visit')).previous_weight, { weight_kg: '30.251', date: today });
