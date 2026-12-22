@@ -102,11 +102,13 @@ export function SoapNote({ appointment, user, clinic, onSave }: {
   return <section className="panel detail-panel">
     <div className="panel-head"><div><h2>SOAP note</h2><p>Clinical observations, assessment and plan</p></div>
       <span className={'note-state' + (note.signed_at ? ' signed' : '')}>{note.signed_at ? 'Signed · locked' : note.version ? 'Draft' : 'New draft'}</span></div>
-    <form className="detail-form" onSubmit={e => { e.preventDefault(); void draft.save('manual'); }}>
+    <form className={'detail-form' + (note.signed_at ? ' signed-note' : '')} onSubmit={e => { e.preventDefault(); void draft.save('manual'); }}>
       {!canWrite && <p className="reconnecting" role="status">Read-only view. Your role can review clinical notes but cannot edit them.</p>}
       {canWrite && !canSign && !note.signed_at && <p className="reconnecting" role="status">You can save drafts and vitals, but do not have permission to sign SOAP notes.</p>}
-      {note.signed_at && <p>Signed by <strong>{note.signer_name ?? 'Unknown clinician'}</strong> · <RecordTime value={note.signed_at} clinic={clinic} />. The original record cannot be edited.</p>}
-      {(!locked || canManageTemplates) && <div className="billing-inline">
+      {(note.signed_at || !locked || canManageTemplates) && <div className="billing-inline note-toolbar">
+        {note.signed_at && <p className="note-signature"><Icon name="lock" size={16} />
+          <span>Signed by <strong>{note.signer_name ?? 'Unknown clinician'}</strong> · <RecordTime value={note.signed_at} clinic={clinic} />. The original record cannot be edited.</span>
+        </p>}
         {!locked && <button type="button" className="btn" disabled={!template || editingLocked}
           onClick={() => { if (template) append(template); }}>Insert {appointment.type} template</button>}
         {canManageTemplates && <button type="button" className="btn" disabled={!template}
