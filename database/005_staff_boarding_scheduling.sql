@@ -9,6 +9,7 @@ ALTER TABLE scheduling.appointment
   ADD COLUMN technician_id uuid,
   ADD COLUMN needs_scheduling_review boolean NOT NULL DEFAULT false,
   ADD COLUMN scheduling_review_note text NOT NULL DEFAULT '',
+  ADD COLUMN shift_override_reason text NOT NULL DEFAULT '',
   ADD CONSTRAINT appointment_technician_fkey
     FOREIGN KEY (tenant_id, location_id, technician_id)
     REFERENCES identity.staff (tenant_id, location_id, id),

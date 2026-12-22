@@ -50,7 +50,7 @@ const appointments = `
     s.id AS provider_id, s.name AS provider, s.role AS provider_role,
     tech.id AS technician_id, tech.name AS technician,
     t.id AS type_id, t.name AS type, t.color AS type_color, t.requires_technician,
-    a.needs_scheduling_review, a.scheduling_review_note,
+    a.needs_scheduling_review, a.scheduling_review_note, a.shift_override_reason,
     EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
   FROM scheduling.appointment a
   JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
@@ -332,17 +332,18 @@ export class SchedulingController {
         throw new ConflictException(conflicts.join(' ') + ' Choose another slot or enter an override reason.');
       }
 
+      const overrideReason = conflicts.length && entry.override_reason ? entry.override_reason : '';
       const { rows: [result] } = await db.query(`
         INSERT INTO scheduling.appointment (
-          tenant_id, location_id, client_id, patient_id, provider_id, technician_id, type_id, starts_at, ends_at, reason
+          tenant_id, location_id, client_id, patient_id, provider_id, technician_id, type_id, starts_at, ends_at, reason, shift_override_reason
         )
-        SELECT $1, $2, p.client_id, p.id, $4::uuid, $5::uuid, $6, $7::timestamptz, $8::timestamptz, $9
+        SELECT $1, $2, p.client_id, p.id, $4::uuid, $5::uuid, $6, $7::timestamptz, $8::timestamptz, $9, $10
         FROM registry.patient p
         WHERE p.tenant_id=$1 AND p.id=$3
-        RETURNING id, status, version`,
-        [...scope, entry.patient_id, provider.id, tech?.id ?? null, apptType.id, start, endsAt, entry.reason]);
+        RETURNING id, status, version, shift_override_reason`,
+        [...scope, entry.patient_id, provider.id, tech?.id ?? null, apptType.id, start, endsAt, entry.reason, overrideReason]);
       const row = found(result, 'Patient');
-      if (conflicts.length && entry.override_reason) {
+      if (overrideReason) {
         await audit(db, user.id, 'appointment.shift_override', row.id);
       }
       await recordTransition(db, user.id, row.id, row.version, 'booked');
@@ -412,17 +413,18 @@ export class SchedulingController {
         throw new ConflictException(conflicts.join(' ') + ' Choose another slot or enter an override reason.');
       }
 
+      const overrideReason = conflicts.length && input.override_reason ? input.override_reason : '';
       const { rows: [updated] } = await db.query(`
         UPDATE scheduling.appointment
         SET starts_at=$4, ends_at=$5, provider_id=$6, technician_id=$7,
-          needs_scheduling_review=false, scheduling_review_note='', version=version+1
+          needs_scheduling_review=false, scheduling_review_note='', shift_override_reason=$9, version=version+1
         WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND version=$8 AND status IN ('booked', 'confirmed')
-        RETURNING id, status, version, starts_at, ends_at, provider_id, technician_id`,
-        [...scope, appointmentId, start, endsAt, provider.id, tech?.id ?? null, input.version]);
+        RETURNING id, status, version, starts_at, ends_at, provider_id, technician_id, shift_override_reason`,
+        [...scope, appointmentId, start, endsAt, provider.id, tech?.id ?? null, input.version, overrideReason]);
       if (!updated) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
       }
-      if (conflicts.length && input.override_reason) {
+      if (overrideReason) {
         await audit(db, user.id, 'appointment.shift_override', appointmentId);
       }
       await audit(db, user.id, 'appointment.rescheduled', appointmentId);
