@@ -144,7 +144,7 @@ export async function operationalMetrics(db: PoolClient, scope: string[], ctx: R
         AND s.shift_date BETWEEN $3 AND $4
         AND (s.shift_date+s.end_time) AT TIME ZONE $5 > (s.shift_date+s.start_time) AT TIME ZONE $5
     ), availability AS (
-      SELECT staff_id, COALESCE(range_agg(hours) FILTER (WHERE kind='shift'),'{}'::tstzmultirange)
+      SELECT staff_id, COALESCE(range_agg(hours) FILTER (WHERE kind IN ('shift','on_call')),'{}'::tstzmultirange)
         - COALESCE(range_agg(hours) FILTER (WHERE kind IN ('break','time_off')),'{}'::tstzmultirange) AS hours
       FROM shift_ranges GROUP BY staff_id
     ), booked AS (
@@ -202,7 +202,7 @@ export async function operationalMetrics(db: PoolClient, scope: string[], ctx: R
       columns: [{ key: 'lead_hours', label: 'Average booking lead time (hours)', format: 'decimal' },
         { key: 'no_shows', label: 'No-shows' }, { key: 'outcomes', label: 'Known outcomes' }, percent('rate', 'No-show rate')],
       rows: [{ ...appointments, rate: appointments.outcomes ? 100 * appointments.no_shows / appointments.outcomes : null }] },
-    { title: 'Provider utilization', description: 'Minutes booked as primary provider or assisting technician within scheduled shifts, excluding breaks, time off, cancellations and no-shows.',
+    { title: 'Provider utilization', description: 'Minutes booked as primary provider or assisting technician within shifts and on-call blocks, excluding breaks, time off, cancellations and no-shows.',
       columns: [{ key: 'provider', label: 'Provider' }, { key: 'available', label: 'Available minutes', format: 'decimal' },
         { key: 'booked', label: 'Booked minutes', format: 'decimal' }, percent('utilization', 'Utilization')], rows: providers },
     { title: 'Clients & patients', description: 'New and returning clients are distinct households with a visit opened in the period. Active patients are living patients seen in the preceding 18 months, through the earlier of today and the period end.',

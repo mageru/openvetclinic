@@ -123,6 +123,17 @@ test('daily, financial, operational and clinical reporting, CSV and scheduled de
     assert.deepEqual(rows(await report('operational'), 'Provider utilization').find(row => row.provider === 'Jamie Rivera'),
       { provider: 'Jamie Rivera', available: 600, booked: 30, utilization: 5 });
 
+    const wellness = appointments.find(row => row.reason === 'Annual wellness exam');
+    await request('staff-shifts', { cookie, method: 'POST', status: 201, body: {
+      staff_id: wellness.provider_id, shift_date: today, start_time: '18:00', end_time: '20:00', kind: 'on_call',
+    } });
+    await request('appointments', { cookie, method: 'POST', status: 201, body: {
+      patient_id: wellness.patient_id, provider_id: wellness.provider_id, type_id: 'wellness',
+      date: today, time: '18:15', reason: 'On-call wellness booking',
+    } });
+    assert.deepEqual(rows(await report('operational'), 'Provider utilization').find(row => row.provider === 'Dr. Maya Chen'),
+      { provider: 'Dr. Maya Chen', available: 710, booked: 90, utilization: 12.7 });
+
     assert.deepEqual(rows(await report('clinical'), 'Reminder response'), [{ sent: 1, responses: 0, rate: 0 }]);
     const { rows: [reminder] } = await db.query(`SELECT id,appointment_start FROM scheduling.reminder WHERE channel='email'`);
     const { appointmentMessageLinks } = await import('../dist/server/appointment-message-links.js');
