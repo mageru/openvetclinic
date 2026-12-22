@@ -8,6 +8,7 @@ import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermis
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
 import { availableCredit, clientAccountSettings, paymentList, recordPayments } from './payments.js';
+import { createInvoiceRecalls } from './recalls.js';
 import { recordTransition } from './scheduling.js';
 import { found, id, noRawCardData, parse, required, text, version } from './validation.js';
 
@@ -58,8 +59,9 @@ const checkout = z.object({
   .refine(value => !value.method || !value.payments, { message: 'Use either a payment method or split payments, not both.' });
 
 async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
-  return found((await db.query<{ id: string; client_id: string; type_id: string; type_name: string; status: string; version: number; currency: string; today: string }>(`
-    SELECT v.id, a.client_id, a.type_id, t.name AS type_name, a.status, a.version, l.currency,
+  return found((await db.query<{ id: string; client_id: string; patient_id: string; type_id: string; type_name: string; visit_date: string; status: string; version: number; currency: string; today: string }>(`
+    SELECT v.id, a.client_id, a.patient_id, a.type_id, t.name AS type_name, a.status, a.version, l.currency,
+      (a.starts_at AT TIME ZONE l.time_zone)::date::text AS visit_date,
       (now() AT TIME ZONE l.time_zone)::date::text AS today FROM clinical.visit v
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
     JOIN scheduling.appointment_type t ON (a.tenant_id,a.type_id)=(t.tenant_id,t.id)
@@ -298,13 +300,18 @@ export class VisitsController {
       for (const [index, line] of posted.entries()) {
         await db.query(`INSERT INTO billing.invoice_line
           (tenant_id,location_id,invoice_id,position,description,quantity,unit_price_minor,charge_id,price_snapshot,
-            override_reason,fee_minor,discount_minor,tax_minor)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`, [...scope, invoice.id, index + 1, line.description,
+            override_reason,fee_minor,discount_minor,tax_minor,report_category)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,(
+            SELECT i.category FROM billing.charge c JOIN billing.catalog_item i
+              ON (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.item_id)
+            WHERE (c.tenant_id,c.location_id,c.id)=($1,$2,$8)
+          ))`, [...scope, invoice.id, index + 1, line.description,
           line.quantity, line.unit_price_minor, line.id, line.price, line.override_reason, line.fee_minor, line.discount_minor, line.tax_minor]);
       }
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
       await recordPayments(db, user.id, invoice.id, visit.client_id, total, payments);
+      await createInvoiceRecalls(db, user.id, visit, appointmentId, draft.map(line => line.item_id));
       await db.query("UPDATE scheduling.appointment SET status='checked_out',status_at=now(),version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id=$3",
         [...scope, appointmentId]);
       await audit(db, user.id, total > 0 ? 'invoice.posted' : 'invoice.closed_no_payment', invoice.id);

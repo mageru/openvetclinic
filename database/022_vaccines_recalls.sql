@@ -1,0 +1,101 @@
+CREATE TABLE clinical.vaccination (
+  tenant_id uuid,
+  location_id uuid,
+  id uuid DEFAULT gen_random_uuid(),
+  patient_id uuid NOT NULL,
+  appointment_id uuid,
+  catalog_item_id uuid,
+  vaccine_name text NOT NULL,
+  antigen text NOT NULL DEFAULT '',
+  manufacturer text NOT NULL DEFAULT '',
+  lot_number text NOT NULL DEFAULT '',
+  expiration_date date,
+  dose text NOT NULL DEFAULT '',
+  route text NOT NULL DEFAULT '',
+  site text NOT NULL DEFAULT '',
+  administered_on date NOT NULL,
+  due_on date CHECK (due_on >= administered_on),
+  rabies_tag text NOT NULL DEFAULT '',
+  notes text NOT NULL DEFAULT '',
+  administered_by uuid NOT NULL,
+  signed_by uuid,
+  signed_at timestamptz,
+  certificate_lines text[],
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, location_id, id),
+  FOREIGN KEY (tenant_id, location_id) REFERENCES identity.location,
+  FOREIGN KEY (tenant_id, patient_id) REFERENCES registry.patient,
+  FOREIGN KEY (tenant_id, location_id, appointment_id, patient_id)
+    REFERENCES scheduling.appointment (tenant_id, location_id, id, patient_id),
+  FOREIGN KEY (tenant_id, location_id, catalog_item_id) REFERENCES billing.catalog_item,
+  FOREIGN KEY (tenant_id, location_id, administered_by) REFERENCES identity.staff,
+  FOREIGN KEY (tenant_id, location_id, signed_by) REFERENCES identity.staff,
+  CHECK ((signed_by IS NULL) = (signed_at IS NULL)),
+  CHECK ((signed_by IS NULL) = (certificate_lines IS NULL))
+);
+CREATE INDEX vaccination_history ON clinical.vaccination (tenant_id, location_id, patient_id, administered_on DESC);
+
+CREATE TABLE scheduling.recall_rule (
+  tenant_id uuid,
+  location_id uuid,
+  id uuid DEFAULT gen_random_uuid(),
+  catalog_item_id uuid NOT NULL,
+  name text NOT NULL,
+  interval_months integer NOT NULL CHECK (interval_months BETWEEN 1 AND 120),
+  email boolean NOT NULL DEFAULT true,
+  sms boolean NOT NULL DEFAULT true,
+  postcard boolean NOT NULL DEFAULT false,
+  first_notice_days integer NOT NULL DEFAULT 28,
+  second_notice_days integer NOT NULL DEFAULT 7 CHECK (second_notice_days >= 0),
+  overdue_notice_days integer NOT NULL DEFAULT 7 CHECK (overdue_notice_days > 0),
+  template text NOT NULL,
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, location_id, id),
+  FOREIGN KEY (tenant_id, location_id, catalog_item_id) REFERENCES billing.catalog_item,
+  UNIQUE (tenant_id, location_id, catalog_item_id),
+  CHECK (first_notice_days > second_notice_days),
+  CHECK (email OR sms OR postcard)
+);
+
+CREATE TABLE scheduling.patient_recall (
+  tenant_id uuid,
+  location_id uuid,
+  id uuid DEFAULT gen_random_uuid(),
+  patient_id uuid NOT NULL,
+  rule_id uuid,
+  catalog_item_id uuid,
+  vaccination_id uuid,
+  title text NOT NULL,
+  due_on date NOT NULL,
+  status text NOT NULL DEFAULT 'open' CHECK (status IN ('open','completed','dismissed','suppressed')),
+  status_reason text NOT NULL DEFAULT '',
+  created_by uuid,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  resolved_at timestamptz,
+  PRIMARY KEY (tenant_id, location_id, id),
+  FOREIGN KEY (tenant_id, location_id) REFERENCES identity.location,
+  FOREIGN KEY (tenant_id, patient_id) REFERENCES registry.patient,
+  FOREIGN KEY (tenant_id, location_id, rule_id) REFERENCES scheduling.recall_rule,
+  FOREIGN KEY (tenant_id, location_id, catalog_item_id) REFERENCES billing.catalog_item,
+  FOREIGN KEY (tenant_id, location_id, vaccination_id) REFERENCES clinical.vaccination,
+  FOREIGN KEY (tenant_id, location_id, created_by) REFERENCES identity.staff
+);
+CREATE INDEX patient_recall_due ON scheduling.patient_recall (tenant_id, location_id, due_on) WHERE status='open';
+CREATE INDEX patient_recall_history ON scheduling.patient_recall (tenant_id, location_id, patient_id, due_on);
+
+CREATE TABLE scheduling.recall_delivery (
+  tenant_id uuid,
+  location_id uuid,
+  id uuid DEFAULT gen_random_uuid(),
+  recall_id uuid NOT NULL,
+  stage text NOT NULL CHECK (stage IN ('first_notice','second_notice','overdue')),
+  channel text NOT NULL CHECK (channel IN ('email','sms','postcard')),
+  status text NOT NULL CHECK (status IN ('queued','sent','delivered','failed','suppressed','exported')),
+  recipient text NOT NULL DEFAULT '',
+  detail text NOT NULL DEFAULT '',
+  attempted_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (tenant_id, location_id, id),
+  FOREIGN KEY (tenant_id, location_id, recall_id) REFERENCES scheduling.patient_recall,
+  UNIQUE (tenant_id, location_id, recall_id, stage, channel)
+);

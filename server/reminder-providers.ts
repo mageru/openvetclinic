@@ -2,27 +2,46 @@ import nodemailer from 'nodemailer';
 import { appointmentMessageEmail } from './appointment-message-email.js';
 import { messagePath, publicMessageOrigin } from './appointment-message-links.js';
 import { DeliveryFailure, type ReminderProviders } from './reminder-worker.js';
+import type { ReportEmail } from './report-worker.js';
+
+function configuredEmail(env: NodeJS.ProcessEnv) {
+  const sender = env.REMINDER_EMAIL_FROM;
+  if (!env.REMINDER_SMTP_URL && !sender) return;
+  if (!env.REMINDER_SMTP_URL || !sender) throw new Error('Set REMINDER_SMTP_URL and REMINDER_EMAIL_FROM together.');
+  const url = new URL(env.REMINDER_SMTP_URL);
+  const secure = url.protocol === 'smtps:';
+  if (!secure && url.protocol !== 'smtp:') throw new Error('Use smtp: or smtps: for REMINDER_SMTP_URL.');
+  const smtp = nodemailer.createTransport({
+    host: url.hostname,
+    port: Number(url.port || (secure ? 465 : 587)),
+    secure,
+    requireTLS: !secure && !['localhost', '127.0.0.1'].includes(url.hostname),
+    auth: url.username ? { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } : undefined,
+    connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
+    disableFileAccess: true, disableUrlAccess: true,
+  });
+  return { sender, smtp };
+}
+
+export function reportEmailProvider(env: NodeJS.ProcessEnv): ReportEmail | undefined {
+  const email = configuredEmail(env);
+  if (!email) return;
+  const { sender, smtp } = email;
+  return async ({ to, clinic, subject, text, filename, csv }) => {
+    const result = await smtp.sendMail({ from: { name: clinic, address: sender }, to, subject, text,
+      attachments: [{ filename, content: csv, contentType: 'text/csv; charset=utf-8' }] });
+    if (!result.accepted.length) throw new Error('Email provider did not accept the report');
+  };
+}
 
 export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
   const providers: ReminderProviders = {
-    email: async ({ id }) => { console.info('Simulated email appointment reminder:', id); },
-    sms: async ({ id }) => { console.info('Simulated SMS appointment reminder:', id); },
+    email: async ({ id, kind }) => { console.info('Simulated email delivery:', kind, id); },
+    sms: async ({ id, kind }) => { console.info('Simulated SMS delivery:', kind, id); },
   };
-  const sender = env.REMINDER_EMAIL_FROM;
-  if (env.REMINDER_SMTP_URL || sender) {
-    if (!env.REMINDER_SMTP_URL || !sender) throw new Error('Set REMINDER_SMTP_URL and REMINDER_EMAIL_FROM together.');
-    const url = new URL(env.REMINDER_SMTP_URL);
-    const secure = url.protocol === 'smtps:';
-    if (!secure && url.protocol !== 'smtp:') throw new Error('Use smtp: or smtps: for REMINDER_SMTP_URL.');
-    const smtp = nodemailer.createTransport({
-      host: url.hostname,
-      port: Number(url.port || (secure ? 465 : 587)),
-      secure,
-      requireTLS: !secure && !['localhost', '127.0.0.1'].includes(url.hostname),
-      auth: url.username ? { user: decodeURIComponent(url.username), pass: decodeURIComponent(url.password) } : undefined,
-      connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
-      disableFileAccess: true, disableUrlAccess: true,
-    });
+  const email = configuredEmail(env);
+  if (email) {
+    const { sender, smtp } = email;
     providers.email = async message => {
       const { id, to, clinic } = message;
       try {
@@ -49,9 +68,9 @@ export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
       throw new Error('Set a valid TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER.');
     }
     const origin = publicMessageOrigin(env);
-    providers.sms = async ({ id, to, body, manage }) => {
+    providers.sms = async ({ id, to, body, kind, manage }) => {
       const form = new URLSearchParams({ From: from, To: to, Body: body + (manage ? '\nManage: ' + manage : '') + '\nReply STOP to opt out.' });
-      if (origin) form.set('StatusCallback', origin + messagePath + '/twilio/status/' + id);
+      if (origin && kind !== 'recall') form.set('StatusCallback', origin + messagePath + '/twilio/status/' + id);
       const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${account}/Messages.json`, {
         method: 'POST',
         headers: { authorization: 'Basic ' + Buffer.from(account + ':' + token).toString('base64') },

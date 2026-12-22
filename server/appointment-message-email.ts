@@ -8,7 +8,8 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
   const image = messageLogo(logo)?.match(/^data:(image\/[a-z]+);base64,(.+)$/);
   const { main, onMain, header, onHeader, highlight } = messagePalette(primary, sidebar, accent);
   const contacts = Object.values(clinicMessageContact(env)).filter(item => item !== undefined);
-  const subject = kind === 'confirmation' ? 'Appointment confirmation' : 'Appointment reminder';
+  const subject = kind === 'recall' ? 'Preventive care reminder'
+    : kind === 'confirmation' ? 'Appointment confirmation' : 'Appointment reminder';
   const brand = escapeHtml(clinic);
   const text = [clinic, subject, body, manage && 'Manage your appointment: ' + manage,
     contacts.length && 'Need help? Contact ' + clinic + ': ' + contacts.map(({ label }) => label).join(' · '),
@@ -26,7 +27,7 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
             </tr></table>
           </td></tr>
           <tr><td bgcolor="#ffffff" style="background:#ffffff;padding:26px 24px;border:1px solid #dfe7de;border-top:0;border-radius:0 0 16px 16px;font-family:${font}">
-            <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;font-weight:bold;color:#4e6157">Your visit</div>
+            <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;font-weight:bold;color:#4e6157">${kind === 'recall' ? 'Preventive care' : 'Your visit'}</div>
             <h1 style="margin:8px 0 14px;color:#192b23;font-size:27px;line-height:1.2">${subject}</h1>
             <p style="margin:0;color:#344a3e;font-size:16px;line-height:1.55;overflow-wrap:anywhere">${escapeHtml(body).replace(/\r?\n/g, '<br>')}</p>
             ${manage ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:22px"><tr>

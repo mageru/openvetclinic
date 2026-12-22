@@ -4,8 +4,10 @@ import { entryKinds, photoDataUrl, safetyKinds } from '../shared/clinical.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
+import { listRecalls } from './recalls.js';
 import { patientFields } from './registry.js';
 import { date, found, id, parse, required, text } from './validation.js';
+import { listVaccinations } from './vaccines.js';
 
 const kinds = Object.keys(entryKinds) as (keyof typeof entryKinds)[];
 const entrySchema = z.object({
@@ -16,7 +18,7 @@ const entrySchema = z.object({
 }).refine(e => Boolean(e.venom_code) === (e.kind === 'problem' || e.kind === 'diagnosis'),
   { message: 'Enter a VeNom code for a problem or diagnosis only.' })
   .refine(e => !e.image_data_url || e.kind === 'image', { message: 'Attach images to imaging records only.' });
-const timelineKinds = ['visit', 'note', 'invoice', ...kinds] as const;
+const timelineKinds = ['visit', 'note', 'invoice', 'recall', ...kinds] as const;
 
 const entries = `id,kind,title,detail,venom_code,occurred_on::text,appointment_id,resolved_at`;
 const patientQuery = `SELECT p.*, c.name AS client FROM
@@ -76,9 +78,11 @@ export class PatientChartController {
             ORDER BY occurred_on DESC,created_at DESC,id LIMIT 3))
         ORDER BY occurred_on DESC,created_at DESC,id`, [...args, safetyKinds])).rows;
       const history = (await db.query(weights, args)).rows;
+      const vaccinations = await listVaccinations(db, patientId);
+      const recalls = await listRecalls(db, { patient_id: patientId, status: 'open' });
       await audit(db, user.id, 'chart.viewed', patientId);
       const { photo_data_url: _photo, ...demographics } = patient;
-      return { patient: demographics, visits, reminders, entries: summary, weights: history };
+      return { patient: demographics, visits, reminders, entries: summary, weights: history, vaccinations, recalls };
     });
   }
 
@@ -116,6 +120,11 @@ export class PatientChartController {
       ), timeline AS (
         SELECT id, kind, title, detail, venom_code, occurred_on, appointment_id, resolved_at, created_at
         FROM clinical.chart_entry WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3
+        UNION ALL SELECT id,'vaccine',vaccine_name,CASE WHEN signed_at IS NULL THEN 'Unsigned vaccination' ELSE 'Signed vaccination' END,
+          NULL,administered_on,appointment_id,NULL,created_at
+          FROM clinical.vaccination WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3
+        UNION ALL SELECT id,'recall',title,'Preventive care due',NULL,due_on,NULL,NULL,created_at
+          FROM scheduling.patient_recall WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND status='open'
         UNION ALL SELECT id,'visit',reason,'',NULL,occurred_on,appointment_id,NULL,starts_at FROM encounters
         UNION ALL SELECT e.id,'note',CASE WHEN n.signed_at IS NULL THEN 'SOAP draft' ELSE 'Signed SOAP note' END,
           '',NULL,e.occurred_on,e.appointment_id,NULL,n.updated_at FROM encounters e

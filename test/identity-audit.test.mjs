@@ -83,7 +83,8 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
   const accountant = await login(email, 'initial-test-password');
 
   await t.test('accounting is read-only by default; grant changes apply to the existing session and board', async () => {
-    assert.deepEqual(accountant.user.permissions, ['clients.read', 'billing.read', 'catalog.read', 'estimate.read']);
+    assert.deepEqual(accountant.user.permissions, ['clients.read', 'billing.read', 'catalog.read', 'estimate.read',
+      'reports.financial', 'reports.export']);
     const { result: contacts } = await call(accountant.cookie, 'clients');
     assert.ok(contacts.length > 0);
     assert.ok(contacts.every(contact => contact.patients.length === 0));
