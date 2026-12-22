@@ -68,12 +68,14 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
 
     const { rows: [visit] } = await db.query("SELECT id,version,patient_id FROM scheduling.appointment WHERE status='ready_for_checkout' LIMIT 1");
     const vaccines = 'patients/' + visit.patient_id + '/vaccines';
-    const vaccination = { catalog_item_id: item, appointment_id: visit.id, stock_lot_id: later.id, vaccine_name: 'Tracked vaccine',
+    const { rows: [otherPatient] } = await db.query('SELECT id FROM registry.patient WHERE id<>$1 ORDER BY id LIMIT 1', [visit.patient_id]);
+    const otherVaccines = 'patients/' + otherPatient.id + '/vaccines';
+    const vaccination = { catalog_item_id: item, stock_lot_id: later.id, vaccine_name: 'Tracked vaccine',
       lot_number: 'Not the recorded lot', administered_on: today };
-    await request(vaccines, 400, 'POST', { ...vaccination, stock_lot_id: null }, vet);
-    await request(vaccines, 409, 'POST', { ...vaccination, stock_lot_id: soon.id, administered_on: offset(today, 11) }, vet);
-    const administered = await request(vaccines, 201, 'POST', vaccination, vet);
-    const recorded = (await request(vaccines, 200, 'GET', undefined, vet)).find(row => row.id === administered.id);
+    await request(otherVaccines, 400, 'POST', { ...vaccination, stock_lot_id: null }, vet);
+    await request(otherVaccines, 409, 'POST', { ...vaccination, stock_lot_id: soon.id, administered_on: offset(today, 11) }, vet);
+    const administered = await request(otherVaccines, 201, 'POST', vaccination, vet);
+    const recorded = (await request(otherVaccines, 200, 'GET', undefined, vet)).find(row => row.id === administered.id);
     assert.equal(recorded.stock_lot_id, later.id);
     assert.equal(recorded.lot_number, 'LATER');
     assert.equal((await stock())[1].on_hand, 9);
@@ -84,6 +86,23 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     const { id: bundle } = await request('catalog', 201, 'POST', kit);
     await request('catalog', 400, 'POST', { ...kit, code: 'NESTED', components: [{ item_id: bundle, quantity: 1 }] });
     const path = 'appointments/' + visit.id;
+    const { id: singleDose } = await request('catalog', 201, 'POST', {
+      ...product, code: 'SINGLE-DOSE', barcode: null, units_per_purchase: 1,
+    });
+    await move({ ...receive, item_id: singleDose, lot_number: 'ONE', expires_on: null });
+    const doseLot = (await stock()).find(row => row.item_id === singleDose);
+    const oneDose = await request(vaccines, 201, 'POST', {
+      ...vaccination, appointment_id: visit.id, catalog_item_id: singleDose, stock_lot_id: doseLot.id,
+    }, vet);
+    assert.ok(oneDose.id);
+    const doseCharge = await request(path + '/charges', 201, 'POST', {
+      item_id: singleDose, level: 'standard', quantity: 1,
+    });
+    await request(path + '/charges', 409, 'POST', { item_id: singleDose, level: 'standard', quantity: 1 });
+    await request(path + '/charges/' + doseCharge.id + '/exclude', 201, 'POST', { reason: 'Billing correction' });
+    assert.equal((await stock()).find(row => row.id === doseLot.id).on_hand, 0);
+    const rebilled = await request(path + '/charges', 201, 'POST', { item_id: singleDose, level: 'standard', quantity: 1 });
+    await request(path + '/charges/' + rebilled.id + '/exclude', 201, 'POST', { reason: 'Billing correction' });
     const estimate = await request(path + '/estimates', 201, 'POST', { version: 0, expires_on: today, level: 'standard',
       lines: [{ item_id: bundle, optional: false, low_quantity: 1, high_quantity: 2 }] });
     assert.equal(estimate.lines[0].price.components.find(part => part.item_id === item).price.unit_price_minor, 300);

@@ -80,6 +80,7 @@ export async function useStock(db: PoolClient, item: string, quantity: number, t
 
 export async function reverseChargeStock(db: PoolClient, charge: string, actor: string, reason: string) {
   await lockStock(db);
+  await db.query('DELETE FROM inventory.vaccination_charge WHERE (tenant_id,location_id,charge_id)=($1,$2,$3)', [...scope, charge]);
   const { rows } = await db.query<{ lot_id: string; quantity: number }>(`
     SELECT lot_id,sum(-quantity)::int AS quantity FROM inventory.movement
     WHERE tenant_id=$1 AND catalog_location_id=$2 AND charge_id=$3 AND kind='use' GROUP BY lot_id`, [...scope, charge]);
@@ -88,6 +89,24 @@ export async function reverseChargeStock(db: PoolClient, charge: string, actor: 
     validateBalance(lot.on_hand + row.quantity);
     await record(db, { location: scope[1], lot: lot.id, kind: 'reverse', quantity: row.quantity, reason, actor, charge });
   }
+}
+
+export async function consumeChargeStock(db: PoolClient, appointment: string, item: string, quantity: number,
+  today: string, actor: string, charge: string) {
+  await lockStock(db);
+  const linked = await db.query(`
+    INSERT INTO inventory.vaccination_charge (tenant_id,location_id,vaccination_id,charge_id)
+    SELECT v.tenant_id,v.location_id,v.id,$5
+    FROM scheduling.appointment a JOIN clinical.vaccination v
+      ON (v.tenant_id,v.location_id,v.patient_id)=(a.tenant_id,a.location_id,a.patient_id)
+    JOIN identity.location loc ON (loc.tenant_id,loc.id)=(a.tenant_id,a.location_id)
+    WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3) AND v.catalog_item_id=$4 AND v.stock_lot_id IS NOT NULL
+      AND (v.appointment_id=a.id OR (v.appointment_id IS NULL AND v.administered_on=(a.starts_at AT TIME ZONE loc.time_zone)::date))
+      AND NOT EXISTS (SELECT 1 FROM inventory.vaccination_charge c
+        WHERE (c.tenant_id,c.location_id,c.vaccination_id)=(v.tenant_id,v.location_id,v.id))
+    ORDER BY (v.appointment_id IS NULL),v.administered_on,v.id LIMIT $6`, [...scope, appointment, item, charge, quantity]);
+  const remaining = quantity - (linked.rowCount ?? 0);
+  if (remaining) await useStock(db, item, remaining, today, { actor, charge });
 }
 
 function locationRow(db: PoolClient, locationId: string) {

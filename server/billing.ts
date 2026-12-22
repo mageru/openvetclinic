@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { catalogKinds, estimateLines, feeLevels, paymentMethods, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
-import { lockStock, reverseChargeStock, useStock } from './inventory.js';
+import { consumeChargeStock, lockStock, reverseChargeStock } from './inventory.js';
 import { date, found, id, noRawCardData, parse, required, version } from './validation.js';
 
 const level = z.enum(feeLevels);
@@ -234,8 +234,8 @@ async function insertCharge(db: PoolClient, appointmentId: string, itemId: strin
     RETURNING id,item_id,quantity,price,estimate_version`,
   [...scope, appointmentId, itemId, qty, price, estimateVersion, source])).rows[0];
   if (price.components?.length) {
-    for (const part of price.components) await useStock(db, part.item_id, part.quantity * qty, today, { actor, charge: row.id });
-  } else await useStock(db, itemId, qty, today, { actor, charge: row.id });
+    for (const part of price.components) await consumeChargeStock(db, appointmentId, part.item_id, part.quantity * qty, today, actor, row.id);
+  } else await consumeChargeStock(db, appointmentId, itemId, qty, today, actor, row.id);
   return row;
 }
 
