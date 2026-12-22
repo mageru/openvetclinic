@@ -6,6 +6,9 @@ import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { isWeightWarning, kgToLb } from '../dist/shared/weight.js';
+
+const photo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==';
 
 test('a patient goes from registry to paid visit; conflicts preserve recorded state', { timeout: 30000 }, async () => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
@@ -148,10 +151,14 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(sent.status, 'sent');
     assert.equal(sent.attempts, 2);
     assert.ok(sent.sent_at);
+    const communications = await request('patients/' + reminderPet.id + '/chart/timeline?kind=communication');
+    assert.equal(communications[0].title, 'Email reminder sent');
+    assert.equal(communications[0].appointment_id, delivery.id);
     const { version: confirmedVersion } = await request(deliveryPath);
     await request(deliveryPath, 200, 'PATCH', { date: futureDay, time: deliveryBooking.time, version: confirmedVersion });
     assert.deepEqual(await request(deliveryPath + '/reminders'), sentHistory);
     const pending = await request('appointments', 201, 'POST', { ...deliveryBooking, time: '17:30' });
+    assert.deepEqual((await request('patients/' + reminderPet.id + '/chart')).reminders.map(row => row.channel), ['email']);
     await request('clients/' + owner.id + '/patients/' + reminderPet.id, 200, 'PUT', { ...reminderPet, deceased: true });
     assert.equal((await request('appointments/' + pending.id + '/reminders'))[0].status, 'suppressed');
     const invalidClient = await request('clients', 400, 'POST', { name: ' ', email: 'not-an-email' });
@@ -167,7 +174,27 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const client = await request('clients', 201, 'POST', { name: 'Taylor Test', phone: '(555) 0123', email: 'taylor@example.test' });
     await request('clients/' + client.id, 200, 'PUT', { ...client, name: 'Taylor Updated' });
     const pet = await request('clients/' + client.id + '/patients', 201, 'POST',
-      { name: 'Miso', species: 'Cat', microchip: '123456', birth_date: '2021-06-14' });
+      { name: 'Miso', species: 'Cat', sex: 'Female', microchip: '123456', birth_date: '2021-06-14',
+        reproductive_status: 'Spayed', markings: 'Seal point', rabies_tag: 'R-148',
+        insurer: 'Example Pet Insurance', insurance_policy: 'P-510', photo_data_url: photo });
+    const chartPath = 'patients/' + pet.id + '/chart';
+    const identityPath = 'patients/' + pet.id + '/identity';
+    const petPath = 'clients/' + client.id + '/patients/' + pet.id;
+    assert.match((await request(petPath, 400, 'PUT', { ...pet, estimated_age_months: 11 })).message, /birth date or an estimated age/);
+    const estimated = await request(petPath, 200, 'PUT', { ...pet, birth_date: null, estimated_age_months: 60 });
+    assert.equal(estimated.estimated_age_months, 60);
+    assert.ok(estimated.estimated_age_on);
+    await request(petPath, 200, 'PUT', { ...pet, estimated_age_months: null });
+    const { patient: demographics, weights: initialWeights } = await request(chartPath);
+    assert.deepEqual(initialWeights, []);
+    for (const key of ['name', 'species', 'sex', 'birth_date', 'microchip', 'reproductive_status', 'markings', 'rabies_tag', 'insurer', 'insurance_policy']) {
+      assert.equal(demographics[key], pet[key], key);
+    }
+    const identity = await request(identityPath);
+    assert.equal(identity.client, 'Taylor Updated');
+    assert.equal(identity.photo_data_url, photo);
+    assert.equal(identity.insurance_policy, undefined);
+    assert.equal(identity.latest_weight, null);
     const otherClient = await request('clients', 201, 'POST', { name: 'Other owner' });
     const duplicate = await request('clients/' + otherClient.id + '/patients', 409, 'POST',
       { name: 'Other cat', species: 'Cat', microchip: ' 123456 ' });
@@ -219,14 +246,19 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal((await request(path)).has_visit, true);
     assert.deepEqual(await request(path + '/visit'), { note: null });
     const note = { version: 0, subjective: 'Eating well.', objective: 'Bright and alert.', assessment: 'Healthy cat', plan: 'Annual follow-up', weight_kg: '27,5' };
+    const vitals = { temperature_c: 38.4, heart_rate: 120, respiratory_rate: 28, mucous_membranes: 'Pink and moist',
+      crt_seconds: 1.5, pain_score: 0, body_condition_score: 5 };
     assert.match((await request(path + '/visit/note', 400, 'PUT', { ...note, weight_kg: '2,7.5' })).message, /Enter a weight/);
-    const draft = await request(path + '/visit/note', 200, 'PUT', note);
+    await request(path + '/visit/note', 400, 'PUT', { ...note, vitals: { ...vitals, body_condition_score: 10 } });
+    const draft = await request(path + '/visit/note', 200, 'PUT', { ...note, vitals });
+    assert.deepEqual(draft.vitals, vitals);
     await request(path + '/visit/note', 409, 'PUT', note);
     assert.equal(draft.weight_kg, '27.500');
     const leadingDecimal = await request(path + '/visit/note', 200, 'PUT', { ...note, version: draft.version, weight_kg: '.5' });
     assert.equal(leadingDecimal.weight_kg, '0.500');
     const signed = await request(path + '/visit/note', 200, 'PUT', { ...note, version: leadingDecimal.version, sign: true });
     assert.ok(signed.signed_at);
+    assert.deepEqual(signed.vitals, vitals);
     await request(path + '/visit/note', 409, 'PUT', { ...note, version: signed.version });
     assert.equal((await request(path + '/visit')).note.weight_kg, '27.500');
     const doctor = await status(arrived.version, 'with_doctor');
@@ -244,6 +276,43 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal((await request(path)).status, 'checked_out');
     assert.ok((await request('board')).some(row => row.id === id && row.status === 'checked_out'));
     assert.deepEqual((await request(path + '/checkout')).receipt, paid);
+
+    const baseline = (await request(earlyPath + '/visit')).previous_weight;
+    assert.deepEqual(baseline, { weight_kg: '27.500', date: yesterday });
+    assert.equal(isWeightWarning(30.25, Number(baseline.weight_kg)), false);
+    assert.equal(isWeightWarning(30.251, Number(baseline.weight_kg)), true);
+    assert.equal(isWeightWarning(24.749, Number(baseline.weight_kg)), true);
+    assert.equal(kgToLb(0.45359237), 1);
+    await request(earlyPath + '/visit/note', 200, 'PUT', { ...note, weight_kg: '30.251' });
+
+    const entry = { title: 'Recorded item', occurred_on: today, appointment_id: id };
+    await request(chartPath + '/entries', 400, 'POST', { ...entry, kind: 'problem' });
+    await request(chartPath + '/entries', 404, 'POST', { ...entry, kind: 'allergy', appointment_id: checkedIn.id });
+    const entered = await Promise.all([
+      ['allergy', 'Penicillin reaction'], ['problem', 'Chronic dermatitis', '1000'], ['medication', 'Current medication'],
+      ['alert', 'DNR'], ['lab', 'CBC'], ['image', 'Chest radiograph'], ['diagnosis', 'Clinical diagnosis', '1001'],
+      ['prescription', 'Prescription history'], ['vaccine', 'Rabies vaccine'], ['communication', 'Follow-up call'],
+    ].map(([kind, title, venom_code]) => request(chartPath + '/entries', 201, 'POST', {
+      ...entry, kind, title, venom_code, ...(kind === 'image' ? { image_data_url: photo } : {}),
+    })));
+    const summary = await request(chartPath);
+    assert.deepEqual(summary.weights.map(row => row.weight_kg), ['30.251', '27.500']);
+    assert.equal(summary.visits[0].appointment_id, early.id);
+    assert.deepEqual(new Set(summary.entries.map(row => row.kind)), new Set(['allergy', 'problem', 'medication', 'alert', 'lab']));
+    const banner = await request(identityPath);
+    assert.equal(banner.latest_weight.date, nextDay);
+    assert.deepEqual(new Set(banner.safety.map(row => row.kind)), new Set(['allergy', 'problem', 'medication', 'alert']));
+    const timeline = await request(chartPath + '/timeline');
+    assert.deepEqual(new Set(timeline.map(row => row.kind)), new Set([...entered.map(row => row.kind), 'visit', 'note', 'invoice']));
+    assert.ok(timeline.every((row, i) => !i || timeline[i - 1].occurred_on >= row.occurred_on));
+    const diagnosis = entered.find(row => row.kind === 'diagnosis');
+    assert.deepEqual(await request(chartPath + '/timeline?kind=diagnosis'), [diagnosis]);
+    const radiograph = entered.find(row => row.kind === 'image');
+    assert.equal((await request(chartPath + '/images/' + radiograph.id)).image_data_url, photo);
+    await request(chartPath + '/timeline?kind=bogus', 400);
+    await request(chartPath + '/entries/' + entered[0].id + '/resolve', 200, 'PATCH', {});
+    assert.ok(!(await request(identityPath)).safety.some(row => row.kind === 'allergy'));
+    assert.ok((await request(chartPath + '/timeline?kind=allergy'))[0].resolved_at);
 
     const { id: itemId } = await request('catalog', 201, 'POST', {
       code: 'DRESS', description: 'Wound dressing', kind: 'product', category: 'Treatment', unit: 'each',

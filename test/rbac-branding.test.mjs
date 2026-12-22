@@ -84,6 +84,9 @@ test('login, RBAC across all clinic roles, staff management, and custom branding
     await call(kennel.cookie, 'board', 200);
     await call(kennel.cookie, 'clients', 403, 'POST', { name: 'Denied Client' });
     await call(kennel.cookie, 'appointments/' + checkedIn.id + '/visit', 403);
+    await call(kennel.cookie, 'patients/' + checkedIn.patient_id + '/identity', 200);
+    await call(kennel.cookie, 'patients/' + checkedIn.patient_id + '/chart', 403);
+    await call(kennel.cookie, 'patients/' + checkedIn.patient_id + '/chart/timeline', 403);
     await call(kennel.cookie, 'appointments/' + readyForCheckout.id + '/checkout', 403);
     await call(kennel.cookie, 'staff', 403);
     await call(kennel.cookie, 'catalog', 403);
@@ -94,6 +97,13 @@ test('login, RBAC across all clinic roles, staff management, and custom branding
     const { result: newClient } = await call(receptionist.cookie, 'clients', 201, 'POST', { name: 'Front Desk Client' });
     const { result: newPet } = await call(receptionist.cookie, `clients/${newClient.id}/patients`, 201, 'POST', { name: 'Otis', species: 'Dog' });
     await call(receptionist.cookie, 'appointments/' + checkedIn.id + '/visit', 403);
+    const chartPath = 'patients/' + checkedIn.patient_id + '/chart';
+    const clinicalEntry = { title: 'Test entry', occurred_on: today };
+    await call(receptionist.cookie, chartPath + '/entries', 403, 'POST', { ...clinicalEntry, kind: 'alert' });
+    await call(tech.cookie, chartPath + '/entries', 403, 'POST', { ...clinicalEntry, kind: 'prescription' });
+    await call(tech.cookie, chartPath + '/entries', 403, 'POST', { ...clinicalEntry, kind: 'diagnosis', venom_code: '1001' });
+    await call(tech.cookie, chartPath + '/entries', 201, 'POST', { ...clinicalEntry, kind: 'allergy' });
+    await call(tech.cookie, chartPath + '/timeline?kind=invoice', 200);
     await call(receptionist.cookie, 'appointments/' + readyForCheckout.id + '/checkout', 200);
     await call(receptionist.cookie, 'staff', 403);
     await call(receptionist.cookie, 'catalog', 403, 'POST', {});

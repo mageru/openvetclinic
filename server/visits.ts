@@ -2,6 +2,7 @@ import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Po
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { amount, variance } from '../shared/billing.js';
+import { vitalsFields, type VitalKey } from '../shared/clinical.js';
 import { hasPermission } from '../shared/rbac.js';
 import { parseWeight, weightError } from '../shared/weight.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
@@ -10,9 +11,18 @@ import { audit, scope, transaction } from './db.js';
 import { recordTransition } from './scheduling.js';
 import { found, id, parse, required, text, version } from './validation.js';
 
-const fields = 'version, subjective, objective, assessment, plan, weight_kg, signed_at, updated_at';
+const fields = 'version, subjective, objective, assessment, plan, weight_kg, vitals, signed_at, updated_at';
+function vital(key: VitalKey) {
+  const { min, max, step } = vitalsFields[key];
+  return z.number().min(min).max(max).multipleOf(step).optional();
+}
 const note = z.object({
   version, subjective: text(12000), objective: text(12000), assessment: text(12000), plan: text(12000),
+  vitals: z.strictObject({
+    temperature_c: vital('temperature_c'), heart_rate: vital('heart_rate'), respiratory_rate: vital('respiratory_rate'),
+    mucous_membranes: text(100).optional(), crt_seconds: vital('crt_seconds'), pain_score: vital('pain_score'),
+    body_condition_score: vital('body_condition_score'),
+  }).optional(),
   weight_kg: z.union([z.string(), z.number()]).transform((value, ctx) => {
     const weight = parseWeight(value);
     if (weight !== null) return weight;
@@ -73,7 +83,17 @@ export class VisitsController {
       const { rows: [current] } = await db.query(`SELECT ${fields} FROM clinical.note
         WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3`, [...scope, visit.id]);
       await audit(db, user.id, 'visit.viewed', visit.id);
-      return { note: current ?? null };
+      const previousWeight = (await db.query(`SELECT n.weight_kg,
+          (prior.starts_at AT TIME ZONE l.time_zone)::date::text AS date
+        FROM scheduling.appointment current
+        JOIN scheduling.appointment prior ON (prior.tenant_id,prior.location_id,prior.patient_id)=
+          (current.tenant_id,current.location_id,current.patient_id) AND prior.starts_at < current.starts_at
+        JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.appointment_id)=(prior.tenant_id,prior.location_id,prior.id)
+        JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(v.tenant_id,v.location_id,v.id)
+        JOIN identity.location l ON (l.tenant_id,l.id)=(prior.tenant_id,prior.location_id)
+        WHERE current.tenant_id=$1 AND current.location_id=$2 AND current.id=$3 AND n.weight_kg IS NOT NULL
+        ORDER BY prior.starts_at DESC LIMIT 1`, [...scope, appointmentId])).rows[0] ?? null;
+      return { note: current ?? null, ...(previousWeight && { previous_weight: previousWeight }) };
     });
   }
 
@@ -87,14 +107,14 @@ export class VisitsController {
     }
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId, true);
-      const values = [...scope, visit.id, n.subjective, n.objective, n.assessment, n.plan, n.weight_kg, user.id, n.sign];
+      const values = [...scope, visit.id, n.subjective, n.objective, n.assessment, n.plan, n.weight_kg, user.id, n.sign, n.vitals];
       const { rows: [updated] } = n.version === 0
-        ? await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,subjective,objective,assessment,plan,weight_kg,author_id,signed_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $10 THEN now() END)
+        ? await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,subjective,objective,assessment,plan,weight_kg,author_id,signed_at,vitals)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,CASE WHEN $10 THEN now() END,COALESCE($11::jsonb,'{}'))
           ON CONFLICT DO NOTHING RETURNING ${fields}`, values)
         : await db.query(`UPDATE clinical.note SET subjective=$4,objective=$5,assessment=$6,plan=$7,weight_kg=$8,
-          author_id=$9,signed_at=CASE WHEN $10 THEN now() END,updated_at=now(),version=version+1
-          WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3 AND signed_at IS NULL AND version=$11 RETURNING ${fields}`,
+          author_id=$9,signed_at=CASE WHEN $10 THEN now() END,vitals=COALESCE($11,vitals),updated_at=now(),version=version+1
+          WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3 AND signed_at IS NULL AND version=$12 RETURNING ${fields}`,
           [...values, n.version]);
       if (!updated) throw new ConflictException('This note has changed or is signed. Keep your text and reopen the current note before trying again.');
       await audit(db, user.id, n.sign ? 'note.signed' : 'note.saved', visit.id);

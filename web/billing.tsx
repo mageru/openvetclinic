@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { amount, catalogKinds, estimateLines, feeLevels, range, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
 import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic } from './api.js';
+import { useConfirmPatient } from './patient-context.js';
 import { Alert, Dialog, PatientBanner } from './ui.js';
 
 const levelLabel = (level: FeeLevel) => ({ standard: 'Standard', after_hours: 'After hours', staff: 'Staff', shelter: 'Shelter / rescue' })[level];
@@ -185,7 +186,8 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
       <p>Build an itemized range and record the client’s decision on that exact version.</p></div>
       {ready && !editable && <button className="btn primary" onClick={edit}>{latest ? 'Create revision' : 'Build estimate'}</button>}</header>
     <Alert error={error} />
-    {appointment && <PatientBanner appointment={appointment} />}
+    {appointment && <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species}
+      status={appointment.status} chartLink={can(user, 'clinical.read')} />}
     {!latest && !editable && appointment && <p className="muted">No estimate has been saved for this appointment.</p>}
     {editable && <section className="panel detail-panel">
       <div className="panel-head"><div><h2>Estimate builder</h2><p>Version {(latest?.version ?? 0) + 1} · Prices are checked when the draft is saved.</p></div></div>
@@ -260,6 +262,7 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
   const [error, setError] = useState('');
   const [adjustments, setAdjustments] = useState(false);
   const [duplicate, setDuplicate] = useState<{ description: string; add: () => void }>();
+  const confirmPatient = useConfirmPatient(appointment.patient_id, appointment.patient);
   const path = 'appointments/' + appointment.id + '/charges';
   useEffect(() => {
     let current = true;
@@ -267,6 +270,7 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
     return () => { current = false; };
   }, []);
   async function mutate(endpoint: string, body: unknown, done?: () => void) {
+    if (busy || ((endpoint === '' || endpoint === '/convert') && !confirmPatient('record charges'))) return;
     setError(''); setBusy(true);
     try { await api(path + endpoint, 'POST', body); onChange(); done?.(); }
     catch (e) { setError(errorText(e)); } finally { setBusy(false); }
