@@ -529,6 +529,9 @@ function ReservationDetailDialog({ reservation: r, kennels, staff, canManage, on
             <label>Check-out date<input name="check_out_date" type="date" required defaultValue={r.check_out_date} /></label>
             <label>Kennel / Run
               <select name="kennel_id" required defaultValue={r.kennel_id}>
+                {!kennels.some(k => k.id === r.kennel_id) && (
+                  <option value={r.kennel_id}>{r.kennel_code} · {r.kennel_name} (inactive)</option>
+                )}
                 {kennels.map(k => <option key={k.id} value={k.id}>{k.code} · {k.name}</option>)}
               </select>
             </label>
