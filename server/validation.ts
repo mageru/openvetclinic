@@ -15,7 +15,7 @@ export function found<T>(row: T | undefined, label: string): T {
   return row;
 }
 
-export const id = z.uuid();
+export const id = z.guid();
 export const date = z.iso.date();
 export const version = z.number().int().min(0).max(2147483646);
 export const text = (max: number) => z.string().trim().max(max);

@@ -34,7 +34,14 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     for (let i = 0; !logs.includes('Nest application successfully started') && i < 100 && server.exitCode === null; i++) await delay(50);
     assert.match(logs, /Nest application successfully started/);
     const { today, providers } = await request('clinic');
-    assert.ok((await request('appointments?date=' + today)).length > 0);
+    const seeded = await request('appointments?date=' + today);
+    assert.ok(seeded.length > 0);
+    for (const appointment of seeded) {
+      assert.equal((await request('appointments/' + appointment.id)).id, appointment.id);
+    }
+    const checkedIn = seeded.find(appointment => appointment.status === 'checked_in');
+    assert.ok(checkedIn);
+    assert.deepEqual(await request('appointments/' + checkedIn.id + '/visit'), { note: null });
     const client = await request('clients', 201, 'POST', { name: 'Taylor Test', phone: '(555) 0123', email: 'taylor@example.test' });
     await request('clients/' + client.id, 200, 'PUT', { ...client, name: 'Taylor Updated' });
     const pet = await request('clients/' + client.id + '/patients', 201, 'POST',
