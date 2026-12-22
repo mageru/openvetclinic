@@ -9,6 +9,7 @@ import { AuditScreen } from './audit.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { ChartScreen } from './chart.js';
+import { TaskWorkspace } from './clinical-tools.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
@@ -25,6 +26,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['overview', 'Overview', 'home'],
   ['schedule', 'Schedule', 'calendar', 'appointments.read'],
   ['board', 'Status board', 'board', 'appointments.read'],
+  ['tasks', 'Staff tasks', 'clock', 'clinical.tasks'],
   ['roster', 'Staff roster', 'clock', 'schedules.read'],
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
@@ -277,6 +279,8 @@ function App() {
             ? <Board clinic={clinic} user={user} rows={rows} onChange={refresh} connection={connection}
                 pending={appointments?.path !== appointmentPath && !error} showSnapshot={appointments?.path === appointmentPath} />
             : <AccessDenied />)}
+          {page === 'tasks' && (can(user, 'clinical.tasks')
+            ? <TaskWorkspace today={clinic.today} user={user} onChange={refresh} /> : <AccessDenied />)}
           {page === 'roster' && (can(user, 'schedules.read')
             ? <RosterScreen clinic={clinic} user={user} />
             : <AccessDenied />)}

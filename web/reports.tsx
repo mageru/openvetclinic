@@ -30,7 +30,7 @@ const dashboardCards = [
   ['Patients on site', 'Patients on site', 'paw', 'blue', '#board'],
   ['Ready for checkout', 'Ready for checkout', 'receipt', 'violet', '#board'],
   ['Checked out', 'Checked out today', 'check', 'green', '#board'],
-  ['Overdue tasks', 'Overdue tasks', 'clock', 'neutral', '#reports/daily'],
+  ['Overdue tasks', 'Overdue tasks', 'clock', 'neutral', '#tasks'],
 ] as const;
 
 export function DashboardMetrics({ user, revision, today }: { user: AuthUser; revision: number; today: string }) {
@@ -53,11 +53,11 @@ export function DashboardMetrics({ user, revision, today }: { user: AuthUser; re
   return <>
     <Alert error={error} />
     <section aria-label="Today's metrics" className="metrics dashboard-metrics">
-      {dashboardCards.filter(([name]) => name === 'Revenue' ? financial : name === 'Overdue tasks' || schedule)
+      {dashboardCards.filter(([name]) => name === 'Revenue' ? financial : name === 'Overdue tasks' ? can(user, 'clinical.tasks') : schedule)
         .map(([name, label, icon, tone, href]) =>
           <a className="panel metric" href={href} key={name}>
             <div><span className={'metric-icon tone-' + tone}><Icon name={icon} /></span><Icon name="arrow" size={16} /></div>
-            <strong className={!metrics.has(name) || name === 'Overdue tasks' ? 'dashboard-unavailable' : undefined}>
+            <strong className={!metrics.has(name) ? 'dashboard-unavailable' : undefined}>
               {metrics.get(name) ?? (error ? 'Unavailable' : 'Loading…')}</strong><span>{label}</span>
           </a>)}
     </section>

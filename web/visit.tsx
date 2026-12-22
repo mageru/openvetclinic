@@ -4,6 +4,7 @@ import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
 import { ChargeEditor } from './billing.js';
+import { TaskWorkspace, VisitDocuments } from './clinical-tools.js';
 import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
@@ -16,6 +17,7 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
   const [error, setError] = useState('');
   const [focused, setFocused] = useState(0);
   const [identityRevision, refreshIdentity] = useState(0);
+  const [section, setSection] = useState<'notes' | 'consent' | 'discharge' | 'tasks'>('notes');
   const checkoutRevision = mode === 'checkout' ? revision : 0;
   useEffect(() => {
     if (mode !== 'checkout') return;
@@ -40,8 +42,23 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
       <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species} status={appointment.status}
         revision={identityRevision + checkoutRevision + focused} chartLink={can(user, 'clinical.read')}
         showDetails={can(user, 'clients.read') && (user.role !== 'accounting' || patientRegistryPermissions.some(permission => can(user, permission)))} />
-      {mode === 'visit' ? <div className="billing-stack"><SoapNote key={user.id} appointment={appointment} user={user} clinic={clinic} onSave={() => refreshIdentity(value => value + 1)} />
-        {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
+      {mode === 'visit' ? <>
+        {appointment.has_visit && <nav className="chart-sections" aria-label="Visit sections">
+          {([['notes', 'SOAP note'], ['consent', 'Consent forms'], ['discharge', 'Discharge instructions'], ['tasks', 'Staff tasks']] as const)
+            .filter(([key]) => key !== 'tasks' || can(user, 'clinical.tasks')).map(([key, label]) =>
+              <button key={key} type="button" className="btn" aria-current={section === key ? 'page' : undefined}
+                onClick={() => setSection(key)}>{label}</button>)}
+        </nav>}
+        <div hidden={section !== 'notes'}>
+          <div className="billing-stack"><SoapNote key={user.id} appointment={appointment} user={user} clinic={clinic}
+            onSave={() => refreshIdentity(value => value + 1)} />
+          {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
+        </div>
+        {(section === 'consent' || section === 'discharge') && <VisitDocuments key={section} kind={section}
+          appointmentId={appointment.id} patient={appointment.patient} clinic={clinic} user={user} />}
+        {section === 'tasks' && can(user, 'clinical.tasks') &&
+          <TaskWorkspace appointmentId={appointment.id} today={clinic.today} user={user} onChange={onChange} />}
+      </>
         : <Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
           revision={checkoutRevision + focused} onPaid={() => {
           setAppointment({ ...appointment, status: 'checked_out' }); onChange();
