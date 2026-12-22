@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
+import { Body, ConflictException, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { audit, pool, tenant, transaction } from './db.js';
 import { date, found, id, parse, required, text } from './validation.js';
@@ -78,6 +78,11 @@ export class RegistryController {
       const row = found(result, patientId ? 'Patient' : 'Client');
       await audit(db, patientId ? 'patient.updated' : 'patient.created', row.id);
       return row;
+    }).catch((error: { constraint?: string }) => {
+      if (error.constraint === 'unique_patient_microchip') {
+        throw new ConflictException('This microchip is already registered to another patient. Verify the number before saving.');
+      }
+      throw error;
     });
   }
 }

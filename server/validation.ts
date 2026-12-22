@@ -1,11 +1,40 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 
+const fieldNames: Record<string, string> = {
+  q: 'Search', name: 'Name', phone: 'Phone', email: 'Email', species: 'Species', breed: 'Breed',
+  sex: 'Sex', birth_date: 'Birth date', microchip: 'Microchip', alerts: 'Patient alerts',
+  date: 'Date', time: 'Start time', reason: 'Reason', patient_id: 'Patient', provider_id: 'Provider',
+  type_id: 'Appointment type', version: 'Record version', weight_kg: 'Weight', method: 'Payment method',
+  subjective: 'Subjective', objective: 'Objective', assessment: 'Assessment', plan: 'Plan',
+  lines: 'Invoice lines', description: 'Description', quantity: 'Quantity', unit_price_minor: 'Unit price',
+};
+
+function validationMessage(issue: z.core.$ZodIssue) {
+  if (issue.code === 'custom') return issue.message;
+  const field = String(issue.path.at(-1) ?? '');
+  const label = fieldNames[field] ?? (field ? field.replaceAll('_', ' ') : 'Value');
+  const line = issue.path[0] === 'lines' && typeof issue.path[1] === 'number' ? `Line ${issue.path[1] + 1}: ` : '';
+  switch (issue.code) {
+    case 'too_small':
+      if (issue.origin === 'string' && issue.minimum === 1) return `${line}${label} is required.`;
+      return `${line}${label} must be at least ${issue.minimum}${issue.origin === 'string' ? ' characters' : ''}.`;
+    case 'too_big':
+      return `${line}${label} must be no more than ${issue.maximum}${issue.origin === 'string' ? ' characters' : ''}.`;
+    case 'invalid_format':
+    case 'invalid_union':
+    case 'invalid_value':
+    case 'invalid_type':
+      return `${line}Enter a valid ${label.toLowerCase()}.`;
+    default:
+      return `${line}Check ${label.toLowerCase()} and try again.`;
+  }
+}
+
 export function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const result = schema.safeParse(value);
   if (!result.success) {
-    throw new BadRequestException(result.error.issues.map((issue) =>
-      [issue.path.join('.'), issue.message].filter(Boolean).join(': ')).join('; '));
+    throw new BadRequestException(result.error.issues.map(validationMessage).join(' '));
   }
   return result.data;
 }
