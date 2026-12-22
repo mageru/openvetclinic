@@ -110,9 +110,11 @@ The integration tests use temporary PostgreSQL databases and start isolated APIs
 
 ## Scope and safety
 
-**Demo only.** The app is bound to loopback by default. Staff sign in with an email and password, and permissions are enforced by role. The seeded accounts use a shared demo password, so use fictional data and do not expose the app to an untrusted network. Authorized staff record client approval in-clinic, not through a client portal. The payment screen records cash, check, or a payment already completed on an external card terminal; it does not collect card data or move money.
+**Demo only.** The app is bound to loopback by default. Staff sign in with an email and password, and permissions are enforced by role. The seeded accounts use a shared demo password, so use fictional data and do not expose the app to an untrusted network. Authorized staff record client approval in-clinic, not through a client portal. Use an external processor's terminal or hosted payment interface for card payments and refunds. OpenVetClinic records only the result and an optional processor reference, never raw card data, and does not move money or attest to PCI compliance.
 
-Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, offline workflows, note addenda, invoice deposits, split payments, refunds, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
+
+Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, offline workflows, note addenda, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 

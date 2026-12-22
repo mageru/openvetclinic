@@ -42,12 +42,16 @@ const change = z.object({
   reason: text(500).optional(), acknowledge_future: z.boolean().default(false),
 }).refine((value) => value.status !== 'cancelled' || value.reason, { message: 'Enter a cancellation reason.' });
 
-const appointments = `
+const appointmentTaxColumn = ({ permissions }: AuthUser) =>
+  permissions.includes('billing.read') || permissions.includes('estimate.read') ? 'c.tax_exempt,' : '';
+
+const appointments = (user: AuthUser) => `
   SELECT a.id, a.starts_at, a.ends_at, a.reason, a.status, a.status_at, a.version,
     (a.starts_at AT TIME ZONE l.time_zone)::date::text AS local_date,
     to_char(a.starts_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_time,
     to_char(a.ends_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_end_time,
     p.id AS patient_id, p.name AS patient, p.species, p.breed, p.alerts, c.name AS client, c.id AS client_id,
+    ${appointmentTaxColumn(user)}
     s.id AS provider_id, s.name AS provider, s.role AS provider_role,
     tech.id AS technician_id, tech.name AS technician,
     t.id AS type_id, t.name AS type, t.color AS type_color, t.requires_technician,
@@ -226,6 +230,7 @@ export class SchedulingController {
   @RequirePermission('appointments.read')
   @Get('appointments')
   async list(
+    @CurrentUser() user: AuthUser,
     @Query('date') rawDate?: string,
     @Query('provider_id') rawProviderId?: string,
     @Query('role') rawRole?: string,
@@ -233,7 +238,7 @@ export class SchedulingController {
     const day = parse(date.optional(), rawDate);
     const providerId = rawProviderId ? parse(id, rawProviderId) : null;
     const role = parse(roleFilterSchema, rawRole);
-    return (await pool.query(appointments + `
+    return (await pool.query(appointments(user) + `
       AND a.starts_at >= COALESCE($3::date, (now() AT TIME ZONE l.time_zone)::date)::timestamp AT TIME ZONE l.time_zone
       AND a.starts_at < (COALESCE($3::date, (now() AT TIME ZONE l.time_zone)::date) + 1)::timestamp AT TIME ZONE l.time_zone
       AND ($4::uuid IS NULL OR a.provider_id = $4::uuid OR a.technician_id = $4::uuid)
@@ -246,8 +251,9 @@ export class SchedulingController {
   async appointment(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const params = [...scope, parse(id, rawId)];
     const query = user.permissions.includes('appointments.read') || user.permissions.includes('clinical.read')
-      ? appointments
+      ? appointments(user)
       : `SELECT a.id, a.status, a.version, p.name AS patient, p.species, c.name AS client, s.name AS provider,
+          ${appointmentTaxColumn(user)}
           EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
         FROM scheduling.appointment a
         JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
@@ -297,8 +303,8 @@ export class SchedulingController {
 
   @RequirePermission('appointments.read')
   @Get('board')
-  async board() {
-    return (await pool.query(appointments + `
+  async board(@CurrentUser() user: AuthUser) {
+    return (await pool.query(appointments(user) + `
       AND (
         a.status IN ('checked_in', 'in_room', 'with_doctor', 'ready_for_checkout')
         OR (a.status IN ('booked', 'confirmed')

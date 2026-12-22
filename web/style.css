@@ -176,6 +176,7 @@ label small { color: var(--muted); font-size: 12px; font-weight: 450; }
 .action-select { font-size: 12px; padding: 4px 6px; }
 dialog { width: min(100% - 24px, 515px); max-height: calc(100% - 24px); border: 1px solid var(--line); padding: 21px; color: #192b23; border-radius: 14px; box-shadow: 0 20px 80px #16352740; }
 dialog::backdrop { background: #122b22a3; }
+dialog:has(.client-account) { width: min(100% - 24px, 820px); }
 .dialog-head, .dialog-actions, .detail-actions { display: flex; gap: 10px; justify-content: space-between; align-items: flex-start; }
 .dialog-head { margin-bottom: 14px; }
 .dialog-actions, .detail-actions { justify-content: flex-end; margin-top: 14px; }

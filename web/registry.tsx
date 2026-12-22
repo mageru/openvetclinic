@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { depositMethods } from '../shared/billing.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
-import { api, can, errorText } from './api.js';
-import type { AuthUser, Client, Patient } from './api.js';
+import { api, can, errorText, ledgerLabels, methods, money, positiveMinor } from './api.js';
+import type { AuthUser, Client, ClientAccount, Patient } from './api.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { Alert, Dialog, Empty, Icon, PatientBanner, PetIcon, formValues } from './ui.js';
 
@@ -20,6 +21,7 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<Editor>();
+  const [account, setAccount] = useState<Client>();
   const [revision, setRevision] = useState(0);
   const canWrite = can(user, 'clients.write');
   const canBook = can(user, 'appointments.book');
@@ -62,12 +64,106 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
         </div>)}
         {canWrite && <button className="btn link-btn" onClick={() => setEditor({ kind: 'patient', owner: client })}><Icon name="plus" size={16} /> Add pet<span className="sr-only"> for {client.name}</span></button>}
       </div>}
+      {can(user, 'billing.read') && <button className="btn link-btn" onClick={() => setAccount(client)}>
+        <Icon name="receipt" size={16} /> Account &amp; Ledger<span className="sr-only"> for {client.name}</span></button>}
     </article>)}</div>}
     {editor && <RegistryEditor editor={editor} onClose={() => setEditor(undefined)} onSaved={() => {
       if (editor.kind === 'client' && !editor.client) setQuery('');
       setEditor(undefined); setRevision(v => v + 1);
     }} />}
+    {account && <AccountLedger key={account.id} client={account} user={user} onClose={() => setAccount(undefined)} />}
   </>;
+}
+
+function AccountLedger({ client, user, onClose }: { client: Client; user?: AuthUser; onClose: () => void }) {
+  const [account, setAccount] = useState<ClientAccount>();
+  const [editor, setEditor] = useState<'deposit' | 'tax'>();
+  const [exempt, setExempt] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const path = 'clients/' + client.id;
+  useEffect(() => {
+    let current = true;
+    api<ClientAccount>(path + '/account').then(next => { if (current) setAccount(next); })
+      .catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, [path]);
+  function openEditor(next: typeof editor) {
+    setError(''); setNotice(''); setEditor(next);
+    setExempt(account?.tax_exempt ?? false);
+  }
+  async function save(event: FormEvent<HTMLFormElement>) {
+    const values = formValues(event);
+    const amount = editor === 'deposit' ? positiveMinor(values.amount) : null;
+    if (editor === 'deposit' && amount === null) { setError('Enter a positive amount with up to two decimal places.'); return; }
+    setBusy(true); setError(''); setNotice('');
+    try {
+      if (editor === 'deposit') {
+        await api(path + '/deposits', 'POST', {
+          amount_minor: amount, method: values.method, payer_name: values.payer || undefined,
+          processor_ref: values.reference || undefined, note: values.note || undefined,
+        });
+        setNotice('Deposit recorded.');
+      } else {
+        await api(path + '/tax-exemption', 'PUT', { tax_exempt: exempt, reason: values.reason });
+        setNotice('Tax exemption updated.');
+      }
+      setEditor(undefined);
+      setAccount(await api<ClientAccount>(path + '/account'));
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  return <Dialog title="Account & Ledger" hint={client.name} onClose={() => { if (!busy) onClose(); }}>
+    <div className="billing-stack client-account">
+      <Alert error={error} />{notice && <p className="reconnecting" role="status">{notice}</p>}
+      {!account && !error && <p role="status">Loading client account…</p>}
+      {account && <>
+        <div className="billing-fields">
+          <div><div className="eyebrow">BALANCE DUE</div><strong>{money(account.balance_due_minor, account.currency)}</strong></div>
+          <div><div className="eyebrow">AVAILABLE CREDIT</div><strong>{money(account.available_credit_minor, account.currency)}</strong></div>
+          <div><div className="eyebrow">RECORDED DEPOSITS</div><strong>{money(account.total_deposits_minor, account.currency)}</strong></div>
+        </div>
+        <p>Tax status: {account.tax_exempt ? 'Exempt · ' + account.tax_exempt_reason : 'Taxable'}</p>
+        <div className="billing-inline">
+          {can(user, 'billing.write') && <button type="button" className="btn primary" disabled={busy} onClick={() => openEditor('deposit')}>Record deposit</button>}
+          {can(user, 'billing.override') && <button type="button" className="btn" disabled={busy} onClick={() => openEditor('tax')}>Edit tax exemption</button>}
+        </div>
+        {editor && <form key={editor} className="billing-stack variance-review" onSubmit={save}>
+          <h3>{editor === 'deposit' ? 'Record client deposit' : 'Update tax exemption'}</h3>
+          <fieldset disabled={busy} className="billing-fields">
+            {editor === 'deposit' ? <>
+              <label>Amount ({account.currency})<input name="amount" inputMode="decimal" placeholder="0.00" required /></label>
+              <label>Payment method<select name="method">{depositMethods.map(method => <option key={method} value={method}>{methods[method]}</option>)}</select></label>
+              <label>Payer name (optional)<input name="payer" maxLength={120} /></label>
+              <label>Processor reference (optional)<input name="reference" placeholder="Token only; no card data" /></label>
+              <label>Note (optional)<input name="note" maxLength={500} /></label>
+            </> : <>
+              <label className="billing-check"><input type="checkbox" checked={exempt} onChange={e => setExempt(e.target.checked)} /> Tax-exempt client</label>
+              <label>Reason<input name="reason" maxLength={500} required={exempt} defaultValue={account.tax_exempt_reason ?? ''} /></label>
+            </>}
+          </fieldset>
+          <div className="detail-actions"><button className="btn" type="button" disabled={busy} onClick={() => openEditor(undefined)}>Cancel</button>
+            <button className="btn primary" disabled={busy}>{editor === 'deposit' ? 'Save deposit' : 'Save tax exemption'}</button></div>
+        </form>}
+        <h3>Invoices</h3>
+        {!account.invoices.length ? <p className="muted">No posted invoices yet.</p> :
+          <div className="table-scroll"><table><thead><tr><th>Invoice</th><th>Status</th><th>Total</th><th>Balance due</th></tr></thead>
+            <tbody>{account.invoices.map(invoice => <tr key={invoice.id}>
+              <td><a href={'#checkout/' + invoice.appointment_id} onClick={onClose}>#{invoice.invoice_number}</a></td><td>{invoice.status}</td>
+              <td>{money(invoice.total_minor, account.currency)}</td><td>{money(invoice.balance_due_minor, account.currency)}</td>
+            </tr>)}</tbody></table></div>}
+        <h3>Payment history</h3>
+        {!account.ledger.length ? <p className="muted">No ledger entries yet.</p> :
+          <div className="table-scroll"><table><thead><tr><th>When</th><th>Entry</th><th>Amount</th><th>Details</th></tr></thead>
+            <tbody>{account.ledger.map(entry => <tr key={entry.kind + entry.id}>
+              <td><time dateTime={entry.recorded_at}>{new Date(entry.recorded_at).toLocaleString()}</time></td>
+              <td>{ledgerLabels[entry.kind]}{entry.invoice_number && <small className="price-source">Invoice #{entry.invoice_number}</small>}</td>
+              <td>{money(entry.amount_minor, account.currency)}</td>
+              <td>{[entry.method && methods[entry.method], entry.payer_name, entry.processor_ref, entry.reason].filter(Boolean).join(' · ') || '—'}</td>
+            </tr>)}</tbody></table></div>}
+      </>}
+    </div>
+  </Dialog>;
 }
 
 function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose: () => void; onSaved: () => void }) {

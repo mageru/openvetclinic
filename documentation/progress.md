@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **11 Done**, **51 Partial**, **82 Missing**, **21 In open PR**.
+**Summary:** 165 requirements — **11 Done**, **48 Partial**, **79 Missing**, **27 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -25,7 +25,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | CL-1 | Client contact and communication preferences | Partial | `server/registry.ts`, `web/registry.tsx`: one phone/email and appointment opt-ins; no multi-contact, addresses, notes, preferred method or marketing consent. |
 | CL-2 | Household members and delegated roles | Missing | `database/001_foundation.sql`: single client owner, no household memberships. |
 | CL-3 | Search clients, pets and invoices | Partial | `server/registry.ts`: name, phone digits, pet and chip; not invoice number. |
-| CL-4 | Client balances, credit, deposits and payment history | Missing | `web/registry.tsx` shows contacts/pets; `web/visit.tsx` shows visit receipts, not client accounts. |
+| CL-4 | Client balances, credit, deposits and payment history | In open PR | `web/registry.tsx`, `server/payments.ts`: client account, open balances, available credit, deposits and payment history; `test/payment-ledger.test.mjs`. |
 | CL-5 | Audited merge of duplicate clients and patients | Missing | `server/registry.ts` has create/edit and chip conflict handling, not record merge. |
 | CL-6 | Referral source and referring practice | Missing | No referral fields in `server/registry.ts`. |
 | CL-7 | Client tags and flags | Missing | `server/registry.ts` supports patient alerts, not client tags or flags. |
@@ -132,11 +132,11 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | BL-1 | Invoice from visit charges and permitted manual lines | Partial | `server/visits.ts`, `web/visit.tsx`: draft/catalog and manual lines; no Rx, stock or expanded kit feeds. |
 | BL-2 | Effective-dated fees and frozen prices | Done | `server/billing.ts`, `shared/billing.ts`, `server/visits.ts`: levels, effective dates, minimums, fees, discounts, override reasons and stored snapshots. |
-| BL-3 | Tax categories, exemptions and consistent totals | Partial | `shared/billing.ts`, `web/billing.tsx`, `web/visit.tsx`: fee-level tax rates, rounding and itemized charges; no categories, exemptions or refund treatment. |
+| BL-3 | Tax categories, exemptions and consistent totals | In open PR | `shared/billing.ts`, `web/billing.tsx`, `web/visit.tsx`: fee rates, catalog tax categories, client exemptions, itemized totals and proportional correction tax; `test/payment-ledger.test.mjs`. |
 | BL-4 | Convert approved estimates and review overages | Done | `server/billing.ts`, `shared/billing.ts`, `server/visits.ts`, `test/workflow.test.mjs`: version linking, source deduplication, variance and audited acknowledgment. |
-| BL-5 | Card, cash, check, credit and split payments | Partial | `server/visits.ts`, `web/visit.tsx`: one cash/check/external-terminal record; no integrated cards, gift/account credit, split or multiple payers. |
-| BL-6 | Deposits and prepayments applied to invoices | Missing | `server/billing.ts` records bank deposit totals for reconciliation, not client prepayment or invoice allocation. |
-| BL-7 | Refunds, voids and credit notes | Missing | `server/visits.ts` finalizes payment; no correction or refund routes. |
+| BL-5 | Card, cash, check, credit and split payments | In open PR | `server/visits.ts`, `web/visit.tsx`: split payments across methods and payers, account credit, gift card and external terminal/hosted processor references; tested in `test/payment-ledger.test.mjs`. No money moves in the app. |
+| BL-6 | Deposits and prepayments applied to invoices | In open PR | `server/payments.ts`, `web/registry.tsx`, `web/visit.tsx`: record client deposits and apply credit at or after checkout; concurrent over-allocation tested in `test/payment-ledger.test.mjs`. |
+| BL-7 | Refunds, voids and credit notes | In open PR | `server/payments.ts`, `web/visit.tsx`, `database/018_payment_ledger.sql`: restricted corrections with immutable records and staff audit events; `test/payment-ledger.test.mjs`. |
 | BL-8 | AR aging, statements and collections | Missing | No accounts-receivable ledger or collections workflow in `server/billing.ts`. |
 | BL-9 | Tokenized text-to-pay and saved cards | Missing | No processor or payment links in `server/visits.ts`. |
 | BL-10 | Insurance claims and direct pay | Missing | No policy/claims model in `database/`. |
@@ -283,7 +283,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | NF-2 | Search, page and calendar performance budgets | Missing | `documentation/architecture.md` proposes benchmarks; no reproducible benchmark results in `test/`. |
 | NF-3 | Availability, offline reading and queued check-in | Missing | `web/app.tsx` reconnects online streams; no service worker/offline schedule or uptime evidence. |
 | NF-4 | Secure transport/storage and strong staff identity | Partial | `server/auth.ts`, `shared/rbac.ts`, `test/identity-audit.test.mjs`: absolute and configurable idle session expiry, secure-cookie support and scoped permission controls. Deployed TLS and at-rest encryption are not verified; MFA and SSO are not implemented. |
-| NF-5 | Processor separation and no stored raw card data | Partial | `README.md`, `server/visits.ts`: external-terminal references only, no raw card fields; hosted processing and PCI scope not verified. |
+| NF-5 | Processor separation and no stored raw card data | In open PR | `server/validation.ts`, `server/payments.ts`, `server/visits.ts`: no card fields; payment entry rejects card-number-like strings and accepts external references. Rejection tested in `test/payment-ledger.test.mjs`; no embedded processor integration or PCI attestation. |
 | NF-6 | Configurable medical and controlled-drug retention | Missing | No policy enforcement or controlled-drug data lifecycle in `database/`. |
 | NF-7 | Privacy requests, exports/deletion and legal exceptions | Missing | No rights request or subject-data export/deletion workflow in `server/`. |
 | NF-8 | Backups, PITR and measured recovery drills | Missing | `compose.yaml` has a persistent volume only; no backup/restore automation or recovery evidence. |

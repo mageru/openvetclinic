@@ -81,7 +81,15 @@ test('login, RBAC across all clinic roles, staff management, and custom branding
 
     // Kennel: can read clients & board, cannot create clients, book, view clinical notes, view checkout, or access admin
     await call(kennel.cookie, 'clients', 200);
-    await call(kennel.cookie, 'board', 200);
+    const { result: kennelBoard } = await call(kennel.cookie, 'board', 200);
+    const { result: kennelSchedule } = await call(kennel.cookie, 'appointments?date=' + today, 200);
+    const { result: kennelAppointment } = await call(kennel.cookie, 'appointments/' + checkedIn.id, 200);
+    for (const record of [kennelBoard.find(a => a.id === checkedIn.id), kennelSchedule.find(a => a.id === checkedIn.id), kennelAppointment]) {
+      assert.ok(record);
+      assert.equal(Object.hasOwn(record, 'tax_exempt'), false);
+    }
+    const { result: estimateReaderAppointment } = await call(tech.cookie, 'appointments/' + checkedIn.id, 200);
+    assert.equal(estimateReaderAppointment.tax_exempt, false);
     await call(kennel.cookie, 'clients', 403, 'POST', { name: 'Denied Client' });
     await call(kennel.cookie, 'appointments/' + checkedIn.id + '/visit', 403);
     await call(kennel.cookie, 'patients/' + checkedIn.patient_id + '/identity', 200);

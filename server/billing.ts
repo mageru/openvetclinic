@@ -1,10 +1,10 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { catalogKinds, estimateLines, feeLevels, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
+import { catalogKinds, estimateLines, feeLevels, paymentMethods, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
-import { date, found, id, parse, required, version } from './validation.js';
+import { date, found, id, noRawCardData, parse, required, version } from './validation.js';
 
 const level = z.enum(feeLevels);
 const quantity = z.number().int().min(1).max(999);
@@ -13,6 +13,7 @@ const bps = z.number().int().min(0).max(10000);
 const catalogItem = z.object({
   code: z.string().trim().min(1).max(32).toUpperCase().regex(/^[A-Z0-9][A-Z0-9._-]*$/),
   description: required(160), kind: z.enum(catalogKinds), category: required(60), unit: required(40),
+  tax_category: z.enum(taxCategories).optional(),
 });
 const fee = z.object({
   level, effective_on: date, unit_price_minor: minor, minimum_minor: minor, dispensing_minor: minor,
@@ -31,7 +32,7 @@ const decision = z.object({
 });
 const charge = z.object({
   item_id: id, quantity, level, source_action: id.optional(),
-  override: z.object({ unit_price_minor: minor, reason: required(160) }).optional(),
+  override: z.object({ unit_price_minor: minor, reason: noRawCardData(required(160)) }).optional(),
 });
 const conversion = z.object({
   version,
@@ -40,10 +41,11 @@ const conversion = z.object({
   { message: 'Use each converted line only once.' });
 
 async function appointment(db: PoolClient, appointmentId: string, lock = false) {
-  const row = found((await db.query<{ status: string; today: string; currency: string; has_visit: boolean }>(`
-    SELECT a.status, (now() AT TIME ZONE l.time_zone)::date::text AS today, l.currency,
+  const row = found((await db.query<{ status: string; today: string; currency: string; has_visit: boolean; tax_exempt: boolean }>(`
+    SELECT a.status, (now() AT TIME ZONE l.time_zone)::date::text AS today, l.currency,c.tax_exempt,
       EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
     FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
+    JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
     WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3` + (lock ? ' FOR UPDATE OF a' : ''),
   [...scope, appointmentId])).rows[0], 'Appointment');
   if (lock && ['checked_out', 'cancelled', 'no_show'].includes(row.status)) {
@@ -55,7 +57,7 @@ async function appointment(db: PoolClient, appointmentId: string, lock = false) 
 async function pricing(db: PoolClient, itemId: string, feeLevel: FeeLevel, today: string) {
   const price = (await db.query<Price>(`
     SELECT f.id,f.level,f.effective_on::text,f.unit_price_minor,f.minimum_minor,f.dispensing_minor,
-      f.discount_bps,f.tax_bps,i.code,i.description
+      f.discount_bps,f.tax_bps,i.code,i.description,i.tax_category
     FROM billing.catalog_item i JOIN billing.fee f ON (f.tenant_id,f.location_id,f.item_id)=(i.tenant_id,i.location_id,i.id)
     WHERE i.tenant_id=$1 AND i.location_id=$2 AND i.id=$3 AND i.active AND f.level=$4 AND f.effective_on <= $5
     ORDER BY f.effective_on DESC LIMIT 1`, [...scope, itemId, feeLevel, today])).rows[0];
@@ -74,7 +76,7 @@ export class CatalogController {
   @Get()
   async list() {
     return (await pool.query<CatalogItem>(`
-      SELECT i.id,i.code,i.description,i.kind,i.category,i.unit,i.active,COALESCE((
+      SELECT i.id,i.code,i.description,i.kind,i.category,i.unit,i.active,i.tax_category,COALESCE((
         SELECT jsonb_agg(to_jsonb(f) - 'tenant_id' - 'location_id' - 'item_id' ORDER BY f.effective_on DESC, f.level)
         FROM billing.fee f WHERE (f.tenant_id,f.location_id,f.item_id)=(i.tenant_id,i.location_id,i.id)
       ),'[]') AS fees FROM billing.catalog_item i WHERE i.tenant_id=$1 AND i.location_id=$2 ORDER BY i.code`, scope)).rows;
@@ -86,9 +88,9 @@ export class CatalogController {
     const input = parse(catalogItem, raw);
     return transaction(async db => {
       const { rows: [row] } = await db.query(`
-        INSERT INTO billing.catalog_item (tenant_id,location_id,code,description,kind,category,unit)
-        VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
-      [...scope, input.code, input.description, input.kind, input.category, input.unit]);
+        INSERT INTO billing.catalog_item (tenant_id,location_id,code,description,kind,category,unit,tax_category)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+      [...scope, input.code, input.description, input.kind, input.category, input.unit, input.tax_category ?? 'standard']);
       await audit(db, user.id, 'catalog.created', row.id);
       return row;
     }).catch(error => duplicate(error, 'That catalog code already exists.'));
@@ -101,9 +103,9 @@ export class CatalogController {
     const input = parse(catalogItem.omit({ code: true }).extend({ active: z.boolean() }), raw);
     return transaction(async db => {
       const row = found((await db.query(`
-        UPDATE billing.catalog_item SET description=$4,kind=$5,category=$6,unit=$7,active=$8
+        UPDATE billing.catalog_item SET description=$4,kind=$5,category=$6,unit=$7,active=$8,tax_category=COALESCE($9,tax_category)
         WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id`,
-      [...scope, itemId, input.description, input.kind, input.category, input.unit, input.active])).rows[0], 'Catalog item');
+      [...scope, itemId, input.description, input.kind, input.category, input.unit, input.active, input.tax_category])).rows[0], 'Catalog item');
       await audit(db, user.id, input.active ? 'catalog.updated' : 'catalog.retired', itemId);
       return row;
     });
@@ -129,7 +131,7 @@ export class CatalogController {
 
 async function estimates(db: PoolClient, appointmentId: string, today: string) {
   return (await db.query<Estimate>(`
-    SELECT e.version,e.currency,e.expires_on::text,e.lines,
+    SELECT e.version,e.currency,e.expires_on::text,e.lines,e.tax_exempt,
       COALESCE(d.status,CASE WHEN e.expires_on < $4 THEN 'expired' ELSE 'draft' END) AS status,
       d.signer,d.decided_at,d.selected_optional
     FROM billing.estimate_revision e LEFT JOIN billing.estimate_decision d USING (tenant_id,location_id,appointment_id,version)
@@ -173,15 +175,15 @@ export class EstimateController {
     const appointmentId = parse(id, rawId);
     const input = parse(revision, raw);
     return transaction(async db => {
-      const { today, currency } = await appointment(db, appointmentId, true);
+      const { today, currency, tax_exempt } = await appointment(db, appointmentId, true);
       const [previous] = await estimates(db, appointmentId, today);
       if ((previous?.version ?? 0) !== input.version) throw new ConflictException('Open the latest estimate before revising it.');
       if (input.expires_on < today) throw new BadRequestException('Expiry must be today or later.');
       const lines = await Promise.all(input.lines.map(async line => ({
         ...line, price: await pricing(db, line.item_id, input.level, today),
       })));
-      await db.query(`INSERT INTO billing.estimate_revision (tenant_id,location_id,appointment_id,version,currency,expires_on,lines)
-        VALUES ($1,$2,$3,$4,$5,$6,$7)`, [...scope, appointmentId, input.version + 1, currency, input.expires_on, JSON.stringify(lines)]);
+      await db.query(`INSERT INTO billing.estimate_revision (tenant_id,location_id,appointment_id,version,currency,expires_on,lines,tax_exempt)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [...scope, appointmentId, input.version + 1, currency, input.expires_on, JSON.stringify(lines), tax_exempt]);
       await audit(db, user.id, 'estimate.revised', appointmentId);
       return (await estimates(db, appointmentId, today))[0];
     });
@@ -216,9 +218,9 @@ export class EstimateController {
   listCharges(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
-      const { today } = await appointment(db, appointmentId);
+      const { today, tax_exempt } = await appointment(db, appointmentId);
       return { charges: await charges(db, appointmentId),
-        approved: user.permissions.includes('estimate.read') ? await currentEstimate(db, appointmentId, today) : null };
+        approved: user.permissions.includes('estimate.read') ? await currentEstimate(db, appointmentId, today) : null, tax_exempt };
     });
   }
 
@@ -287,7 +289,7 @@ export class EstimateController {
     @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
     const chargeId = parse(id, rawCharge);
-    const { reason } = parse(z.object({ reason: required(160) }), raw);
+    const { reason } = parse(z.object({ reason: noRawCardData(required(160)) }), raw);
     return transaction(async db => {
       await appointment(db, appointmentId, true);
       const { rowCount } = await db.query(`
@@ -303,13 +305,22 @@ export class EstimateController {
 
 const tally = z.object({ business_date: date, cash_count_minor: minor, deposit_minor: minor });
 async function totals(db: PoolClient, day: string) {
-  const { rows } = await db.query<{ method: string; amount_minor: string }>(`
-    SELECT p.method,SUM(p.amount_minor)::text AS amount_minor FROM billing.payment p
-    JOIN identity.location l ON (l.tenant_id,l.id)=(p.tenant_id,p.location_id)
-    WHERE p.tenant_id=$1 AND p.location_id=$2 AND (p.recorded_at AT TIME ZONE l.time_zone)::date=$3 GROUP BY p.method`,
+  const { rows } = await db.query<{ kind: string; method: string; amount_minor: string }>(`
+    WITH entries AS (
+      SELECT 'payments' AS kind,method,amount_minor,recorded_at FROM billing.payment WHERE tenant_id=$1 AND location_id=$2
+      UNION ALL SELECT 'deposits',method,amount_minor,recorded_at FROM billing.deposit WHERE tenant_id=$1 AND location_id=$2
+      UNION ALL SELECT 'refunds',method,amount_minor,recorded_at FROM billing.refund WHERE tenant_id=$1 AND location_id=$2
+    )
+    SELECT kind,method,SUM(amount_minor)::text AS amount_minor FROM entries
+    JOIN identity.location l ON l.tenant_id=$1 AND l.id=$2
+    WHERE (recorded_at AT TIME ZONE l.time_zone)::date=$3 GROUP BY kind,method`,
   [...scope, day]);
-  return Object.fromEntries(['cash', 'check', 'external_card'].map(method =>
-    [method, rows.find(row => row.method === method)?.amount_minor ?? '0']));
+  const forKind = (kind: string) => Object.fromEntries(paymentMethods.map(method =>
+    [method, rows.find(row => row.kind === kind && row.method === method)?.amount_minor ?? '0']));
+  const sum = (byMethod: ReturnType<typeof forKind>) => Object.values(byMethod).reduce((total, value) => total + BigInt(value), 0n).toString();
+  const deposits = forKind('deposits');
+  const refunds = forKind('refunds');
+  return { ...forKind('payments'), deposits: sum(deposits), refunds: sum(refunds), deposits_by_method: deposits, refunds_by_method: refunds };
 }
 
 @Controller('billing/reconciliation')

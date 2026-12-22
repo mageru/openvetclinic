@@ -693,7 +693,12 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.equal(billed.lines[0].tax_minor, '209');
     assert.equal(billed.lines[0].price_snapshot.id, originalFee.id);
     const dayTotals = await request('billing/reconciliation?date=' + today);
-    assert.deepEqual(dayTotals, { cash: '14100', check: '2999', external_card: '0' });
+    assert.deepEqual(dayTotals, {
+      cash: '14100', check: '2999', external_card: '0', card_not_present: '0', gift_card: '0', account_credit: '0',
+      deposits: '0', refunds: '0',
+      deposits_by_method: { cash: '0', check: '0', external_card: '0', card_not_present: '0', gift_card: '0', account_credit: '0' },
+      refunds_by_method: { cash: '0', check: '0', external_card: '0', card_not_present: '0', gift_card: '0', account_credit: '0' },
+    });
     const reconciled = await request('billing/reconciliation', 201, 'POST', { business_date: today, cash_count_minor: 14100, deposit_minor: 17099 });
     assert.deepEqual(reconciled.expected, dayTotals);
 
