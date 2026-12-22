@@ -48,7 +48,13 @@ CREATE TABLE scheduling.staff_shift (
     location_id WITH =,
     staff_id WITH =,
     tsrange(shift_date + start_time, shift_date + end_time) WITH &&
-  ) WHERE (kind IN ('break', 'time_off'))
+  ) WHERE (kind = 'break'),
+  EXCLUDE USING gist (
+    tenant_id WITH =,
+    location_id WITH =,
+    staff_id WITH =,
+    tsrange(shift_date + start_time, shift_date + end_time) WITH &&
+  ) WHERE (kind = 'time_off')
 );
 CREATE INDEX staff_shift_lookup ON scheduling.staff_shift (tenant_id, location_id, shift_date, staff_id);
 
