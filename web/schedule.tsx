@@ -315,6 +315,9 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         <label>Start time<input name="time" type="time" defaultValue={reschedule.local_time} required /></label>
         <label>{reschedule.provider_role === 'technician' ? 'Technician' : 'Provider'}
           <select name="provider_id" required defaultValue={reschedule.provider_id}>
+            {!eligibleProviders.some(p => p.id === reschedule.provider_id) && (
+              <option value={reschedule.provider_id}>{reschedule.provider} (inactive)</option>
+            )}
             {eligibleProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
@@ -322,6 +325,9 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
           <label>Assisting technician{reschedule.requires_technician ? ' (required)' : ' (optional)'}
             <select name="technician_id" required={reschedule.requires_technician} defaultValue={reschedule.technician_id ?? ''}>
               <option value="">{reschedule.requires_technician ? 'Select a technician' : 'None'}</option>
+              {reschedule.technician_id && !clinic.technicians.some(t => t.id === reschedule.technician_id) && (
+                <option value={reschedule.technician_id}>{reschedule.technician} (inactive)</option>
+              )}
               {clinic.technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
