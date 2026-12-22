@@ -141,7 +141,7 @@ export class RosterController {
     const days = dateRange(start, end);
     if (days.length > 31) throw new BadRequestException('Roster range cannot exceed 31 days.');
 
-    const [{ rows: staff }, { rows: shifts }] = await Promise.all([
+    const [{ rows: staff }, { rows: allShifts }] = await Promise.all([
       pool.query<{ id: string; name: string; role: string }>(
         `SELECT id, name, role FROM identity.staff
          WHERE tenant_id=$1 AND location_id=$2 AND active=true
@@ -171,15 +171,13 @@ export class RosterController {
          JOIN identity.staff s ON (s.tenant_id, s.location_id, s.id) = (sh.tenant_id, sh.location_id, sh.staff_id)
          WHERE sh.tenant_id=$1 AND sh.location_id=$2
            AND sh.shift_date BETWEEN $3::date AND $4::date
-           AND ($5::uuid IS NULL OR sh.staff_id=$5::uuid)
-           AND ($6::text IS NULL OR s.role=$6::text)
          ORDER BY sh.shift_date, sh.start_time, s.name`,
-        [...scope, start, end, staffId, role ?? null],
+        [...scope, start, end],
       ),
     ]);
 
     const coverage = days.map(day => {
-      const activeForDay = shifts.filter(s => s.shift_date === day && (s.kind === 'shift' || s.kind === 'on_call'));
+      const activeForDay = allShifts.filter(s => s.shift_date === day && (s.kind === 'shift' || s.kind === 'on_call'));
       const doctors = new Set(activeForDay.filter(s => s.staff_role === 'veterinarian').map(s => s.staff_id)).size;
       const technicians = new Set(activeForDay.filter(s => s.staff_role === 'technician').map(s => s.staff_id)).size;
       const kennel = new Set(activeForDay.filter(s => s.staff_role === 'kennel').map(s => s.staff_id)).size;
@@ -188,6 +186,11 @@ export class RosterController {
       if (technicians === 0) warnings.push('No technician scheduled');
       return { date: day, doctors, technicians, kennel, warnings };
     });
+
+    const shifts = allShifts.filter(s =>
+      (!staffId || s.staff_id === staffId) &&
+      (!role || s.staff_role === role),
+    );
 
     return { start, end, today, staff, shifts, coverage };
   }
