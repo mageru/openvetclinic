@@ -11,6 +11,7 @@ import {
   PERMISSION_GROUPS,
   ROLES,
   ROLE_META,
+  canManageStaffRole,
   hasPermission,
   type PermissionGrant,
   type Role,
@@ -72,8 +73,7 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
             </thead>
             <tbody>
               {staff.map(member => {
-                const lockedForNonAdmin = user.role !== 'admin' && (member.role === 'admin' ||
-                  member.grants.some(grant => grant.effect === 'grant' && !can(user, grant.permission)));
+                const lockedForNonAdmin = !canManageStaffRole(user, member.role, member.grants);
                 return <tr key={member.id}>
                   <td><strong>{member.name}</strong>{member.id === user.id && <small>You</small>}</td>
                   <td>{member.email}</td>
@@ -167,7 +167,7 @@ function StaffEditor({ user, editor, onClose, onSaved }: {
   const member = editor.mode === 'edit' ? editor.member : undefined;
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-  const assignableRoles = user.role === 'admin' ? ROLES : ROLES.filter(r => r !== 'admin');
+  const assignableRoles = ROLES.filter(role => canManageStaffRole(user, role, member?.grants));
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     const values = formValues(e);
@@ -206,7 +206,8 @@ function StaffEditor({ user, editor, onClose, onSaved }: {
       <label>Email<input name="email" type="email" required maxLength={254} defaultValue={member?.email} /></label>
       <div className="form-grid">
         <label>Role
-          <select name="role" defaultValue={member?.role ?? 'receptionist'} required>
+          <select name="role" defaultValue={member?.role ?? (assignableRoles.includes('receptionist') ? 'receptionist' : '')} required>
+            <option value="" disabled>Choose a role</option>
             {assignableRoles.map(role => <option key={role} value={role}>{ROLE_META[role].label}</option>)}
           </select>
         </label>

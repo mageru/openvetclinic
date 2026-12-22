@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText } from './api.js';
 import type { AuthUser, Client, Patient } from './api.js';
 import { Alert, Dialog, Empty, Icon, PetIcon, formValues } from './ui.js';
@@ -15,7 +16,7 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
   const [revision, setRevision] = useState(0);
   const canWrite = can(user, 'clients.write');
   const canBook = can(user, 'appointments.book');
-  const contactsOnly = user?.role === 'accounting' && !can(user, 'clinical.read') && !canWrite;
+  const contactsOnly = user?.role === 'accounting' && !patientRegistryPermissions.some(permission => can(user, permission));
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {

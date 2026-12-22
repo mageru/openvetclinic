@@ -294,7 +294,7 @@ function App() {
             : <AccessDenied />)}
           {page === 'reminders' && (can(user, 'reminders.manage') ? <ReminderSettings clinicName={clinicDisplayName} /> : <AccessDenied />)}
           {(page === 'visit' || page === 'checkout') && id && (
-            (page === 'visit' ? can(user, 'clinical.read') : can(user, 'billing.read'))
+            (page === 'visit' ? can(user, 'clinical.read') : can(user, 'billing.read') || can(user, 'billing.write'))
               ? <VisitScreen key={page + id} id={id} clinic={clinic} user={user} branding={branding} mode={page}
                   revision={revision} onChange={refresh} />
               : <AccessDenied />

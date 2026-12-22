@@ -139,18 +139,17 @@ const makeLine = (id: number): Line => ({ id, description: '', quantity: '1', pr
 type DraftCharges = { charges: Charge[]; approved: Estimate | null };
 const emptyCharges: DraftCharges = { charges: [], approved: null };
 
-function useCharges(id: string, revision: number, enabled = true) {
+function useCharges(id: string, revision: number) {
   const [draft, setDraft] = useState<DraftCharges>();
   const [error, setError] = useState('');
   const [changes, refresh] = useState(0);
   useEffect(() => {
-    if (!enabled) { setDraft(undefined); setError(''); return; }
     let current = true;
     api<DraftCharges>('appointments/' + id + '/charges', 'GET', undefined, { passive: true }).then(next => {
       if (current) { setDraft(next); setError(''); }
     }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, [id, changes, revision, enabled]);
+  }, [id, changes, revision]);
   return { draft, error, refresh: () => { setDraft(undefined); refresh(n => n + 1); } };
 }
 
@@ -172,7 +171,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
 }) {
   const canWrite = can(user, 'billing.write');
   const canOverride = can(user, 'billing.override');
-  const { draft: recorded, error: chargeError, refresh } = useCharges(appointment.id, revision, can(user, 'charges.write'));
+  const { draft: recorded, error: chargeError, refresh } = useCharges(appointment.id, revision);
   const { charges, approved } = recorded ?? emptyCharges;
   const draftKey = 'ovc:invoice:' + user.id + ':' + appointment.id;
   const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods }>(draftKey)

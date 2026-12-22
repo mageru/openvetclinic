@@ -38,6 +38,7 @@ export const activeSessionCondition = `revoked_at IS NULL AND expires_at > now()
 const idleMessage = 'Your session timed out due to inactivity. Sign in again.';
 const PUBLIC_KEY = 'ovc:public';
 const PERMISSIONS_KEY = 'ovc:permissions';
+const ANY_PERMISSION_KEY = 'ovc:any-permission';
 
 export interface AuthUser {
   id: string;
@@ -65,6 +66,7 @@ export interface AuthedRequest extends Request {
 
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
 export const RequirePermission = (...permissions: Permission[]) => SetMetadata(PERMISSIONS_KEY, permissions);
+export const RequireAnyPermission = (...permissions: Permission[]) => SetMetadata(ANY_PERMISSION_KEY, permissions);
 
 export const CurrentUser = createParamDecorator((_data: unknown, ctx: ExecutionContext): AuthUser => {
   const req = ctx.switchToHttp().getRequest<AuthedRequest>();
@@ -160,11 +162,16 @@ export class AuthGuard implements CanActivate {
         }
       }
     }
+    const alternatives = this.reflector.getAllAndOverride<Permission[]>(ANY_PERMISSION_KEY, targets);
+    if (alternatives && !alternatives.some(permission => user.permissions.includes(permission))) {
+      await auditPermissionDenied(user, alternatives, req.method, req.path);
+      throw new ForbiddenException('You do not have permission to perform this action.');
+    }
     return true;
   }
 }
 
-export function auditPermissionDenied(user: AuthUser, permission: Permission, method: string, path: string) {
+export function auditPermissionDenied(user: AuthUser, permission: Permission | readonly Permission[], method: string, path: string) {
   return audit(pool, user.id, 'auth.permission_denied', user.id, {
     outcome: 'denied', subjectType: 'staff', metadata: { permission, method, path },
   });
@@ -255,7 +262,7 @@ export class AuthController {
     `, [...scope, email]);
 
     if (!staff || !staff.active || !(await verifyPassword(password, staff.password_hash))) {
-      await audit(pool, staff?.id ?? null, 'auth.login_failed', staff?.id ?? tenant, {
+      await audit(pool, null, 'auth.login_failed', staff?.id ?? tenant, {
         outcome: 'failure', subjectType: staff ? 'staff' : 'tenant', metadata: { email },
       });
       throw new UnauthorizedException('Invalid email or password.');
@@ -270,7 +277,7 @@ export class AuthController {
       );
       if (!current || !current.active || current.password_hash !== staff.password_hash ||
           current.email.toLowerCase() !== email.toLowerCase()) {
-        await audit(db, staff.id, 'auth.login_failed', staff.id, {
+        await audit(db, null, 'auth.login_failed', staff.id, {
           outcome: 'failure', subjectType: 'staff', metadata: { email },
         });
         return null;

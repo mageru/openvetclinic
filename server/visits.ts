@@ -3,7 +3,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { amount, variance } from '../shared/billing.js';
 import { parseWeight, weightError } from '../shared/weight.js';
-import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
+import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
 import { recordTransition } from './scheduling.js';
@@ -102,7 +102,7 @@ export class VisitsController {
     });
   }
 
-  @RequirePermission('billing.read')
+  @RequireAnyPermission('billing.read', 'billing.write')
   @Get('checkout')
   getCheckout(@Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);

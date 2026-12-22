@@ -22,7 +22,7 @@ import {
   THEME_PRESET_IDS,
   type ClinicBranding,
 } from '../shared/branding.js';
-import { PERMISSIONS, ROLES, type Role } from '../shared/rbac.js';
+import { canManageStaffRole, PERMISSIONS, ROLES, type Role } from '../shared/rbac.js';
 import { activeSessionCondition, CurrentUser, hashPassword, hashToken, invalidateStaffTokens, loadPermissionGrants,
   Public, RequirePermission, sessionRevocations, type AuthUser } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
@@ -94,11 +94,11 @@ async function lockStaff(db: PoolClient, staffId: string) {
 }
 
 async function requireStaffManager(db: PoolClient, user: AuthUser, target: { id: string; role: Role }) {
-  if (user.role === 'admin') return;
-  if (target.role === 'admin' || (await loadPermissionGrants(db, target.id)).some(grant =>
-    grant.effect === 'grant' && !user.permissions.includes(grant.permission))) {
-    throw new ForbiddenException('Only an Admin can manage Admin accounts or accounts with elevated grants.');
+  const grants = await loadPermissionGrants(db, target.id);
+  if (!canManageStaffRole(user, target.role, grants)) {
+    throw new ForbiddenException('You cannot manage an account with permissions you do not have.');
   }
+  return grants;
 }
 
 export async function loadBranding(): Promise<ClinicBranding> {
@@ -204,8 +204,8 @@ export class AdminController {
   @Post('staff')
   async createStaff(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const input = parse(createStaffSchema, raw);
-    if (input.role === 'admin' && user.role !== 'admin') {
-      throw new ForbiddenException('Only an Admin can assign the Admin role.');
+    if (!canManageStaffRole(user, input.role)) {
+      throw new ForbiddenException('You cannot assign a role with permissions you do not have.');
     }
     const passwordHash = input.password ? await hashPassword(input.password) : '';
     return transaction(async (db) => {
@@ -234,10 +234,10 @@ export class AdminController {
           )
         : { rows: [] as { id: string }[] };
       const target = await lockStaff(db, staffId);
-      await requireStaffManager(db, user, target);
+      const grants = await requireStaffManager(db, user, target);
 
-      if (input.role === 'admin' && user.role !== 'admin') {
-        throw new ForbiddenException('Only an Admin can manage Admin accounts or assign the Admin role.');
+      if (!canManageStaffRole(user, input.role, grants)) {
+        throw new ForbiddenException('You cannot assign a role with permissions you do not have.');
       }
 
       const removingAdmin = target.role === 'admin' && target.active && (input.role !== 'admin' || !input.active);

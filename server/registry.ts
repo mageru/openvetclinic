@@ -1,5 +1,6 @@
 import { Body, ConflictException, Controller, Get, Param, Post, Put, Query } from '@nestjs/common';
 import { z } from 'zod';
+import { patientRegistryPermissions } from '../shared/rbac.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, pool, tenant, transaction } from './db.js';
 import { date, found, id, parse, required, text } from './validation.js';
@@ -29,7 +30,7 @@ export class RegistryController {
     const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
     const digits = query.replace(/\D/g, '');
     const phone = /^[\d()+ .-]+$/.test(query) ? digits : '';
-    if (user.role === 'accounting' && !user.permissions.includes('clinical.read') && !user.permissions.includes('clients.write')) {
+    if (user.role === 'accounting' && !patientRegistryPermissions.some(permission => user.permissions.includes(permission))) {
       return (await pool.query(`SELECT id, name, email, phone, '[]'::json AS patients
         FROM registry.client WHERE tenant_id=$1 AND (
           name ILIKE $2 OR email ILIKE $2 OR ($3 <> '' AND phone_digits LIKE '%' || $3 || '%'))

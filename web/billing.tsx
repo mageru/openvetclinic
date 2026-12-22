@@ -261,21 +261,23 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, onC
   const [adjustments, setAdjustments] = useState(false);
   const [duplicate, setDuplicate] = useState<{ description: string; add: () => void }>();
   const path = 'appointments/' + appointment.id + '/charges';
+  const editable = can(user, 'charges.write') && appointment.has_visit && !['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
+  const readCatalog = editable && can(user, 'catalog.read');
   useEffect(() => {
+    if (!readCatalog) return;
     let current = true;
     api<CatalogItem[]>('catalog').then(rows => { if (current) setCatalog(rows); }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, []);
+  }, [readCatalog]);
   async function mutate(endpoint: string, body: unknown, done?: () => void) {
     setError(''); setBusy(true);
     try { await api(path + endpoint, 'POST', body); onChange(); done?.(); }
     catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   const unrecorded = approved ? estimateLines(approved).filter(row => !charges.some(charge => charge.item_id === row.item_id)) : [];
-  const editable = can(user, 'charges.write') && appointment.has_visit && !['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
   return <section className="panel detail-panel">
     <div className="panel-head"><div><h2>Completed work</h2><p>Catalog fees are saved as a snapshot when a charge is recorded.</p></div>
-      <a className="btn" href={'#estimate/' + appointment.id}>Treatment estimate</a></div>
+      {can(user, 'estimate.read') && <a className="btn" href={'#estimate/' + appointment.id}>Treatment estimate</a>}</div>
     <Alert error={error} />
     {!!charges.length && <div className="table-scroll"><table><thead><tr><th>Charge / source</th><th>Quantity</th><th>Amount</th>{editable && <th>Correction</th>}</tr></thead>
       <tbody>{charges.map(row => <tr key={row.id}><td>{row.price.description}<PriceSource price={row.price} />

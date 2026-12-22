@@ -230,6 +230,16 @@ export function resolvePermissions(role: Role, grants: readonly PermissionGrant[
   return PERMISSIONS.filter(permission => permissions.has(permission));
 }
 
+export const patientRegistryPermissions = [
+  'appointments.book', 'appointments.read', 'clinical.read', 'boarding.read', 'clients.write',
+] as const satisfies readonly Permission[];
+
+export function canManageStaffRole(actor: { role: Role; permissions: readonly Permission[] }, role: Role,
+  grants?: readonly PermissionGrant[]) {
+  return actor.role === 'admin' || (role !== 'admin' &&
+    resolvePermissions(role, grants).every(permission => actor.permissions.includes(permission)));
+}
+
 export function hasPermission(role: Role, permission: Permission): boolean {
   return role === 'admin' || ROLE_META[role].permissions.includes(permission);
 }

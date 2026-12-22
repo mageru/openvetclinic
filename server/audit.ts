@@ -19,8 +19,11 @@ const paging = z.object({
   limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(200)).default(50),
   offset: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(0).max(2147483647)).default(0),
 });
-const fields = `e.id, e.occurred_at, e.actor_id, s.name AS actor_name, s.email AS actor_email,
-  s.role AS actor_role, e.action, e.outcome, e.subject_id, e.subject_type, e.reason, e.metadata`;
+const actorName = 'COALESCE(e.actor_name,s.name)';
+const actorEmail = 'COALESCE(e.actor_email,s.email)';
+const actorRole = 'COALESCE(e.actor_role,s.role)';
+const fields = `e.id, e.occurred_at, e.actor_id, ${actorName} AS actor_name, ${actorEmail} AS actor_email,
+  ${actorRole} AS actor_role, e.action, e.outcome, e.subject_id, e.subject_type, e.reason, e.metadata`;
 const source = `FROM audit.event e LEFT JOIN identity.staff s
   ON (s.tenant_id,s.location_id,s.id)=(e.tenant_id,e.location_id,e.actor_id)`;
 const ordering = 'ORDER BY e.occurred_at DESC, e.id DESC';
@@ -40,7 +43,7 @@ function search(raw: unknown) {
     ? '< ' + param(utc(input.to)) + "::timestamptz + interval '24 hours'"
     : '<= ' + param(input.to) + '::timestamptz'));
   if (input.q) where.push(`concat_ws(' ', e.action, e.subject_id, e.subject_type, e.reason,
-    e.metadata::text, s.name, s.email) ILIKE ${param('%' + input.q.replace(/[\\%_]/g, '\\$&') + '%')}`);
+    e.metadata::text, ${actorName}, ${actorEmail}, ${actorRole}) ILIKE ${param('%' + input.q.replace(/[\\%_]/g, '\\$&') + '%')}`);
   return { from: source + ' WHERE ' + where.join(' AND '), params, input };
 }
 

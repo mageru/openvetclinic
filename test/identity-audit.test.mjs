@@ -88,12 +88,21 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     assert.ok(contacts.length > 0);
     assert.ok(contacts.every(contact => contact.patients.length === 0));
     await call(accountant.cookie, 'clients', 403, 'POST', {});
+    const { rows: [ready] } = await db.query("SELECT id FROM scheduling.appointment WHERE status='ready_for_checkout' LIMIT 1");
+    const { result: detail } = await call(accountant.cookie, 'appointments/' + ready.id);
+    assert.equal(detail.id, ready.id);
+    assert.ok(!('alerts' in detail) && !('reason' in detail));
+    await call(accountant.cookie, 'appointments/' + ready.id + '/estimates');
+    await call(accountant.cookie, 'appointments/' + ready.id + '/checkout');
+    await call(accountant.cookie, 'appointments', 403);
+    await call(accountant.cookie, 'appointments/' + ready.id + '/visit', 403);
     await call(accountant.cookie, 'audit', 403);
     await call(accountant.cookie, 'board/events', 403);
     await call(manager.cookie, staffPath + '/grants', 403, 'PUT', { grants: [] });
     await call(admin.cookie, staffPath + '/grants', 400, 'PUT', { grants: [{ permission: 'unknown', effect: 'grant' }] });
     await call(admin.cookie, 'staff/' + admin.user.id + '/grants', 403, 'PUT', { grants: [] });
-    const grants = [{ permission: 'appointments.read', effect: 'grant', reason: 'Board cover' },
+    const grants = [{ permission: 'appointments.book', effect: 'grant', reason: 'Booking cover' },
+      { permission: 'appointments.read', effect: 'grant', reason: 'Board cover' },
       { permission: 'clients.read', effect: 'revoke', reason: 'No registry access' }];
     await call(admin.cookie, staffPath + '/grants', 200, 'PUT', { grants });
     const { result: me } = await call(accountant.cookie, 'auth/me');
@@ -115,7 +124,37 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     await call(admin.cookie, staffPath + '/grants', 200, 'PUT', { grants: [] });
     while (!(await reader.read()).done) {}
     await call(accountant.cookie, 'board/events', 403);
-    await call(accountant.cookie, 'clients');
+    const delegates = [{ permission: 'staff.manage', effect: 'grant' }, { permission: 'appointments.book', effect: 'grant' }];
+    await call(admin.cookie, staffPath + '/grants', 200, 'PUT', { grants: delegates });
+    const { result: withPatients } = await call(accountant.cookie, 'clients');
+    assert.ok(withPatients.some(contact => contact.patients.length > 0));
+    const delegatedInput = { name: 'Delegated Account', email: 'delegated@example.test', role: 'manager' };
+    await call(accountant.cookie, 'staff', 403, 'POST', delegatedInput);
+    await call(accountant.cookie, staffPath, 403, 'PUT', { name: staff.name, email, role: 'manager', active: true });
+    await call(accountant.cookie, 'staff/' + manager.user.id + '/tokens', 403, 'POST', { purpose: 'recovery' });
+    await call(manager.cookie, 'staff', 403, 'POST', { ...delegatedInput, role: 'veterinarian' });
+    await call(manager.cookie, 'staff', 201, 'POST', { ...delegatedInput, role: 'accounting' });
+    await call(admin.cookie, staffPath + '/grants', 200, 'PUT', { grants: [] });
+  });
+
+  await t.test('billing can read and finalize prepared charges without permission to change them', async () => {
+    const receptionist = await login('avery@willowcreek.vet');
+    const { rows: [ready] } = await db.query("SELECT id, version FROM scheduling.appointment WHERE status='ready_for_checkout' LIMIT 1");
+    const path = 'appointments/' + ready.id;
+    const { result: catalog } = await call(admin.cookie, 'catalog');
+    const input = { item_id: catalog[0].id, level: 'standard', quantity: 1 };
+    const { result: charge } = await call(admin.cookie, path + '/charges', 201, 'POST', input);
+    await call(admin.cookie, 'staff/' + receptionist.user.id + '/grants', 200, 'PUT', {
+      grants: [{ permission: 'charges.write', effect: 'revoke' }],
+    });
+    const { result: prepared } = await call(receptionist.cookie, path + '/charges');
+    assert.ok(prepared.charges.some(item => item.id === charge.id));
+    await call(receptionist.cookie, path + '/charges', 403, 'POST', input);
+    await call(receptionist.cookie, path + '/checkout', 201, 'POST', {
+      version: ready.version, method: 'cash', acknowledge_unsigned: true, charge_ids: prepared.charges.map(item => item.id),
+    });
+    const { result } = await call(accountant.cookie, path + '/checkout');
+    assert.ok(result.receipt?.invoice_number);
   });
 
   await t.test('recovery and both session revocation controls revoke existing sessions', async () => {
@@ -168,11 +207,25 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     assert.equal(failure.total, 1);
     assert.equal(failure.items[0].actor_id, null);
     assert.deepEqual(failure.items[0].metadata, { email: 'unknown@example.test' });
+    const knownFailure = (await call(admin.cookie, 'audit?action=auth.login_failed&subject_id=' + staff.id)).result;
+    assert.equal(knownFailure.total, 1);
+    assert.equal(knownFailure.items[0].actor_id, null);
+    assert.equal(knownFailure.items[0].actor_email, null);
+    assert.deepEqual(knownFailure.items[0].metadata, { email });
     const denied = (await call(admin.cookie, 'audit?action=auth.permission_denied&outcome=denied&actor_id=' + staff.id)).result;
     assert.ok(denied.items.some(event => event.metadata.permission === 'clients.read' && event.metadata.method === 'GET'));
     const grantChange = (await call(admin.cookie, 'audit?action=staff.grants_updated&subject_id=' + staff.id)).result;
-    assert.equal(grantChange.total, 2);
+    assert.equal(grantChange.total, 4);
     assert.equal(grantChange.items[0].metadata.before.length, 2);
+    await call(admin.cookie, staffPath, 200, 'PUT', {
+      name: 'Renamed Clinician', email: 'renamed@example.test', role: 'technician', active: true,
+    });
+    const snapshot = (await call(admin.cookie, 'audit?action=auth.login&actor_id=' + staff.id +
+      '&q=' + encodeURIComponent('=Accounting, "Review"'))).result;
+    assert.ok(snapshot.total > 0);
+    assert.equal(snapshot.items[0].actor_email, email);
+    assert.equal(snapshot.items[0].actor_role, 'accounting');
+    assert.equal((await call(admin.cookie, 'audit?action=auth.login&actor_id=' + staff.id + '&q=Renamed')).result.total, 0);
     const first = (await call(admin.cookie, 'audit?limit=1')).result;
     const page2 = (await call(admin.cookie, 'audit?limit=1&offset=1')).result;
     assert.equal(first.total, page2.total);

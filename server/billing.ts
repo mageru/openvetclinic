@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, ForbiddenExce
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { catalogKinds, estimateLines, feeLevels, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
-import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
+import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
 import { date, found, id, parse, required, version } from './validation.js';
 
@@ -211,7 +211,7 @@ export class EstimateController {
     });
   }
 
-  @RequirePermission('charges.write')
+  @RequireAnyPermission('billing.read', 'billing.write', 'charges.write')
   @Get('charges')
   listCharges(@Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);

@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode
 import pg, { type PoolClient } from 'pg';
 import { BehaviorSubject, EMPTY, catchError, exhaustMap, filter, interval, merge, Subject, takeUntil, timer } from 'rxjs';
 import { z } from 'zod';
-import { auditPermissionDenied, checkSession, CurrentUser, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
+import { auditPermissionDenied, checkSession, CurrentUser, RequireAnyPermission, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
@@ -241,10 +241,20 @@ export class SchedulingController {
       ORDER BY a.starts_at, a.id`, [...scope, day, providerId, role ?? null])).rows;
   }
 
-  @RequirePermission('appointments.read')
+  @RequireAnyPermission('appointments.read', 'clinical.read', 'billing.read', 'billing.write', 'estimate.read')
   @Get('appointments/:appointmentId')
-  async appointment(@Param('appointmentId') rawId: string) {
-    return found((await pool.query(appointments + ' AND a.id=$3', [...scope, parse(id, rawId)])).rows[0], 'Appointment');
+  async appointment(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
+    const params = [...scope, parse(id, rawId)];
+    const query = user.permissions.includes('appointments.read') || user.permissions.includes('clinical.read')
+      ? appointments
+      : `SELECT a.id, a.status, a.version, p.name AS patient, p.species, c.name AS client, s.name AS provider,
+          EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
+        FROM scheduling.appointment a
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
+        JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
+        JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(a.tenant_id,a.location_id,a.provider_id)
+        WHERE a.tenant_id=$1 AND a.location_id=$2`;
+    return found((await pool.query(query + ' AND a.id=$3', params)).rows[0], 'Appointment');
   }
 
   @RequirePermission('appointments.read')
