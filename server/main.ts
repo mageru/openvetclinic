@@ -1,0 +1,34 @@
+import 'reflect-metadata';
+import { Module } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import type { Request, Response, NextFunction } from 'express';
+import { fileURLToPath } from 'node:url';
+import { RegistryController } from './registry.js';
+import { SchedulingController, listenForBoardChanges } from './scheduling.js';
+import { VisitsController } from './visits.js';
+
+@Module({ controllers: [RegistryController, SchedulingController, VisitsController] })
+class AppModule {}
+
+const app = await NestFactory.create<NestExpressApplication>(AppModule);
+const prefix = 'api/v1';
+app.setGlobalPrefix(prefix);
+app.use((req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (req.path.startsWith('/api/')) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+        (req.get('sec-fetch-site') === 'cross-site' || !req.is('application/json'))) {
+      res.status(415).json({ message: 'Use a same-origin JSON request.' });
+      return;
+    }
+  }
+  next();
+});
+app.useStaticAssets(fileURLToPath(new URL('../web/', import.meta.url)));
+SwaggerModule.setup('api/docs', app, () => SwaggerModule.createDocument(app,
+  new DocumentBuilder().setTitle('OpenVetClinic demo API').setVersion('1').build()));
+await listenForBoardChanges();
+await app.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1');

@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+test('a patient goes from registry to paid visit; conflicts preserve recorded state', { timeout: 30000 }, async () => {
+  const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
+  const dbName = 'ovc_test_' + randomBytes(8).toString('hex');
+  const admin = new pg.Client({ connectionString: url.href });
+  await admin.connect();
+  let server;
+  try {
+    await admin.query('CREATE DATABASE ' + dbName);
+    url.pathname = '/' + dbName;
+    const port = process.env.TEST_PORT ?? '3001';
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1' };
+    execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let logs = '';
+    server.stdout.on('data', chunk => { logs += chunk; });
+    server.stderr.on('data', chunk => { logs += chunk; });
+    const base = 'http://127.0.0.1:' + port + '/api/v1/';
+    const request = async (path, expected = 200, method = 'GET', body) => {
+      const response = await fetch(base + path, { method, ...(body && {
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      }) });
+      const result = await response.json();
+      assert.equal(response.status, expected, JSON.stringify(result));
+      return result;
+    };
+    for (let i = 0; !logs.includes('Nest application successfully started') && i < 100 && server.exitCode === null; i++) await delay(50);
+    assert.match(logs, /Nest application successfully started/);
+    const { today, providers } = await request('clinic');
+    assert.ok((await request('appointments?date=' + today)).length > 0);
+    const client = await request('clients', 201, 'POST', { name: 'Taylor Test', phone: '(555) 0123', email: 'taylor@example.test' });
+    await request('clients/' + client.id, 200, 'PUT', { ...client, name: 'Taylor Updated' });
+    const pet = await request('clients/' + client.id + '/patients', 201, 'POST',
+      { name: 'Miso', species: 'Cat', microchip: '123456', birth_date: '2021-06-14' });
+    await request('clients/' + client.id + '/patients/' + pet.id, 200, 'PUT', { ...pet, breed: 'Siamese' });
+    for (const search of ['Taylor Updated', 'miso', '(555) 0123', '123456']) {
+      const [found] = await request('clients?q=' + encodeURIComponent(search));
+      assert.equal(found.id, client.id);
+      assert.equal(found.patients[0].breed, 'Siamese');
+      assert.equal(found.patients[0].birth_date, '2021-06-14');
+    }
+    const booking = { patient_id: pet.id, provider_id: providers[0].id, type_id: 'wellness', date: today, time: '16:15', reason: 'Wellness exam' };
+    const { id, version } = await request('appointments', 201, 'POST', booking);
+    await request('appointments', 409, 'POST', booking);
+    const path = 'appointments/' + id;
+    const status = (version, status, expected = 200) => request(path + '/status', expected, 'POST', { version, status });
+    await status(version, 'ready_for_checkout', 409);
+    const arrived = await status(version, 'checked_in');
+    await status(version, 'checked_in', 409);
+    assert.equal((await request(path)).has_visit, true);
+    assert.deepEqual(await request(path + '/visit'), { note: null });
+    const note = { version: 0, subjective: 'Eating well.', objective: 'Bright and alert.', assessment: 'Healthy cat', plan: 'Annual follow-up', weight_kg: 4.375 };
+    const draft = await request(path + '/visit/note', 200, 'PUT', note);
+    await request(path + '/visit/note', 409, 'PUT', note);
+    const signed = await request(path + '/visit/note', 200, 'PUT', { ...note, version: draft.version, sign: true });
+    assert.ok(signed.signed_at);
+    await request(path + '/visit/note', 409, 'PUT', { ...note, version: signed.version });
+    assert.equal((await request(path + '/visit')).note.weight_kg, '4.375');
+    const doctor = await status(arrived.version, 'with_doctor');
+    const ready = await status(doctor.version, 'ready_for_checkout');
+    assert.deepEqual(await request(path + '/checkout'), { receipt: null });
+    const charge = { version: ready.version, method: 'cash', lines: [
+      { description: 'Wellness exam', quantity: 1, unit_price_minor: 6500 },
+      { description: 'Nail trim', quantity: 2, unit_price_minor: 1050 },
+    ] };
+    const paid = await request(path + '/checkout', 201, 'POST', charge);
+    assert.equal(paid.total_minor, '8600');
+    assert.equal(paid.amount_minor, '8600');
+    assert.equal(paid.lines[1].total_minor, '2100');
+    await request(path + '/checkout', 409, 'POST', charge);
+    assert.equal((await request(path)).status, 'checked_out');
+    assert.deepEqual((await request(path + '/checkout')).receipt, paid);
+  } finally {
+    if (server && server.exitCode === null && server.signalCode === null) {
+      const exited = once(server, 'exit');
+      server.kill();
+      await exited;
+    }
+    try { await admin.query('DROP DATABASE IF EXISTS ' + dbName); }
+    finally { await admin.end(); }
+  }
+});
