@@ -4,20 +4,24 @@ import { ROLE_META } from '../shared/rbac.js';
 import { ApiError, api, applyBranding, can, errorText, formatDay } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Patient, Permission } from './api.js';
 import { BrandingScreen, PasswordDialog, TeamScreen } from './admin.js';
+import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
 import { LoginScreen } from './login.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
+import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { Alert, Icon, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
 import './style.css';
 
-const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'users' | 'shield' | 'palette' | 'receipt' | 'clock', Permission?][] = [
+const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | 'kennel' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
   ['overview', 'Overview', 'home'],
   ['schedule', 'Schedule', 'calendar', 'appointments.read'],
   ['board', 'Status board', 'board', 'appointments.read'],
+  ['roster', 'Staff roster', 'clock', 'schedules.read'],
+  ['boarding', 'Boarding', 'kennel', 'boarding.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
   ['team', 'Team & roles', 'shield', 'staff.read'],
@@ -211,6 +215,12 @@ function App() {
           {page === 'board' && (can(user, 'appointments.read')
             ? <Board clinic={clinic} user={user} rows={rows} onChange={refresh} connection={connection}
                 pending={appointments?.path !== appointmentPath && !error} showSnapshot={appointments?.path === appointmentPath} />
+            : <AccessDenied />)}
+          {page === 'roster' && (can(user, 'schedules.read')
+            ? <RosterScreen clinic={clinic} user={user} />
+            : <AccessDenied />)}
+          {page === 'boarding' && (can(user, 'boarding.read')
+            ? <BoardingScreen clinic={clinic} user={user} />
             : <AccessDenied />)}
           {page === 'clients' && (can(user, 'clients.read')
             ? <Registry user={user} book={patient => setBooking({ patient })} />

@@ -23,10 +23,28 @@ export interface StaffMember {
   created_at: string;
 }
 
+export interface ClinicStaffOption {
+  id: string;
+  name: string;
+  role: Role;
+}
+
+export interface AppointmentTypeOption {
+  id: string;
+  name: string;
+  duration_minutes: number;
+  provider_role: 'veterinarian' | 'technician';
+  requires_technician: boolean;
+  color: string;
+}
+
 export interface Clinic {
   name: string; location: string; time_zone: string; currency: string; today: string;
-  providers: { id: string; name: string }[];
-  types: { id: string; name: string; duration_minutes: number }[];
+  providers: ClinicStaffOption[];
+  doctors: ClinicStaffOption[];
+  technicians: ClinicStaffOption[];
+  kennel_staff: ClinicStaffOption[];
+  types: AppointmentTypeOption[];
 }
 export interface Patient {
   id: string; client_id: string; name: string; species: string; breed: string;
@@ -43,10 +61,125 @@ export const labels: Record<Status, string> = {
   no_show: 'No-show', cancelled: 'Cancelled',
 };
 export interface Appointment {
-  id: string; patient_id: string; client_id: string; patient: string; client: string; provider: string;
-  type: string; starts_at: string; reason: string; status: Status; status_at: string; version: number;
-  local_date: string; local_time: string;
+  id: string; patient_id: string; client_id: string; patient: string; client: string;
+  provider_id: string; provider: string; provider_role: 'veterinarian' | 'technician';
+  technician_id: string | null; technician: string | null;
+  type_id: string; type: string; type_color: string; requires_technician: boolean;
+  starts_at: string; ends_at: string; reason: string; status: Status; status_at: string; version: number;
+  local_date: string; local_time: string; local_end_time: string;
+  needs_scheduling_review: boolean; scheduling_review_note: string;
   has_visit: boolean; species: string; breed: string; alerts: string;
+}
+
+export type ShiftKind = 'shift' | 'break' | 'time_off' | 'on_call';
+export interface StaffShift {
+  id: string;
+  staff_id: string;
+  staff_name: string;
+  staff_role: 'veterinarian' | 'technician' | 'kennel';
+  shift_date: string;
+  start_time: string;
+  end_time: string;
+  kind: ShiftKind;
+  notes: string;
+}
+export interface RosterCoverage {
+  date: string;
+  doctors: number;
+  technicians: number;
+  kennel: number;
+  warnings: string[];
+}
+export interface RosterResponse {
+  start: string;
+  end: string;
+  today: string;
+  staff: { id: string; name: string; role: 'veterinarian' | 'technician' | 'kennel' }[];
+  shifts: StaffShift[];
+  coverage: RosterCoverage[];
+}
+
+export type KennelSize = 'small' | 'medium' | 'large' | 'cat_condo' | 'isolation';
+export type SpeciesAllowed = 'any' | 'dog' | 'cat' | 'exotic';
+export type BoardingStatus = 'reserved' | 'checked_in' | 'checked_out' | 'cancelled';
+export type BlockType = 'cleaning' | 'maintenance' | 'inpatient';
+export type CareCategory = 'feeding' | 'medication' | 'walk' | 'observation';
+
+export interface Kennel {
+  id: string;
+  code: string;
+  name: string;
+  size: KennelSize;
+  species_allowed: SpeciesAllowed;
+  daily_rate_minor: string;
+  active: boolean;
+  notes: string;
+}
+export interface BoardingReservation {
+  id: string;
+  patient_id: string;
+  client_id: string;
+  kennel_id: string;
+  assigned_staff_id: string | null;
+  check_in_date: string;
+  check_out_date: string;
+  status: BoardingStatus;
+  feeding_instructions: string;
+  medication_instructions: string;
+  belongings: string;
+  emergency_contact: string;
+  vaccines_verified: boolean;
+  notes: string;
+  cancel_reason: string | null;
+  version: number;
+  checked_in_at: string | null;
+  checked_out_at: string | null;
+  patient: string;
+  species: string;
+  breed: string;
+  alerts: string;
+  client: string;
+  client_phone: string;
+  kennel_code: string;
+  kennel_name: string;
+  daily_rate_minor: string;
+  assigned_staff: string | null;
+}
+export interface KennelBlock {
+  id: string;
+  kennel_id: string;
+  starts_on: string;
+  ends_on: string;
+  block_type: BlockType;
+  reason: string;
+  created_by: string;
+  created_by_name: string;
+  kennel_code: string;
+}
+export interface BoardingCareLog {
+  id: string;
+  category: CareCategory;
+  status: 'completed' | 'skipped';
+  notes: string;
+  recorded_at: string;
+  recorded_by: string;
+}
+export interface BoardingCalendarResponse {
+  start: string;
+  end: string;
+  today: string;
+  kennels: Kennel[];
+  reservations: BoardingReservation[];
+  blocks: KennelBlock[];
+  summary: {
+    checked_in: number;
+    arriving_today: number;
+    departing_today: number;
+    active_kennels: number;
+    occupied_today: number;
+    blocked_today: number;
+    available_today: number;
+  };
 }
 export interface Note {
   version: number; subjective: string; objective: string; assessment: string; plan: string;
@@ -70,10 +203,11 @@ export function can(user: AuthUser | undefined, permission: Permission): boolean
 }
 
 export async function api<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  const payload = body !== undefined ? body : (!['GET', 'HEAD', 'OPTIONS'].includes(method) ? {} : undefined);
   const response = await fetch('/api/v1/' + path, {
     method,
     credentials: 'same-origin',
-    ...(body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    ...(payload !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}),
   });
   const result = await response.json();
   if (!response.ok) throw new ApiError(result.message ?? 'The operation could not be completed.', response.status);

@@ -12,6 +12,14 @@ const fieldNames: Record<string, string> = {
   clinic_name: 'Clinic name', location_name: 'Location name', tagline: 'Tagline',
   logo_data_url: 'Clinic logo', theme_preset: 'Theme preset',
   primary_color: 'Primary color', sidebar_color: 'Sidebar color', accent_color: 'Accent color',
+  technician_id: 'Assisting technician', staff_id: 'Staff member', shift_date: 'Shift date',
+  start_time: 'Start time', end_time: 'End time', kind: 'Shift type', notes: 'Notes',
+  override_reason: 'Override reason', kennel_id: 'Kennel', assigned_staff_id: 'Assigned staff',
+  check_in_date: 'Check-in date', check_out_date: 'Check-out date', starts_on: 'Start date',
+  ends_on: 'End date', block_type: 'Block type', code: 'Kennel code', size: 'Kennel size',
+  species_allowed: 'Allowed species', daily_rate_minor: 'Daily rate', category: 'Care category',
+  feeding_instructions: 'Feeding instructions', medication_instructions: 'Medication instructions',
+  belongings: 'Belongings', emergency_contact: 'Emergency contact', cancel_reason: 'Cancellation reason',
 };
 
 function validationMessage(issue: z.core.$ZodIssue) {
