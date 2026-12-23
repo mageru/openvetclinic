@@ -268,6 +268,25 @@ flowchart LR
 
 Migration `049_online_booking_multipet_telemedicine.sql` adds `scheduling.appointment_patient` for all pets on a visit and keeps `appointment.patient_id` primary for notes and checkout. It also adds type-level booking rules and telemedicine, the location-specific `appointment_type_provider` allowlist, appointment fields `booked_online`, `deposit_required_cents`, and HTTPS `video_link`, and `portal.booking_verification` for expiring guest codes. The API sends codes directly. It records deposits without taking payment, and the external video provider hosts the call.
 
+## Staff onboarding and recovery
+
+The Help & Tour drawer uses role tour definitions and `CONTEXTUAL_HELP` from `shared/onboarding.ts`. The staff API filters tours by role and required page permissions and saves progress in `identity.staff_tour_progress` per staff member, location, and tour. Team progress uses `staff.read`.
+
+```mermaid
+flowchart LR
+    Staff["Help & Tour"] --> API["Staff API"]
+    Operator["Backups & Recovery"] --> API
+    API --> DB[("Clinic PostgreSQL")]
+    API --> Scripts["Backup and drill scripts"]
+    CLI["Operator CLI"] --> Scripts
+    DB -->|pg_dump| Storage["Private dump and manifest storage"]
+    Storage -->|pg_restore| Scratch[("Isolated PostgreSQL")]
+    Scripts -->|Verify and record results| DB
+    Scripts -->|Check restored data and hold| Scratch
+```
+
+The API and CLI share the backup and drill scripts and a database lock. Recovery uses separate scratch storage and no live connections to delivery or payment providers. In a recovered database, `ops.recovery_fence` blocks billing inserts; the API blocks most writes and the reminder worker and webhook dispatcher pause. An operator reconciles delivery and payments before releasing the hold. See [Backups and recovery](Backups-and-Recovery) and [role tours](Role-Tours).
+
 ## Dental, anesthesia, and charge schema
 
 `031_dental_anesthesia_provider_charges.sql` adds these tenant- and location-scoped records:

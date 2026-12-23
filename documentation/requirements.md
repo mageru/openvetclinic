@@ -375,7 +375,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | ID | Requirement |
 |---|---|
 | UX-28 | Sensible defaults out of the box: a new clinic can book, chart and check out on day one without configuration. |
-| UX-29 | In-app guided tours per role and contextual help. A new receptionist can complete check-in and check-out unaided after 30 minutes of training. |
+| UX-29 | Implemented: [Role tours and contextual help](../docs/wiki/Role-Tours.md) cover all seven roles, save progress, and support team tracking. Validate the pilot outcome separately: a new receptionist can complete check-in and checkout unaided after 30 minutes of training. |
 | UX-30 | A consistent design system (components, spacing, terminology) is used across the whole product. Use terms vet teams use ("patient" for the pet, "client" for the owner). |
 
 **Client-facing UX**
@@ -407,7 +407,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | NF-5 | **Payments:** PCI DSS scope minimized by using a processor's hosted fields/terminals; never store raw card data |
 | NF-6 | **Data retention — Done:** [Location policies](../docs/wiki/Compliance-and-Privacy.md#retention-policies) configure medical and billing retention (3–25 years) and controlled-drug retention (2–25 years, enforcing the US DEA minimum). Policies inform deletion review; expiry does not trigger automatic purges. |
 | NF-7 | **Privacy — Done:** [Staff privacy requests](../docs/wiki/Compliance-and-Privacy.md#privacy-requests) support audited subject-data JSON export and anonymization under CCPA, GDPR, or other applicable rules. Active holds block anonymization; clinical, controlled-drug, and billing exceptions are reported and preserved. |
-| NF-8 | **Backups:** automated daily backups and point-in-time recovery, with coordinated recovery of database and attachments. Measure data loss and elapsed recovery in a restore drill; verify chart, audit and billing integrity before reopening access, and prevent duplicate reminder sends or charges after recovery. RPO ≤ 15 min, RTO ≤ 4 h |
+| NF-8 | **Backups and recovery:** [Implemented logical backup, restore, measured drills, and a recovery hold](../docs/wiki/Backups-and-Recovery.md). Drills check charts, audit, billing, attachments, and duplicate prevention. Schedule daily backups, operate physical base backups and WAL archiving for PITR, and validate the production targets separately: RPO ≤ 15 min, RTO ≤ 4 h. |
 | NF-9 | **Accessibility:** WCAG 2.1 AA for staff and client-facing UI |
 | NF-10 | **Usability:** common tasks (book appointment, check in, check out with payment) in ≤ 3 screens; full keyboard shortcuts for front desk |
 | NF-11 | **Scalability:** support a clinic of up to 15 vets and 50 concurrent users; keep the data model location-aware so multi-location can be added later |

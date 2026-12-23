@@ -56,6 +56,27 @@ A 2xx response completes delivery. Other responses and network failures retry wi
 
 See [Integrations](Integrations) for setup and recovery in the staff workspace.
 
+## Staff onboarding
+
+These routes require a staff session. Personal tours and progress are scoped to the signed-in staff member and location. Tours must match the staff member's role (except Admin and Practice Manager) and pass the tour's page permission checks.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /onboarding/tours` | Returns available `tours`, personal `progress`, and page-level `contextual_help`. |
+| `PUT /onboarding/tours/:tourId/progress` | Send `status` (`in_progress`, `completed`, or `dismissed`), zero-based `current_step_index`, and ordered `completed_steps` starting at 0. Returns the saved progress. Completion requires all steps and is audited; unavailable tours return 404 and invalid progress returns 400. |
+| `POST /onboarding/tours/:tourId/reset` | Returns progress reset to step 0 with no completed steps. Reset a completed tour before restarting it. |
+| `GET /onboarding/team-progress` | Requires `staff.read`. Returns location `staff` and a `summary` of active staff by their own-role tour status. |
+
+## Backup and recovery
+
+| Route | Permission | Behavior |
+| --- | --- | --- |
+| `GET /backups/status` | `compliance.read` | Returns RPO/RTO targets, latest and up to ten recent backups and drills each, live record counts, and `recovery_hold`. |
+| `POST /backups/runs` | `compliance.manage` | Runs a manual logical backup and returns its run record (201), including the outcome and metadata. |
+| `POST /backups/drills` | `compliance.manage` | Runs an isolated logical restore drill and returns its record (201), including measurements and integrity results. |
+
+Start routes run synchronously and audit the outcome. CLI and API operations share a lock: an operation in progress returns 409; an unavailable start or active recovery hold returns 503. Inspect the returned record's `status` even when the request returns 201. The API does not expose an endpoint to restore into a live database or release the hold. See [Backups and Recovery](Backups-and-Recovery).
+
 ## Online booking
 
 `/api/v1/online-booking/*` does not use staff sessions or integration API keys. The two GET routes and code request do not require an account; booking requires either a verified guest code or a client portal session. POSTs use same-origin JSON.

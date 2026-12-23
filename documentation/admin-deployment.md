@@ -108,7 +108,9 @@ Ordinary migrations skip provisioning if an active admin already has a password.
 
 ### Backups and upgrades
 
-Take an encrypted PostgreSQL backup before upgrading and keep regular backups. Clinical attachment contents are stored in PostgreSQL with their records, not in the release directory. Test restores in an isolated database and verify sign-in and attachment downloads. Keep the reminder worker stopped and block outbound webhook traffic from the restored API before starting it: a restored database can contain signing secrets and pending deliveries.
+Apply `database/056_onboarding_and_recovery_drills.sql` before upgrading the API and reminder worker. Schedule `npm run db:backup` and store the paired dump and manifest on an encrypted volume outside the release directory; clinical attachment contents are in PostgreSQL. Daily logical dumps do not replace physical base backups and continuous WAL archiving for PITR. Use `npm run db:restore` and `npm run db:recovery-drill` with a private scratch target, then verify the restored records and reconcile deliveries and payments before clearing the recovery hold. Keep live providers and public ingress disconnected during drills, including blocking outbound webhook traffic from the restored API.
+
+See the [operator runbook](../docs/wiki/Admin-Deployment.md#backups-and-upgrades) for exact commands, configuration, and reopening checks, and [Backups & Recovery](../docs/wiki/Backups-and-Recovery.md) for the staff workspace.
 
 ## Configure email (SMTP)
 

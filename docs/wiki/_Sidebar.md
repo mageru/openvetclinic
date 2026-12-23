@@ -6,6 +6,8 @@
 - [Admin deployment and configuration](Admin-Deployment)
 - [Integrations](Integrations)
 - [Compliance & Privacy](Compliance-and-Privacy)
+- [Role tours and contextual help](Role-Tours)
+- [Backups and recovery](Backups-and-Recovery)
 
 **User guide**
 

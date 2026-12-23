@@ -114,6 +114,15 @@
           </div>
         </section>
 
+        <section class="workflow-row feature-row" aria-labelledby="recovery-runtime-title">
+          <div class="workflow-copy">
+            <p class="eyebrow">Operations</p>
+            <h2 id="recovery-runtime-title">Restore in isolation</h2>
+            <p>The staff API saves role-tour progress in PostgreSQL. For recovery, CLI and staff actions share the backup tooling: it pairs each PostgreSQL dump with a manifest and tests restores in an isolated database. A hold pauses delivery and prevents new billing records until an operator reconciles them.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Architecture#staff-onboarding-and-recovery">See the onboarding and recovery architecture <span aria-hidden="true">↗</span></a>
+          </div>
+        </section>
+
         <section class="workflow-row feature-row" aria-labelledby="source-title">
           <div class="workflow-copy">
             <p class="eyebrow"><span class="figure-index">04</span> Source layout</p>

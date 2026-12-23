@@ -201,6 +201,47 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Compliance | One retention policy per location; checklist items, incident reviews, legal holds, and privacy requests are location-scoped. |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
 
+### Implemented onboarding and recovery relationships
+
+Migration [056](../database/056_onboarding_and_recovery_drills.sql) introduces personal guided tour state and backup and recovery run history.
+
+```mermaid
+erDiagram
+    STAFF ||--o{ STAFF_TOUR_PROGRESS : saves
+    LOCATION ||--o{ BACKUP_RUN : records
+    LOCATION ||--o{ RECOVERY_DRILL : records
+    STAFF o|--o{ BACKUP_RUN : triggers
+    STAFF o|--o{ RECOVERY_DRILL : triggers
+    BACKUP_RUN o|--o{ RECOVERY_DRILL : supplies_snapshot
+```
+
+Tour definitions and contextual help live in `shared/onboarding.ts`; `identity.staff_tour_progress` stores the step index, completed steps, status, and timestamps per tenant, location, staff member, and tour. The API checks step permissions and audits completions. The browser reloads saved progress and routes the floating stepper to the relevant pages.
+
+`ops.backup_run` records dump size, SHA-256, WAL LSN, and attachment counts and bytes. The paired manifest also captures the snapshot time used by the drill. `ops.recovery_drill` records measured RPO/RTO, estimated row loss, and outcomes for charts, audit, billing, attachments, and duplicate prevention. The database-wide `ops.recovery_fence` has no location link: held databases reject new billing records, most API writes, reminder processing, and outbound webhook dispatch. Operator reconciliation and sign-off precede release.
+
+### Implemented measured recovery sequence
+
+```mermaid
+sequenceDiagram
+    actor Operator
+    participant Runner as API or CLI drill runner
+    participant Source as Clinic PostgreSQL
+    participant Storage as Private dump and manifest
+    participant Scratch as Isolated PostgreSQL
+    Operator->>Runner: Start a measured drill
+    Runner->>Source: Acquire operations lock and export snapshot
+    Runner->>Storage: Save pg_dump archive and manifest
+    Runner->>Runner: Record simulated outage and start restore timer
+    Runner->>Storage: Verify archive size and digest
+    Runner->>Scratch: Restore using pg_restore and activate hold
+    Runner->>Scratch: Check charts, audit, billing, attachments and duplicate prevention
+    Runner->>Scratch: Drop scratch database
+    Runner->>Source: Save outcome, RPO, RTO, row loss and checks
+    Runner-->>Operator: Return passed or failed result
+```
+
+This is a logical restore test, not physical WAL replay or promotion. See the [operator runbook](../docs/wiki/Admin-Deployment.md#backups-and-upgrades) for backup scheduling, PITR, and the checks required before reopening a recovered clinic.
+
 ### Implemented compliance relationships
 
 Migration [`050_compliance_retention_privacy.sql`](../database/050_compliance_retention_privacy.sql) seeds one retention policy and six checklist items for each existing and new location. Holds reference a client or patient for those scopes; a clinic hold has neither subject foreign key. Privacy requests always reference the client. The clinic location and actor references use tenant-scoped composite keys.

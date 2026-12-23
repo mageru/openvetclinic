@@ -34,6 +34,8 @@ For the reporting dashboard and Reports screens, see the [reporting screenshots]
 - **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across seven roles, including read-only Accounting and separate permissions for payment recording, billing overrides, refunds, and reconciliation; staff account management and customizable clinic branding.
 - **Public API & Webhooks** — In **Administration → Integrations**, admins issue, rotate, and revoke scoped API keys for `/api/v1/public/*`, and manage HMAC-SHA256-signed event webhooks with delivery logs and automatic or manual retries. See the [API reference](docs/wiki/API.md#public-integrations).
 - **Compliance & Privacy** — Admins and Practice Managers can review the pre-go-live checklist, configure retention, track legal holds and incidents, and handle audited JSON exports or client contact anonymization with retained-record exceptions. See the [Compliance & Privacy guide](docs/wiki/Compliance-and-Privacy.md).
+- **Help & Tour** — [Role-specific onboarding](docs/wiki/Role-Tours.md) for all seven staff roles, with page-level help, saved progress, and team tracking for authorized staff.
+- **Backups & Recovery** — [Logical backup and isolated restore drills](docs/wiki/Backups-and-Recovery.md) with measured RPO/RTO, record integrity checks, and a recovery hold until an operator reconciles delivery and payments.
 
 ## Screenshots
 

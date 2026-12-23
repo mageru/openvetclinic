@@ -110,6 +110,8 @@ Ordinary migrations skip provisioning if an active admin already has a password.
 
 ### Backups and upgrades
 
+See [Backups and recovery](Backups-and-Recovery) for the staff workspace and how to interpret drill results.
+
 Use two layers: a **daily logical backup** for portable restores and **physical base backups plus continuous WAL archiving** for point-in-time recovery (PITR). A daily dump by itself cannot satisfy the 15-minute recovery-point objective (RPO). Attachment contents are stored in PostgreSQL with their metadata, so both layers recover them together.
 
 **Daily backups and upgrades.** Install PostgreSQL client tools compatible with the server (PostgreSQL 17 for the reference deployment). The local demo can fall back to the Compose PostgreSQL container. Set `DATABASE_URL` through secret storage for a role that can read the entire database, export a snapshot, and insert/update `ops.backup_run`. Run from the release directory. Set `OVC_BACKUP_DIR` to a private encrypted volume outside the release directory; the fallback `backups/` is for local use. Keep verified copies outside the database host and the release system. Use separate, restricted credentials for backup storage. Do not expose artifacts through the web root.

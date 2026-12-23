@@ -139,6 +139,17 @@ The [Integrations](Integrations) screen and `/api/v1/integrations/*` require `in
 
 Opening the workspace still requires `compliance.read`; the API separately gates management operations with `compliance.manage`. These are staff permissions, not public API key scopes.
 
+## Role tours and recovery
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| View contextual help and update personal [tour progress](Role-Tours) | Staff session; tours require access to their pages | All seven staff roles |
+| View Team Onboarding Progress | `staff.read` | Admin, Practice Manager |
+| View [Backups & Recovery](Backups-and-Recovery) and status | `compliance.read` | Admin, Practice Manager |
+| Start a manual backup or measured recovery drill | `compliance.manage` | Admin, Practice Manager |
+
+Admin and Practice Manager can browse other role tours when they have access to the required pages. Running a backup or drill does not grant access to restore or release the recovery hold; those are operator procedures outside the UI.
+
 ## Wellness plans, insurance, and CSV import
 
 | Action | Permission | Default roles |
