@@ -93,6 +93,8 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.equal(firstResults.abnormal_count, 3);
       assert.equal(firstResults.critical_count, 1);
       assert.equal(firstResults.results.find(r => r.analyte_code === 'GLU').flag, 'high');
+      await record(first, [{ analyte_code: 'NOTE', analyte_name: 'Smear', value_text: 'Earlier sample',
+        observed_at: '2026-01-31T15:30:00Z' }]);
       second = await create({ ...base, destination_type: 'reference', provider_name: 'IDEXX' });
       await record(second, [{ ...glucose, value_numeric: 68, observed_at: '2026-01-18T13:00:00Z' }]);
       third = await create({ ...base, assigned_doctor_id: otherDoctor.id });
@@ -114,6 +116,13 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
         result.name === 'Potassium' && result.numeric_value === 7 && result.unit === 'mmol/L' && result.flag === 'critical_high'));
       assert.ok(labTimeline.find(row => row.id === first.id).record.results.some(result =>
         result.name === 'Smear' && result.numeric_value === null && result.text_value === 'Review advised'));
+      const firstReadings = labTimeline.find(row => row.id === first.id).record.results;
+      assert.equal(new Date(firstReadings.find(result => result.name === 'Glucose').observed_at).toISOString(),
+        '2026-02-01T13:00:00.000Z');
+      assert.deepEqual(firstReadings.filter(result => result.name === 'Smear').map(result =>
+        [result.text_value, new Date(result.observed_at).toISOString()]),
+      [['Earlier sample', '2026-01-31T15:30:00.000Z'],
+        ['Review advised', new Date(firstResults.results.find(result => result.analyte_code === 'NOTE').observed_at).toISOString()]]);
       assert.equal(labTimeline.find(row => row.id === cancelled.id).record.results, null);
     });
 

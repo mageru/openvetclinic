@@ -29,7 +29,7 @@ type TimelineEntry = ChartEntry & {
   record: {
     soap?: SoapText; vitals?: Vitals | null; weight_kg?: string | null; exam?: Partial<Exam> | null;
     notes?: string; review_notes?: string;
-    results?: { name: string; numeric_value: number | null; text_value: string; unit: string; reference: string | null; flag: string }[] | null;
+    results?: { name: string; numeric_value: number | null; text_value: string; unit: string; reference: string | null; flag: string; observed_at: string }[] | null;
     invoice?: { total_minor: string; currency: string; lines: { description: string; quantity: number }[] | null };
   } | null;
 };
@@ -173,7 +173,7 @@ export function ChartScreen({ id, clinic, user, showHistory }: { id: string; cli
               {row.resolved_at && <span className="note-state">Resolved</span>}</div>
             <h4>{row.title}{row.venom_code && <small> · VeNom {row.venom_code}</small>}</h4></header>
             {row.detail && <p>{row.detail}</p>}
-            <HistoryContent row={row} />
+            <HistoryContent row={row} instant={instant} />
             <div className="chart-entry-actions">
               {row.has_visit && row.appointment_id && <a href={`#${row.kind === 'invoice' ? 'checkout' : 'visit'}/${row.appointment_id}`}
                 className="btn compact">{row.kind === 'invoice' ? 'Open invoice' : 'Open visit'}</a>}
@@ -231,7 +231,7 @@ function HistoryFacts({ facts, prose = false }: { facts: [string, HistoryFact][]
     <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : null;
 }
 
-function HistoryContent({ row }: { row: TimelineEntry }) {
+function HistoryContent({ row, instant }: { row: TimelineEntry; instant: (value: string) => string }) {
   const record = row.record;
   const display = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ');
   const invoice = record?.invoice;
@@ -249,10 +249,11 @@ function HistoryContent({ row }: { row: TimelineEntry }) {
     })} />}
     {record?.notes && <p>{record.notes}</p>}
     {!!record?.results?.length && <table className="history-results" aria-label={row.title + ' results'}>
-      <thead><tr><th scope="col">Analyte</th><th scope="col">Result</th><th scope="col">Reference</th><th scope="col">Flag</th></tr></thead>
+      <thead><tr><th scope="col">Analyte</th><th scope="col">Result</th><th scope="col">Reference</th><th scope="col">Flag</th><th scope="col">Observed</th></tr></thead>
       <tbody>{record.results.map((result, index) => <tr key={index}>
         <th scope="row">{result.name}</th><td>{labMeasurement(result.numeric_value, result.text_value, result.unit)}</td>
         <td>{result.reference ?? '—'}</td><td>{display(result.flag)}</td>
+        <td><time dateTime={result.observed_at}>{instant(result.observed_at)}</time></td>
       </tr>)}</tbody>
     </table>}
     {record?.review_notes && <p><strong>Review:</strong> {record.review_notes}</p>}

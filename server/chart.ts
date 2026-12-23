@@ -157,7 +157,7 @@ export class PatientChartController {
             SELECT jsonb_agg(jsonb_build_object('name',r.analyte_name,
               'numeric_value',trim_scale(r.value_numeric),'text_value',r.value_text,'unit',r.unit,
               'reference',COALESCE(NULLIF(r.ref_text,''),NULLIF(concat_ws(' – ',trim_scale(r.ref_low),trim_scale(r.ref_high)),'')),
-              'flag',r.flag) ORDER BY r.analyte_name,r.observed_at,r.id)
+              'flag',r.flag,'observed_at',r.observed_at) ORDER BY r.analyte_name,r.observed_at,r.id)
             FROM clinical.lab_result r WHERE (r.tenant_id,r.location_id,r.order_id)=(o.tenant_id,o.location_id,o.id)))
           FROM clinical.lab_order o JOIN identity.location l ON (l.tenant_id,l.id)=(o.tenant_id,o.location_id)
           JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(o.tenant_id,o.location_id,COALESCE(o.reviewed_by,o.ordered_by))
