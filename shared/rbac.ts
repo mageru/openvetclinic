@@ -23,6 +23,7 @@ export const PERMISSIONS = [
   'clinical.read',
   'clinical.write',
   'clinical.sign',
+  'clinical.templates.manage',
   'billing.read',
   'billing.write',
   'billing.override',
@@ -40,6 +41,10 @@ export const PERMISSIONS = [
   'reminders.manage',
   'audit.read',
   'audit.export',
+  'reports.financial',
+  'reports.operational',
+  'reports.clinical',
+  'reports.export',
 ] as const;
 
 export type Permission = (typeof PERMISSIONS)[number];
@@ -79,6 +84,10 @@ export const ROLE_META: Record<Role, { label: string; summary: string; permissio
       'staff.read',
       'staff.manage',
       'branding.manage',
+      'reports.financial',
+      'reports.operational',
+      'reports.clinical',
+      'reports.export',
     ],
   },
   veterinarian: {
@@ -101,6 +110,8 @@ export const ROLE_META: Record<Role, { label: string; summary: string; permissio
       'estimate.write',
       'estimate.decide',
       'charges.write',
+      'reports.clinical',
+      'reports.export',
     ],
   },
   technician: {
@@ -157,7 +168,7 @@ export const ROLE_META: Record<Role, { label: string; summary: string; permissio
   accounting: {
     label: 'Accounting / Read-Only',
     summary: 'Read-only access to client contacts, billing, the price catalog, and estimates.',
-    permissions: ['clients.read', 'billing.read', 'catalog.read', 'estimate.read'],
+    permissions: ['clients.read', 'billing.read', 'catalog.read', 'estimate.read', 'reports.financial', 'reports.export'],
   },
 };
 
@@ -192,6 +203,7 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
       { key: 'clinical.read', label: 'View visit & SOAP notes' },
       { key: 'clinical.write', label: 'Draft SOAP notes & weight' },
       { key: 'clinical.sign', label: 'Sign & lock SOAP notes' },
+      { key: 'clinical.templates.manage', label: 'Manage clinic SOAP templates' },
     ],
   },
   {
@@ -208,6 +220,15 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
       { key: 'estimate.write', label: 'Draft & revise estimates' },
       { key: 'estimate.decide', label: 'Record client decisions' },
       { key: 'charges.write', label: 'Record & correct draft charges' },
+    ],
+  },
+  {
+    group: 'Reporting',
+    items: [
+      { key: 'reports.financial', label: 'View financial reports' },
+      { key: 'reports.operational', label: 'View operational reports' },
+      { key: 'reports.clinical', label: 'View clinical reports' },
+      { key: 'reports.export', label: 'Export or schedule accessible reports' },
     ],
   },
   {

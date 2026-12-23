@@ -9,8 +9,8 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Clinic Overview & Live Status Board** — At-a-glance daily metrics and a real-time patient board (`Expected` → `Checked in` → `In care` → `Ready to pay` → `Checked out`) backed by PostgreSQL `LISTEN/NOTIFY` and Server-Sent Events (SSE), with drag-and-drop and keyboard lane moves, clinical alerts, and conflict handling.
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
 - **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, deceased-patient reminder suppression, and a client ledger with balances, deposits, available credit, and tax status.
-- **Clinical Visit Notes (SOAP)** — Versioned SOAP charting (Subjective, Objective, Assessment, Plan) with patient weight (`kg`), draft saving, and clinician signing that locks finalized notes.
-- **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, tax categories, and frozen price snapshots; versioned treatment estimates with in-clinic approval and variance review; split payments, account credit, and auditable receipt corrections and end-of-day reconciliation.
+- **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
+- **Price Catalog, Estimates & Checkout** — Service, product, and bundle catalog with effective-dated fee levels, discounts, tax categories, and frozen price snapshots; versioned treatment estimates with in-clinic client approval and variance review; split payments, account credit, and auditable receipt corrections and end-of-day reconciliation.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
@@ -29,9 +29,9 @@ Filter visits by doctors or technicians, switch between list and provider-column
 ![Daily appointment schedule view](docs/screenshots/schedule.png)
 
 ### Visit Notes (SOAP)
-Record patient weight and structured SOAP notes, save versioned drafts, and sign to lock the clinical record.
+Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a template or quick text, then review the exam defaults before signing. See the [visit-notes guide](docs/wiki/Visit-Notes.md) for draft recovery and signed addenda.
 
-![SOAP visit notes editor for a patient encounter](docs/screenshots/visit-notes.png)
+![Autosaved SOAP draft with a visit-type template, body-system exam, and quick text](docs/screenshots/visit-notes.png)
 
 ### Checkout & Billing
 Record completed catalog work, compare it against approved estimates, and review the invoice and its payment entries on the receipt.
@@ -67,7 +67,7 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 
 1. Open **Clients & pets**, add or find a client, and add or update their pet.
 2. Use **Book** on the pet or **Book appointment** on the schedule. Choose an unoccupied clinic-local time.
-3. On the **Status board**, check the patient in, open **Visit notes**, and save or sign a SOAP note.
+3. On the **Status board**, check the patient in and open **Visit notes**. Insert the visit-type template, review the exam checklist, and let the draft autosave or sign it. On the signed note, use **Add addendum** to record a correction.
 4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
 5. In **Clients & pets**, open the client's **Account & Ledger** and record a fictional deposit.
 6. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and select **Apply credit** to use the deposit. Use **Add payment** to record any other fictional payment already received, or leave a balance due. Open **Receipt** later to review the ledger or record another payment.
@@ -99,6 +99,12 @@ Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`. For li
 
 Without provider configuration, each channel logs only a simulation and message ID; simulations are not replayed after switching providers. “Sent” means the provider accepted the message, not that it was delivered. A signed Twilio receipt can mark SMS “Delivered” or “Failed” in appointment history; generic SMTP does not report delivery to the app. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent.
 
+## Daily reports
+
+Open **Reports** to switch between the daily dashboard, financial, operational, and clinical reports and export the current view to CSV. Date ranges use clinic time. The dashboard's on-site count, financial AR aging, and clinical unsigned-record list reflect current state.
+
+Use **Schedule daily email** on a report to send a CSV to your staff account at a clinic-local time. The dashboard email covers the day it is sent; other emails cover the previous clinic day. Patient-level clinical details are available only in the signed-in workspace and its on-demand export. Run the same `npm run reminders:work` process with SMTP configured as above to send scheduled reports. The worker checks report access before sending; without SMTP, report schedules are not processed.
+
 ## Tests
 
 ```sh
@@ -107,7 +113,7 @@ npm run build
 npm test
 ```
 
-The integration tests, including the payment ledger suite, use temporary PostgreSQL databases and start isolated APIs on ports 3001 through 3005. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` sets the first port. Run `npm run db:migrate` separately to apply migrations without seeding.
+The integration tests, including the payment ledger suite, use temporary PostgreSQL databases and start isolated APIs on ports 3001 through 3008. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` sets the first port. Run `npm run db:migrate` separately to apply migrations without seeding.
 
 ## Scope and safety
 
@@ -115,7 +121,7 @@ The integration tests, including the payment ledger suite, use temporary Postgre
 
 Posting an invoice checks out the visit even if the client still owes a balance. A refund reverses a payment without reducing the invoice total and can leave a balance due. A credit note reduces the amount due first, then issues any excess as account credit. A void closes the invoice without deleting its ledger and requires any remaining net payment to be refunded first.
 
-Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, offline workflows, note addenda, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Staff record completed work directly. Charges for tracked products update inventory, and invoiced catalog items can create preventive-care recalls when a recall rule applies. Prescriptions and order fulfillment are not implemented. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ROLE_META } from '../shared/rbac.js';
+import { canViewReport, reportKinds } from '../shared/reporting.js';
 import { ApiError, api, applyBranding, can, errorText, formatDay } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Patient, Permission } from './api.js';
 import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
@@ -13,6 +14,8 @@ import { LoginScreen, TokenScreen } from './login.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
+import { DashboardMetrics, ReportsScreen } from './reports.js';
+import { InventoryScreen, StockReportScreen } from './inventory.js';
 import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { Alert, Icon, RoleBadge, initials } from './ui.js';
@@ -27,10 +30,12 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
+  ['inventory', 'Inventory', 'board', 'catalog.manage'],
+  ['reports', 'Reports', 'receipt'],
   ['team', 'Team & roles', 'shield', 'staff.read'],
   ['audit', 'Audit log', 'shield', 'audit.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
-  ['reminders', 'Reminders', 'clock', 'reminders.manage'],
+  ['reminders', 'Reminders & Recalls', 'clock', 'reminders.manage'],
 ];
 const route = () => (location.hash.slice(1) || 'overview').split('/', 2);
 
@@ -202,7 +207,9 @@ function App() {
       onLogin={nextUser => { setUser(nextUser); setSignInMessage(''); refresh(); }} />;
   }
 
-  const visibleNav = nav.filter(([, , , perm]) => !perm || can(user, perm));
+  const allowedReports = reportKinds.filter(kind => canViewReport(user.permissions, kind));
+  const reportKind = id === undefined ? allowedReports[0] : allowedReports.find(kind => kind === id);
+  const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 : !perm || can(user, perm));
   const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
@@ -264,7 +271,7 @@ function App() {
           <p className="reconnecting" role="status">Live connection interrupted. Reconnecting…</p>}
         {!clinic && !clinicError && <p role="status">Loading workspace…</p>}
         {clinic && <>
-          {page === 'overview' && <Overview clinic={clinic} user={user} rows={rows} book={() => setBooking({})} onChange={refresh} />}
+          {page === 'overview' && <Overview clinic={clinic} user={user} rows={rows} revision={revision} book={() => setBooking({})} onChange={refresh} />}
           {page === 'schedule' && (can(user, 'appointments.read')
             ? <Schedule clinic={clinic} user={user} rows={rows} day={day || clinic.today} setDay={setDay} book={() => setBooking({})} onChange={refresh} />
             : <AccessDenied />)}
@@ -284,6 +291,10 @@ function App() {
           {page === 'chart' && id && (can(user, 'clinical.read')
             ? <ChartScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'catalog' && (can(user, 'catalog.read') ? <CatalogScreen user={user} clinic={clinic} /> : <AccessDenied />)}
+          {page === 'inventory' && (can(user, 'catalog.manage') ? <InventoryScreen showReport={can(user, 'reports.financial')} /> : <AccessDenied />)}
+          {page === 'reports' && (id === 'inventory' && can(user, 'reports.financial')
+            ? <StockReportScreen clinic={clinic} showStock={can(user, 'catalog.manage')} />
+            : reportKind ? <ReportsScreen key={reportKind} kind={reportKind} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'reconciliation' && (can(user, 'billing.reconcile') ? <ReconciliationScreen clinic={clinic} /> : <AccessDenied />)}
           {page === 'estimate' && id && (can(user, 'estimate.read') ? <EstimateScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'team' && (can(user, 'staff.read') ? <TeamScreen user={user} onSelfUpdated={() => {
@@ -324,13 +335,9 @@ function AccessDenied() {
   </section>;
 }
 
-function Overview({ clinic, user, rows, book, onChange }: { clinic: Clinic; user: AuthUser; rows: Appointment[]; book: () => void; onChange: () => void }) {
-  const metrics = [
-    ['Scheduled today', rows.filter(a => a.status !== 'cancelled' && a.status !== 'no_show').length, 'calendar', 'neutral', 'schedule'],
-    ['Patients in clinic', rows.filter(a => ['checked_in', 'in_room', 'with_doctor'].includes(a.status)).length, 'paw', 'blue', 'board'],
-    ['Ready for checkout', rows.filter(a => a.status === 'ready_for_checkout').length, 'receipt', 'violet', 'board'],
-    ['Checked out today', rows.filter(a => a.status === 'checked_out').length, 'check', 'green', 'board'],
-  ] as const;
+function Overview({ clinic, user, rows, revision, book, onChange }: {
+  clinic: Clinic; user: AuthUser; rows: Appointment[]; revision: number; book: () => void; onChange: () => void;
+}) {
   return <>
     <section className="welcome">
       <div className="welcome-content"><div className="eyebrow"><Icon name="calendar" size={16} /> {formatDay(clinic.today)}</div>
@@ -342,12 +349,10 @@ function Overview({ clinic, user, rows, book, onChange }: { clinic: Clinic; user
       </div>
       <img className="hero-art" src="/workspace.svg" alt="" />
     </section>
-    <section aria-label="Today's metrics" className="metrics">{metrics.map(([label, count, icon, tone, target]) =>
-      <a className="panel metric" href={'#' + target} key={label}><div><span className={'metric-icon tone-' + tone}><Icon name={icon} /></span>
-        <Icon name="arrow" size={16} /></div><strong>{count}</strong><span>{label}</span></a>)}</section>
-    <section className="panel"><div className="panel-head"><div><h2>Today’s appointments</h2>
+    <DashboardMetrics user={user} revision={revision} today={clinic.today} />
+    {can(user, 'appointments.read') && <section className="panel"><div className="panel-head"><div><h2>Today’s appointments</h2>
       <p>Schedule and visit progress at a glance.</p></div><a className="btn" href="#schedule">View schedule <Icon name="arrow" size={16} /></a></div>
-      <AppointmentTable clinic={clinic} user={user} rows={rows} onChange={onChange} /></section>
+      <AppointmentTable clinic={clinic} user={user} rows={rows} onChange={onChange} /></section>}
   </>;
 }
 

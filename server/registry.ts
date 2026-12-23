@@ -5,6 +5,7 @@ import { photoDataUrl } from '../shared/clinical.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
+import { suppressPatientRecalls } from './recalls.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const client = z.object({
@@ -175,6 +176,7 @@ export class RegistryController {
         await db.query(`UPDATE scheduling.reminder r SET status='suppressed', last_error='Patient marked deceased'
           FROM scheduling.appointment a WHERE (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
             AND a.tenant_id=$1 AND a.patient_id=$2 AND r.status IN ('queued','sending')`, [tenant, patientId]);
+        await suppressPatientRecalls(db, patientId);
       }
       await audit(db, actorId, patientId ? 'patient.updated' : 'patient.created', row.id);
       return row;

@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **11 Done**, **48 Partial**, **79 Missing**, **27 In open PR**.
+**Summary:** 165 requirements — **14 Done**, **48 Partial**, **73 Missing**, **30 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -39,7 +39,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | PT-3 | Prominent allergies, problems, medications and alerts | In open PR | `server/chart.ts`, `web/ui.tsx`: structured active lists and legacy alerts in the sticky banner on chart, note, estimate, checkout, patient editing and boarding care details; resolved entries remain in history; `test/workflow.test.mjs`. |
 | PT-4 | Patient lifecycle and deceased suppression | Partial | `database/007_appointment_reminders.sql`, `server/registry.ts`: deceased flag suppresses reminders; no date/cause, inactive/transferred states or marketing workflow. |
 | PT-5 | Transfer ownership and retain history | Missing | `server/registry.ts` has no transfer action or ownership history. |
-| PT-6 | Vaccination history and signed certificates | Missing | No vaccine records or certificate workflow in `server/visits.ts`. |
+| PT-6 | Vaccination history and signed certificates | In open PR | `server/vaccines.ts`, `server/pdf.ts`, `web/vaccines.tsx`: chart vaccination history, rabies tags, and a veterinarian-signing workflow with downloadable vaccine/rabies PDFs. Covered in `test/vaccines-recalls.test.mjs`. |
 | PT-7 | Configurable species and breed lists | Partial | `web/registry.tsx`: exotic species suggestions and free text; no managed lists. |
 | PT-8 | Wellness plan enrollment and benefits | Missing | `server/billing.ts` has catalog and fee levels, not memberships or benefit redemption. |
 
@@ -81,10 +81,10 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | MR-1 | Filterable longitudinal patient chart | In open PR | `server/chart.ts`, `web/chart.tsx`: filterable timeline with visits, SOAP notes, invoices, reminders and manually entered clinical records, including uploaded images; external lab/imaging and prescribing workflows remain separate requirements; `test/workflow.test.mjs`. |
-| MR-2 | SOAP editor with templates, macros and exam checklist | Partial | `web/visit.tsx`, `server/visits.ts`: free-text SOAP fields; no templates, macros or body-system checklist. |
+| MR-2 | SOAP editor with templates, macros and exam checklist | In open PR | `web/soap-note.tsx`, `server/visits.ts`: clinic-managed templates by visit type, quick text, and a structured body-system exam. |
 | MR-3 | Full vitals capture | In open PR | `server/visits.ts`, `web/visit.tsx`: all eight vitals in versioned drafts and signed notes; `test/workflow.test.mjs`. |
 | MR-4 | Diagnoses and coded problem list | In open PR | `server/chart.ts`, `web/chart.tsx`: coded active problems and visit-linked diagnoses; staff enter the VeNom code from their reference list (no local terminology catalog); `test/workflow.test.mjs`. |
-| MR-5 | Signed locked notes and addenda | Partial | `database/001_foundation.sql`, `server/visits.ts`: signed notes cannot be overwritten; no addendum workflow. |
+| MR-5 | Signed locked notes and addenda | In open PR | `database/019_soap_legal_notes.sql`, `server/visits.ts`, `web/soap-note.tsx`: shows the signer/time and allows append-only signed corrections with their own author/time and audit event; `test/workflow.test.mjs`. |
 | MR-6 | Clinical attachments and tablet camera capture | Missing | No attachment model or file routes in `server/visits.ts`; branding upload is unrelated. |
 | MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: ranges, revisions, expiry, signature and charge conversion; no remote decision flow, clinical orders or multi-item bundle expansion. |
 | MR-8 | Consent form templates and e-signatures | Missing | `server/billing.ts` captures estimate decisions only, not clinical consent forms. |
@@ -119,12 +119,12 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | RX-3 | Portal refills and DVM approval queue | Missing | No client portal or prescription workflow in `web/app.tsx`. |
 | RX-4 | Controlled-substance witnessed log and reports | Missing | `database/001_foundation.sql` has general audits, not a controlled-drug ledger. |
 | RX-5 | Online pharmacy integrations | Missing | No pharmacy adapters in `server/`. |
-| IN-1 | Shared service/product catalog | Partial | `database/005_catalog_estimates.sql`, `server/billing.ts`: codes, categories, descriptions, units and retirement; no barcode, cost/markup or unit conversion. |
-| IN-2 | Per-location inventory and automatic decrement | Missing | `database/005_catalog_estimates.sql` stores catalog/prices, not stock balances or movements. |
-| IN-3 | Lots, expiry and recall traceability | Missing | No stock lot or vaccination administration tables in `database/`. |
+| IN-1 | Shared service/product catalog | Done | `server/billing.ts`, `web/billing.tsx`: stable codes, barcodes, purchase-to-dispense conversion, cost-plus standard price fallback, dated fees and retirement. |
+| IN-2 | Per-location inventory and automatic decrement | Done | `database/024_inventory.sql`, `server/inventory.ts`: location balances from immutable movements; tracked products decrement on completed work or vaccine administration, not again at checkout. |
+| IN-3 | Lots, expiry and recall traceability | Done | `web/inventory.tsx`, `server/vaccines.ts`: lot receipts, expired and 30-day expiry alerts, earliest-expiry picking, and actual stock lot recorded on vaccination. |
 | IN-4 | Reordering, purchasing and vendors | Missing | No purchase or receiving module in `server/`. |
-| IN-5 | Stock counts, adjustments and transfers | Missing | No inventory movement/count model in `database/`. |
-| IN-6 | Expandable bundles and kits | Partial | `server/billing.ts` has a bundle catalog kind, but no components or line expansion. |
+| IN-5 | Stock counts, adjustments and transfers | Done | `server/inventory.ts`, `web/inventory.tsx`: count reconciliation, reasoned adjustments and paired transfers between configured stock locations; multi-location staff/scheduling remains deferred. |
+| IN-6 | Expandable bundles and kits | Done | `server/billing.ts`, `server/visits.ts`: flat kits with component price and quantity snapshots in estimates and charges; component lines on posted invoices. |
 
 ### 4.8 Billing and payments
 
@@ -151,8 +151,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| CM-1 | Product/service-triggered recall rules | Missing | `server/reminder-settings.ts` rules are appointment-type based, not tied to clinical services. |
-| CM-2 | Service recall escalation and postcard export | Missing | `server/reminder-providers.ts` supplies appointment email/SMS transport, but no service recall delivery, escalation or postcard export exists. |
+| CM-1 | Product/service-triggered recall rules | In open PR | `server/recalls.ts`, `server/visits.ts`, `web/recalls.tsx`: catalog rules create follow-up after vaccination or invoice checkout; renewed care supersedes the prior open recall. Covered in `test/vaccines-recalls.test.mjs`. |
+| CM-2 | Service recall escalation and postcard export | In open PR | `server/recall-delivery.ts`, `server/run-reminders.ts`, `web/recalls.tsx`: staged email/SMS with consent checks, postcard CSV and delivery history. SMS history records provider acceptance, not delivery receipts; postcard CSV supplies contact details but no mailing address (not stored by the registry). Covered in `test/vaccines-recalls.test.mjs`. |
 | CM-3 | Shared two-way SMS inbox | Missing | `server/reminder-providers.ts` only sends outbound SMS. |
 | CM-4 | Client self-service portal | Missing | `web/app.tsx` provides the staff workspace only. |
 | CM-5 | Pre-visit forms in the clinical record | Missing | No client forms or intake submission routes in `server/`. |
@@ -176,12 +176,12 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` shows appointments and patients on site; no revenue, no-show or overdue-task KPI. |
-| RP-2 | Financial reports and AR aging | Partial | `server/billing.ts` totals daily payment methods; no broader revenue breakdowns, transaction averages, discount report or aging. |
-| RP-3 | Appointment, client and patient operational metrics | Missing | `web/app.tsx` shows same-day counts only; no utilization, lead-time, retention or no-show rates. |
-| RP-4 | Clinical and compliance reporting | Missing | No vaccine/recall, unsigned-note aging or drug report routes in `server/`. |
-| RP-5 | Stock value, turnover, expiry and shrinkage | Missing | No stock records or reports in `database/`. |
-| RP-6 | CSV export and scheduled reports | Missing | No report exporter or report delivery jobs in `server/`. |
+| RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` and `server/report-metrics.ts` show clinic-local revenue, appointments, no-shows and current on-site patients. Overdue tasks are “Not yet tracked” pending MR-13. |
+| RP-2 | Financial reports and AR aging | Done | `server/report-metrics.ts` reports net invoiced revenue by day, category and provider, average transaction value, discounts, payments by method and current AR aging. |
+| RP-3 | Appointment, client and patient operational metrics | Done | `server/report-metrics.ts` reports provider utilization, booking lead time, no-show rates, new versus returning clients and patients seen in the last 18 months. |
+| RP-4 | Clinical and compliance reporting | Partial | `server/report-metrics.ts` reports reminder responses and records unsigned for more than 24 hours. Controlled-drug totals and vaccine compliance are “Not yet tracked” pending RX-4 and structured vaccine due dates. |
+| RP-5 | Stock value, turnover, expiry and shrinkage | Done | `server/inventory.ts`, `web/inventory.tsx`: date and location filters, closing value at current catalog cost, turnover, expiring balances and reasoned count/adjustment shrinkage. |
+| RP-6 | CSV export and scheduled reports | Done | `server/reports.ts` provides permission-gated CSV export for each report. `server/report-worker.ts` emails scheduled CSVs to eligible staff accounts; patient-level clinical details stay in the workspace. |
 
 ### 4.12 Administration and multi-location
 
@@ -212,9 +212,9 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| UX-6 | Normal exam defaults and smart phrases | Missing | `web/visit.tsx` is free text without structured exam defaults or macros. |
+| UX-6 | Normal exam defaults and smart phrases | In open PR | `web/soap-note.tsx`: defaults body systems to Normal with exceptions and Not examined; quick text inserts patient data, weight and recorded vitals. |
 | UX-7 | One-step notes, charge and stock actions | Missing | `web/visit.tsx` and `web/billing.tsx` separate charting and charges; no stock movements. |
-| UX-8 | Autosave and lossless draft recovery | Partial | `web/drafts.ts`, `web/visit.tsx`: local tab drafts and conflict safeguards; no durable continuous autosave across tab closure/timeouts. |
+| UX-8 | Autosave and lossless draft recovery | In open PR | `web/soap-draft.ts`, `web/drafts.ts`: continuous versioned SOAP saves and account-scoped browser recovery after disconnect, timeout or tab closure. Conflicting drafts remain available instead of overwriting the record. Recovery requires browser storage if the server is unreachable. |
 | UX-9 | Dictation and reviewed AI drafts | Missing | No built-in dictation or scribe in `web/visit.tsx`. |
 | UX-10 | Measure top workflows against three clicks | Missing | No click/time measurement artifacts or release checks in `test/`. |
 

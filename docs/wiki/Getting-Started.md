@@ -11,7 +11,7 @@ Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Adm
 
 1. In [Clients & pets](Clients-and-Pets), find or create a client and pet.
 2. Use **Book** or go to [Schedule](Schedule) and select **Book appointment**. Book for the current clinic-local date so the appointment appears on the board.
-3. On the [Status board](Status-Board), choose **Check in**, then **Move to room** and **With doctor**. Open [Visit notes](Visit-Notes) to save or sign a SOAP note.
+3. On the [Status board](Status-Board), choose **Check in**, then **Move to room** and **With doctor**. In [Visit notes](Visit-Notes), insert the visit-type template, review the default exam findings, and watch the draft autosave. Select **Sign note**, then **Sign and lock**; try **Add addendum** to record a correction without changing the original.
 4. In **Clients & pets**, open the client's **Account & Ledger** and record a small fictional deposit. Back on the board, select **Ready for checkout**, then open [Checkout](Checkout). Add a charge, apply the deposit as credit, and record a second fictional payment or leave a balance due. Review the entries on the receipt.
 
 The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and the clinic's daily activity at a glance. Different [roles](Roles-and-Permissions) see different actions.

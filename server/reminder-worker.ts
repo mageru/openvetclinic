@@ -6,7 +6,7 @@ export type ReminderChannel = 'email' | 'sms';
 export type DeliveryMessage = {
   id: string; to: string; body: string; clinic: string; logo: string | null;
   primary: string | null; sidebar: string | null; accent: string | null;
-  kind: 'confirmation' | 'reminder'; manage?: string; unsubscribe?: string;
+  kind: 'confirmation' | 'reminder' | 'recall'; manage?: string; unsubscribe?: string;
 };
 export type ReminderProviders = Record<ReminderChannel, (message: DeliveryMessage) => Promise<string | void>>;
 

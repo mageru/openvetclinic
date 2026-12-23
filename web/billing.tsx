@@ -36,9 +36,34 @@ function effective(item: CatalogItem, level: FeeLevel, today: string) {
   return item.fees.find(fee => fee.level === level && fee.effective_on <= today);
 }
 
+function catalogPrice(item: CatalogItem, items: CatalogItem[], level: FeeLevel, today: string): Price | undefined {
+  if (!item.active) return;
+  const base = { id: item.id, level, effective_on: today, unit_price_minor: 0,
+    minimum_minor: 0, dispensing_minor: 0, discount_bps: 0, tax_bps: 0 };
+  const details = { code: item.code, description: item.description, tax_category: item.tax_category };
+  if (item.kind === 'bundle' && item.components.length) {
+    const components = item.components.flatMap(part => {
+      const row = items.find(row => row.id === part.item_id && row.kind !== 'bundle');
+      const price = row && catalogPrice(row, items, level, today);
+      return price ? [{ ...part, price }] : [];
+    });
+    if (components.length && components.length === item.components.length) return { ...base, ...details, components };
+    return;
+  }
+  const fee = effective(item, level, today);
+  if (fee) return { ...fee, ...details };
+  if (level === 'standard' && item.kind === 'product' && item.markup_bps !== null) {
+    return { ...base, ...details, unit_price_minor: Math.floor(
+      (item.purchase_cost_minor * (10000 + item.markup_bps) + 5000 * item.units_per_purchase) / (10000 * item.units_per_purchase)) };
+  }
+}
+
 function Options({ items, level, clinic }: { items: CatalogItem[]; level: FeeLevel; clinic: Clinic }) {
-  return <><option value="">Select an item</option>{items.filter(item => item.active && effective(item, level, clinic.today)).map(item =>
-    <option key={item.id} value={item.id}>{item.code} · {item.description} · {money(effective(item, level, clinic.today)!.unit_price_minor, clinic.currency)}</option>)}</>;
+  return <><option value="">Select an item</option>{items.map(item => {
+    const price = catalogPrice(item, items, level, clinic.today);
+    return price && <option key={item.id} value={item.id}>{item.code} · {item.description} · {price.components
+      ? 'Bundle' : money(price.unit_price_minor, clinic.currency)}</option>;
+  })}</>;
 }
 
 export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
@@ -49,6 +74,8 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [kind, setKind] = useState<CatalogItem['kind']>('service');
+  const [components, setComponents] = useState<CatalogItem['components']>([]);
   const item = items.find(row => row.id === selected);
   const manage = can(user, 'catalog.manage');
   const load = async () => setItems(await api<CatalogItem[]>('catalog'));
@@ -65,7 +92,9 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
     <Alert error={error} />{notice && <p role="status" className="reconnecting">{notice}</p>}
     <section className="panel detail-panel">
       <div className="panel-head"><div><h2>Services &amp; products</h2><p>Historical fees are retained for provenance.</p></div>
-        {manage && <button className="btn primary" onClick={() => { setSelected(''); setEditing(value => !value); }}>New item</button>}</div>
+        {manage && <button className="btn primary" onClick={() => {
+          setSelected(''); setKind('service'); setComponents([]); setEditing(value => !value);
+        }}>New item</button>}</div>
       <div className="table-scroll"><table><thead><tr><th>Code</th><th>Item</th><th>Category</th><th>Standard fee</th><th>Status</th><th>Details</th></tr></thead>
         <tbody>{items.map(row => {
           const fee = effective(row, 'standard', clinic.today);
@@ -82,7 +111,10 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
       <form key={selected} className="detail-form" onSubmit={e => {
         const data = formData(e);
         void mutate(async () => {
-          const body = Object.fromEntries(data);
+          const body = { ...Object.fromEntries(data), barcode: data.get('barcode') || null, purchase_unit: data.get('purchase_unit') || null,
+            units_per_purchase: Number(data.get('units_per_purchase') || 1), purchase_cost_minor: cents(data, 'purchase_cost'),
+            markup_bps: data.get('markup') ? cents(data, 'markup') : null, track_stock: data.has('track_stock'),
+            components: kind === 'bundle' ? components : [] };
           const saved = item ? await api<{ id: string }>('catalog/' + item.id, 'PUT', { ...body, active: item.active })
             : await api<{ id: string }>('catalog', 'POST', body);
           setSelected(saved.id); setEditing(false);
@@ -91,27 +123,58 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
         <div className="billing-fields">
           <label>Code<input name="code" defaultValue={item?.code} disabled={!!item} required maxLength={32} /></label>
           <label>Description<input name="description" defaultValue={item?.description} required maxLength={160} /></label>
-          <label>Kind<select name="kind" defaultValue={item?.kind}>{catalogKinds.map(kind => <option key={kind}>{kind}</option>)}</select></label>
+          <label>Kind<select name="kind" value={kind} onChange={e => setKind(e.target.value as CatalogItem['kind'])}>
+            {catalogKinds.map(kind => <option key={kind}>{kind}</option>)}</select></label>
           <label>Category<input name="category" defaultValue={item?.category} required maxLength={60} /></label>
           <label>Tax category<select name="tax_category" defaultValue={item?.tax_category ?? 'standard'}>
             {taxCategories.map(category => <option value={category} key={category}>{taxLabels[category]}</option>)}</select></label>
-          <label>Unit<input name="unit" defaultValue={item?.unit} placeholder="each, dose, visit" required maxLength={40} /></label>
+          <label>Dispense unit<input name="unit" defaultValue={item?.unit} placeholder="each, dose, visit" required maxLength={40} /></label>
+          <label>Barcode<input name="barcode" defaultValue={item?.barcode ?? ''} maxLength={80} /></label>
+          {kind === 'product' && <>
+            <label>Purchase unit<input name="purchase_unit" defaultValue={item?.purchase_unit ?? ''} placeholder="box, case" maxLength={40} /></label>
+            <label>Dispense units per purchase unit<input type="number" name="units_per_purchase" min="1" max="10000"
+              defaultValue={item?.units_per_purchase ?? 1} required /></label>
+            <label>Cost per purchase unit<input type="number" name="purchase_cost" min="0" max="100000" step=".01"
+              defaultValue={(item?.purchase_cost_minor ?? 0) / 100} required /></label>
+            <label>Standard markup %<input type="number" name="markup" min="0" max="1000" step=".01"
+              defaultValue={item?.markup_bps == null ? '' : item.markup_bps / 100} />
+              <small>Used if there is no effective standard fee.</small></label>
+            <label className="billing-check"><input type="checkbox" name="track_stock" defaultChecked={item?.track_stock} /> Track inventory</label>
+          </>}
         </div>
+        {kind === 'bundle' && <div className="billing-stack">
+          <h3>Bundle components</h3><p>Each component keeps its own price and expands onto the invoice.</p>
+          {components.map((part, i) => <div className="billing-inline" key={i}>
+            <label>Component {i + 1}<select value={part.item_id} required onChange={e =>
+              setComponents(rows => rows.map((row, index) => index === i ? { ...row, item_id: e.target.value } : row))}>
+              <option value="">Select an item</option>{items.filter(row => row.id !== item?.id && row.kind !== 'bundle' && (row.active || row.id === part.item_id))
+                .map(row => <option key={row.id} value={row.id}>{row.code} · {row.description}</option>)}</select></label>
+            <label>Quantity<input type="number" min="1" max="999" required value={part.quantity || ''}
+              onChange={e => setComponents(rows => rows.map((row, index) => index === i ? { ...row, quantity: Number(e.target.value) } : row))} /></label>
+            <button type="button" className="btn" onClick={() => setComponents(rows => rows.filter((_, index) => index !== i))}>Remove</button>
+          </div>)}
+          <div><button type="button" className="btn" disabled={components.length >= 20}
+            onClick={() => setComponents(rows => [...rows, { item_id: '', quantity: 1 }])}>Add component</button></div>
+        </div>}
         <div className="detail-actions"><button className="btn" type="button" onClick={() => setEditing(false)}>Cancel</button>
           <button className="btn primary" disabled={busy}>Save item</button></div>
       </form>
     </section>}
     {item && !editing && <section className="panel detail-panel">
       <div className="panel-head"><div><h2>{item.description}</h2><p>{item.code} · Fee history</p></div>
-        {manage && <div className="billing-inline"><button className="btn" onClick={() => setEditing(true)}>Edit item</button>
+        {manage && <div className="billing-inline"><button className="btn" onClick={() => {
+          setKind(item.kind); setComponents(item.components); setEditing(true);
+        }}>Edit item</button>
           <button className="btn" disabled={busy} onClick={() => void mutate(() => api('catalog/' + item.id, 'PUT', {
-            ...item, active: !item.active,
+            ...item, components: undefined, active: !item.active,
           }), item.active ? 'Catalog item retired.' : 'Catalog item reactivated.')}>{item.active ? 'Retire' : 'Reactivate'}</button></div>}</div>
-      <div className="table-scroll"><table><thead><tr><th>Fee level</th><th>Effective date</th><th>Unit price</th><th>Minimum</th><th>Dispensing</th><th>Discount</th><th>Tax</th></tr></thead>
+      {item.components.length > 0 && <ul className="detail-form">{item.components.map(part =>
+        <li key={part.item_id}>{part.quantity} × {items.find(row => row.id === part.item_id)?.description}</li>)}</ul>}
+      {item.components.length === 0 && <div className="table-scroll"><table><thead><tr><th>Fee level</th><th>Effective date</th><th>Unit price</th><th>Minimum</th><th>Dispensing</th><th>Discount</th><th>Tax</th></tr></thead>
         <tbody>{item.fees.map(fee => <tr key={fee.id}><td>{levelLabel(fee.level)}</td><td>{fee.effective_on}</td>
           <td>{money(fee.unit_price_minor, clinic.currency)}</td><td>{money(fee.minimum_minor, clinic.currency)}</td>
-          <td>{money(fee.dispensing_minor, clinic.currency)}</td><td>{fee.discount_bps / 100}%</td><td>{fee.tax_bps / 100}%</td></tr>)}</tbody></table></div>
-      {manage && <form key={item.id} className="detail-form" onSubmit={e => {
+          <td>{money(fee.dispensing_minor, clinic.currency)}</td><td>{fee.discount_bps / 100}%</td><td>{fee.tax_bps / 100}%</td></tr>)}</tbody></table></div>}
+      {manage && item.components.length === 0 && <form key={item.id} className="detail-form" onSubmit={e => {
         const data = formData(e);
         const form = e.currentTarget;
         void mutate(async () => {
@@ -155,8 +218,8 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
   const editable = editing && ready;
   const preview = lines.flatMap(line => {
     const row = catalog.find(item => item.id === line.item_id);
-    const fee = row && effective(row, level, clinic.today);
-    return row && fee ? [{ ...line, price: { ...fee, code: row.code, description: row.description, tax_category: row.tax_category } }] : [];
+    const price = row && catalogPrice(row, catalog, level, clinic.today);
+    return price ? [{ ...line, price }] : [];
   });
   useEffect(() => {
     let current = true;
@@ -291,6 +354,8 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, tax
     <Alert error={error} />
     {!!charges.length && <div className="table-scroll"><table><thead><tr><th>Charge / source</th><th>Quantity</th><th>Amount</th>{editable && <th>Correction</th>}</tr></thead>
       <tbody>{charges.map(row => <tr key={row.id}><td>{row.price.description}<PriceSource price={row.price} />
+        {row.price.components?.map(part => <small className="price-source" key={part.item_id}>
+          {row.quantity * part.quantity} × {part.price.description}</small>)}
         {row.estimate_version && <small className="price-source">Estimate v{row.estimate_version}
           {can(user, 'estimate.read') && row.estimate_version !== approved?.version && ' · No longer current'}</small>}</td>
         <td>{row.quantity}</td><td>{money(amount(row.price, row.quantity, { taxExempt: tax_exempt }).total_minor, clinic.currency)}

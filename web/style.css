@@ -89,6 +89,14 @@ h3 { font-size: 15px; }
 .metric-icon, .pet-icon { display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; flex: none; }
 .metric strong { font-size: 28px; letter-spacing: -.05em; line-height: 1.1; margin-top: 4px; }
 .metric > span { color: var(--muted); font-size: 13px; font-weight: 600; }
+.dashboard-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); }
+.metric .dashboard-unavailable { font-size: 16px; letter-spacing: -.01em; line-height: 1.5; }
+.reports-page .page-head { margin-bottom: 0; }
+.report-nav .btn[aria-current="page"] { border-color: var(--green); }
+.reports-page .report-filter, .reports-page .report-email-fields { align-items: end; }
+.report-period { font-size: 13px; }
+.report-email summary { cursor: pointer; padding: 16px 19px; font-weight: 680; }
+.report-email summary .badge { margin-left: 8px; }
 .tone-neutral, .pet-icon { background: var(--soft); color: var(--green); }
 .tone-blue, .pet-cat { background: #e6f0f6; color: #2e5870; }
 .tone-violet, .pet-rabbit { background: #efeaf8; color: #604283; }
@@ -233,11 +241,20 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .visit-vitals { border: 1px solid var(--line); border-radius: 8px; margin: 0; min-width: 0; padding: 9px 12px; }
 .visit-vitals legend { font-weight: 750; padding: 0 5px; }
 .visit-vitals .weight-warning { border-color: #a7482f; background: #fff2ee; }
+.addendum-body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .detail-panel .panel-head { border-bottom: 1px solid var(--line); }
 .detail-form { padding: 15px 19px; }
 .soap-grid { margin-top: 13px; }
 .note-state { background: #f4f0e6; color: #664d1a; }
 .note-state.signed { color: #225c3a; background: #e5f2e8; }
+.signed-note .note-toolbar { justify-content: space-between; gap: 12px 16px; margin-bottom: 16px; }
+.note-signature { display: flex; align-items: flex-start; flex: 1 1 440px; gap: 8px; padding: 10px 12px; border-radius: 8px; background: var(--soft); color: #225c3a; font-size: 13px; line-height: 1.45; }
+.note-signature svg { flex: none; }
+.signed-note :is(input[readonly], textarea[readonly], select:disabled) { border-color: transparent; background: #edf1ed; color: #314b3d; opacity: 1; }
+.signed-note input[readonly][type="number"] { appearance: textfield; }
+.signed-note input[readonly]::-webkit-inner-spin-button { appearance: none; }
+.signed-note select:disabled { appearance: none; }
+.signed-note textarea[readonly] { resize: none; }
 .invoice-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .billing-stack { display: grid; gap: 16px; min-width: 0; }
 .billing-fields, .estimate-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); align-items: end; }

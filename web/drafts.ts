@@ -1,18 +1,19 @@
 import { useEffect } from 'react';
 
-export function readDraft<T>(key: string): T | undefined {
+export function readDraft<T>(key: string, durable = false): T | undefined {
   try {
-    const value = sessionStorage.getItem(key);
+    const value = (durable ? localStorage : sessionStorage).getItem(key);
     return value ? JSON.parse(value) as T : undefined;
   } catch {
     return undefined;
   }
 }
 
-export function writeDraft(key: string, value?: unknown) {
+export function writeDraft(key: string, value?: unknown, durable = false) {
   try {
-    if (value === undefined) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, JSON.stringify(value));
+    const storage = durable ? localStorage : sessionStorage;
+    if (value === undefined) storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify(value));
     return true;
   } catch {
     return false;
@@ -20,29 +21,23 @@ export function writeDraft(key: string, value?: unknown) {
 }
 
 export function hasUserDrafts(userId: string) {
-  try {
-    const prefixes = ['ovc:soap:' + userId + ':', 'ovc:invoice:' + userId + ':'];
-    for (let i = 0; i < sessionStorage.length; i++) {
-      const key = sessionStorage.key(i);
-      if (key && prefixes.some(prefix => key.startsWith(prefix))) return true;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return false;
+  return draftKeys('ovc:' + userId + ':clinical:', true).length > 0 ||
+    draftKeys('ovc:soap:' + userId + ':').length > 0 || draftKeys('ovc:invoice:' + userId + ':').length > 0;
 }
 
 export function clearUserDrafts(userId: string) {
+  for (const key of draftKeys('ovc:' + userId + ':clinical:', true)) writeDraft(key, undefined, true);
+  for (const prefix of ['ovc:soap:' + userId + ':', 'ovc:invoice:' + userId + ':']) {
+    for (const key of draftKeys(prefix)) writeDraft(key);
+  }
+}
+
+export function draftKeys(prefix: string, durable = false) {
   try {
-    const prefixes = ['ovc:soap:' + userId + ':', 'ovc:invoice:' + userId + ':'];
-    for (let i = sessionStorage.length - 1; i >= 0; i--) {
-      const key = sessionStorage.key(i);
-      if (key && prefixes.some(prefix => key.startsWith(prefix))) {
-        sessionStorage.removeItem(key);
-      }
-    }
+    const storage = durable ? localStorage : sessionStorage;
+    return Object.keys(storage).filter(key => key.startsWith(prefix));
   } catch {
-    // ignore storage errors
+    return [];
   }
 }
 
@@ -54,7 +49,7 @@ export function confirmNavigation() {
 
 export function confirmSignOut(userId: string) {
   if (!navigationWarning && !hasUserDrafts(userId)) return true;
-  return window.confirm('Signing out will discard unsaved drafts in this tab. Sign out anyway?');
+  return window.confirm('Signing out will discard unsaved drafts for your account in this browser. Sign out anyway?');
 }
 
 export function useNavigationWarning(dirty: boolean, message: string) {

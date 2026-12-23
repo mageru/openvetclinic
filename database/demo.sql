@@ -12,7 +12,11 @@ SELECT l.tenant_id,l.id,s.code,s.description,s.kind,s.category,s.unit
 FROM identity.location l CROSS JOIN (VALUES
   ('EXAM', 'Wellness examination', 'service', 'Preventive care', 'visit'),
   ('LAB-CBC', 'Complete blood count', 'service', 'Diagnostics', 'test'),
-  ('FLEA', 'Flea prevention', 'product', 'Pharmacy', 'dose')
+  ('FLEA', 'Flea prevention', 'product', 'Pharmacy', 'dose'),
+  ('RABIES-1Y', 'Rabies vaccine (1 year)', 'product', 'Vaccines', 'dose'),
+  ('RABIES-3Y', 'Rabies vaccine (3 years)', 'product', 'Vaccines', 'dose'),
+  ('DHPP', 'Canine DHPP vaccine', 'product', 'Vaccines', 'dose'),
+  ('DENTAL-CLEAN', 'Dental cleaning', 'service', 'Dental', 'procedure')
 ) s(code,description,kind,category,unit)
 WHERE l.id='00000000-0000-4000-8000-000000000002'
 ON CONFLICT DO NOTHING;
@@ -23,7 +27,11 @@ FROM billing.catalog_item i JOIN (VALUES
   ('EXAM','after_hours',9000,0,0,0),
   ('EXAM','shelter',6500,0,1000,0),
   ('LAB-CBC','standard',4200,0,0,0),
-  ('FLEA','standard',2400,300,0,750)
+  ('FLEA','standard',2400,300,0,750),
+  ('RABIES-1Y','standard',3200,0,0,0),
+  ('RABIES-3Y','standard',5200,0,0,0),
+  ('DHPP','standard',3800,0,0,0),
+  ('DENTAL-CLEAN','standard',34900,0,0,0)
 ) s(code,level,price,dispensing,discount,tax) USING (code)
 WHERE i.tenant_id='00000000-0000-4000-8000-000000000001'
   AND i.location_id='00000000-0000-4000-8000-000000000002'
@@ -193,4 +201,35 @@ SELECT d.tenant_id, d.id,
   d.today, d.today + 1, 'cleaning', 'Deep sanitization cycle',
   '00000000-0000-4000-8000-000000000009'::uuid
 FROM demo d
+ON CONFLICT DO NOTHING;
+
+INSERT INTO scheduling.recall_rule
+  (tenant_id,location_id,catalog_item_id,name,interval_months,email,sms,postcard,template)
+SELECT i.tenant_id,i.location_id,i.id,r.name,r.months,false,false,true,
+  '{pet} is due for {service} on {due_date}. Contact {clinic} to schedule.'
+FROM billing.catalog_item i JOIN (VALUES
+  ('RABIES-1Y','Rabies booster (1 year)',12), ('RABIES-3Y','Rabies booster (3 years)',36),
+  ('DHPP','DHPP booster',12), ('DENTAL-CLEAN','Dental cleaning follow-up',12)
+) r(code,name,months) USING (code)
+WHERE (i.tenant_id,i.location_id)=('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002')
+ON CONFLICT (tenant_id,location_id,catalog_item_id) DO NOTHING;
+
+INSERT INTO clinical.vaccination
+  (tenant_id,location_id,id,patient_id,catalog_item_id,vaccine_name,antigen,manufacturer,lot_number,
+    expiration_date,dose,route,site,administered_on,due_on,administered_by)
+SELECT i.tenant_id,i.location_id,'00000000-0000-4000-8000-000000000201',
+  '00000000-0000-4000-8000-000000000021',i.id,i.description,'Rabies','Example Veterinary Biologics','RB-1027',
+  (d.due_on - interval '1 month')::date,'1 mL','Subcutaneous','Right hind leg',
+  (d.due_on - interval '12 months')::date,d.due_on,'00000000-0000-4000-8000-000000000003'
+FROM billing.catalog_item i JOIN identity.location l ON (l.tenant_id,l.id)=(i.tenant_id,i.location_id)
+CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE l.time_zone)::date + 7 AS due_on) d
+WHERE (i.tenant_id,i.location_id,i.code)=('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','RABIES-1Y')
+ON CONFLICT DO NOTHING;
+
+INSERT INTO scheduling.patient_recall (tenant_id,location_id,id,patient_id,rule_id,catalog_item_id,vaccination_id,title,due_on,created_by)
+SELECT v.tenant_id,v.location_id,'00000000-0000-4000-8000-000000000202',
+  v.patient_id,r.id,v.catalog_item_id,v.id,r.name,v.due_on,v.administered_by
+FROM clinical.vaccination v
+JOIN scheduling.recall_rule r ON (r.tenant_id,r.location_id,r.catalog_item_id)=(v.tenant_id,v.location_id,v.catalog_item_id)
+WHERE (v.tenant_id,v.location_id,v.id)=('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000201')
 ON CONFLICT DO NOTHING;

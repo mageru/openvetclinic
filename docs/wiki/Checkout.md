@@ -9,6 +9,8 @@ When the visit is in **Ready to pay**, select **Checkout**. You need billing wri
 3. To use an available [client deposit or other account credit](Clients-and-Pets#account--ledger), select **Apply credit**. Credit applied cannot exceed the available credit, and total payments cannot exceed the invoice total. To post without collecting anything, remove all rows in split-payment mode and select **Post invoice**. A zero-total invoice can be closed with **Close without payment**.
 4. If prompted about an unsigned SOAP note, return to **Visit notes** or confirm that you want to continue. Posting the invoice moves the visit to **Checked out**, even if a balance remains.
 
+Configured bundles appear as separate component lines on the receipt. Tracked stock is deducted when you record a draft charge, not when you post its invoice. If a vaccine charge matches an administration that already used tracked stock for the visit, the app does not deduct that stock again.
+
 Record cash, check, external terminal or hosted card payments, and gift cards only after receiving them outside OpenVetClinic. The app does not process payments or external refunds. Never enter card numbers or other card details.
 
 ## Review the receipt or correct a posted invoice

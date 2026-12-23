@@ -4,9 +4,9 @@ These are the default permissions. Accounting can look up clients and pets but c
 
 | Role | Edit clients/pets | Book and reschedule | SOAP notes | Billing | Team and branding |
 | --- | --- | --- | --- | --- | --- |
-| Admin | Yes | Yes | Read, edit, sign | Read, record payments and deposits, override, correct, and reconcile | Manage |
+| Admin | Yes | Yes | Read, edit drafts, sign notes and addenda, manage templates | Read, record payments and deposits, override, correct, and reconcile | Manage |
 | Practice Manager | Yes | Yes | Read | Read, record payments and deposits, override, correct, and reconcile | Manage, except Admin accounts |
-| Veterinarian (DVM) | Yes | Yes | Read, edit, sign | Read | — |
+| Veterinarian (DVM) | Yes | Yes | Read, edit drafts, sign notes and addenda | Read | — |
 | Veterinary Technician | Yes | — | Read and edit drafts | — | — |
 | Receptionist / CSR | Yes | Yes | — | Read and record payments and deposits | — |
 | Kennel / Boarding Staff | — | — | — | — | — |
@@ -20,4 +20,8 @@ These are the default permissions. Accounting can look up clients and pets but c
 | `billing.refund` | Record refunds, issue credit notes, and void invoices |
 | `billing.reconcile` | View daily tender totals and record end-of-day reconciliation |
 
+Accounting can view and export financial reports, but cannot post or correct invoices or perform end-of-day reconciliation.
+
 The role alone does not make a status action available: the current appointment or note state also matters. Admins and practice managers can review the in-app permissions matrix in [Team & roles](Team-and-Roles).
+
+For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and its signed addenda, and `clinical.write` permits saving drafts. Signing a note or appending a signed addendum requires both `clinical.write` and `clinical.sign`. Managing location- and visit-type templates requires `clinical.templates.manage` (Admin only by default). No permission allows editing a signed note or addendum.
