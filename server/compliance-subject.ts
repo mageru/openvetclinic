@@ -86,11 +86,12 @@ export async function retentionExceptions(db: PoolClient, clientId: string) {
       SELECT v.tenant_id,v.location_id,v.id,v.patient_id,v.opened_at
       FROM clinical.visit v JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
       WHERE (a.tenant_id,a.client_id)=($1,$2)
-    ), last_visits AS (
-      SELECT v.patient_id,max(v.opened_at) AS last_visit FROM clinical.visit v
-      WHERE v.tenant_id=$1 AND (v.patient_id IN (SELECT patient_id FROM subject_visits)
-        OR v.patient_id IN (SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2)))
-      GROUP BY v.patient_id
+    ), subject_lab_orders AS (
+      SELECT o.* FROM clinical.lab_order o
+      JOIN registry.patient p ON (p.tenant_id,p.id)=(o.tenant_id,o.patient_id)
+      LEFT JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(o.tenant_id,o.location_id,o.visit_id)
+      LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(o.tenant_id,o.location_id,COALESCE(v.appointment_id,o.appointment_id))
+      WHERE o.tenant_id=$1 AND COALESCE(a.client_id,${ownerAt('p', 'o.ordered_at')})=$2
     ), medical AS (
       SELECT v.location_id,v.patient_id,v.opened_at AS record_at,false AS immutable FROM subject_visits v
       UNION ALL SELECT v.location_id,v.patient_id,n.updated_at,n.signed_at IS NOT NULL FROM subject_visits v
@@ -106,6 +107,30 @@ export async function retentionExceptions(db: PoolClient, clientId: string) {
       UNION ALL SELECT r.location_id,r.patient_id,r.created_at,true FROM clinical.prescription r
         JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.patient_id)
         WHERE r.tenant_id=$1 AND ${ownerAt('p', 'r.created_at')}=$2
+      UNION ALL SELECT e.location_id,e.patient_id,e.occurred_on::timestamp AT TIME ZONE l.time_zone,false
+        FROM clinical.chart_entry e
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(e.tenant_id,e.patient_id)
+        JOIN identity.location l ON (l.tenant_id,l.id)=(e.tenant_id,e.location_id)
+        LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(e.tenant_id,e.location_id,e.appointment_id)
+        WHERE e.tenant_id=$1 AND COALESCE(a.client_id,
+          ${ownerAt('p', 'LEAST(e.created_at,e.occurred_on::timestamp AT TIME ZONE l.time_zone)')})=$2
+      UNION ALL SELECT f.location_id,f.patient_id,f.created_at,false
+        FROM clinical.attachment f
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(f.tenant_id,f.patient_id)
+        LEFT JOIN clinical.lab_order o ON (o.tenant_id,o.location_id,o.id)=(f.tenant_id,f.location_id,f.lab_order_id)
+        LEFT JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(f.tenant_id,f.location_id,COALESCE(f.visit_id,o.visit_id))
+        LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=
+          (f.tenant_id,f.location_id,COALESCE(v.appointment_id,f.appointment_id,o.appointment_id))
+        WHERE f.tenant_id=$1 AND COALESCE(a.client_id,${ownerAt('p', 'COALESCE(o.ordered_at,f.created_at)')})=$2
+      UNION ALL SELECT o.location_id,o.patient_id,COALESCE(o.resulted_at,o.ordered_at),false FROM subject_lab_orders o
+      UNION ALL SELECT r.location_id,r.patient_id,r.observed_at,false FROM subject_lab_orders o
+        JOIN clinical.lab_result r ON (r.tenant_id,r.location_id,r.order_id)=(o.tenant_id,o.location_id,o.id)
+      UNION ALL SELECT f.location_id,o.patient_id,f.logged_at,false FROM subject_lab_orders o
+        JOIN clinical.lab_followup f ON (f.tenant_id,f.location_id,f.order_id)=(o.tenant_id,o.location_id,o.id)
+    ), last_visits AS (
+      SELECT v.patient_id,max(v.opened_at) AS last_visit FROM clinical.visit v
+      WHERE v.tenant_id=$1 AND v.patient_id IN (SELECT patient_id FROM medical)
+      GROUP BY v.patient_id
     ), ledger AS (
       SELECT location_id,posted_at AS record_at FROM billing.invoice_account WHERE (tenant_id,client_id)=($1,$2)
       UNION ALL SELECT p.location_id,p.recorded_at FROM billing.payment p

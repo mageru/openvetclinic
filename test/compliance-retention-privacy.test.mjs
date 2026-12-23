@@ -274,6 +274,36 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       assert.deepEqual(result.retained_exceptions, []);
     });
 
+    await t.test('recent chart entries, attachments and labs without visits are reported and preserved', async () => {
+      for (const kind of ['chart', 'attachment', 'lab']) {
+        const { rows: [owner] } = await db.query(`INSERT INTO registry.client (tenant_id,name)
+          VALUES ($1,$2) RETURNING id`, [client.tenant_id, 'Standalone ' + kind]);
+        const { rows: [pet] } = await db.query(`INSERT INTO registry.patient (tenant_id,client_id,name,species)
+          VALUES ($1,$2,'Standalone Patient','Dog') RETURNING id`, [client.tenant_id, owner.id]);
+        const params = [client.tenant_id, location, pet.id, vet.id];
+        if (kind === 'chart') await db.query(`INSERT INTO clinical.chart_entry
+          (tenant_id,location_id,patient_id,kind,title,occurred_on,author_id)
+          VALUES ($1,$2,$3,'allergy','Recent allergy',current_date,$4),
+            ($1,$2,$3,'allergy','Expired entry',current_date-10000,$4)`, params);
+        if (kind === 'attachment') await db.query(`INSERT INTO clinical.attachment
+          (tenant_id,location_id,patient_id,category,title,file_name,mime_type,size_bytes,content_base64,uploaded_by,uploaded_by_name)
+          VALUES ($1,$2,$3,'photo','Recent attachment','photo.png','image/png',1,'AA==',$4,'Attending')`, params);
+        if (kind === 'lab') await db.query(`WITH lab AS (
+          INSERT INTO clinical.lab_order (tenant_id,location_id,patient_id,ordered_by,assigned_doctor_id,
+            destination_type,provider_name,panel_code,panel_name)
+          VALUES ($1,$2,$3,$4,$4,'in_house','Clinic','CBC','Complete Blood Count') RETURNING id
+        ) INSERT INTO clinical.lab_result (tenant_id,location_id,patient_id,order_id,analyte_code,analyte_name,value_text,flag,recorded_by)
+          SELECT $1,$2,$3,id,'WBC','White blood cells','Normal','normal',$4 FROM lab`, params);
+        const req = await call(manager, privacy, 201, 'POST', { client_id: owner.id, request_type: 'deletion', regulation: 'gdpr' });
+        const result = await call(manager, privacy + '/' + req.id + '/execute-deletion', 200, 'POST');
+        assert.equal(result.status, 'partially_fulfilled', kind);
+        assert.deepEqual(result.retained_exceptions.map(({ category, count, immutable_count }) => [category, count, immutable_count]),
+          [['medical_records', kind === 'lab' ? 2 : 1, 0]], kind);
+        const table = { chart: 'chart_entry', attachment: 'attachment', lab: 'lab_result' }[kind];
+        assert.ok((await db.query(`SELECT id FROM clinical.${table} WHERE patient_id=$1`, [pet.id])).rowCount, kind);
+      }
+    });
+
     await t.test('a vaccination entered after transfer belongs to the owner on its administration date', async () => {
       const { rows: [former, current] } = await db.query(`INSERT INTO registry.client (tenant_id,name)
         VALUES ($1,'Former Owner'),($1,'Current Owner') RETURNING id`, [client.tenant_id]);
