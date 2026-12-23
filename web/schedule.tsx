@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
-import { api, ApiError, can, errorText, formatDay, formatTime, labels, seriesApi } from './api.js';
+import { api, ApiError, can, errorText, formatDay, formatTime, labels, money, seriesApi } from './api.js';
 import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, AuthUser, BookingInput, Client, Clinic, ClinicSettingsResponse, Patient, ProcedureInput, RescheduleInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
 import { AttendanceWorkspace } from './attendance.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
@@ -38,6 +38,7 @@ function AppointmentDetails({ appointment: a, clinic }: { appointment: Appointme
     {(a.is_telemedicine || a.video_link) && <span className="badge">Video visit</span>}
     {a.video_link && <a href={a.video_link} target="_blank" rel="noreferrer">Join video visit</a>}
     {a.booked_online && <span className="badge">Booked online</span>}
+    {a.deposit_required_cents > 0 && <small>Deposit required: {money(a.deposit_required_cents, clinic.currency)}</small>}
     {a.series_id && <span className="badge" title={a.occurrence_index ? 'Occurrence ' + a.occurrence_index : undefined}>Series</span>}
     {window && <small>{window}</small>}
     {a.fasting_hours != null && <small>Fasting: {a.fasting_hours} hours</small>}

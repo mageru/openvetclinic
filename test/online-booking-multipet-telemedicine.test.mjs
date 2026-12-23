@@ -5,6 +5,9 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
 
 const addDays = (day, days) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
 
@@ -293,5 +296,24 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
     await admin.query('DROP DATABASE IF EXISTS ' + database + ' WITH (FORCE)');
     await admin.end();
+  }
+});
+
+test('staff schedule shows the required deposit alongside the online booking badge', async () => {
+  const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false } });
+  try {
+    const { Schedule } = await vite.ssrLoadModule('/web/schedule.tsx');
+    const day = '2026-11-01';
+    const clinic = { today: day, location: 'Main Clinic', time_zone: 'America/Chicago', currency: 'USD', doctors: [], technicians: [], types: [] };
+    const row = { id: 'deposit-visit', patient: 'Oak', starts_at: day + 'T16:00:00Z', local_date: day,
+      status: 'booked', provider: 'Dr. Smith', client: 'Client', type: 'Exam', species: 'Dog', booked_online: true };
+    const noop = () => {};
+    const render = deposit_required_cents => renderToStaticMarkup(createElement(Schedule, {
+      clinic, day, view: 'list', rows: [{ ...row, deposit_required_cents }], setDay: noop, setView: noop, book: noop, onChange: noop,
+    }));
+    assert.match(render(2500), /Booked online<\/span><small>Deposit required: \$25\.00<\/small>/);
+    assert.doesNotMatch(render(0), /Deposit required:/);
+  } finally {
+    await vite.close();
   }
 });
