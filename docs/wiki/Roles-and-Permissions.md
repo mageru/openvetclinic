@@ -30,15 +30,17 @@ The role alone does not make a status action available: the current appointment 
 | --- | --- | --- |
 | View the day and week calendars, series, waitlist, triage queue, attendance policy, and attendance history | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
 | Read clinic hours, closures, resources, and types via the settings API | Any of `appointments.read`, `schedules.read`, or `branding.manage` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
-| Open **Clinic settings** and edit hours, closures, rooms, equipment, and appointment types | Either `branding.manage` or `schedules.manage` | Admin, Practice Manager |
+| Open **Clinic settings** and edit hours, closures, rooms, equipment, and appointment types, including online booking rules and telemedicine | Either `branding.manage` or `schedules.manage` | Admin, Practice Manager |
 | Book or reschedule outside clinic hours or during a closure | Both `appointments.book` and `schedules.manage`; audited reason required | Admin, Practice Manager |
-| Book recurring visits, book or reschedule with procedure details, and manage waitlist entries and offers | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
+| Book or reschedule multi-pet or video visits, book recurring visits, add procedure details, and manage waitlist entries and offers | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
 | Cancel a series, register and update triage entries, and mark appointments canceled or no-show | `appointments.status` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
 | See vitals and triage notes when viewing the queue | `appointments.read` and `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
 | Edit per-type pre-op and fasting reminder rules or the attendance policy | `reminders.manage` | Admin |
 | Waive an assessed attendance fee | `appointments.status` and `billing.override` | Admin, Practice Manager |
 
 Staff shift overrides still require an audited reason but do not require `schedules.manage`. An override never allows overlapping room or equipment assignments. The triage chief complaint is visible to anyone who can view the queue. Viewing an attendance fee does not grant billing or waiver access. See [Schedule](Schedule) for the workflows.
+
+The [online booking flow](Online-Booking) does not grant staff scheduling permissions. Visit types and slots are public; confirming requires a verified guest code or a client portal session for the selected pets. Staff sessions and integration API keys do not replace those credentials.
 
 ### Boarding, grooming, and species lists
 
@@ -123,6 +125,30 @@ Booking access by itself does not expose intake answers or the communication log
 | Change survey settings; preview, draft, send, or resume marketing campaigns and view delivery outcomes | `reminders.manage` | Admin |
 
 Owners submit feedback or unsubscribe from marketing email using a signed link without staff or portal access. Staff access does not bypass contact, consent, or deceased-patient checks.
+
+## Integration management
+
+The [Integrations](Integrations) screen and `/api/v1/integrations/*` require `integrations.manage` (**Manage API keys & webhooks**). Admin has it by default; the default Practice Manager role does not. This permission allows staff to issue, rotate, and revoke API keys and to manage webhook subscriptions, signing secrets, and delivery retries. It does not substitute for a scoped API key on [public integration routes](API#public-integrations).
+
+## Compliance and privacy
+
+| Permission | Allows | Default roles |
+| --- | --- | --- |
+| `compliance.read` (**View compliance records**) | Open [Compliance & Privacy](Compliance-and-Privacy) and view its overview, checklist, policy, holds, incidents, and request records. | Admin, Practice Manager |
+| `compliance.manage` (**Manage compliance and privacy requests**) | Create or review checklist items, edit policy, place and release holds, report and review incidents, create privacy requests, generate subject-data JSON, or execute anonymization. | Admin, Practice Manager |
+
+Opening the workspace still requires `compliance.read`; the API separately gates management operations with `compliance.manage`. These are staff permissions, not public API key scopes.
+
+## Role tours and recovery
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| View contextual help and update personal [tour progress](Role-Tours) | Staff session; tours require access to their pages | All seven staff roles |
+| View Team Onboarding Progress | `staff.read` | Admin, Practice Manager |
+| View [Backups & Recovery](Backups-and-Recovery) and status | `compliance.read` | Admin, Practice Manager |
+| Start a manual backup or measured recovery drill | `compliance.manage` | Admin, Practice Manager |
+
+Admin and Practice Manager can browse other role tours when they have access to the required pages. Running a backup or drill does not grant access to restore or release the recovery hold; those are operator procedures outside the UI.
 
 ## Wellness plans, insurance, and CSV import
 

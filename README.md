@@ -32,6 +32,10 @@ For the reporting dashboard and Reports screens, see the [reporting screenshots]
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
 - **Vaccines & Preventive Care Recalls** — Patient vaccination history and veterinarian-signed vaccine or rabies PDF certificates; catalog-linked follow-up rules, staged email/SMS notices with consent checks, delivery history, and deduplicated postcard CSV exports.
 - **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across seven roles, including read-only Accounting and separate permissions for payment recording, billing overrides, refunds, and reconciliation; staff account management and customizable clinic branding.
+- **Public API & Webhooks** — In **Administration → Integrations**, admins issue, rotate, and revoke scoped API keys for `/api/v1/public/*`, and manage HMAC-SHA256-signed event webhooks with delivery logs and automatic or manual retries. See the [API reference](docs/wiki/API.md#public-integrations).
+- **Compliance & Privacy** — Admins and Practice Managers can review the pre-go-live checklist, configure retention, track legal holds and incidents, and handle audited JSON exports or client contact anonymization with retained-record exceptions. See the [Compliance & Privacy guide](docs/wiki/Compliance-and-Privacy.md).
+- **Help & Tour** — [Role-specific onboarding](docs/wiki/Role-Tours.md) for all seven staff roles, with page-level help, saved progress, and team tracking for authorized staff.
+- **Backups & Recovery** — [Logical backup and isolated restore drills](docs/wiki/Backups-and-Recovery.md) with measured RPO/RTO, record integrity checks, and a recovery hold until an operator reconciles delivery and payments.
 
 ## Screenshots
 
@@ -170,6 +174,8 @@ Staff can review requests from **Refill queue**. Refill approval uses the existi
 
 Select **Book an appointment online** on the sign-in page. Guests can book for up to 10 pets after verifying their email or mobile number. Signed-in portal clients can choose from their pets. Only the verified guest contact is saved. A required deposit is shown and recorded on the appointment; the app does not take payment during booking.
 
+See the [online booking guide](docs/wiki/Online-Booking.md) and [staff schedule guide](docs/wiki/Schedule.md#multi-pet-and-video-visits). A shared booking retains one primary patient for visit notes and checkout.
+
 In **Clinic settings → Appointment Types**, enable online booking for a visit type and set its providers, minimum notice, booking window, new-client policy, and deposit. Publish clinic hours and staff shifts before opening booking. Clients only see times that fit clinic hours, closures, working shifts, and required rooms, equipment, and assisting staff.
 
 Guest codes use the existing SMTP or Twilio settings below. Without a provider, codes are shown only in the loopback demo (never in production). Set the same randomly generated `ONLINE_BOOKING_CODE_SECRET` on all API instances in a deployed clinic so pending codes survive restarts and can be verified by any instance.
@@ -272,7 +278,7 @@ Posting an invoice checks out the visit even if the client still owes a balance.
 
 Staff record completed work directly; issuing a prescription does not record a dispense or transmit an order to a pharmacy. The dose calculator covers a limited set of drug/species references, not a full formulary. The controlled-drug CSV supports inspection preparation, but clinic-specific DEA and state compliance and filing procedures still need validation.
 
-Eligible inpatient treatments can add draft charges automatically. Invoiced catalog items can create preventive-care recalls when a rule applies. Generalized order fulfillment and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Eligible inpatient treatments can add draft charges automatically. Invoiced catalog items can create preventive-care recalls when a rule applies. Generalized order fulfillment and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 
@@ -280,6 +286,7 @@ Eligible inpatient treatments can add draft charges automatically. Invoiced cata
 |---|---|
 | [GitHub Wiki](https://github.com/mageru/openvetclinic/wiki) · [Source pages](docs/wiki/Home.md) | Current user and developer guides |
 | [Admin deployment and configuration](documentation/admin-deployment.md) | Packaging, deployment, PostgreSQL, email, and monitoring |
+| [Integrations guide](https://github.com/mageru/openvetclinic/wiki/Integrations) | Set up API keys and webhook subscriptions; inspect and retry deliveries |
 | [Client and pet CSV import runbook](documentation/clinic-csv-import.md) | File mapping, dry run, cutover, and recovery |
 | [Product requirements](documentation/requirements.md) | Draft product requirements and release priorities |
 | [Requirements progress](documentation/progress.md) | Implementation status against each requirement |

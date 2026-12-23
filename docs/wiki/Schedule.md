@@ -12,9 +12,15 @@ The app checks the whole slot against clinic hours, closures, staff shifts and b
 
 An active [inpatient admission](Inpatient) blocks cancellation. Discharge the patient first, then cancel from **Change status** if needed.
 
-When a pet changes owners, booked and confirmed appointments move to the new owner; visits already checked in or completed keep their original owner. Marking a patient deceased cancels future booked or confirmed visits and suppresses pending messages. You cannot book or reschedule a visit for a deceased patient. See [Clients & pets](Clients-and-Pets).
+When a pet changes owners, its single-pet booked and confirmed appointments follow it; checked-in or completed visits keep their original owner. On a shared visit with eligible pets remaining, the app can remove the transferred or deceased pet and keep the visit for the remaining household, replacing the primary pet if needed. Bereavement cancels future booked or confirmed visits for that pet when no eligible pet remains and suppresses pending messages for the pet. See [Clients & pets](Clients-and-Pets).
 
 After check-in, **Visit notes** opens the clinical workspace. If you have task access but not clinical record access, the appointment instead offers **Staff tasks** to assign and complete visit follow-ups without opening the chart. See [Clinical workflows](Clinical-Workflows) for the task queue and [Status board](Status-Board) for check-in through checkout.
+
+## Multi-pet and video visits
+
+In **Book appointment** or **Reschedule**, choose the primary pet, then select **Additional pets** from the same client record. A visit can include up to ten pets; deceased pets and pets with overlapping appointments cannot be booked. The same selection works for recurring bookings. Schedule and the client portal list all booked pets, but visit notes and checkout still use the primary pet.
+
+Choose a telemedicine visit type to enter an optional HTTPS **Video link**; otherwise, new telemedicine bookings receive a generated link. Use the meeting link from the schedule. The external video service hosts the call.
 
 ## Calendar views
 
@@ -33,7 +39,7 @@ Open **Clinic settings** in the sidebar with either `branding.manage` or `schedu
 | **Opening Hours** | Set regular local opening and closing times or mark a weekday closed. |
 | **Holidays & Closures** | Add or remove a full-day or timed closure with a reason. Adding a closure flags overlapping booked or confirmed visits without canceling or moving them. Reschedule flagged visits or use **Dismiss review** to clear a flag without changing the booking. |
 | **Rooms & Equipment** | Add or edit resources, choose their kind and category, or mark them inactive to prevent new assignments. |
-| **Appointment Types** | Set default duration, color, provider role, assisting technician and procedure options, and required room category and equipment. |
+| **Appointment Types** | Set default duration, color, provider role, assisting technician and procedure options, required rooms and equipment, telemedicine, and [online booking rules](Online-Booking#configure-online-availability). |
 | **Species and breeds** | With `branding.manage`, manage clinic-wide [patient form suggestions](Clients-and-Pets#species-and-breeds). |
 
 ## Review portal appointment requests

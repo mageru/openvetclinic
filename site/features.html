@@ -47,7 +47,7 @@
           <div class="workflow-copy">
             <p class="eyebrow"><span class="figure-index">01</span> Front desk</p>
             <h2 id="schedule-title">Scheduling &amp; reminders</h2>
-            <p>Book and reschedule visits from the day list or provider columns. Assign doctors and technicians with overlap and shift checks, and send consent-based email or SMS reminders when a provider is configured.</p>
+            <p>Book and reschedule visits from the day list or provider columns. Schedule multiple pets from one household, open video visit links, and assign doctors and technicians with overlap and shift checks. Send consent-based email or SMS reminders when a provider is configured.</p>
             <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Schedule">Read the schedule guide <span aria-hidden="true">↗</span></a>
           </div>
           <a class="snapshot" href="./screenshots/schedule.png" aria-label="View full-size day schedule screenshot">
@@ -158,6 +158,16 @@
           </div>
         </section>
 
+        <section class="workflow-row feature-row" aria-labelledby="online-booking-title">
+          <div class="workflow-copy">
+            <p class="eyebrow">Client self-service</p>
+            <h2 id="online-booking-title">Online booking &amp; video visits</h2>
+            <p>Clients can book an available time from a phone with an email or SMS code or an existing portal session. Clinics control which visit types and providers appear, how far ahead clients can book, and whether new clients can book. Clients can include several pets from their household.</p>
+            <p>Confirmation shows any required deposit without charging it and provides an HTTPS link for video visits. The external video provider hosts the call.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Online-Booking">Read the online booking guide <span aria-hidden="true">↗</span></a>
+          </div>
+        </section>
+
         <section class="workflow-row feature-row" aria-labelledby="outreach-title">
           <div class="workflow-copy">
             <p class="eyebrow">Client outreach</p>
@@ -180,6 +190,45 @@
           <a class="snapshot" href="./screenshots/staff-roster.png" aria-label="View full-size staff roster screenshot">
             <img src="./screenshots/staff-roster.png" width="1480" height="900" loading="lazy" alt="Weekly staff roster with shift blocks and credential expiration alerts.">
           </a>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="integrations-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">11</span> Integrations</p>
+            <h2 id="integrations-title">Public API &amp; webhooks</h2>
+            <p>Issue scoped API keys for external tools and rotate or revoke them in Administration → Integrations. Subscribe a receiver to selected clinic events with signed HTTPS webhooks, delivery logs, and automatic or manual retries.</p>
+            <div class="feature-guides">
+              <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Integrations">Integration setup guide <span aria-hidden="true">↗</span></a>
+              <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/API#public-integrations">Public API reference <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="compliance-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">12</span> Clinic governance</p>
+            <h2 id="compliance-title">Compliance &amp; Privacy</h2>
+            <p>Review a pre-go-live checklist, record local retention policies, place legal holds, and review incidents. Authorized staff can generate audited subject-data JSON exports or anonymize client contact data while preserving required records.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Compliance-and-Privacy">Read the compliance guide <span aria-hidden="true">↗</span></a>
+          </div>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="tours-title">
+          <div class="workflow-copy">
+            <p class="eyebrow">Staff onboarding</p>
+            <h2 id="tours-title">Guided role tours</h2>
+            <p>Help &amp; Tour gives staff tips for the page they are on and guides all seven roles through their workflows. Staff can resume saved progress, and authorized leaders can see how onboarding is going.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Role-Tours">Read the role tours guide <span aria-hidden="true">↗</span></a>
+          </div>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="recovery-title">
+          <div class="workflow-copy">
+            <p class="eyebrow">Clinic operations</p>
+            <h2 id="recovery-title">Backups &amp; Recovery</h2>
+            <p>Run a logical backup or rehearse a restore in an isolated database. The drill measures recovery time and potential data loss, checks restored records and attachments, and tests the hold that prevents duplicate delivery and billing.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Backups-and-Recovery">Read the recovery guide <span aria-hidden="true">↗</span></a>
+          </div>
         </section>
       </div>
 

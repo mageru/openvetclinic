@@ -26,6 +26,8 @@ flowchart LR
     Owners["Pet owners"] --> Portal["Mobile portal and requests (demo)"]
     StaffWeb -->|"HTTPS REST / SSE"| API["NestJS API"]
     Portal -->|"HTTPS REST"| API
+    IntegrationClient["External integration client"] -->|"Scoped API key over HTTPS"| API
+    API -->|"Signed outbound event POST"| IntegrationReceiver["External webhook receiver"]
     Owners -->|"Expiring discharge link (demo)"| API
     API <-->|"OIDC"| IdP["Staff identity provider"]
     API <-->|"SQL and LISTEN/NOTIFY"| DB[("PostgreSQL")]
@@ -71,7 +73,7 @@ flowchart LR
 |---|---|---|
 | Identity and clinic admin / `identity` | Clinic and location settings, staff profiles and credentials, role grants, room/resource catalog | Actor and scope resolution, authorization checks, settings |
 | Clients and patients / `registry` | Expanded profiles, household roles, patient identity and lifecycle, duplicate merges, ownership and sympathy card history | Patient summary, contact and tag search; transactional booking and message updates on transfer or death |
-| Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
+| Scheduling / `scheduling` | Appointment types, provider shifts, staff and online bookings, multi-pet visits, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
 | Client portal / `portal` | Client magic links, household sessions, appointment requests | Household record summary and request actions; staff can link appointments or decline requests |
 | Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, consent forms and PDF archives, discharge instructions and delivery, vitals, dental charts, anesthesia records and timed observations, lab orders and review, prescriptions, controlled-drug bottle ledger, vaccines, staff tasks, attachments | Chart, doctor results queue, and clinical action commands, on-demand record export, dose checks, issuance, labels and controlled-drug attestation; structured dental, anesthesia, and vaccination records for missed-charge review; `ClinicalActionRecorded` |
 | Inpatient / `inpatient` | Admissions, cage assignments, recurring orders, and hourly treatment entries | Requires an open checked-in visit; coordinates boarding blocks, draft charges, and board notifications in PostgreSQL transactions |
@@ -79,7 +81,8 @@ flowchart LR
 | Billing / `billing` | Catalog and bundle components, price levels, estimates, provider-attributed draft charges and invoice lines, invoices, taxes, payments, credits, refunds, statements and collections history | Component price snapshots; estimate, charge, checkout, allocation and reconciliation commands; missed-charge detection and line attribution for financial reporting; receivables aging and collections |
 | Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
 | Client outreach / `clinical` and `registry` | SMS threads and templates, visit surveys, marketing campaigns and channel consent | Staff inbox, signed feedback and unsubscribe forms, and resumable sends with recipient outcomes |
-| Integrations / `integrations` | Provider adapters, external IDs, inbound receipt/dedupe, import staging | Payment, messaging, lab and accounting adapters; provider events normalized into domain commands |
+| Integrations / `integrations` | Implemented: scoped key metadata, webhook subscriptions and delivery queue. Broader adapter boundary: external IDs and inbound receipt/dedupe. | Versioned public REST, staff management, and signed outbound domain events (AD-5); provider adapters are separate. |
+| Compliance / `compliance` | Retention policy, checklist, legal holds, incidents, and privacy requests | Staff compliance overview, subject-data export, and hold-checked anonymization (AD-8, NF-6, NF-7) |
 | Reporting / `reporting` | Read models and export jobs | Clinic dashboards and authorized reports; no transactional writes |
 | Audit / `audit` | Access, clinical, financial, inventory and permission history | Append and authorized read/export; no edit/delete API |
 
@@ -134,7 +137,7 @@ flowchart LR
 - Modules own their writes. Call typed in-process commands for synchronous work, passing a shared transaction context when consistency is required. Do not write another module's tables directly; chart composition and reporting can use explicitly published read contracts.
 - Keep an infrastructure outbox alongside authoritative writes. Commit event ID, tenant scope, schema version, aggregate ID and minimal payload in the same transaction. A worker dispatcher enqueues handlers, tracks delivery and retries with backoff; handlers deduplicate by event ID and use provider idempotency keys where supported. Persist failed jobs for review and replay; delivery is at least once, not exactly once.
 - The shipped inpatient commands use the same PostgreSQL `LISTEN/NOTIFY` board feed as appointment changes. `GET /board/events` sends a `board` event with connection health, not patient data. The read-only `#wall` view fetches `GET /board` and `GET /inpatient/wall` when events arrive and on a 15-second timer, so the display refreshes even without SSE. These routes all require a staff session with `appointments.read`; the ward endpoint omits client, financial and detailed clinical fields (PS-1, PS-7, UX-22).
-- Publish scoped, versioned API endpoints and signed outbound webhooks in v1 (AD-5). Use pagination, rate limits, idempotency keys for retriable commands and explicit error/conflict responses. External contracts do not expose storage schemas.
+- AD-5 is implemented: [public integration routes](../docs/wiki/API.md#public-integrations) use scoped keys, cursor pagination on lists, and signed outbound webhooks. Staff manage keys and subscriptions under `/api/v1/integrations/*` with `integrations.manage`. Rate limits and request idempotency keys are not part of this implementation.
 
 ### Integration boundary
 
@@ -145,6 +148,38 @@ flowchart LR
 | Labs and imaging | Planned: link imported results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. The demo records orders and results manually. Keep DICOM storage/viewing in PACS (LB-3). |
 | Accounting and import | Send summarized sales, tax and payment mappings to accounting, not medical records. Client and pet CSVs can be previewed and validated before a registry-only apply; broader PIMS migration still needs mapping and reconciliation (AD-3, BL-15). |
 | Pet insurance | Authorized staff download a claim form and share it outside the app. There is no insurer submission or direct-pay adapter. Claim state stays separate from the invoice ledger (BL-10). |
+| Public integrations | Scoped keys authorize selected versioned REST operations. Outbound webhooks send event and record IDs plus event-specific fields, not full patient or payment records. Bulk CSV import does not emit per-row events. |
+
+### Implemented public API authorization and webhook delivery
+
+Staff issue, rotate, and revoke keys in **Administration → Integrations**. An API key is bound to a tenant and location; PostgreSQL stores its SHA-256 hash, display prefix, scopes, and optional expiry. On public routes the API looks up the hash within that scope, checks expiry and revocation, then checks the route scope. It audits allowed and denied decisions for recognized keys without storing the supplied credential.
+
+Registry creation, appointment transitions, invoice posting, and payment recording can enqueue a delivery per matching active subscription in their domain transaction. Enqueuing is best effort: a subscription locked by a concurrent change can be skipped, and an enqueue error rolls back to a savepoint rather than failing the clinic action. The API process listens for `ovc_webhooks` and also polls PostgreSQL every second; the reminder worker does not handle these deliveries.
+
+```mermaid
+sequenceDiagram
+    participant Caller as Staff or scoped API caller
+    participant API as Domain API
+    participant DB as PostgreSQL
+    participant Sender as Webhook dispatcher in API process
+    participant Receiver as External HTTPS receiver
+    Caller->>API: Authorized domain operation
+    API->>DB: Domain write and enqueue matching deliveries
+    DB-->>API: Commit
+    API-->>Caller: Return domain result
+    DB-->>Sender: NOTIFY after commit (polling fallback)
+    loop Due attempt while retry budget remains
+        Sender->>DB: Claim delivery and read current subscription
+        Sender->>Receiver: POST exact JSON bytes with HMAC-SHA256 signature
+        alt 2xx response
+            Sender->>DB: Record delivered
+        else Non-2xx response or network failure
+            Sender->>DB: Record outcome and backoff or mark failed
+        end
+    end
+```
+
+Manual retry makes a failed or scheduled delivery due now without changing its event ID. Each attempt signs the Unix timestamp, a literal period, and the exact body bytes; receivers should verify the signature and deduplicate on event ID. See the [receiver contract](../docs/wiki/API.md#webhook-receivers).
 
 Keep each adapter behind a typed interface. Develop against a simulator or a provider sandbox; contract-test payloads, retries and callbacks before enabling a provider in the pilot.
 
@@ -162,7 +197,122 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Inventory | `inventory.lot` identifies a catalog product's lot number and optional expiry. `inventory.movement` records signed dispense-unit deltas per stock location, with actor, reason and optional count, transfer, charge or vaccination reference. `clinical.vaccination.stock_lot_id` records the administered lot; `inventory.vaccination_charge` links each already-consumed dose to at most one charge. |
 | Billing | `billing.catalog_item` stores barcode, track-stock flag, purchase unit, conversion, cost and markup. `billing.bundle_component` links bundles to quantities of products or services. Estimates and charges snapshot prices; `billing.invoice_line.charge_component` distinguishes lines expanded from the same charge. Charges and invoice lines can each reference a production provider. Payment allocations support splits, credits and deposits; refunds reference the original payment. |
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
+| Integrations | Scoped API keys, webhook subscriptions, and per-subscription delivery logs are stored separately from internal appointments and reminder queues. |
+| Compliance | One retention policy per location; checklist items, incident reviews, legal holds, and privacy requests are location-scoped. |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
+
+### Implemented onboarding and recovery relationships
+
+Migration [056](../database/056_onboarding_and_recovery_drills.sql) introduces personal guided tour state and backup and recovery run history.
+
+```mermaid
+erDiagram
+    STAFF ||--o{ STAFF_TOUR_PROGRESS : saves
+    LOCATION ||--o{ BACKUP_RUN : records
+    LOCATION ||--o{ RECOVERY_DRILL : records
+    STAFF o|--o{ BACKUP_RUN : triggers
+    STAFF o|--o{ RECOVERY_DRILL : triggers
+    BACKUP_RUN o|--o{ RECOVERY_DRILL : supplies_snapshot
+```
+
+Tour definitions and contextual help live in `shared/onboarding.ts`; `identity.staff_tour_progress` stores the step index, completed steps, status, and timestamps per tenant, location, staff member, and tour. The API checks step permissions and audits completions. The browser reloads saved progress and routes the floating stepper to the relevant pages.
+
+`ops.backup_run` records dump size, SHA-256, WAL LSN, and attachment counts and bytes. The paired manifest also captures the snapshot time used by the drill. `ops.recovery_drill` records measured RPO/RTO, estimated row loss, and outcomes for charts, audit, billing, attachments, and duplicate prevention. The database-wide `ops.recovery_fence` has no location link: held databases reject new billing records, most API writes, reminder processing, and outbound webhook dispatch. Operator reconciliation and sign-off precede release.
+
+### Implemented measured recovery sequence
+
+```mermaid
+sequenceDiagram
+    actor Operator
+    participant Runner as API or CLI drill runner
+    participant Source as Clinic PostgreSQL
+    participant Storage as Private dump and manifest
+    participant Scratch as Isolated PostgreSQL
+    Operator->>Runner: Start a measured drill
+    Runner->>Source: Acquire operations lock and export snapshot
+    Runner->>Storage: Save pg_dump archive and manifest
+    Runner->>Runner: Record simulated outage and start restore timer
+    Runner->>Storage: Verify archive size and digest
+    Runner->>Scratch: Restore using pg_restore and activate hold
+    Runner->>Scratch: Check charts, audit, billing, attachments and duplicate prevention
+    Runner->>Scratch: Drop scratch database
+    Runner->>Source: Save outcome, RPO, RTO, row loss and checks
+    Runner-->>Operator: Return passed or failed result
+```
+
+This is a logical restore test, not physical WAL replay or promotion. See the [operator runbook](../docs/wiki/Admin-Deployment.md#backups-and-upgrades) for backup scheduling, PITR, and the checks required before reopening a recovered clinic.
+
+### Implemented compliance relationships
+
+Migration [`050_compliance_retention_privacy.sql`](../database/050_compliance_retention_privacy.sql) seeds one retention policy and six checklist items for each existing and new location. Holds reference a client or patient for those scopes; a clinic hold has neither subject foreign key. Privacy requests always reference the client. The clinic location and actor references use tenant-scoped composite keys.
+
+```mermaid
+erDiagram
+    LOCATION ||--|| RETENTION_POLICY : configures
+    LOCATION ||--o{ CHECKLIST_ITEM : tracks
+    LOCATION ||--o{ LEGAL_HOLD : registers
+    LOCATION ||--o{ INCIDENT : logs
+    LOCATION ||--o{ PRIVACY_REQUEST : tracks
+    CLIENT o|--o{ LEGAL_HOLD : "client scope"
+    PATIENT o|--o{ LEGAL_HOLD : "patient scope"
+    CLIENT ||--o{ PRIVACY_REQUEST : concerns
+    STAFF o|--o{ RETENTION_POLICY : updates
+    STAFF o|--o{ CHECKLIST_ITEM : reviews
+    STAFF ||--o{ LEGAL_HOLD : places
+    STAFF o|--o{ LEGAL_HOLD : releases
+    STAFF ||--o{ INCIDENT : reports
+    STAFF o|--o{ INCIDENT : reviews
+    STAFF ||--o{ PRIVACY_REQUEST : creates
+    STAFF o|--o{ PRIVACY_REQUEST : completes
+```
+
+Client merges move hold and privacy request references to the surviving client. Patient merges move hold references to the surviving patient.
+
+### Implemented integration relationships
+
+Migration [`048_public_api_webhooks.sql`](../database/048_public_api_webhooks.sql) adds the three `integrations` tables. Composite keys include tenant and location. API keys and subscriptions have no foreign key to one another. Deleting a subscription cascades to its delivery rows; a delivery is unique for its subscription and event ID within the tenant and location.
+
+```mermaid
+erDiagram
+    STAFF ||--o{ API_KEY : creates
+    STAFF o|--o{ API_KEY : revokes
+    API_KEY o|--o{ API_KEY : "is predecessor of"
+    STAFF ||--o{ WEBHOOK_SUBSCRIPTION : creates
+    WEBHOOK_SUBSCRIPTION ||--o{ WEBHOOK_DELIVERY : queues
+    API_KEY {
+        uuid tenant_id PK, FK
+        uuid location_id PK, FK
+        uuid id PK
+        text key_prefix
+        text key_hash UK
+        text_array scopes
+        timestamptz expires_at
+        timestamptz revoked_at
+        uuid rotated_from_id FK
+    }
+    WEBHOOK_SUBSCRIPTION {
+        uuid tenant_id PK, FK
+        uuid location_id PK, FK
+        uuid id PK
+        text target_url
+        text signing_secret
+        text_array events
+        boolean active
+        int max_retries
+    }
+    WEBHOOK_DELIVERY {
+        uuid tenant_id PK, FK
+        uuid location_id PK, FK
+        uuid id PK
+        uuid subscription_id FK
+        uuid event_id
+        jsonb payload
+        text status
+        int attempt_count
+        int max_attempts
+        timestamptz next_attempt_at
+    }
+```
 
 ### Implemented purchasing relationships
 
@@ -219,6 +369,58 @@ Migration `030_waitlist_recurring_triage_noshow.sql` adds the following clinic-l
 | `attendance_policy`, `attendance_event` | Store the location's late-cancel window and fee amounts and record qualifying no-shows and late cancellations. A unique key prevents duplicate events of the same kind for an appointment. Waivers are audited; fees do not automatically write invoices. |
 
 The migration also adds `appointment_type.is_procedure` and `appointment.drop_off_at`, `pick_up_at`, `pre_op_instructions`, and `fasting_hours`. Per-type `reminder_rule` settings add email and SMS opt-ins, lead times, and templates for the `pre_op` and `fasting` reminder kinds. Rescheduling suppresses obsolete reminders and queues messages for the new visit details.
+
+### Implemented online booking, multi-pet, and telemedicine relationships
+
+Migration [049](../database/049_online_booking_multipet_telemedicine.sql) adds the relationships below. A tenant-wide appointment type can enable online booking or telemedicine and set new-client eligibility, minimum lead time, maximum days ahead, and the deposit in cents. A location-specific `scheduling.appointment_type_provider` allowlist links that type to eligible staff.
+
+```mermaid
+erDiagram
+    APPOINTMENT_TYPE ||--o{ APPOINTMENT : classifies
+    APPOINTMENT_TYPE ||--o{ APPOINTMENT_TYPE_PROVIDER : limits
+    STAFF ||--o{ APPOINTMENT_TYPE_PROVIDER : eligible
+    APPOINTMENT ||--|{ APPOINTMENT_PATIENT : includes
+    PATIENT ||--o{ APPOINTMENT_PATIENT : attends
+    PATIENT ||--o{ APPOINTMENT : primary
+```
+
+`scheduling.appointment_patient` includes the primary pet plus any additional pets. `scheduling.appointment.patient_id` still selects the clinical notes and checkout patient. The booking API validates a common client, rejects deceased pets, and checks overlapping visits for every selected pet. An online appointment sets `booked_online` and stores `deposit_required_cents`. A telemedicine appointment stores an HTTPS `video_link`; the meeting provider is outside the application boundary.
+
+`portal.booking_verification` is independent of the appointment: it stores a clinic-scoped challenge with channel/contact, keyed code hash, attempts, expiry, and use timestamp. A portal session instead identifies the existing household.
+
+### Implemented online booking sequence
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant UI as Online booking page
+    participant API as Clinic API
+    participant DB as PostgreSQL
+    participant Delivery as Email or SMS provider
+    Client->>UI: Open booking page and choose a visit type and date
+    UI->>API: GET online-booking/config and slots
+    API->>DB: Read eligible types, providers and open times
+    API-->>UI: Return clinic-local availability
+    Client->>UI: Choose a time and enter or select pets
+    opt Guest booking
+        UI->>API: POST online-booking/request-code
+        API->>DB: Save expiring challenge
+        API->>Delivery: Send six-digit code
+        Delivery-->>Client: Deliver code
+    end
+    Client->>UI: Confirm visit
+    UI->>API: POST online-booking/book (portal session or guest proof)
+    API->>DB: Validate session or code and recheck slot and pets in a transaction
+    alt Checks pass
+        API->>DB: Save appointment, primary and additional pets, deposit and optional video link
+        API-->>UI: Return booking confirmation
+        UI-->>Client: Show visit, recorded deposit and external meeting link if applicable
+    else Checks fail
+        API-->>UI: Return booking error
+    end
+```
+
+The page does not reserve a slot before confirmation, collect a deposit, or carry video call media. See the [API reference](../docs/wiki/API.md#online-booking) and [booking guide](../docs/wiki/Online-Booking.md).
 
 ### Implemented clinic hours and resource relationships
 
@@ -604,7 +806,7 @@ Migration `035_ar_collections_statements.sql` adds `billing.collections_flag` (o
 
 ### Proposed wellness flow with processor integration
 
-The implemented workflow starts with staff booking. Mobile self-booking (AP-9, AP-10) is proposed; staff can already share an optional pre-visit form (CM-5). The flow distinguishes implemented intake, SOAP, inventory, and preventive care from the proposed processor integration.
+The sequence starts after staff or a client books the visit. Staff can share an optional pre-visit form (CM-5). The flow distinguishes implemented booking, intake, SOAP, inventory, and preventive care from the proposed processor integration.
 
 ```mermaid
 sequenceDiagram
@@ -801,7 +1003,7 @@ Keep staff and portal sessions separate, with same-origin API routing and CSRF p
 - **Transport and storage:** TLS everywhere, encryption at rest for PostgreSQL, object storage and backups; separate least-privilege runtime, worker, reporting and migration credentials. Keep secrets in deployment secret storage. In the demo, attachment reads and writes are scoped to the patient and audited. Uploads validate base64, declared MIME type against the file signature, and a 4 MB decoded file limit (6 MB JSON body limit). Downloads use the authenticated API, not signed object URLs. For production, use short-lived object URLs and quarantine uploads pending scan.
 - **Audit and immutability (AD-4, MR-5, NF-12):** Record clinical/financial/permission writes and medical record views with actor ID, scope and correlation ID. Record writes with their domain transaction and do not serve an audited view if its audit write fails. Database permissions and write guards prohibit runtime updates/deletes to signed note revisions, posted invoice snapshots and controlled drug movements; future changes are addenda or compensating events.
 - **Tamper evidence:** Append audit records in per-tenant sequence using a serialized chain head, hashing a canonical representation and prior digest with a standard library. Restrict the writer to append and periodically export chain checkpoints to separately controlled immutable storage. Verify continuity periodically and after restores. A hash chain detects tampering against a trusted checkpoint; it does not make events immune to privileged database changes.
-- **Retention (NF-6, NF-7):** Make retention policy configurable by jurisdiction, including state medical-record minimums and at least two years for controlled drug logs. Support legal holds and scoped subject export, and delete/anonymize eligible data without altering signed records or audit history. Keep unnecessary personal data out of audit payloads and handle deletions across exports, attachments and restored backups.
+- **Retention and privacy (AD-8, NF-6, NF-7):** The shipped [Compliance & Privacy workspace](../docs/wiki/Compliance-and-Privacy.md) manages the location checklist, retention policy, holds, incident reviews, and audited privacy requests. Policy bounds are 3–25 years for medical and billing records and 2–25 for controlled drugs. Policy expiry does not schedule purges; signed or otherwise immutable records remain protected. Operators must account for privacy actions when handling exports and restored backups.
 - **Recovery (NF-8):** Take automated daily backups and continuously archive PostgreSQL WAL for point-in-time recovery. Use object versioning and backups with coordinated recovery windows; protect them with separate credentials. Run timed restore drills, including attachments, audit chain verification and payment/outbox reconciliation before enabling workers. Meet RPO ≤15 minutes and RTO ≤4 hours against measured archive lag and timed restore, not just service settings.
 
 ## 8. Deployment and operations
@@ -813,6 +1015,33 @@ Keep staff and portal sessions separate, with same-origin API routing and CSRF p
 | Self-host evaluation | Same images, migrations and Compose reference deployment; operator supplies TLS, OIDC, backup/WAL archive monitoring, storage and update ownership. A single-node Compose install does not by itself satisfy NF-3 or NF-8 |
 
 Use OpenTelemetry traces and metrics plus structured logs with request/event IDs and patient/client text redacted. Alert on database saturation, backup/WAL lag, outbox age, retry/dead-letter growth, payment mismatches, reminder failures and unsigned-record backlog. Maintain runbooks for restores, vendor outages and safe replays. Capacity-test the board and audit writes alongside chart reads, clinic searches and worker jobs; keep observability separate from the legal audit store.
+
+### Implemented subject-data request flow
+
+Staff overview access requires `compliance.read`; export and deletion require `compliance.manage`. Export generates JSON for the selected client, marks the request fulfilled, and audits generation; secure delivery is a separate staff action. Registry fields are tenant-scoped and the export’s clinical and billing queries use the request location.
+
+Deletion and hold changes serialize on the tenant row because registry identities are shared across clinic locations. A clinic-wide, client, or related patient hold anywhere in the tenant can block anonymization. Patient matching includes current ownership, past bookings, and ownership history. The retention query applies the record location’s policy and returns category counts, immutable counts, and any future retention date; it does not delete those records.
+
+```mermaid
+sequenceDiagram
+    actor Staff as Staff with compliance.manage
+    participant API as Compliance API
+    participant DB as PostgreSQL
+    Staff->>API: Execute an open deletion request
+    API->>DB: Lock tenant and validate the client and request
+    API->>DB: Check applicable active holds
+    alt Active hold
+        API->>DB: Set in_review and audit denial, then commit
+        API-->>Staff: 409 Conflict (request remains open)
+    else No active hold
+        API->>DB: Compute retained exceptions
+        API->>DB: Redact contact data and remove household and portal access
+        API->>DB: Save result and audit the action, then commit
+        API-->>Staff: 200 with fulfilled or partially_fulfilled
+    end
+```
+
+Anonymization keeps the client record and clinical, controlled-drug, and billing history intact while removing contact and account access data. A request is `partially_fulfilled` when its `retained_exceptions` list is nonempty, otherwise it is `fulfilled`. See the [compliance API](../docs/wiki/API.md#compliance-and-privacy).
 
 ### Operational checks
 
@@ -830,12 +1059,12 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | Phase | Architectural scope |
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and public REST/webhooks. |
-| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, telemedicine, insurer integrations, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
+| **v1 / P1** | [Online booking (implemented)](#implemented-online-booking-sequence), portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and [public REST/webhooks (implemented)](#implemented-public-api-authorization-and-webhook-delivery). |
+| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, insurer integrations, financing and other deferred workflows. Telemedicine meeting links shipped ahead of this phase; the external service hosts the call. Keep AI drafting outside the signed-note boundary. |
 
 Boarding kennel matching, separate grooming booking and pickup, and configurable species and breed suggestions are in the demo (PS-6, PS-9, PT-7).
 
-The demo includes the mobile client portal and staff review of appointment and refill requests (CM-4 partial, RX-3 done). Direct booking, online payments, two-way messaging, and portal uploads are not implemented.
+The demo includes the mobile client portal, direct online booking, and staff review of appointment and refill requests (CM-4 partial, RX-3 done). Online payments, two-way portal messaging, and portal uploads are not implemented.
 
 Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and registry-only CSV import are already in the demo (PT-8, BL-10, AD-3).
 

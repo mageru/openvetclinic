@@ -15,6 +15,43 @@ flowchart LR
 - **Workspace search:** The palette filters commands in the browser and debounces nonblank record searches by 180 ms, canceling superseded requests. The API uses tenant-scoped registry queries and location-scoped invoices; each group contains at most eight results. Registry search also uses the invoice → visit → appointment relationship to find the billed client by exact invoice number when permitted. See [API](API#workspace-search).
 - **Appearance:** Migration `032_staff_theme_preference.sql` persists the light/dark preference on the staff record. Login and session reads return it. React sets `data-theme` on the root element; dark surface styles preserve the separate clinic branding variables set by `applyBranding()`.
 
+## Public API and outbound webhooks
+
+AD-5 separates staff management from integration traffic. **Administration → Integrations** calls `/api/v1/integrations/*` using a staff session with `integrations.manage`. The `/api/v1/public/*` routes require a scoped key instead; the API looks up its SHA-256 hash and records authorized and denied decisions for recognized keys in the audit log.
+
+```mermaid
+flowchart LR
+    Staff["Administration → Integrations"] -->|"Staff session and integrations.manage"| Admin["Integration management API"]
+    Caller["External API caller"] -->|"Scoped API key"| Public["Public API"]
+    Admin --> Store[("PostgreSQL integrations schema")]
+    Public -->|"Check hash, expiry and scopes"| Store
+    Public --> Audit[("Audit events")]
+    Domain["Registry, scheduling and billing actions"] -->|"Enqueue before commit"| Store
+    Store -->|"LISTEN/NOTIFY and periodic polling"| Dispatch["Webhook dispatch in the API process"]
+    Dispatch -->|"HMAC-SHA256 signed HTTPS POST"| Receiver["External receiver"]
+    Dispatch -->|"Record outcome and next attempt"| Store
+```
+
+Migration `database/048_public_api_webhooks.sql` adds `integrations.api_key`, `integrations.webhook_subscription`, and `integrations.webhook_delivery`. The API records one delivery per matching subscription and event, then sends outside the domain transaction. Automatic retries use exponential backoff; authorized staff can make failed or scheduled retries due immediately from **Delivery logs**. The separate reminder worker does not send integration webhooks.
+
+See [Integrations](Integrations) for staff setup, [API](API#public-integrations) for routes and signature details, and the [architecture proposal](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-integration-relationships) for the ER diagram.
+
+## Compliance and privacy
+
+The [Compliance & Privacy workspace](Compliance-and-Privacy) uses the staff-only [compliance API](API#compliance-and-privacy). Migration `database/050_compliance_retention_privacy.sql` creates `compliance.retention_policy`, `checklist_item`, `legal_hold`, `incident`, and `privacy_request`. The database seeds policy and checklist rows per location.
+
+```mermaid
+flowchart LR
+    Staff["Compliance & Privacy workspace"] -->|"Staff session and compliance.read"| Overview["Location overview"]
+    Staff -->|"Staff session and compliance.manage"| API["Compliance API actions"]
+    Overview --> Store[("PostgreSQL compliance records")]
+    API --> Store
+    API -->|"Check tenant holds and retention before redaction"| Subject[("Registry, portal, clinical and billing")]
+    API -->|"Audit changes, export and blocked deletion"| Audit[("Audit events")]
+```
+
+Active holds block anonymization without closing the request. Without a hold, the API redacts contact data, removes household and portal access, and records retention exceptions rather than deleting required records. Client merges relink holds and requests; patient merges relink holds. See the [ER diagram](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-compliance-relationships) and [request sequence](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-subject-data-request-flow).
+
 ## Patient services and registry lists
 
 ```mermaid
@@ -211,6 +248,44 @@ A `triage_entry` uses version checks independently of appointment status. The AP
 `attendance_policy` applies per clinic location; qualifying status changes create `attendance_event` records. Assessments stay in scheduling, not the invoice ledger. Fee waivers are permission-checked and audited.
 
 See [Schedule](Schedule) for the staff workflows and [API](API#appointments-and-procedure-reminders) for route permissions and payloads.
+
+## Online booking and video visits
+
+The public `/#book` page calls the [online booking API](API#online-booking) for types, slots, guest codes, and booking. It uses a portal session or a verified six-digit guest code, not a staff session or integration key. Before committing a booking, the API checks the full slot again against clinic settings, shifts, staff availability, and required resources. Staff booking and online booking share patient and scheduling checks.
+
+```mermaid
+flowchart LR
+    Browser["Guest or portal client at #book"] --> Booking["Online booking API"]
+    Staff["Staff scheduling and clinic settings"] --> StaffAPI["Staff API"]
+    Booking --> Delivery["Email or SMS code delivery"]
+    Booking --> Scheduling["Shared scheduling logic"]
+    StaffAPI --> Scheduling
+    Scheduling --> DB[("PostgreSQL: scheduling, registry and portal")]
+    Booking --> DB
+    Browser --> Video["External video service"]
+    Staff --> Video
+```
+
+Migration `049_online_booking_multipet_telemedicine.sql` adds `scheduling.appointment_patient` for all pets on a visit and keeps `appointment.patient_id` primary for notes and checkout. It also adds type-level booking rules and telemedicine, the location-specific `appointment_type_provider` allowlist, appointment fields `booked_online`, `deposit_required_cents`, and HTTPS `video_link`, and `portal.booking_verification` for expiring guest codes. The API sends codes directly. It records deposits without taking payment, and the external video provider hosts the call.
+
+## Staff onboarding and recovery
+
+The Help & Tour drawer uses role tour definitions and `CONTEXTUAL_HELP` from `shared/onboarding.ts`. The staff API filters tours by role and required page permissions and saves progress in `identity.staff_tour_progress` per staff member, location, and tour. Team progress uses `staff.read`.
+
+```mermaid
+flowchart LR
+    Staff["Help & Tour"] --> API["Staff API"]
+    Operator["Backups & Recovery"] --> API
+    API --> DB[("Clinic PostgreSQL")]
+    API --> Scripts["Backup and drill scripts"]
+    CLI["Operator CLI"] --> Scripts
+    DB -->|pg_dump| Storage["Private dump and manifest storage"]
+    Storage -->|pg_restore| Scratch[("Isolated PostgreSQL")]
+    Scripts -->|Verify and record results| DB
+    Scripts -->|Check restored data and hold| Scratch
+```
+
+The API and CLI share the backup and drill scripts and a database lock. Recovery uses separate scratch storage and no live connections to delivery or payment providers. In a recovered database, `ops.recovery_fence` blocks billing inserts; the API blocks most writes and the reminder worker and webhook dispatcher pause. An operator reconciles delivery and payments before releasing the hold. See [Backups and recovery](Backups-and-Recovery) and [role tours](Role-Tours).
 
 ## Dental, anesthesia, and charge schema
 

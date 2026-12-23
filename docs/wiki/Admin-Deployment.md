@@ -4,7 +4,7 @@ This guide is for operators running OpenVetClinic outside the local demo. Use fi
 
 ## Overview and runtime architecture
 
-- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`.
+- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`. The API process also sends outbound integration webhooks; the separate reminder worker is not involved.
 - **Worker:** Run `npm run reminders:work` separately for appointment messages, preventive care recalls, and scheduled report email. The worker has no HTTP listener.
 - **Database:** Both processes use PostgreSQL. PostgreSQL 17 is the repository's reference version.
 - **Ingress:** Put a TLS-terminating reverse proxy in front of the web and API listener.
@@ -110,6 +110,8 @@ Ordinary migrations skip provisioning if an active admin already has a password.
 
 ### Backups and upgrades
 
+See [Backups and recovery](Backups-and-Recovery) for the staff workspace and how to interpret drill results.
+
 Use two layers: a **daily logical backup** for portable restores and **physical base backups plus continuous WAL archiving** for point-in-time recovery (PITR). A daily dump by itself cannot satisfy the 15-minute recovery-point objective (RPO). Attachment contents are stored in PostgreSQL with their metadata, so both layers recover them together.
 
 **Daily backups and upgrades.** Install PostgreSQL client tools compatible with the server (PostgreSQL 17 for the reference deployment). The local demo can fall back to the Compose PostgreSQL container. Set `DATABASE_URL` through secret storage for a role that can read the entire database, export a snapshot, and insert/update `ops.backup_run`. Run from the release directory. Set `OVC_BACKUP_DIR` to a private encrypted volume outside the release directory; the fallback `backups/` is for local use. Keep verified copies outside the database host and the release system. Use separate, restricted credentials for backup storage. Do not expose artifacts through the web root.
@@ -143,6 +145,8 @@ Clinic admins can see outcomes under **Backups & Recovery**; staff with `complia
 2. Check recent and signed chart entries, audit history, invoice totals and individual payments/refunds against external records. Record actual data loss, elapsed time, integrity results and the operator decision. Do not reopen on unexplained mismatches.
 3. Review provider logs for reminders and receipts already sent; reconcile appointment messages, recall notices, waitlist offers and other scheduled deliveries. The fence suppresses copied in-flight, previously attempted, or already-due appointment reminders and blocks automatic delivery while active. Unattempted reminders scheduled after the hold began remain queued; review these before releasing the hold and never requeue blindly. Reconcile external terminal receipts and processor references before recording charges or payments again.
 4. After reconciliation and sign-off, have the database operator release the hold with `UPDATE ops.recovery_fence SET released_at=clock_timestamp() WHERE singleton AND released_at IS NULL;`. Enable access and delivery deliberately while monitoring for duplicates. Never release the fence on an abandoned drill copy.
+
+Also block outbound webhook traffic before starting an API on a restored copy: its database can contain signing secrets and pending deliveries.
 
 For a registry-only cutover from CSV, use the [client and pet CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md). Rehearse a dry run on a restored copy, verify a pre-import backup, and pause registry writes before applying the import.
 
@@ -188,6 +192,30 @@ Configure the public origin and signing key on the API for intake, including **L
 The SMS inbox uses the same [Twilio inbound webhook](#optional-twilio-sms) as appointment messages. Incoming messages require a valid Twilio signature; repeated provider message IDs are ignored. Replies, survey invitations and campaigns send from the API, not the reminder worker. Set SMTP or Twilio variables on the API for real delivery.
 
 Survey links and marketing email unsubscribe links use the same `APPOINTMENT_MESSAGE_ORIGIN` and private `APPOINTMENT_MESSAGE_KEY` as intake links. Test with fictional contacts before enabling live providers.
+
+## Configure online booking and video visits
+
+Apply migration `database/049_online_booking_multipet_telemedicine.sql` with `npm run db:migrate` before starting the upgraded API. Publish clinic hours and staff shifts, then enable types and set lead time, booking window, providers, new-client rules, and the required deposit in **Clinic settings → Appointment Types**.
+
+- Configure SMTP for email and/or Twilio for SMS on the API process to send six-digit guest booking codes. Codes expire after 15 minutes. Set `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` for deployment so code previews are not exposed. The reminder worker does not send guest verification codes.
+- Set the same private, randomly generated `ONLINE_BOOKING_CODE_SECRET` on every API instance. Without it, an instance uses an in-memory secret that changes at restart; a pending code may fail on another instance.
+- Set `TELEMEDICINE_VIDEO_BASE_URL` to the clinic-approved HTTPS room URL base without credentials, query, or fragment. It defaults to public Jitsi Meet for demos. Review the video provider’s access and privacy settings before live calls. OpenVetClinic links to the provider; it does not host call media.
+- Verify the booking path at `/#book` with fictional data. Confirm that the schedule receives the appointment and shows all pets, and that a video visit shows its link. The confirmation records and displays a required deposit without collecting payment.
+
+## Configure public API and webhooks
+
+Apply [`database/048_public_api_webhooks.sql`](https://github.com/mageru/openvetclinic/blob/main/database/048_public_api_webhooks.sql) through `npm run db:migrate` before starting the upgraded API. Configure keys and subscriptions in [Administration → Integrations](Integrations) with a staff account that has `integrations.manage`.
+
+- Serve the public API over HTTPS. Preserve the caller's `Authorization` or `X-API-Key` header through the proxy and redact both from logs. Do not log credential issuance responses.
+- Allow the API process to resolve and reach approved public HTTPS webhook destinations. Redirects are not followed. Keep the loopback-only test override `OVC_WEBHOOK_ALLOW_LOOPBACK` unset in deployment.
+- Limit access to database backups: API keys are stored as SHA-256 hashes, but webhook signing secrets must be available to the sender. Delivery logs can contain a receiver's response excerpt; receivers should not return secrets in response bodies.
+- Verify a least-privilege API key and a test webhook with fictional data. Review **Delivery logs** for failed or delayed events separately from reminder delivery.
+
+## Review compliance before go-live
+
+Run `npm run db:migrate` to apply [`database/050_compliance_retention_privacy.sql`](https://github.com/mageru/openvetclinic/blob/main/database/050_compliance_retention_privacy.sql). It creates the compliance schema and seeds a retention policy and checklist for each location. In [Compliance & Privacy](Compliance-and-Privacy), have an Admin or Practice Manager set the clinic’s jurisdiction and retention periods, review the seeded checklist, and record the clinic’s procedures for holds, privacy requests, and incident response. Confirm local legal obligations before using real records.
+
+Treat downloaded subject-data JSON and database backups as sensitive. Verify requester identity and authority, deliver exports securely, and account for prior redactions and active holds when restoring backups. The application does not purge records on policy expiry or notify regulators automatically.
 
 ## Set up monitoring
 
