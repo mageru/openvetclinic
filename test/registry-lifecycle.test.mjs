@@ -199,6 +199,11 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
     });
 
     await t.test('client merge moves patients, household, past appointments and ledger without inheriting consent', async () => {
+      const rule = (await json('reminder-settings')).find(row => row.type_id === 'wellness');
+      await json('reminder-settings/wellness', 200, 'PUT', { ...rule, confirmation_email: true });
+      const upcoming = await json('appointments', 201, 'POST', { ...booking, patient_id: conflicting.id, time: '13:00' });
+      const reminderPath = 'appointments/' + upcoming.id + '/reminders';
+      assert.deepEqual((await json(reminderPath)).map(row => row.kind).sort(), ['confirmation', 'reminder']);
       const { id: depositId } = await json(sourcePath + '/deposits', 201, 'POST', { amount_minor: 1200, method: 'cash' });
       await json(sourcePath + '/merge', 403, 'POST', body(recipient.id), kennel);
       await json(sourcePath + '/merge', 403, 'POST', body(recipient.id), technician);
@@ -213,6 +218,11 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.equal(merged.marketing_consent, false);
       assert.ok(merged.patients.some(p => p.id === conflicting.id));
       assert.equal((await json('appointments/' + oldVisit.id)).client_id, recipient.id);
+      assert.equal((await json('appointments/' + upcoming.id)).client_id, recipient.id);
+      const messageHistory = await json(reminderPath);
+      for (const status of ['suppressed', 'queued']) {
+        assert.deepEqual(messageHistory.filter(row => row.status === status).map(row => row.kind).sort(), ['confirmation', 'reminder']);
+      }
       const account = await json(destination + '/account');
       assert.equal(account.ledger.find(item => item.kind === 'deposit').id, depositId);
       await assert.rejects(db.query('UPDATE billing.deposit SET amount_minor=100 WHERE id=$1', [depositId]), /Posted records cannot be changed/);

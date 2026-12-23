@@ -10,7 +10,7 @@ import { queueReminders } from './reminders.js';
 import { found } from './validation.js';
 
 const clientLinks = [
-  'registry.patient', 'scheduling.appointment', 'boarding.reservation',
+  'registry.patient', 'boarding.reservation',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note',
 ];
 const patientLinks = [
@@ -98,8 +98,12 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       FROM registry.${kind} r WHERE (r.tenant_id,r.id)=($1,$2)`, [...ids, kind, auditId]);
 
     if (kind === 'client') {
+      const { rows: bookings } = await db.query<{ id: string; location_id: string; upcoming: boolean }>(`
+        UPDATE scheduling.appointment SET version=version+1,message_revision=message_revision+1
+        WHERE (tenant_id,client_id)=($1,$2)
+        RETURNING id,location_id,starts_at>now() AND status IN ('booked','confirmed') AS upcoming`, ids.slice(0, 2));
       await suppressAppointmentJobs(db, 'client_id', sourceId, 'Client record merged');
-      await db.query('UPDATE scheduling.appointment SET version=version+1,message_revision=message_revision+1 WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
+      await db.query('UPDATE scheduling.appointment SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
       await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
       const { rows: patients } = await db.query<{ id: string }>(
         'SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR UPDATE', ids.slice(0, 2));
@@ -130,6 +134,7 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
+      for (const booking of bookings) if (booking.upcoming) await queueReminders(db, booking.id, booking.location_id);
     } else {
       await db.query('SET CONSTRAINTS ALL DEFERRED');
       await db.query('UPDATE scheduling.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
