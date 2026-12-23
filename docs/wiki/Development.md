@@ -17,7 +17,13 @@ npm start
 - `npm run db:migrate` applies numbered SQL files in filename order and records them in `public.schema_migration` within a transaction. `npm run db:seed` also applies pending migrations before loading fictional Willow Creek records and appointments for the clinic-local day. Migrations alone do not load that clinic.
 - `024_inventory.sql` adds inventory lots and movements, catalog tracking and bundle components, and the invoice component and vaccine lot links. `025_vaccination_charge.sql` adds the link used to avoid deducting a recorded vaccine dose again when billing it.
 - `029_client_households_merge_transfers_bereavement.sql` adds client profile fields, household members, patient lifecycle, and merge, ownership, and sympathy card history. It backfills deceased statuses from the existing boolean without inventing death dates and splits the client and patient foreign keys on appointments, boarding reservations, and inpatient admissions.
+- `030_waitlist_recurring_triage_noshow.sql` adds recurring series, the waitlist and offers, emergency triage entries, and attendance policy and events. It flags procedure appointment types and extends appointments and reminder rules with procedure windows and messages.
+- `031_dental_anesthesia_provider_charges.sql` adds visit dental and anesthesia tables, nullable provider links on charges and invoice lines, and a unique source-action index limited to included charges.
+- `032_staff_theme_preference.sql` adds `identity.staff.theme_preference`, restricted to `light` or `dark` and defaulting to `light` for existing and new staff accounts.
+- `033_vendors_purchase_orders.sql` adds vendors and catalog mappings, stock-location reorder rules, purchase orders and lines, and a purchase-order-line link on stock movements.
+- `034_staff_credentials_swaps_timeclock.sql` adds staff credentials and skills, time-off and shift swap requests, and time entries. It also updates the working-shift overlap constraint.
 - `npm run build` uses TypeScript and Vite. `npm start` serves the result; rebuild after modifying source. There is no `npm run dev` script.
+- `npm run reminders:work` runs separately from the API and checks for due preventive care recalls about once a minute. Review the [vaccines and recalls guide](Vaccines-and-Recalls) for on-demand processing and test delivery settings.
 - `DATABASE_URL` overrides the local Compose connection on loopback port 55432. The app defaults to `HOST=127.0.0.1` and `PORT=3000`; keep the demo on loopback. Compose stores data in a named volume. `docker compose stop` preserves it.
 - When upgrading a database with disputed duplicate microchips, the migration clears the active records' disputed values and keeps the original values and patient IDs in `registry.microchip_review`. Verify the chip against the patient before re-entering it.
 
@@ -29,9 +35,19 @@ npm run build
 npm test
 ```
 
-The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), authentication, roles, staff, and branding. The labs and attachments suite covers the order lifecycle, review and follow-up permissions, trends, record export, and visit-scoped uploads and validation. Integration suites create temporary PostgreSQL databases and launch isolated APIs on separate ports. `TEST_PORT` changes the base port (default 3001); the labs and attachments suite uses the base plus 14. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
+The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), and authentication, roles, staff, and branding. `test/payment-ledger.test.mjs` covers deposits, split payments and credit limits, tax and corrections, reconciliation, permissions, and immutable ledger records. The labs and attachments suite covers the order lifecycle, review and follow-up permissions, trends, record export, and visit-scoped uploads and validation. Integration suites create temporary PostgreSQL databases and launch isolated APIs on suite-specific ports between 3001 and 3016 by default; `TEST_PORT` sets the base port; the labs and attachments suite uses the base plus 14. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
 
 After building, run `node --test test/registry-lifecycle.test.mjs` to test profiles, role checks, transactional merges, ownership transfers, and bereavement in isolation (default port 3016, or `TEST_PORT + 15`). To try sympathy card email in the demo, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `REMINDER_EMAIL_FROM=care@example.test` when starting the API, then open [Mailpit](http://localhost:8025). A reminder worker is not required to send a card.
+
+After building, run `node --test test/scheduling-workflows.test.mjs` for recurring visits and conflicts, procedure reminders, waitlist delivery and acceptance, triage, and attendance policy and fees. This suite uses `TEST_PORT + 40` (3041 by default).
+
+After building, run `node --test test/dental-anesthesia-billing.test.mjs` to check the adult tooth maps, clinical records, missed-charge capture and checkout guard, and provider revenue attribution. The integration test uses the base test port plus 16 (3017 by default).
+
+Run `node --test test/command-palette-dark-mode.test.mjs` after building to check preference validation and isolation, search permissions and matching, and registry invoice-match ranking.
+
+Run `node --test test/purchasing.test.mjs` after building to check vendor catalogs, reorder suggestions by location, order status and permissions, and partial and full lot receiving. It uses `TEST_PORT + 17` (3018 by default).
+
+Run `node --test test/staff-workforce.test.mjs` after building to check credential and skill access, expiry alerts, request approvals and appointment flags, stale swaps, time clock actions, and payroll CSV permissions. It uses `TEST_PORT + 41` (3042 by default).
 
 ## Where to work
 
@@ -48,6 +64,20 @@ After building, run `node --test test/registry-lifecycle.test.mjs` to test profi
 For inpatient care, start with `server/inpatient.ts`, `web/inpatient.tsx`, and `database/027_inpatient_flowsheet.sql`. The TV view is in `web/wall-board.tsx` and uses the shared board event feed. `test/inpatient-flowsheet.test.mjs` covers admission and boarding conflicts, treatment recording and charge retries, discharge, and permission checks.
 
 Follow the existing controller pattern for [API](API) changes: validate input with Zod and gate protected actions with the shared permission keys. Use a new numbered SQL migration for schema changes rather than altering one already applied. See [Architecture](Architecture) for current implementation boundaries.
+
+Clinical workflows are in `web/clinical-tools.tsx`, `server/clinical-documents.ts`, `server/clinical-tasks.ts`, and `server/clinical-export.ts`; their tables are in `database/025_clinical_workflows.sql`. After building, run `node --test test/clinical-workflows.test.mjs` against the same disposable PostgreSQL setup described above. To test discharge email manually with Compose's Mailpit, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `REMINDER_EMAIL_FROM=care@example.test` on the **API** process. Set `APPOINTMENT_MESSAGE_ORIGIN=http://127.0.0.1:3000` there to include a local client link.
+
+## Local report email
+
+With the demo and Compose services running, start the worker in a separate terminal:
+
+```sh
+REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=reminders@example.test npm run reminders:work
+```
+
+Sign in with a fictional staff account with export access, schedule a report for an upcoming clinic-local time, and check [Mailpit](http://localhost:8025) for the CSV attachment. Without both SMTP settings, report schedules are not processed.
+
+`server/reports.ts` serves the reporting API, `server/reporting.ts` builds report responses and serializes CSVs, and `server/report-metrics.ts` queries the underlying data. The reminder process invokes `server/report-worker.ts` to deliver schedules defined by `database/021_reporting.sql`. The reporting suite `test/reporting.test.mjs` exercises metrics, access, exports and email processing, and uses an isolated API on `TEST_PORT + 5` (3006 by default).
 
 ## Editing the wiki
 

@@ -2,6 +2,8 @@
 
 Use **Inventory** to check stock by lot and location, or **Reports → Stock report** to review stock over a date range. Inventory management requires `catalog.manage`; the report requires `reports.financial`. The demo starts with one clinic location. If other locations are configured, the selector shows stock from the active catalog held at the selected location.
 
+The Inventory tabs are **Stock on hand**, **Reorder & par levels**, **Purchase orders**, and **Vendors**. Select the **Stock location** before checking balances, configuring reorder rules, or working with an order. Vendors are shared across the clinic; their product mappings belong to the active catalog.
+
 ## Set up a product or bundle
 
 - In **Price catalog**, add or edit a **product** and enable **Track inventory**. Enter its **Dispense unit** (for example, dose), optional barcode and purchase unit (for example, box), and the number of dispense units in each purchase unit. A box of ten doses adds ten doses when received. Barcodes must be unique within the catalog location.
@@ -23,6 +25,27 @@ Choose a location, then use **Record stock movement**. Enter a **Reason** for ea
 **Stock on hand** shows balances in dispense units. Positive balances with expiry before the location's current date are marked **Expired**; those expiring today or within 30 days are marked **Expiring soon**. Select **Expired or expiring in 30 days** to show only those lots. **Recent movements** lists receipts, counts, adjustments, both sides of transfers at their respective locations, usage, and reversals. Corrections add ledger entries rather than editing past movements. Stock cannot go below zero.
 
 ![Inventory showing on-hand lot quantities, an expiry warning, and recent movements](images/inventory.png)
+
+## Vendors and vendor catalogs
+
+Open **Vendors → New vendor** and enter the supplier name and any account number, contact details, or notes. To stop using a supplier, choose **Edit vendor**, clear **Active vendor**, and save. Inactive vendors remain visible for reference and cannot be selected for new orders.
+
+On an existing vendor, use **Vendor catalog** to map an active stock-tracked clinic product to a **Vendor SKU** and **Purchase cost (minor units)** per purchase unit (for example, cents per box). Choose **Save catalog item** to add or update a mapping, or **Remove item** to delete it. Existing order lines retain their saved purchasing details.
+
+## Reorder and par levels
+
+1. Choose the stock location, open **Reorder & par levels**, and select **Configure** beside a product. Enter a **Reorder point** and a **Par level** (target), both in dispense units. Par must be at least the reorder point. You can set a preferred vendor and override its SKU for this location.
+2. A product is **Low stock** when its nonexpired on-hand quantity is at or below the reorder point. To suggest a purchase quantity, the app subtracts usable on-hand stock and the remaining quantities on ordered or partially received POs from par, then rounds any positive shortfall up to whole purchase units. Draft and canceled orders don't count as incoming stock.
+3. If the suggestion is positive and the preferred vendor is active, choose **Create draft PO** to prefill a single-product draft. Review it before ordering. The action caps the quantity at 10,000 purchase units per line and does not place an order automatically.
+
+For example, with a reorder point of 10 doses and par of 30 doses, 8 usable doses on hand and 10 on order leave a shortage of 12 doses. If the product comes in boxes of 10, the suggestion is 2 boxes.
+
+## Purchase orders
+
+1. Choose **New purchase order** in **Purchase orders**, or open the draft created from a reorder suggestion. Select an active vendor, add each tracked product once, and enter quantities in purchase units. Check the vendor SKUs and costs, add an expected date or notes if needed, and choose **Save draft**.
+2. In **Draft**, use **Edit draft** to change details. Once you've placed the order with the supplier, choose **Mark ordered**. OpenVetClinic records **Ordered** but does not send the order to the supplier. If the product's purchase-unit conversion changed while the order was a draft, review and save the draft again before marking it ordered.
+3. In **Ordered** or **Partially received**, choose **Receive stock**. Select the order line, enter the lot number, optional expiry, and the quantity delivered in purchase units. Use **Add receipt lot** to split a line across lots or receive multiple lines together. Choose **Receive into stock**. The app converts the quantities using each line's saved conversion and records the lot movements at the order's stock location. It rejects over-receipts, expired lots, and inconsistent lot expiries without posting any part of that receipt.
+4. The order stays **Partially received** until all quantities arrive, then becomes **Received**. Use **Cancel order** and enter a reason to mark a draft or an ordered PO **Cancelled** before any stock is received. You cannot cancel an order after a receipt.
 
 ## Stock used in a visit
 

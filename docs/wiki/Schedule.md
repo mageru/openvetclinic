@@ -12,4 +12,74 @@ An active [inpatient admission](Inpatient) blocks cancellation. Discharge the pa
 
 When a pet changes owners, booked and confirmed appointments move to the new owner; visits already checked in or completed keep their original owner. Marking a patient deceased cancels future booked or confirmed visits and suppresses pending messages. You cannot book or reschedule a visit for a deceased patient. See [Clients & pets](Clients-and-Pets).
 
-See [Status board](Status-Board) to follow patients from check-in to checkout.
+After check-in, **Visit notes** opens the clinical workspace. If you have task access but not clinical record access, the appointment instead offers **Staff tasks** to assign and complete visit follow-ups without opening the chart. See [Clinical workflows](Clinical-Workflows) for the task queue and [Status board](Status-Board) for check-in through checkout.
+
+## Recurring appointments
+
+In **Book appointment**, enable **Repeat visits**. Choose daily, weekly, every two weeks, or monthly, and enter 2–52 occurrences including the first visit. The first visit must be in the future. Each occurrence uses the selected clinic-local time, patient, visit type, and care team. The app checks availability for every occurrence; if any fails validation or conflicts, none are booked. Choose a different time or provider and try again.
+
+To cancel only one visit, use its **Change status** menu. To stop the series, choose **Cancel remaining series** on a visit in the series and confirm. Only future **Booked** or **Confirmed** visits are canceled, and visits with active inpatient admissions are skipped. Past visits and visits already in care are unchanged.
+
+## Waitlist and earlier-slot offers
+
+1. Open **Schedule → Waitlist** and choose **Add to waitlist**. Pick the patient, visit type, and acceptable dates. Optionally choose a preferred provider, morning or afternoon, and the existing appointment you want to move earlier.
+2. Choose **Offer slot** to suggest an available time. A future cancellation can also queue an offer for the oldest eligible entry that matches the opening; a move into an earlier slot through the waitlist can trigger an offer for the slot it frees. Offers use the client's appointment email/SMS consent and channel preference, which the worker checks again before sending.
+3. The message asks the client to call the clinic; it does not hold the time. The offer expires at the slot start or 24 hours after it was queued, whichever is earlier. Once a sent offer is accepted by phone, choose **Accept offer**. The app checks availability again and either books a visit or moves the linked appointment in place. If the time is no longer available, no appointment is changed.
+4. Choose **Decline offer** if the client declines. A declined, failed, or expired offer returns the entry to **Waiting** if its date range is still open. Use **Cancel entry** if the client no longer wants an offer.
+
+```mermaid
+flowchart LR
+    Waiting["Waiting"] -->|"Staff offer or eligible slot opens"| Offered["Offer queued"]
+    Offered -->|"Consent and preference still allow delivery"| Sent["Offer sent; slot not held"]
+    Offered -->|"Delivery fails or offer expires within date range"| Waiting
+    Sent -->|"Declined or offer expires within date range"| Waiting
+    Sent -->|"Staff accepts and slot is still available"| Booked["Visit booked or moved in place"]
+```
+
+## Procedure windows and messages
+
+When booking or rescheduling a procedure, enter **Drop-off time**, **Pick-up time**, **Pre-op instructions**, and, if needed, **Fasting hours** (1–72). Times are on the procedure's clinic-local date. Drop-off must be at or before the procedure starts, and pick-up at or after it ends. Schedule and the status board show these details on the visit.
+
+In **Reminders & Recalls → Appointment reminders**, staff with reminder management access can enable **Pre-op instructions** and **Fasting reminder** independently for email or SMS and set the lead time and template for each procedure type. These messages are off by default and use the client's appointment-message consent and preferred channel. The lead time is measured from drop-off or, if none is set, the procedure start. Fasting messages require recorded fasting hours and are sent only before fasting is due to start.
+
+Templates support `{clinic}`, `{date}`, `{time}`, `{patient}`, `{drop_off}`, `{pick_up}`, `{fasting_hours}`, and `{pre_op_instructions}`. Preview the message before choosing **Save rule**.
+
+## Emergency triage
+
+Open **Schedule → Emergency triage** and select **Register walk-in**. Choose an existing patient and enter a chief complaint and priority. Add vitals, triage notes, and an active veterinarian if applicable. The queue sorts **Critical**, **Urgent**, then **Stable**, with the earliest arrival first within each priority.
+
+- Re-triage a patient or assign a provider while the case is open. Refresh and review the current entry before retrying if another staff member changed it.
+- Move a waiting patient to **In treatment**, or mark them **Left**. From **In treatment**, the case can finish as **Admitted**, **Discharged**, or **Left**. Use **Include resolved** to see closed entries; they cannot be edited.
+- The chief complaint is visible to staff who can open the queue. Vitals and triage notes require clinical read access. The [status board](Status-Board#emergency-triage-summary) shows counts for patients still waiting.
+
+## Attendance and no-shows
+
+Open **Schedule → Attendance & No-shows** to review the policy and recent events. Staff who manage reminders can change the late-cancellation window and set separate optional fees for no-shows and late cancellations. The window defaults to 24 hours, accepts 0–168 hours, and is disabled at 0. Both fees default to zero.
+
+Mark the appointment **No-show** using **Change status**. Attendance records a no-show at or after the appointment's start. A cancellation within the configured window and no later than the scheduled start records a late cancellation, including qualifying series and client-link cancellations. Fees are tracked here, not automatically invoiced or collected at checkout.
+
+To waive an assessed fee, choose **Waive fee** in the event list or in the [client's attendance history](Clients-and-Pets#attendance-and-no-shows), then enter a reason. Waiving requires appointment status and billing override permissions; the event and the waiver remain in the history.
+
+## Staff roster
+
+Open **Staff roster** in the sidebar. With schedule read access, **Weekly roster** shows scheduled shifts, breaks, on-call coverage, and approved time off. Use **Time off** and **Shift swaps** for requests, and **Time clock** for actual hours worked. Staff without schedule read access open directly to the time clock. The weekly roster also shows [credential expiry alerts](Team-and-Roles#credentials-and-skills); staff without schedule access see them above the clock.
+
+### Request and approve time off
+
+In **Time off**, select the start and end dates and the daily start and end times, then choose **Submit request**. The dates are inclusive, and the same time window applies to each day. Staff can request their own leave; staff with schedule management access can also submit for another staff member at the same location.
+
+Requests start **Pending**. A schedule manager can **Approve** or **Deny** a request, with an optional review note. The requester or a schedule manager can cancel a pending request. Approval adds time-off blocks to the roster and flags affected booked or confirmed visits for staff review; it does not cancel them. Denying or canceling a pending request does not change the roster.
+
+### Request a shift swap
+
+In **Shift swaps**, choose **Your shift** and a **Colleague**. Leave **Their shift (optional)** at **Coverage only** for a one-way handoff, or select one of their shifts for a two-way exchange. The requester and colleague can see the request. The requester or a schedule manager can cancel it while pending; only a schedule manager can approve or deny it.
+
+Approval reassigns shifts and flags affected appointments for review. If a shift has changed or disappeared, the incoming shift conflicts with approved time off, or the reassignment overlaps another working shift, approval is rejected without changing the roster.
+
+### Use the time clock and export payroll
+
+1. Open **Time clock**, optionally enter **Shift notes**, and choose **Clock in**. Only one time entry can be open for you at the location.
+2. Choose **Start break** and **End break** as needed, then **Clock out** at the end of work. Clocking out during a break ends it and counts the elapsed break time.
+3. Use **From** and **To** in **Timesheet** to filter by clinic-local work date (the date you clocked in). Net hours exclude break time. Staff normally see their own entries; authorized readers can select **All staff**.
+
+**Download payroll CSV** exports completed entries for all staff at the location in the selected date range, regardless of the timesheet's staff filter. It requires `schedules.manage`, `staff.manage`, or both `reports.financial` and `reports.export`. The CSV records work dates in clinic time and clock timestamps in UTC. See [Roles and permissions](Roles-and-Permissions#staff-and-roster-workflows).
