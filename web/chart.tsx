@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
 import { kgToLb } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
+import { ExportRecord } from './clinical-tools.js';
 import { useConfirmPatient } from './patient-context.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues, type WeightReading } from './ui.js';
@@ -41,6 +42,7 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
   const [error, setError] = useState('');
   const [timelineError, setTimelineError] = useState('');
   const [editor, setEditor] = useState<EntryKind>();
+  const [exporting, setExporting] = useState(false);
   const [resolve, setResolve] = useState<TimelineEntry>();
   const [image, setImage] = useState<{ title: string; url: string }>();
   const [actionError, setActionError] = useState('');
@@ -84,11 +86,15 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
     <a className="back-link" href="#clients"><Icon name="back" size={17} /> Back to clients &amp; pets</a>
     <header className="page-head"><div><div className="eyebrow">CLINICAL RECORD</div>
       <h1>Patient chart</h1><p>Review the patient summary and longitudinal health record.</p></div>
-      {chart && canWrite && <button className="btn primary" onClick={() => setEditor(filter && filter in entryKinds ? filter as EntryKind : 'allergy')}>
-        <Icon name="plus" /> Add chart entry</button>}</header>
+      {chart && <div className="chart-sections">
+        {can(user, 'clinical.export') && <button className="btn" onClick={() => setExporting(true)}>Export record</button>}
+        {canWrite && <button className="btn primary" onClick={() => setEditor(filter && filter in entryKinds ? filter as EntryKind : 'allergy')}>
+          <Icon name="plus" /> Add chart entry</button>}
+      </div>}</header>
     <Alert error={error} />
     {!chart && !error && <p role="status">Loading chart…</p>}
     {chart && <>
+      {exporting && <ExportRecord patientId={id} patient={chart.patient.name} onClose={() => setExporting(false)} />}
       <PatientBanner id={id} name={chart.patient.name} species={chart.patient.species} revision={revision} onChart />
       <nav className="chart-sections" aria-label="Chart sections">{(Object.keys(sections) as ChartSection[]).map(key =>
         <button className="btn" type="button" key={key} aria-current={section === key ? 'page' : undefined} onClick={() => {

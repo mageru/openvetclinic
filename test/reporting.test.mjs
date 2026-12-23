@@ -71,10 +71,10 @@ test('daily, financial, operational and clinical reporting, CSV and scheduled de
       { metric: 'Ready for checkout', value: 1 }, { metric: 'Checked out', value: 0 },
     ]);
     assert.deepEqual(rows(daily, 'Revenue'), [{ metric: 'Revenue', value: '5050' }]);
-    assert.deepEqual(rows(daily, 'Work queue'), [{ metric: 'Overdue tasks', value: 'Not yet tracked' }]);
+    assert.deepEqual(rows(daily, 'Work queue'), [{ metric: 'Overdue tasks', value: 0 }]);
     const frontDesk = (await request('reports/daily', { cookie: receptionist })).data;
     assert.ok(!frontDesk.sections.some(section => section.title === 'Revenue'));
-    assert.match(await csv('daily'), /"Overdue tasks","Overdue tasks","Not yet tracked"/);
+    assert.match(await csv('daily'), /"Overdue tasks","Overdue tasks","0"/);
 
     const appointments = (await request('appointments?date=' + today, { cookie })).data;
     const checkout = appointments.find(row => row.status === 'ready_for_checkout');
