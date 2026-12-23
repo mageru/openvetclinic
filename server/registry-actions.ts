@@ -226,6 +226,11 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
     }
     await db.query(`UPDATE boarding.reservation SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
       AND status='reserved' AND check_in_date>=CURRENT_DATE`, [tenant, patient.id, target.id]);
+    const cancellation = [tenant, patient.id, 'Cancelled because the pet changed owners.'];
+    await db.query(`UPDATE clinical.prescription_refill_request SET status='cancelled',decision_notes=$3
+      WHERE (tenant_id,patient_id)=($1,$2) AND status='pending'`, cancellation);
+    await db.query(`UPDATE portal.appointment_request SET status='cancelled',review_notes=$3
+      WHERE (tenant_id,patient_id)=($1,$2) AND status='pending'`, cancellation);
     await suppressAppointmentJobs(db, 'patient_id', patient.id, 'Patient transferred to a different owner');
     for (const booking of bookings) await queueReminders(db, booking.id, booking.location_id);
     await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.transferred');

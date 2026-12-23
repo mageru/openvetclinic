@@ -212,6 +212,27 @@ test('household portal sign-in, records and staff decision queues', { timeout: 4
       ['prescription.refill.approved', 'prescription.refill.denied']);
     });
 
+    await t.test('ownership transfer cancels pending requests and unblocks the new owner', async () => {
+      const before = await summary(mapleCookie);
+      const rx = before.prescriptions.find(row => row.remaining_refills > 0);
+      const appointment = { patient_id: maple.id, appointment_type: before.appointment_types[0].id,
+        preferred_date: today, reason: 'Follow-up visit' };
+      const refill = await json('portal/refill-requests', 201, mapleCookie, { prescription_id: rx.id });
+      const visit = await json('portal/appointment-requests', 201, mapleCookie, appointment);
+      await json(`clients/${maple.client_id}/patients/${maple.id}/transfer`, 201, reception,
+        { target_id: fig.client_id, reason: 'Confirmed change of ownership.' });
+      const { rows: [cancelledRefill] } = await db.query(
+        'SELECT status,decision_notes FROM clinical.prescription_refill_request WHERE id=$1', [refill.id]);
+      const { rows: [cancelledVisit] } = await db.query(
+        'SELECT status,review_notes FROM portal.appointment_request WHERE id=$1', [visit.id]);
+      assert.equal(cancelledRefill.status, 'cancelled');
+      assert.match(cancelledRefill.decision_notes, /changed owners/);
+      assert.equal(cancelledVisit.status, 'cancelled');
+      assert.match(cancelledVisit.review_notes, /changed owners/);
+      await json('portal/refill-requests', 201, figCookie, { prescription_id: rx.id });
+      await json('portal/appointment-requests', 201, figCookie, appointment);
+    });
+
     await t.test('logout only revokes portal access', async () => {
       await json('portal/logout', 200, vet + '; ' + mapleCookie, {});
       await json('portal/me', 401, mapleCookie);
