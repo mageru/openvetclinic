@@ -83,7 +83,7 @@ function addDays(isoDate: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function checkSpeciesCompatible(kennelCode: string, allowed: string, patientSpecies: string) {
+export function checkSpeciesCompatible(kennelCode: string, allowed: string, patientSpecies: string) {
   if (allowed === 'any') return;
   const normalized = patientSpecies.trim().toLowerCase();
   if (allowed === 'dog' && normalized !== 'dog') {
@@ -383,6 +383,9 @@ export class BoardingController {
           'SELECT id, code FROM boarding.kennel WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
           [...scope, res.kennel_id],
         );
+        const inpatient = await db.query(`SELECT 1 FROM inpatient.admission
+          WHERE (tenant_id,location_id,kennel_id)=($1,$2,$3) AND status='admitted'`, [...scope, res.kennel_id]);
+        if (inpatient.rowCount) throw new ConflictException('This kennel is still occupied by an inpatient.');
         const { rows: [occupant] } = await db.query<{ patient: string }>(
           `SELECT p.name AS patient
            FROM boarding.reservation r
@@ -495,6 +498,9 @@ export class BoardingController {
       found(removed, 'Kennel block');
       await audit(db, user.id, 'boarding.block_deleted', blockId);
       return { deleted: true };
+    }).catch(error => {
+      if (error.code === '23503') throw new ConflictException('Discharge the inpatient to release this kennel block.');
+      throw error;
     });
   }
 }

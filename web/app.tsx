@@ -12,6 +12,7 @@ import { ChartScreen } from './chart.js';
 import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
+import { InpatientScreen } from './inpatient.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
@@ -22,6 +23,7 @@ import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { Alert, Icon, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
+import { WallBoard } from './wall-board.js';
 import './style.css';
 
 const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | 'kennel' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
@@ -31,6 +33,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['tasks', 'Staff tasks', 'clock', 'clinical.tasks'],
   ['roster', 'Staff roster', 'clock', 'schedules.read'],
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
+  ['inpatient', 'Inpatient', 'kennel', 'clinical.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
   ['inventory', 'Inventory', 'board', 'catalog.manage'],
@@ -42,10 +45,10 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['clinical-templates', 'Clinical templates', 'receipt', 'clinical.templates.manage'],
   ['reminders', 'Reminders & Recalls', 'clock', 'reminders.manage'],
 ];
-const route = () => (location.hash.slice(1) || 'overview').split('/', 2);
+const route = () => (location.hash.slice(1) || 'overview').split('/', 3);
 
 function App() {
-  const [[page, id], setRoute] = useState(route);
+  const [[page, id, detail], setRoute] = useState(route);
   const [branding, setBranding] = useState<ClinicBranding>();
   const [user, setUser] = useState<AuthUser | null>();
   const [clinic, setClinic] = useState<Clinic>();
@@ -155,6 +158,12 @@ function App() {
   }, [user?.id, canReadBoard, page === 'token']);
 
   useEffect(() => {
+    if (page !== 'inpatient' || !user) return;
+    const timer = window.setInterval(refresh, 30000);
+    return () => window.clearInterval(timer);
+  }, [page, user?.id]);
+
+  useEffect(() => {
     if (!user) { setClinic(undefined); setAppointments(undefined); return; }
     let current = true;
     api<Clinic>('clinic', 'GET', undefined, { passive: true }).then(info => {
@@ -218,6 +227,12 @@ function App() {
   const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
+
+  if (page === 'wall' && can(user, 'appointments.read')) {
+    if (clinicError && !clinic) return <div className="login-shell"><Alert error={clinicError} /><a href="#board">Exit wall view</a></div>;
+    return clinic ? <WallBoard name={clinicDisplayName} timeZone={clinic.time_zone} revision={revision} connection={connection} />
+      : <div className="login-shell"><p role="status">Loading wall board…</p></div>;
+  }
 
   return <PatientWorkspace key={user.id}><div className="shell">
     <aside className="sidebar">
@@ -292,6 +307,9 @@ function App() {
           {page === 'boarding' && (can(user, 'boarding.read')
             ? <BoardingScreen clinic={clinic} user={user} />
             : <AccessDenied />)}
+          {page === 'wall' && <AccessDenied />}
+          {page === 'inpatient' && (can(user, 'clinical.read')
+            ? <InpatientScreen clinic={clinic} user={user} id={id} revision={revision} onChange={refresh} /> : <AccessDenied />)}
           {page === 'clients' && (can(user, 'clients.read')
             ? <Registry user={user} book={patient => setBooking({ patient })} />
             : <AccessDenied />)}
@@ -304,7 +322,9 @@ function App() {
             ? <StockReportScreen clinic={clinic} showStock={can(user, 'catalog.manage')} />
             : reportKind ? <ReportsScreen key={reportKind} kind={reportKind} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'reconciliation' && (can(user, 'billing.reconcile') ? <ReconciliationScreen clinic={clinic} /> : <AccessDenied />)}
-          {page === 'estimate' && id && (can(user, 'estimate.read') ? <EstimateScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
+          {page === 'estimate' && id && (can(user, 'estimate.read')
+            ? <EstimateScreen key={id + (detail ?? '')} id={id} initialVersion={detail?.match(/^v\d+$/) ? Number(detail.slice(1)) : undefined}
+                clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'team' && (can(user, 'staff.read') ? <TeamScreen user={user} onSelfUpdated={() => {
             api<{ user: AuthUser }>('auth/me').then(({ user: me }) => setUser(me)).catch(() => {});
           }} /> : <AccessDenied />)}
@@ -324,7 +344,7 @@ function App() {
                   revision={revision} onChange={refresh} />
               : <AccessDenied />
           )}
-          {!nav.some(([key]) => key === page) && !((appointmentDetail || page === 'chart') && id) && page !== 'reconciliation' &&
+          {!nav.some(([key]) => key === page) && !((appointmentDetail || page === 'chart') && id) && !['reconciliation', 'wall'].includes(page) &&
             <p>Page not found. <a href="#overview">Back to overview</a></p>}
           {booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today} patient={booking.patient} onClose={() => setBooking(undefined)}
             onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}

@@ -16,7 +16,8 @@ FROM identity.location l CROSS JOIN (VALUES
   ('RABIES-1Y', 'Rabies vaccine (1 year)', 'product', 'Vaccines', 'dose'),
   ('RABIES-3Y', 'Rabies vaccine (3 years)', 'product', 'Vaccines', 'dose'),
   ('DHPP', 'Canine DHPP vaccine', 'product', 'Vaccines', 'dose'),
-  ('DENTAL-CLEAN', 'Dental cleaning', 'service', 'Dental', 'procedure')
+  ('DENTAL-CLEAN', 'Dental cleaning', 'service', 'Dental', 'procedure'),
+  ('IP-FLUIDS', 'Inpatient fluid therapy', 'service', 'Inpatient', 'treatment')
 ) s(code,description,kind,category,unit)
 WHERE l.id='00000000-0000-4000-8000-000000000002'
 ON CONFLICT DO NOTHING;
@@ -31,7 +32,8 @@ FROM billing.catalog_item i JOIN (VALUES
   ('RABIES-1Y','standard',3200,0,0,0),
   ('RABIES-3Y','standard',5200,0,0,0),
   ('DHPP','standard',3800,0,0,0),
-  ('DENTAL-CLEAN','standard',34900,0,0,0)
+  ('DENTAL-CLEAN','standard',34900,0,0,0),
+  ('IP-FLUIDS','standard',1800,0,0,0)
 ) s(code,level,price,dispensing,discount,tax) USING (code)
 WHERE i.tenant_id='00000000-0000-4000-8000-000000000001'
   AND i.location_id='00000000-0000-4000-8000-000000000002'
@@ -202,6 +204,52 @@ SELECT d.tenant_id, d.id,
   '00000000-0000-4000-8000-000000000009'::uuid
 FROM demo d
 ON CONFLICT DO NOTHING;
+
+INSERT INTO boarding.kennel (tenant_id,location_id,id,code,name,size,species_allowed,daily_rate_minor)
+VALUES ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000002',
+  '00000000-0000-4000-8000-000000000107','ICU-1','ICU Cage 1','medium','any',0)
+ON CONFLICT DO NOTHING;
+
+WITH added AS (
+  INSERT INTO scheduling.appointment (tenant_id,location_id,id,client_id,patient_id,provider_id,type_id,starts_at,ends_at,reason,status)
+  SELECT l.tenant_id,l.id,'00000000-0000-4000-8000-000000000301',p.client_id,p.id,
+    '00000000-0000-4000-8000-000000000003','sick',date_trunc('day',now(),l.time_zone)-interval '3 hours',
+    date_trunc('day',now(),l.time_zone)-interval '2 hours 30 minutes','Overnight observation','with_doctor'
+  FROM identity.location l JOIN registry.patient p ON p.tenant_id=l.tenant_id AND p.id='00000000-0000-4000-8000-000000000022'
+  WHERE l.id='00000000-0000-4000-8000-000000000002' ON CONFLICT DO NOTHING RETURNING *
+)
+INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id)
+SELECT tenant_id,location_id,id,patient_id FROM added;
+
+WITH visit AS (
+  SELECT a.*,l.time_zone,(now() AT TIME ZONE l.time_zone)::date AS today
+  FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
+  WHERE a.id='00000000-0000-4000-8000-000000000301' AND NOT EXISTS (
+    SELECT FROM inpatient.admission i WHERE i.id='00000000-0000-4000-8000-000000000302')
+), block AS (
+  INSERT INTO boarding.kennel_block (tenant_id,location_id,id,kennel_id,starts_on,ends_on,block_type,reason,created_by)
+  SELECT tenant_id,location_id,'00000000-0000-4000-8000-000000000303','00000000-0000-4000-8000-000000000107',
+    (starts_at AT TIME ZONE time_zone)::date,today+1,'inpatient','Inpatient admission',provider_id
+  FROM visit RETURNING *
+), deposit AS (
+  INSERT INTO billing.deposit (tenant_id,location_id,id,client_id,amount_minor,method,note,recorded_by,recorded_at)
+  SELECT tenant_id,location_id,'00000000-0000-4000-8000-000000000304',client_id,12000,'cash','Hospitalization deposit',provider_id,starts_at
+  FROM visit RETURNING id
+), admitted AS (
+  INSERT INTO inpatient.admission (tenant_id,location_id,id,patient_id,client_id,appointment_id,kennel_id,kennel_block_id,
+    ward,reason,attending_vet_id,assigned_tech_id,deposit_id,expected_discharge_on,admitted_at,admitted_by)
+  SELECT v.tenant_id,v.location_id,'00000000-0000-4000-8000-000000000302',v.patient_id,v.client_id,v.id,b.kennel_id,b.id,
+    'ICU','Overnight hydration and observation',v.provider_id,'00000000-0000-4000-8000-000000000005',d.id,v.today,
+    v.starts_at,v.provider_id FROM visit v CROSS JOIN block b CROSS JOIN deposit d RETURNING *
+)
+INSERT INTO inpatient.treatment_order (tenant_id,location_id,admission_id,category,title,instructions,catalog_item_id,scheduled_hours,created_by,created_at)
+SELECT a.tenant_id,a.location_id,a.id,s.category,s.title,s.instructions,i.id,s.hours,a.admitted_by,a.admitted_at
+FROM admitted a CROSS JOIN (VALUES
+  ('fluids','Fluid therapy','Check the line and record administration.','IP-FLUIDS',ARRAY[0,4,8,12,16,20]),
+  ('vitals','Vitals check','Record temperature, pulse and respiration.',NULL,ARRAY[0,6,12,18]),
+  ('feeding','Offer food','Record appetite and intake.',NULL,ARRAY[8,17])
+) s(category,title,instructions,code,hours)
+LEFT JOIN billing.catalog_item i ON (i.tenant_id,i.location_id,i.code)=(a.tenant_id,a.location_id,s.code);
 
 INSERT INTO scheduling.recall_rule
   (tenant_id,location_id,catalog_item_id,name,interval_months,email,sms,postcard,template)

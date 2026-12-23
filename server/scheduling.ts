@@ -526,6 +526,11 @@ export class SchedulingController {
       if (next.status === 'checked_in' && row.future && !next.acknowledge_future) {
         throw new ConflictException('This appointment is scheduled for a future date. Confirm early check-in to continue.');
       }
+      if (next.status === 'cancelled') {
+        const inpatient = await db.query(`SELECT 1 FROM inpatient.admission
+          WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) AND status='admitted'`, values);
+        if (inpatient.rowCount) throw new ConflictException('Discharge the inpatient before cancelling this appointment.');
+      }
       const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment SET status=$4,status_at=now(),version=version+1
         WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id,status,version`, [...values, next.status]);
       if (next.status === 'checked_in') {
