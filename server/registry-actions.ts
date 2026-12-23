@@ -17,6 +17,7 @@ const clientLinks = [
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
   'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys',
   'portal.appointment_request', 'clinical.prescription_refill_request',
+  'compliance.legal_hold', 'compliance.privacy_request',
 ];
 const patientLinks = [
   'scheduling.appointment', 'boarding.reservation', 'grooming.appointment', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
@@ -27,6 +28,7 @@ const patientLinks = [
   'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.sms_threads',
   'portal.appointment_request', 'clinical.prescription_refill_request',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
+  'compliance.legal_hold',
 ];
 type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string;
   phone: string; email: string; additional_phones: string[]; additional_emails: string[]; addresses: string[];
