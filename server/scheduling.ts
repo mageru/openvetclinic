@@ -638,7 +638,8 @@ export class SchedulingController {
       ), on_site AS (
         SELECT a.id,p.id AS patient_id,p.name AS patient,'appointment' AS kind,a.status::text,a.status_at,
           a.id AS appointment_id,${displayLocation} AS physical_location,
-          s.name AS provider,tech.name AS technician,a.location_updated_at
+          s.name AS provider,tech.name AS technician,a.location_updated_at,
+          CASE WHEN a.physical_location IS NOT NULL OR a.status IN ('in_room','with_doctor') THEN 1 ELSE 3 END AS location_priority
         FROM scheduling.appointment a
         JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(a.tenant_id,a.type_id)
         JOIN scheduling.appointment_patient ap
@@ -651,7 +652,7 @@ export class SchedulingController {
           AND (NOT t.is_telemedicine OR a.physical_location IS NOT NULL)
         UNION ALL
         SELECT b.id,p.id,p.name,'boarding',b.status,b.checked_in_at,NULL,
-          'Kennel ' || k.code || ' · ' || k.name,NULL,staff.name,NULL
+          'Kennel ' || k.code || ' · ' || k.name,NULL,staff.name,NULL,2
         FROM boarding.reservation b
         JOIN boarding.kennel k ON (k.tenant_id,k.location_id,k.id)=(b.tenant_id,b.location_id,b.kennel_id)
         JOIN registry.patient p ON (p.tenant_id,p.id)=(b.tenant_id,b.patient_id)
@@ -659,7 +660,7 @@ export class SchedulingController {
         WHERE (b.tenant_id,b.location_id)=($1,$2) AND b.status='checked_in'
         UNION ALL
         SELECT i.id,p.id,p.name,'inpatient',i.status,i.admitted_at,i.appointment_id,
-          i.ward || ' · Kennel ' || k.code,s.name,tech.name,NULL
+          i.ward || ' · Kennel ' || k.code,s.name,tech.name,NULL,0
         FROM inpatient.admission i
         JOIN boarding.kennel k ON (k.tenant_id,k.location_id,k.id)=(i.tenant_id,i.location_id,i.kennel_id)
         JOIN registry.patient p ON (p.tenant_id,p.id)=(i.tenant_id,i.patient_id)
@@ -668,11 +669,13 @@ export class SchedulingController {
         WHERE (i.tenant_id,i.location_id)=($1,$2) AND i.status='admitted'
       ), unique_patients AS (
         SELECT DISTINCT ON (patient_id) * FROM on_site ORDER BY patient_id,
-          CASE kind WHEN 'inpatient' THEN 0 WHEN 'boarding' THEN 1 ELSE 2 END,status_at DESC,id
+          location_priority,status_at DESC,id
       )
       SELECT COALESCE((SELECT json_agg(o ORDER BY name) FROM options o),'[]') AS locations,
         COALESCE((SELECT json_agg(r ORDER BY r.status_at,r.patient,r.id) FROM (
-          SELECT u.*,CASE WHEN u.kind<>'appointment' THEN 'boarding' ELSE COALESCE(o.area,'exam') END AS area
+          SELECT u.id,u.patient_id,u.patient,u.kind,u.status,u.status_at,u.appointment_id,u.physical_location,
+            u.provider,u.technician,u.location_updated_at,
+            CASE WHEN u.kind<>'appointment' THEN 'boarding' ELSE COALESCE(o.area,'exam') END AS area
           FROM unique_patients u LEFT JOIN options o ON o.name=u.physical_location
         ) r),'[]') AS patients`, scope)).rows[0];
   }

@@ -86,8 +86,15 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     const kit = { code: 'CARE-KIT', description: 'Care kit', kind: 'bundle', category: 'Kits', unit: 'kit',
       components: [{ item_id: item, quantity: 2 }, { item_id: service.id, quantity: 1 }] };
     const { id: bundle } = await request('catalog', 201, 'POST', kit);
+    await request('recall-rules', 201, 'POST', { catalog_item_id: bundle, name: 'Care kit follow-up',
+      interval_months: 6, template: 'Please contact the clinic to book.' });
     await request('catalog', 400, 'POST', { ...kit, code: 'NESTED', components: [{ item_id: bundle, quantity: 1 }] });
     const path = 'appointments/' + visit.id;
+    const tooth = await request(path + '/dental/teeth', 201, 'POST', {
+      tooth_number: 109, procedure_code: 'extraction_simple', catalog_item_id: bundle,
+    }, vet);
+    const bundleIsMissing = async () => (await request(path + '/missed-charges')).some(row => row.source_action === tooth.id);
+    assert.equal(await bundleIsMissing(), true);
     const { id: legacyBundle } = await request('catalog', 201, 'POST', { ...kit, code: 'LEGACY-KIT', components: [] });
     const legacyFee = await request('catalog/' + legacyBundle + '/fees', 201, 'POST', {
       level: 'standard', effective_on: today, unit_price_minor: 500, minimum_minor: 0, dispensing_minor: 0,
@@ -131,12 +138,20 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     const conversion = { version: 1, lines: [{ item_id: bundle, quantity: 2 }] };
     await request(path + '/charges/convert', 409, 'POST', { version: 1, lines: [{ item_id: bundle, quantity: 9 }] });
     assert.deepEqual((await request(path + '/charges')).charges, []);
-    const converted = await request(path + '/charges/convert', 201, 'POST', conversion);
+    let converted = await request(path + '/charges/convert', 201, 'POST', conversion);
     assert.equal(converted.length, 2);
     assert.deepEqual(converted.map(row => [row.item_id,row.quantity]).sort(), [[item,4],[service.id,2]].sort());
     assert.ok(converted.every(row => row.estimate_version === 1 && row.estimate_bundle_id === bundle));
     assert.equal(converted.find(row => row.item_id === item).price.unit_price_minor, 300);
     assert.deepEqual(await request(path + '/charges/convert', 201, 'POST', conversion), converted);
+    assert.equal(await bundleIsMissing(), false);
+    await request(path + '/charges/' + converted.find(row => row.item_id === item).id + '/exclude', 201, 'POST', { reason: 'Check conversion correction' });
+    assert.equal(await bundleIsMissing(), true);
+    const correction = await request(path + '/charges/convert', 409, 'POST', { version: 1, lines: [{ item_id: bundle, quantity: 1 }] });
+    assert.match(correction.message, /Exclude the remaining bundle components/);
+    assert.deepEqual((await request(path + '/charges')).charges, converted.filter(row => row.item_id === service.id));
+    converted = await request(path + '/charges/convert', 201, 'POST', conversion);
+    assert.equal(await bundleIsMissing(), false);
     assert.equal((await stock())[0].on_hand, 1);
     const receipt = await request(path + '/checkout', 201, 'POST', { version: visit.version, method: 'cash', acknowledge_unsigned: true,
       charge_ids: converted.map(row => row.id), estimate_version: 1, acknowledge_missed_charges: true });
@@ -145,6 +160,7 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     assert.equal((await stock())[0].on_hand, 1);
     const recalls = await request('recalls?patient_id=' + visit.patient_id);
     assert.equal(recalls.filter(row => row.catalog_item_id === item && row.title === 'Tracked vaccine follow-up').length, 1);
+    assert.equal(recalls.filter(row => row.catalog_item_id === bundle && row.title === 'Care kit follow-up').length, 1);
 
     const reportPath = 'inventory/report?from=' + today + '&to=' + today;
     await request(reportPath, 403, 'GET', undefined, vet);

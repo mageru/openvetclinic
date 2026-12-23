@@ -423,7 +423,7 @@ export class EstimateController {
     });
   }
 
-  @RequirePermission('estimate.write')
+  @RequirePermission('estimate.write', 'estimate.decide')
   @Post('estimates/share')
   share(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
@@ -545,18 +545,22 @@ export class EstimateController {
       for (const line of input.lines) {
         const estimate = included.find(row => row.item_id === line.item_id);
         if (!estimate) throw new BadRequestException('Convert only approved lines.');
-        if (estimateLineCharged(estimate, approved.version, existing)) continue;
         const parts = estimate.price.components;
         if (parts?.length) {
+          const remaining = existing.filter(row => row.estimate_version === approved.version && row.estimate_bundle_id === line.item_id);
+          if (remaining.some(row => row.quantity !== line.quantity * (parts.find(part => part.item_id === row.item_id)?.quantity ?? 0))) {
+            throw new ConflictException('Exclude the remaining bundle components before recording a different quantity.');
+          }
+          if (estimateLineCharged(estimate, approved.version, existing)) continue;
           for (const part of parts) {
             const qty = part.quantity * line.quantity;
             if (qty > 999) throw new BadRequestException('Each expanded bundle line can contain at most 999 units.');
-            if (existing.some(row => row.estimate_version === approved.version && row.estimate_bundle_id === line.item_id && row.item_id === part.item_id)) continue;
+            if (remaining.some(row => row.item_id === part.item_id)) continue;
             const row = await insertCharge(db, appointmentId, part.item_id, qty, part.price, approved.version, null,
               user.id, today, provider_id, undefined, line.item_id);
             await audit(db, user.id, 'charge.estimate_converted', row.id);
           }
-        } else {
+        } else if (!estimateLineCharged(estimate, approved.version, existing)) {
           const row = await insertCharge(db, appointmentId, line.item_id, line.quantity, estimate.price, approved.version, null, user.id, today, provider_id);
           await audit(db, user.id, 'charge.estimate_converted', row.id);
         }

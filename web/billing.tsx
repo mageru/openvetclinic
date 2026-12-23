@@ -499,7 +499,7 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
         {history.length > 1 && <label>Revision<select value={show.version} onChange={e => setSelected(Number(e.target.value))}>
           {history.map(row => <option key={row.version} value={row.version}>Version {row.version} · {row.status}</option>)}</select></label>}</div>
       <EstimateTable estimate={show} />
-      {ready && show.version === latest?.version && show.status === 'draft' && !show.superseded_by_transfer &&
+      {ready && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' && !show.superseded_by_transfer &&
         <div className="detail-form billing-stack">
           <button className="btn" disabled={busy} onClick={() => void share(show.version)}>Share remote approval link</button>
           {shared?.version === show.version && <>

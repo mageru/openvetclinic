@@ -659,6 +659,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
       body: JSON.stringify({ email: 'jamie@willowcreek.vet', password: 'demo1234' }),
     });
     assert.equal(techLogin.status, 200);
+    const { user: techUser } = await techLogin.json();
     const adminCookie = cookie;
     cookie = techLogin.headers.get('set-cookie').split(';')[0];
     await request(path + '/visit/template', 403, 'PUT', customTemplate);
@@ -783,6 +784,15 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await request(estimates, 400, 'POST', { ...estimateInput, expires_on: yesterday });
     await request(estimates, 400, 'POST', { ...estimateInput, lines: [estimateInput.lines[0], estimateInput.lines[0]] });
     const v1 = await request(estimates, 201, 'POST', estimateInput);
+    const techGrants = 'staff/' + techUser.id + '/grants';
+    await request(techGrants, 200, 'PUT', { grants: [
+      { permission: 'estimate.write', effect: 'grant' }, { permission: 'estimate.decide', effect: 'revoke' },
+    ] });
+    const estimateStaffCookie = cookie;
+    cookie = techLogin.headers.get('set-cookie').split(';')[0];
+    await request(estimates + '/share', 403, 'POST', { version: v1.version });
+    cookie = estimateStaffCookie;
+    await request(techGrants, 200, 'PUT', { grants: [] });
     const expiring = await request(estimates + '/share', 201, 'POST', { version: v1.version });
     const original = await request(estimates + '/share', 201, 'POST', { version: v1.version });
     const remoteEstimatePage = await fetch(original.url);

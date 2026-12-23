@@ -82,6 +82,18 @@ export function estimateLineCharged(line: EstimateLine, version: number, charges
       row.estimate_version === version && row.estimate_bundle_id === line.item_id && row.item_id === part.item_id));
 }
 
+export function convertedBundles<T extends Pick<Charge, 'item_id' | 'quantity' | 'estimate_version' | 'estimate_bundle_id'>>(
+  version: number, lines: EstimateLine[], charges: T[],
+) {
+  return lines.flatMap(line => {
+    const parts = line.price.components?.map(part => ({
+      perBundle: part.quantity,
+      charge: charges.find(row => row.estimate_version === version && row.estimate_bundle_id === line.item_id && row.item_id === part.item_id),
+    }));
+    return parts?.length ? [{ item_id: line.item_id, parts }] : [];
+  });
+}
+
 export function range(lines: EstimateLine[], taxExempt?: boolean) {
   return lines.reduce(([low, high], line) => [
     low + amount(line.price, line.low_quantity, { taxExempt }).total_minor,
