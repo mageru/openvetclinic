@@ -2,7 +2,7 @@
 
 OpenVetClinic is an open-source, browser-based practice management workspace for a single veterinary clinic. It brings front-desk scheduling, live patient flow, clinical SOAP charting, boarding and kennel occupancy, staff shift planning, appointment reminders, and catalog-backed billing into one self-hosted web application.
 
-![Clinic overview showing daily metrics, navigation sidebar, and today's appointments](docs/screenshots/overview.png)
+![Clinic overview showing today's appointments and an Overdue tasks card linking to Staff tasks](docs/screenshots/overview.png)
 
 ## Features
 
@@ -10,6 +10,7 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
 - **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
+- **Clinical Documents & Follow-up** — Witnessed in-clinic consent with immutable signed PDFs, emailed discharge instructions with optional expiring client links, assignable staff tasks with an overdue count on **Overview**, and date-filtered PDF or JSON record export for manual sharing.
 - **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, taxes, and frozen price snapshots; versioned treatment estimates with in-clinic client approval and variance review; visit checkout, receipts, and immutable end-of-day payment reconciliation.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
@@ -31,7 +32,7 @@ Filter visits by doctors or technicians, switch between list and provider-column
 ### Visit Notes (SOAP)
 Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a template or quick text, then review the exam defaults before signing. See the [visit-notes guide](docs/wiki/Visit-Notes.md) for draft recovery and signed addenda.
 
-![Autosaved SOAP draft with a visit-type template, body-system exam, and quick text](docs/screenshots/visit-notes.png)
+![SOAP draft with a body-system exam, quick text, and visit navigation to consent, discharge, and staff tasks](docs/screenshots/visit-notes.png)
 
 ### Checkout & Billing
 Record completed catalog work with frozen fee snapshots, compare against approved treatment estimates, and issue receipts.
@@ -96,9 +97,11 @@ Set `APPOINTMENT_CLINIC_PHONE` and/or `APPOINTMENT_CLINIC_EMAIL` in both environ
 
 Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`. For live SMS, set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` on the worker and API. On the Twilio number, configure incoming messages to POST to `<origin>/api/v1/appointment-messages/twilio/inbound`; the worker supplies the status callback URL on each send. Keep the public URL and form unchanged through the reverse proxy so the API can verify the Twilio signature. Verify sender registration and provider opt-out handling before connecting a live number. A signed STOP disables appointment SMS; after START clears the number block, staff must record fresh consent before messages resume.
 
-### Clinical documents and staff tasks
+Without provider configuration, each channel logs only a simulation and message ID; simulations are not replayed after switching providers. “Sent” means the provider accepted the message, not that it was delivered. A signed Twilio receipt can mark SMS “Delivered” or “Failed” in appointment history; generic SMTP does not report delivery to the app. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent.
 
-Open a checked-in visit to prepare consent, collect a witnessed in-clinic signature, download its archived PDF, email home care instructions, or assign a staff follow-up. Review example consent language with your clinic before use. Staff can find open and overdue tasks in **Staff tasks**. Authorized staff can use **Export record** in the patient chart to download a date-filtered PDF or JSON for manual sharing.
+## Clinical documents and staff tasks
+
+Open **Visit notes** after check-in and use **Consent forms**, **Discharge instructions**, or **Staff tasks**. Admins can edit generic document language in **Clinical templates** without opening a visit. Review example consent language with your clinic before use. The **Overdue tasks** card opens the staff queue; reception staff can also open a visit's tasks from **Schedule** without opening the clinical record. See [Clinical workflows](docs/wiki/Clinical-Workflows.md) for the steps and [Roles and permissions](docs/wiki/Roles-and-Permissions.md) for access, including **Export record** from the patient chart.
 
 Discharge email is sent from the API using the same SMTP configuration as reminders. For the local Mailpit demo:
 
@@ -106,13 +109,13 @@ Discharge email is sent from the API using the same SMTP configuration as remind
 REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=care@example.test APPOINTMENT_MESSAGE_ORIGIN=http://127.0.0.1:3000 npm start
 ```
 
-If the public origin is configured, each discharge email includes a private, 30-day link to that set of instructions. Without SMTP configured, the instructions can be saved but not emailed. If delivery cannot be confirmed, check with the client before creating a fresh copy to send.
-
-Without provider configuration, each channel logs only a simulation and message ID; simulations are not replayed after switching providers. “Sent” means the provider accepted the message, not that it was delivered. A signed Twilio receipt can mark SMS “Delivered” or “Failed” in appointment history; generic SMTP does not report delivery to the app. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent.
+Without SMTP, staff can save instructions but cannot email them. Without `APPOINTMENT_MESSAGE_ORIGIN`, the email still contains the instructions but omits the link. The optional link is valid for 30 days, needs no sign-in, and grants access to that set of instructions only; keep it out of logs and share it only with the intended recipient. Discharge links do not require `APPOINTMENT_MESSAGE_KEY`. Each saved copy allows one delivery attempt; if delivery cannot be confirmed, check with the client before saving a fresh copy to send.
 
 ## Daily reports
 
 Open **Reports** to switch between the daily dashboard, financial, operational, and clinical reports and export the current view to CSV. Date ranges use clinic time. The dashboard's on-site count, financial AR aging, and clinical unsigned-record list reflect current state.
+
+For staff with task access, today's daily report includes **Overdue tasks**: incomplete tasks due before the current clinic-local date. Historical daily reports omit this current-state count.
 
 Use **Schedule daily email** on a report to send a CSV to your staff account at a clinic-local time. The dashboard email covers the day it is sent; other emails cover the previous clinic day. Patient-level clinical details are available only in the signed-in workspace and its on-demand export. Run the same `npm run reminders:work` process with SMTP configured as above to send scheduled reports. The worker checks report access before sending; without SMTP, report schedules are not processed.
 

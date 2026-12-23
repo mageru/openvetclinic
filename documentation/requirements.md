@@ -160,6 +160,8 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | MR-14 | AI-assisted note drafting from dictation or ambient recording, always reviewed and signed by clinician | P2 |
 | MR-15 | Record sharing: send full or partial history to another clinic or the owner (PDF and structured export) | P1 |
 
+The demo implements witnessed, typed in-clinic signatures and immutable consent PDFs (MR-8); it does not support remote consent. It saves templated instructions and emails them with an optional 30-day, single-document link; SMS and a client portal remain broader MR-11 goals. Visit tasks have an assignee, due date, completion, and a task-only view for staff without chart access (MR-13). Authorized staff can download all available shareable history or a date range as PDF or JSON for manual sharing (MR-15); direct transmission is not part of that export.
+
 ### 4.6 Patient tracking and inpatient care
 
 | ID | Requirement | Pri |
@@ -240,7 +242,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 
 | ID | Requirement | Pri |
 |---|---|---|
-| RP-1 | Dashboard: today's revenue, appointments, no-shows, patients on site, overdue tasks | P0 |
+| RP-1 | Dashboard: today's revenue, appointments, no-shows, patients on site, and a link to staff tasks with the count of incomplete tasks due before today's clinic-local date (task access required) | P0 |
 | RP-2 | Financial: revenue by period, category, provider; average transaction value; discounts given; AR aging; payments by method | P0 |
 | RP-3 | Operational: appointment utilization per provider, booking lead time, no-show rate, new vs returning clients, active patients (seen in 18 months) | P1 |
 | RP-4 | Clinical/compliance: vaccine compliance, reminder response rate, controlled drug reports, record unsigned > 24h | P1 |
@@ -393,6 +395,9 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 `Tenant` → `Location` → `Room`/`Resource`, `Staff` (account, role grants, credentials, shifts)
 `Client` (household members) → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, lab, treatment) / `Attachment`
+
+`Visit` → `ConsentForm` (signature and archived PDF) / `DischargeInstruction` → `DischargeDelivery` (optional expiring link); `Visit` → `StaffTask` (assignee, due date, completion). Location-level `DocumentTemplate` supplies the initial text for consent and discharge.
+
 `Appointment` (patients, DVM and/or technician, resources, type, status, transitions)
 `Hospitalization` → `TreatmentSheetItem`
 `BoardingReservation` → `RunAssignment` / `CareLog`

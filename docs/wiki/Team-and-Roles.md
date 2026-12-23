@@ -7,3 +7,5 @@ Admins and practice managers can open **Team & roles** to review the staff direc
 - Only Admins can manage Admin accounts or assign the Admin role. You cannot deactivate your own account while signed in, or deactivate or demote the last active Admin.
 
 See [Roles and permissions](Roles-and-Permissions) for the capabilities that come with each role.
+
+In the clinical group, **Manage clinical templates**, **Assign and complete staff tasks**, and **Export clinical records for sharing** control separate capabilities. A staff member can have task access without permission to read visit notes; record export also requires clinical read access.

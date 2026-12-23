@@ -2,6 +2,8 @@
 
 Open **Visit notes** on a checked-in appointment. Record **Subjective**, **Objective**, **Assessment**, and **Plan**, plus weight if known.
 
+The **SOAP note** section is open by default. Use **Consent forms**, **Discharge instructions**, or **Staff tasks** for the other [visit workflows](Clinical-Workflows). Switching sections does not close your open SOAP editor.
+
 ## Write a draft
 
 - **Insert [visit type] template** appends starter text to the matching SOAP sections without replacing what you wrote. Templates are specific to the clinic location and visit type. A built-in starter is used if no custom template exists. Admins can use **Manage template** to change it without altering existing notes.
@@ -22,4 +24,4 @@ To correct a signed note, select **Add addendum** under **Legal addenda**, enter
 
 Checkout displays an advisory if a note is unsigned. See [Checkout](Checkout).
 
-![Signed and locked SOAP note with read-only exam findings and an attributed correction in Legal addenda](images/visit-notes.jpg)
+![Signed and locked SOAP note with an attributed Legal addendum and visit navigation for consent, discharge, and staff tasks](images/visit-notes.jpg)

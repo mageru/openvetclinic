@@ -43,6 +43,8 @@ The Node test runner covers board rendering, a booking-to-payment workflow (incl
 
 Follow the existing controller pattern for [API](API) changes: validate input with Zod and gate protected actions with the shared permission keys. Use a new numbered SQL migration for schema changes rather than altering one already applied. See [Architecture](Architecture) for current implementation boundaries.
 
+Clinical workflows are in `web/clinical-tools.tsx`, `server/clinical-documents.ts`, `server/clinical-tasks.ts`, and `server/clinical-export.ts`; their tables are in `database/025_clinical_workflows.sql`. After building, run `node --test test/clinical-workflows.test.mjs` against the same disposable PostgreSQL setup described above. To test discharge email manually with Compose's Mailpit, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `REMINDER_EMAIL_FROM=care@example.test` on the **API** process. Set `APPOINTMENT_MESSAGE_ORIGIN=http://127.0.0.1:3000` there to include a local client link.
+
 ## Editing the wiki
 
 Change pages and images in `docs/wiki/` through a pull request. The **Publish wiki** workflow mirrors that directory into GitHub's wiki repository after the changes reach `main`, including deletions. Direct wiki edits are overwritten on the next sync.

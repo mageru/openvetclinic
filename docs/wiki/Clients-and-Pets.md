@@ -6,6 +6,8 @@ Choose **Clients & pets** in the sidebar. Search by client or pet name, client p
 - **Add pet**: On the owner's card, enter the patient's name and species. Add breed, sex, birth date, microchip, and patient alerts as known, then select **Save pet**. Use **Edit** on the pet row to make corrections.
 - **Book**: Open the booking dialog with the pet already selected. See [Schedule](Schedule).
 
+In the patient chart, authorized staff can use **Export record** to download a PDF or structured JSON file for manual sharing. See [Clinical workflows](Clinical-Workflows#export-a-patient-record) for the date filters and what the file includes.
+
 A nonempty microchip cannot be shared by two active patients. If a chip is already in use or was cleared for review in an older database, verify the chip against the patient before making corrections.
 
 ![The client registry with pet records and booking actions](images/clients-and-pets.jpg)

@@ -8,4 +8,4 @@ Open **Schedule** to see the day view. Use the arrows, the date field, or **Toda
 
 To move a **booked** or **confirmed** visit, select **Reschedule** beside it, set the new date and time, and save the change. Actions on each row reflect your role and the appointment state. The **Change status** menu offers available actions such as confirming, marking a no-show, or canceling with a reason. Checking in a future appointment asks you to confirm the patient is already there.
 
-See [Status board](Status-Board) to follow patients from check-in to checkout.
+After check-in, **Visit notes** opens the clinical workspace. If you have task access but not clinical record access, the appointment instead offers **Staff tasks** to assign and complete visit follow-ups without opening the chart. See [Clinical workflows](Clinical-Workflows) for the task queue and [Status board](Status-Board) for check-in through checkout.

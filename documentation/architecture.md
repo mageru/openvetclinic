@@ -14,7 +14,7 @@ Start with a **modular monolith on PostgreSQL**. Run a web API and a separate wo
 | Background work | Graphile Worker in PostgreSQL; transactional outbox for cross-module events and provider dispatch | No Redis or broker to operate at MVP scale; use separate API/worker connection pools and cap worker concurrency |
 | Status updates | Server-sent events (SSE), signaled by PostgreSQL LISTEN/NOTIFY | Board traffic is server-to-client; WebSockets add two-way session handling without a current need |
 | Search | PostgreSQL exact/prefix indexes, `pg_trgm`, and full-text search where appropriate | No external search cluster or indexing pipeline at one clinic's scale |
-| Files | Private S3-compatible object storage; PostgreSQL stores metadata and links | Keeps photos, PDFs and exports out of database backups and query paths |
+| Files | Private S3-compatible object storage is proposed for general attachments and background exports; the demo stores signed consent PDFs in PostgreSQL | Object storage keeps large general attachments out of database backups; storing consent PDF bytes with the form makes signing and archiving atomic |
 | Identity | Staff OIDC, clinic-managed permissions; separate passwordless client sessions in v1 | Delegate staff credential security to an identity provider without coupling clinic permissions to IdP groups |
 
 ## 2. System context and containers
@@ -26,12 +26,14 @@ flowchart LR
     Owners["Pet owners"] --> Portal["Mobile portal and booking (v1)"]
     StaffWeb -->|"HTTPS REST / SSE"| API["NestJS API"]
     Portal -->|"HTTPS REST"| API
+    Owners -->|"Expiring discharge link (demo)"| API
     API <-->|"OIDC"| IdP["Staff identity provider"]
     API <-->|"SQL and LISTEN/NOTIFY"| DB[("PostgreSQL")]
     Worker["Graphile Worker process"] <-->|"Jobs, outbox and SQL"| DB
     API --> Objects[("Private object storage")]
     Worker --> Objects
     Worker --> Comms["SMS / email providers"]
+    API -->|"Discharge email over SMTP (demo)"| Comms
     Worker --> Vendors["Lab and accounting vendors (v1)"]
     StaffWeb -->|"Hosted fields / terminal"| Pay["Payment processor"]
     Portal -->|"Hosted checkout (v1)"| Pay
@@ -40,7 +42,7 @@ flowchart LR
     Vendors -->|"Inbound results (v1)"| API
 ```
 
-The API is authoritative for permissions, business rules and durable writes. The worker handles provider calls, PDF generation, reminders, imports and exports; provider outages must not prevent non-dependent work such as charting. Use the same deployable image with distinct API and worker entry points and a one-off migration command. No separate service is needed for an individual module at launch.
+The API is authoritative for permissions, business rules and durable writes. The proposed worker handles provider calls, PDF generation, reminders, imports and exports; provider outages must not prevent non-dependent work such as charting. The shipped clinical workflows are an exception: the API itself sends requested discharge email, generates consent archives at signing, and builds on-demand clinical record exports. Use the same deployable image with distinct API and worker entry points and a one-off migration command. No separate service is needed for an individual module at launch.
 
 ### Request paths
 
@@ -58,7 +60,7 @@ The API is authoritative for permissions, business rules and durable writes. The
 | Identity and clinic admin / `identity` | Clinic and location settings, staff profiles and credentials, role grants, room/resource catalog | Actor and scope resolution, authorization checks, settings |
 | Clients and patients / `registry` | Contacts, consent, household relationships, patient identity, ownership and lifecycle | Patient summary, contact eligibility, search; `PatientDeceased` |
 | Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
-| Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, vitals, orders, prescriptions, vaccines, tasks, attachments | Chart and clinical action commands; `ClinicalActionRecorded` |
+| Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, consent forms and PDF archives, discharge instructions and delivery, vitals, orders, prescriptions, vaccines, staff tasks, attachments | Chart and clinical action commands, on-demand record export; `ClinicalActionRecorded` |
 | Inpatient / `inpatient` | Admissions, cages and treatment schedules (v1) | Admission and execution commands; reuses clinical action and board contracts |
 | Inventory / `inventory` | Product/service catalog, bundles, stock ledger, lots (v1), receiving and controlled drug register (v1) | Catalog snapshots and stock consumption; item/bottle movements |
 | Billing / `billing` | Price levels, estimates, invoices, taxes, payments, credits and refunds | Estimate and checkout commands; charge, allocation and reconciliation interfaces |
@@ -73,6 +75,9 @@ flowchart LR
     API --> Registry["Clients / patients"]
     API --> Schedule["Scheduling / status"]
     API --> Clinical["Clinical"]
+    Clinical --> Documents["Consent archive and discharge instructions"]
+    Clinical --> Tasks["Staff tasks"]
+    Tasks -->|"Current overdue count"| Reporting
     API --> Inpatient["Inpatient"]
     API --> Reporting["Reporting queries"]
     Inpatient --> Clinical
@@ -123,6 +128,16 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
 
+The demo's clinical workflow tables are scoped by `tenant_id` and `location_id`:
+
+| Table | Shipped relationships and state |
+|---|---|
+| `clinical.document_template` | One override per location and `kind`, with `title` and `body`; built-in content fills gaps. |
+| `clinical.consent_form` | Linked by `visit_id`; stores the issued `title` and `body`, `issued_by`, and, on signing, `signer_name`, `signer_capacity`, `witnessed_by`, `signed_at`, and `pdf` (`bytea`). |
+| `clinical.discharge_instruction` | Immutable visit copy with `title`, `body`, `created_by`, and `created_at`. |
+| `clinical.discharge_delivery` | At most one row per `instruction_id`; stores `recipient`, optional `token_hash`, `expires_at`, `requested_by`, `status` (`pending`, `sent`, or `unconfirmed`), and `sent_at`. |
+| `clinical.staff_task` | Visit-linked task with `title`, `notes`, `assignee_id`, `due_on`, `created_by`, and optional `completed_at` / `completed_by`; a partial index supports open tasks by due date. |
+
 ### Scope, types and integrity
 
 - Seed one tenant and one location. Carry `tenant_id` on all clinic-owned rows and `location_id` on site-scoped rows (appointments, visits, stock, invoices, shifts); keep clients and patients tenant-wide. Composite tenant-aware foreign keys prevent cross-tenant references; location-aware constraints apply where the association must be site-local. Resolve scope from the authenticated actor, never just the request body.
@@ -144,6 +159,8 @@ Start with reporting views over approved read models; use materialized views for
 |---|---|
 | Appointment | A command moves the appointment through explicit status transitions (AP-5). Keep the current state for board reads and append transitions with actor/time and any required reason. Check-in and room changes update the board revision in the same transaction. |
 | Clinical note | Draft writes check the expected version; an acknowledged write advances it, and a repeated write ID can reconcile a lost response. Signing freezes the note with the signer's identity, name and time. Corrections append independently attributed and timestamped addenda. Database triggers require a signed parent and prevent changes or deletions of signed notes and addenda. |
+| Consent and discharge | Signing locks the form row, creates and stores the PDF, and records the audit event in the same transaction. Database triggers reject updates/deletes of signed consent and saved discharge instructions. The API commits the discharge delivery attempt before calling SMTP and does not retry that saved copy. |
+| Staff task | Completion records the actor and time once. Today's daily dashboard counts open tasks whose due date is earlier than the clinic-local date; historical daily reports omit the metric. |
 | Inventory | A locked balance row supports fast available-quantity checks. Append a corresponding movement in the same transaction so the balance can be reconciled back to history. Convert buy/dispense quantities before posting. |
 | Estimate and invoice | Preserve the client-approved estimate version for checkout variance. Finalization freezes prices, tax and discounts; corrections post a reversal or credit note against the original. |
 | Payment | Separate processor attempt status from allocations to an invoice. Lock the invoice or credit balance when allocating deposits or split payments so concurrent requests cannot apply the same funds twice. |
@@ -198,6 +215,38 @@ sequenceDiagram
 
 For surgery, approval and deposit precede admission; inpatient execution uses the same action API. A lab result attaches to the original order and enters the clinician's review queue (LB-1–LB-2), not a new billable action. For deceased patients, cancel applicable scheduled messages and suppress automated delivery even if a job was already queued (PT-4, CM-8, UX-32).
 
+### Shipped clinical workflow
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    actor Client
+    participant API as Clinic API
+    participant PG as PostgreSQL
+    participant SMTP
+    Staff->>API: Prepare visit consent
+    API->>PG: Store visit-specific text
+    Client->>Staff: Type name and accept exact text in clinic
+    Staff->>API: Sign as staff witness
+    API->>PG: Save signature metadata, PDF and audit event
+    Staff->>API: Download archived PDF
+    API-->>Staff: Return stored bytes
+    Staff->>API: Save discharge copy and confirm client email
+    API->>PG: Commit immutable copy, then unique delivery attempt
+    API->>SMTP: Send instructions with optional 30-day link
+    API->>PG: Record sent or unconfirmed outcome
+    opt Link included
+        Client->>API: Open discharge link
+        API->>PG: Look up scoped token hash and expiration
+        API-->>Client: Show saved instructions only
+    end
+    Staff->>API: Assign or complete a visit task (task access)
+    API->>PG: Save task and audit event
+    Staff->>API: Request date-filtered patient record (read and export access)
+    API->>PG: Read exportable history and audit the request
+    API-->>Staff: Download PDF or JSON
+```
+
 ## 6. Staff UX, offline behavior and access
 
 **Clinical safety.** Build shared components for the persistent identity banner, recent patient-switch confirmation and unit-aware input (UX-1–UX-5). Enforce permissions, ranges and alert tiers server-side as well as in the UI; audit overrides with a reason (UX-11–UX-13). Use signed revisions, templates and conflict-aware autosave (MR-2, MR-5). Keep chart tabs pinned by patient ID; never redirect a pending action to the newly selected patient. Show draft/saved/conflict state, keyboard shortcuts and recoverable errors. Test the top ten workflows with representative staff, current Chrome/Edge/Safari and tablets; WCAG 2.1 AA, 44×44 px targets and visual status cues not based on color alone (NF-1, NF-9, NF-10, UX-10, UX-17, UX-19, UX-21).
@@ -211,6 +260,8 @@ Show cache age and pending check-ins. Replay check-ins with appointment/version 
 **Access (R-ROLE-1, NF-4, UX-31).** Staff OIDC with enforced MFA, optional Google/Microsoft SSO, secure HTTP-only session cookies, inactivity timeout and server-side permission checks. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links or SMS codes with attempt limits; authorize against explicit client-to-record relationships. No account creation required for booking; household permissions do not follow from possession of a patient URL.
 
 The shipped SOAP API checks `clinical.read` for reads, `clinical.write` for draft saves, both `clinical.write` and `clinical.sign` for signing and addenda, and `clinical.templates.manage` for template writes. The default Admin role can manage templates; Admins and veterinarians can sign, and technicians can draft.
+
+The shipped clinical document API uses `clinical.read` for visit document reads and archived PDF downloads, `clinical.write` for witnessing consent and saving or emailing discharge instructions, and `clinical.templates.manage` for editing the shared document templates. `clinical.tasks` protects the queue and task-only visit route independently of chart access. Clinical record downloads require both `clinical.read` and `clinical.export`; they are audited and omit drafts, billing, tasks, communications, and attachment files. Discharge links are limited to one saved copy and do not establish a client session.
 
 Keep staff and portal sessions separate, with same-origin API routing and CSRF protection for session-backed mutations. Audit permission grants and retire sessions when staff access is revoked. The worker acts as a service identity and carries the initiating actor in event metadata for traceability.
 

@@ -10,7 +10,7 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 | Registry | `GET /clients?q=...`, `POST /clients`, `PUT /clients/:clientId`, `POST /clients/:clientId/patients`, `PUT /clients/:clientId/patients/:patientId` |
 | Clinic and scheduling | `GET /clinic`, `GET /appointments?date=YYYY-MM-DD`, `POST /appointments`, `GET /appointments/:appointmentId`, `PATCH /appointments/:appointmentId`, `POST /appointments/:appointmentId/status` |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
-| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda) |
+| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), and [record export](#record-export) |
 | Checkout | `GET /appointments/:appointmentId/checkout`, `POST /appointments/:appointmentId/checkout` |
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
@@ -29,3 +29,36 @@ These routes require an existing visit (check the patient in first). The appoint
 | `POST /appointments/:appointmentId/visit/addenda` | `clinical.write` and `clinical.sign` | Appends nonempty `body` to a signed note. Returns `id`, `author_id`, `author_name`, `body`, and `signed_at`. No edit or delete route is available. |
 
 Signing requires SOAP text or an exam exception. Stale note versions, edits to signed notes, and addenda on unsigned notes return 409. The browser sends a `draft_write_id` for note writes and an `id` for addendum submissions so it can retry without recording the same write twice. Both routes accept `expected_author_id` to reject submissions if the signed-in account has changed.
+
+## Clinical documents
+
+Document templates are scoped to the clinic location, not an appointment. The staff document routes under an appointment require an existing visit.
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /clinical-document-templates` | `clinical.read` or `clinical.templates.manage` | Lists configured or built-in templates for `anesthesia`, `surgery`, `euthanasia`, and `discharge`. |
+| `PUT /clinical-document-templates/:kind` | `clinical.templates.manage` | Saves `title` and `body` for that location and kind; existing documents are unchanged. |
+| `GET /appointments/:appointmentId/clinical-documents` | `clinical.read` | Lists `consent`, `discharge` (with delivery status), and the current client `email`. |
+| `POST /appointments/:appointmentId/clinical-documents/consent` | `clinical.write` | Creates an unsigned form from `kind` (a consent kind), `title`, and `body`. |
+| `POST /appointments/:appointmentId/clinical-documents/consent/:formId/sign` | `clinical.write` | Accepts `signer_name`, `signer_capacity` (`Owner` or `Authorized representative`), and `accepted: true`. Records the authenticated staff witness and archives the PDF. Returns 409 if already signed. |
+| `GET /appointments/:appointmentId/clinical-documents/consent/:formId/archive.pdf` | `clinical.read` | Downloads the stored PDF; returns 409 until signed. |
+| `POST /appointments/:appointmentId/clinical-documents/discharge` | `clinical.write` | Saves an immutable copy of `title` and `body`. |
+| `POST /appointments/:appointmentId/clinical-documents/discharge/:instructionId/email` | `clinical.write` | Sends the saved copy over SMTP to `recipient`, which must match the current client email. Returns 409 if the address changed or an attempt already exists, and 503 if email is not configured or provider acceptance cannot be confirmed. |
+| `GET /client-discharge/:token` | Public (valid link required) | Shows just that saved copy as HTML. Invalid or expired links return 404; issued links expire after 30 days. |
+
+## Staff tasks
+
+All task endpoints require `clinical.tasks`, independently of `clinical.read`. The UI routes are `#tasks` for the queue and `#tasks/:appointmentId` for the task-only visit screen.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /clinical-tasks` | Lists location tasks. `status=open\|overdue\|completed` defaults to `open`; `mine=true\|false` defaults to `false`. Overdue means not completed and due before today in clinic time. |
+| `GET /clinical-tasks/visit/:appointmentId` | Returns the patient name, visit tasks, and eligible staff for an existing visit. |
+| `POST /clinical-tasks/visit/:appointmentId` | Creates a task with `title`, optional `notes`, `assignee_id` (active staff with task access), and `due_on` (`YYYY-MM-DD`). |
+| `PATCH /clinical-tasks/:taskId` | Accepts `completed: true`. Repeating completion does not change the original time or actor. |
+
+`GET /reports/daily` includes the **Work queue** section with the **Overdue tasks** count only for the current clinic-local date and callers with `clinical.tasks`. Daily report access still requires `appointments.read` or `reports.financial`.
+
+## Record export
+
+`GET /patients/:patientId/record-export/:format` requires both `clinical.read` and `clinical.export`. Use `pdf` or `json` and optional inclusive `from` and `to` dates (`YYYY-MM-DD`); an omitted bound is open-ended. Visit dates use clinic time. The API returns an attachment; JSON includes `version`, `generated_at`, `range`, `patient`, and `records`. See [Clinical workflows](Clinical-Workflows#export-a-patient-record) for exclusions.
