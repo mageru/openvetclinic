@@ -9,7 +9,7 @@ npm run demo
 
 Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the full walkthrough.
 
-1. In [Clients & pets](Clients-and-Pets), find or create a client and pet.
+1. In [Clients & pets](Clients-and-Pets), find or create a client and an active pet. In **Edit client**, add a fictional household member and tag, then try **Client details** and **Filter by tag…**.
 2. Use **Book** or go to [Schedule](Schedule) and select **Book appointment**. Book for the current clinic-local date so the appointment appears on the board.
 3. On the [Status board](Status-Board), choose **Check in**, then **Move to room** and **With doctor**. In [Visit notes](Visit-Notes), insert the visit-type template, review the default exam findings, and watch the draft autosave. Select **Sign note**, then **Sign and lock**; try **Add addendum** to record a correction without changing the original.
 4. Back on the board select **Ready for checkout**, then open [Checkout](Checkout). For the demo, record a fictional payment and review the receipt.
@@ -19,6 +19,8 @@ For inpatient care, open [Inpatient](Inpatient) and choose **Open flowsheet** fo
 To try [labs and attachments](Labs-and-Attachments), open the same patient's chart, place a fictional lab order, and enter a result. Assign the order to Alex Rivera to find it in **Lab results** under **My queue**. You can also upload a sample file from the chart or checked-in visit.
 
 To try [Inventory](Inventory), enable **Track inventory** on a demo product in **Price catalog**, then receive a fictional lot before recording the product as completed work. Check **Stock on hand** before and after recording the charge.
+
+Use separate fictional records to try [duplicate merges, ownership transfers, and bereavement](Clients-and-Pets#merge-duplicate-records). Merges remove the source record, and marking a pet deceased cancels upcoming booked or confirmed appointments. To try a sympathy card without SMTP, choose **Log a card sent outside the app** under **More… → Ownership & bereavement**.
 
 The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and the clinic's daily activity at a glance. Different [roles](Roles-and-Permissions) see different actions.
 

@@ -8,7 +8,7 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 
 - **Clinic Overview & Live Status Board** — At-a-glance daily metrics and a real-time patient board (`Expected` → `Checked in` → `In care` → `Ready to pay` → `Checked out`) backed by PostgreSQL `LISTEN/NOTIFY` and Server-Sent Events (SSE), with drag-and-drop and keyboard lane moves, clinical alerts, and conflict handling.
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
-- **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
+- **Clients & Pets Registry** — Search client and household contacts, patient names and microchips, or filter by client tags. Manage multiple contact details, household authorizations, audited duplicate merges, and ownership transfers that preserve past visits and billing. Bereavement cancels upcoming appointments, suppresses reminders and recalls, and supports optional sympathy cards.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
 - **Labs & Clinical Attachments** — Record in-house and reference lab orders, flag abnormal and critical analytes, and view numeric trends in the patient chart. Use the **Lab results** queue to review results and log client follow-up after sign-off. Upload, preview, or download images and PDFs up to 4 MB from the chart or visit, with camera capture on supported devices.
 - **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, taxes, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout produces receipts and supports end-of-day reconciliation.
@@ -66,6 +66,8 @@ Review lot balances, spot upcoming expiry, and see the reason for each manual mo
 ### Boarding & Kennels
 View kennel availability across the week, book boarding stays, add cleaning or inpatient blocks, and record daily care logs. Inpatient admission creates its own block through the expected discharge date; discharge releases it.
 
+Upcoming reserved stays move with an ownership transfer; historical stays keep their original client.
+
 ![Boarding schedule and kennel occupancy calendar](docs/screenshots/boarding.png)
 
 ### Staff Roster
@@ -74,9 +76,9 @@ Plan weekly shifts, breaks, and time off for doctors, technicians, and kennel st
 ![Weekly staff roster with shift blocks and coverage warnings](docs/screenshots/staff-roster.png)
 
 ### Clients & Pets
-Search clients and patients by name, phone, or microchip, view clinical alerts, and jump straight into booking.
+Open **Client details** to see additional phones, emails, addresses, contact preference, notes, referrals, and household members. Use **Filter by tag…** for client flags and the pet's **More…** menu to merge a duplicate patient, transfer ownership, or review ownership and bereavement history. See the [Clients & pets guide](docs/wiki/Clients-and-Pets.md).
 
-![Clients and pets registry](docs/screenshots/clients-and-pets.png)
+![Clients and pets registry with tag filtering, client details, and duplicate merge actions](docs/screenshots/clients-and-pets.png)
 
 ## Try the demo
 
@@ -106,7 +108,7 @@ When upgrading a demo database with duplicate microchips, the migration clears t
 
 ## Appointment reminders
 
-Consent is off by default. In **Clients & pets**, edit a client and enable email and/or SMS only after they opt in. SMS requires an international number such as `+13125550100`. The default reminder is 24 clinic-local hours before the visit; an appointment booked inside its lead time is queued immediately. The schedule's **Messages** button shows delivery attempts and suppression reasons for each appointment.
+Appointment messaging consent is off by default and is separate from marketing consent and the general contact preference. In **Clients & pets**, edit a client and enable email and/or SMS only after they opt in. SMS requires a primary phone number in international format such as `+13125550100`. The default reminder is 24 clinic-local hours before the visit; an appointment booked inside its lead time is queued immediately. The schedule's **Messages** button shows delivery attempts and suppression reasons for each appointment.
 
 Run the worker separately from the app. For a local demo with real delivery to Mailpit and simulated SMS, run this after starting the demo:
 
@@ -121,6 +123,8 @@ For appointment action and email unsubscribe links, set `APPOINTMENT_MESSAGE_ORI
 Set `APPOINTMENT_CLINIC_PHONE` and/or `APPOINTMENT_CLINIC_EMAIL` in both environments to show clickable public clinic contact details on appointment pages and in emails. Use the clinic front desk’s public contact information, not a staff sign-in address.
 
 Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`. For live SMS, set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_FROM_NUMBER` on the worker and API. On the Twilio number, configure incoming messages to POST to `<origin>/api/v1/appointment-messages/twilio/inbound`; the worker supplies the status callback URL on each send. Keep the public URL and form unchanged through the reverse proxy so the API can verify the Twilio signature. Verify sender registration and provider opt-out handling before connecting a live number. A signed STOP disables appointment SMS; after START clears the number block, staff must record fresh consent before messages resume.
+
+Marking a patient **Deceased** cancels future booked or confirmed appointments and suppresses their pending appointment messages and open recalls. Sympathy cards are optional and sent by staff, not automatically. Set the same SMTP variables on the **API** to email a card to the current owner's opted-in primary address, or log a card sent outside the app without SMTP.
 
 ### Clinical documents and staff tasks
 
@@ -168,7 +172,7 @@ The integration tests use temporary PostgreSQL databases and start isolated APIs
 
 Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
 
-Staff record completed work directly; prescriptions, order fulfillment, and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Staff record completed work directly; prescriptions, order fulfillment, and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 

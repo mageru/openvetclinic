@@ -13,6 +13,8 @@ An unsigned SOAP note prompts a reminder but does not block checkout. If the vis
 
 Tracked products are deducted when you record completed work, including tracked components of bundles. When a charge matches a tracked vaccination already recorded for the visit, the corresponding dose is not deducted again. Excluding a mistaken charge before checkout reverses only stock deducted by that charge; it does not reverse a vaccination. Reviewing or posting the invoice does not use stock again, and manual invoice lines do not draw from [Inventory](Inventory).
 
-When checkout posts a bundle, any applicable catalog recall rules are evaluated for its component items as well as the bundle itself.
+When checkout posts a bundle, any applicable catalog recall rules are evaluated for its component items as well as the bundle itself. Deceased patients do not receive recall messages.
+
+After an [ownership transfer](Clients-and-Pets#transfer-ownership), past visits and billing stay with the original owner. For an appointment moved to the new owner, obtain a new approval before using an estimate; the old approval remains in estimate history but cannot authorize the new owner's charges.
 
 ![A paid invoice showing the bundle's separate exam and vaccine lines and recorded payment](images/checkout.jpg)

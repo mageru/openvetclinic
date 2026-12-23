@@ -94,6 +94,10 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | CL-6 | Referral source and referring clinic/vet tracking | P1 |
 | CL-7 | Client tags/flags (VIP, aggressive pet warning, collections, discount plan) | P0 |
 
+The demo implements expanded client profiles, household roles, referral tracking, and tags/flags with exact-tag filtering. Registry search includes additional contacts and household contacts. General contact preference and marketing consent are separate from appointment messaging preferences; bulk marketing and invoice-number registry search are not part of this workflow. Household roles record authorizations, not staff access.
+
+Duplicate merges require a retained record and reason and commit with an audit trail. Client merge requires registry write and billing override permissions because it also relinks billing records. Patient merge requires registry write, a common owner, no conflicting microchips or deceased flags, and no conflicting bookings or occupied stays. Over-limit merged profiles are rejected rather than truncated.
+
 ### 4.2 Patients (pets)
 
 | ID | Requirement | Pri |
@@ -101,11 +105,13 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | PT-1 | Patient record: name, species, breed, sex, reproductive status, DOB/estimated age, color/markings, microchip, rabies tag, photo, insurance policy | P0 |
 | PT-2 | Weight history with chart and unit conversion (kg/lb) | P0 |
 | PT-3 | Allergies, chronic conditions (problem list), current medications, alerts (bites, fear-free notes) shown prominently on every patient screen | P0 |
-| PT-4 | Patient status lifecycle: active, inactive, deceased (with date and cause; suppresses all reminders and marketing), transferred | P0 |
+| PT-4 | Patient status lifecycle: active, inactive, deceased (with date and cause; suppresses appointment messages and recalls), transferred. Exclude deceased patients from any future marketing workflows (CM-7). | P0 |
 | PT-5 | Patient can be transferred between owners keeping full history | P1 |
 | PT-6 | Vaccination history and generated vaccine/rabies certificates (PDF, signed) | P0 |
 | PT-7 | Configurable species/breed lists; support for exotics (avian, reptile, small mammal) | P1 |
 | PT-8 | Wellness plans/memberships: define prices, term, renewal/cancellation rules and included services or discounts; enroll an eligible patient with owner consent; show remaining benefits and apply them at checkout without double redemption. Track plan payments, usage and refunds separately; distinguish a wellness plan from insurance | P2 |
+
+The demo preserves the patient's ID and chart on transfer, records the former and new owners with a reason, and reassigns booked/confirmed appointments and upcoming reserved boarding stays without reassigning earlier visits or billing. Moved appointments require new approval to use estimates; earlier approvals stay in history.
 
 ### 4.3 Medical appointments
 
@@ -224,10 +230,12 @@ The demo implements location stock, manual lot receiving, expiry flags, reasoned
 | CM-5 | Pre-visit forms (new client, history questionnaire) sent before appointment, filled into the record | P1 |
 | CM-6 | Post-visit surveys and review requests (Google) | P2 |
 | CM-7 | Bulk/marketing messages with segmentation, respecting consent and excluding deceased patients | P2 |
-| CM-8 | Bereavement workflow: on deceased status, cancel reminders/appointments and optionally send sympathy card | P1 |
+| CM-8 | Bereavement workflow: on deceased status, suppress pending appointment messages and open recalls, cancel upcoming booked/confirmed appointments, and let staff optionally log or email a sympathy card | P1 |
 | CM-9 | Configure appointment confirmation and reminder templates, offsets and channels by appointment type (e.g. 24h before in clinic-local time); preview changes. Include only the details needed by the recipient | P0 |
 | CM-10 | Record channel-specific opt-in, opt-out and contact preference with source and timestamp; honor SMS STOP and email unsubscribe as applicable, keeping appointment messages separate from marketing. Check consent, appointment state and contact eligibility immediately before sending. Rescheduling replaces pending reminders; cancellation or deceased status suppresses them | P0 |
 | CM-11 | Show reminder history on the appointment: queued, sent, delivered when reported, failed or suppressed with reason. Retry transient failures without duplicate sends; surface unresolved failures for staff follow-up | P0 |
+
+The demo sends sympathy cards only at staff request, with SMTP configured on the API and the current owner's primary email opted in. Logging a card sent outside the app requires neither SMTP nor an email opt-in.
 
 ### 4.10 Labs, imaging and devices
 
@@ -395,11 +403,13 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 `Tenant` → `Location` → `Room`/`Resource`, `Staff` (account, role grants, credentials, shifts)
 
-`Client` (household members) → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, treatment)
+`Client` → `HouseholdMember`; current `Client` → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, treatment)
 
 `Patient` → `LabOrder` → `LabResult` / `LabFollowup`
 
 `Patient` → `Attachment`; lab orders and attachments may also link to an appointment or visit, and an attachment may link to a lab order.
+
+`Patient` → `OwnershipEvent` / `SympathyCard`; `RecordMerge` → source snapshot, retained record ID and audit event. Appointments and boarding reservations reference patient and client separately to preserve former owners.
 
 `Appointment` (patients, DVM and/or technician, resources, type, status, transitions)
 `InpatientAdmission` (appointment, patient, ward, kennel/block, optional estimate revision and deposit) → `TreatmentOrder` → `TreatmentEntry` (hourly slot, optional draft charge)
@@ -416,12 +426,14 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 3. **Sick walk-in:** added to triage queue → seen by available DVM → staff record an in-house or reference lab order and assign a doctor → staff enter returned analytes in the chart, with any abnormal or critical flags and supporting report attachment → doctor reviews and signs off → staff log client contact → diagnosis and Rx with dose calculator → label printed, inventory decremented → follow-up recheck booked.
 4. **Staff week:** manager builds roster from templates → coverage warnings resolved → provider availability opens booking slots → staff view schedules on phone → time-off request approved and blocks bookings.
 5. **End of day:** reconcile payments and cash drawer → unsigned records report → pending lab results reviewed → AR follow-ups.
-6. **Euthanasia / deceased:** consent signed → patient marked deceased → all reminders and future appointments cancelled → optional sympathy card and cremation tracking.
+6. **Euthanasia / deceased:** consent signed → patient marked deceased → pending appointment messages and open recalls suppressed; upcoming booked/confirmed appointments cancelled → staff optionally log a card or email one with the owner's opt-in. Cremation tracking is outside the implemented registry workflow.
 7. **Boarding:** CSR books a compatible run → overlapping reservation is rejected → kennel staff verify admission requirements and check in → record feeding and medications as performed → check out, free the run and retain the care log.
 8. **Status board:** authorized tech drags a patient into an allowed care column → another station sees the move → a stale move is rejected and displays the current status → the tech can complete the same action with the keyboard.
 9. **Estimate and checkout:** staff prepare an estimate from catalog items → authorized client approves the exact low/high version → catalog pricing changes without changing the approval → completed services flow into the draft invoice once → staff review variance and finalize, then reconcile payment.
 10. **Appointment reminders:** staff book and then reschedule an appointment → the old reminder is suppressed and a new one is scheduled → SMS opt-out prevents the text → an eligible email can still send, with its outcome visible to staff.
 11. **Staff access and branding:** admin invites a receptionist → receptionist signs in and books an appointment but cannot grant roles or issue a refund → admin deactivates the account and the open session loses access. A manager previews and publishes the clinic logo and theme → the workspace and receipt show the new branding without changing clinical status cues → reset restores the defaults.
+12. **Duplicate merge:** staff choose the retained client or same-owner patient and give a reason → conflicts are rejected without a partial merge → a successful merge moves linked records and retains the source snapshot and audit event.
+13. **Ownership transfer:** staff choose the new owner and give a reason → the chart stays with the patient → open bookings move while earlier visits and billing retain the former owner → ownership history shows the change.
 
 ## 9. Suggested release plan
 
@@ -440,10 +452,10 @@ The **built** column describes the current local demo, not production readiness.
 | Slice | Built in demo | Next to build and verify |
 |---|---|---|
 | 1. Secure the workspace | Seeded single clinic and fixed demo actor; basic write audit events | Staff sign-in, MFA and account lifecycle; default roles and server-side checks (including live board feeds); audit review and export; clinic logo and theme. Verify deactivation, denied actions and branding contrast (R-ROLE-1, R-ROLE-3, AD-4, AD-7) |
-| 2. Book and coordinate care | Client/pet registry and search, single-patient booking with overlap checks, day schedule and live board transitions | DVM/tech shifts, resource booking, multi-patient booking and calendar rescheduling; status-board drag-and-drop plus keyboard control. Verify conflict and concurrent-move handling (AP-1–AP-5, ST-2–ST-3, PS-8) |
+| 2. Book and coordinate care | Client/pet registry and search, expanded profiles and households, audited duplicate merges and ownership transfers, single-patient booking with overlap checks, day schedule and live board transitions | DVM/tech shifts, resource booking, multi-patient booking and calendar rescheduling; status-board drag-and-drop plus keyboard control. Verify conflict and concurrent-move handling (AP-1–AP-5, ST-2–ST-3, PS-8) |
 | 3. Document care and capture charges | Versioned SOAP notes with location/visit-type templates, quick text, default-normal body-system exam, continuous autosave and same-browser draft recovery; note signing and locking with attributed, append-only addenda; chart and visit file attachments; manually recorded lab orders and results, trends, doctor sign-off and client follow-up. Catalog stock tracking, bundle snapshots and charge capture; per-location stock ledger and reports; tracked vaccine lot selection and deduction. | Patient chart, remaining vitals, Rx, lab provider and imaging integrations. Verify that a completed billable action records one charge and one applicable stock movement, a failed charge rolls back stock, and a tracked vaccination recorded before its charge uses the dose only once (PT-6, MR-1–MR-6, LB-1–LB-3, RX-1, IN-1–IN-3, IN-5–IN-6, BL-16, RP-5) |
 | 4. Approve, collect and reconcile | Manual invoice lines, single full payment recorded and receipt; no funds moved by the app | Versioned, client-approved estimates and variance review; taxes, discounts, deposits, split payments, refunds and reconciliation. Verify approved prices survive catalog changes and totals reconcile across payment methods (MR-7, BL-1–BL-7, BL-13) |
-| 5. Automate follow-up | No automated reminders | Appointment and service reminders with templates, consent, retry and delivery visibility. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-1–CM-2, CM-9–CM-11) |
+| 5. Automate follow-up | Appointment and recall suppression on death, cancellation of upcoming bookings, and staff-initiated sympathy cards | Validate appointment and service reminder consent, templates, retry and delivery visibility. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-1–CM-2, CM-8–CM-11) |
 | 6. Validate pilot readiness | Local fictional-data demo and registry-to-checkout integration test | Core dashboard, accessibility, broader offline mode and pilot verification of clinical draft recovery, timed restore, compliance and end-to-end sign-off before using live clinic data. Rehearse imports and reconciliation before migrating an existing clinic; full PIMS import support is P1 (RP-1–RP-2, AD-3, AD-8, NF-3, NF-8–NF-9) |
 
 ## 10. Success metrics

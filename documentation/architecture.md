@@ -67,7 +67,7 @@ flowchart LR
 | Module / schema | Owns | Exposes to other modules |
 |---|---|---|
 | Identity and clinic admin / `identity` | Clinic and location settings, staff profiles and credentials, role grants, room/resource catalog | Actor and scope resolution, authorization checks, settings |
-| Clients and patients / `registry` | Contacts, consent, household relationships, patient identity, ownership and lifecycle | Patient summary, contact eligibility, search; `PatientDeceased` |
+| Clients and patients / `registry` | Expanded profiles, household roles, patient identity and lifecycle, duplicate merges, ownership and sympathy card history | Patient summary, contact and tag search; transactional booking and message updates on transfer or death |
 | Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
 | Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, vitals, lab orders and review, prescriptions, vaccines, tasks, attachments | Chart, doctor results queue, and clinical action commands; `ClinicalActionRecorded` |
 | Inpatient / `inpatient` | Admissions, cage assignments, recurring orders, and hourly treatment entries | Requires an open checked-in visit; coordinates boarding blocks, draft charges, and board notifications in PostgreSQL transactions |
@@ -107,6 +107,18 @@ flowchart LR
     Worker --> Reporting
 ```
 
+The diagram above is the target module layout. In the implemented registry workflows, the API coordinates merges, ownership transfers, and bereavement directly in PostgreSQL rather than publishing a worker event to perform those writes:
+
+```mermaid
+flowchart LR
+    API["Registry API"] --> Registry["Registry transaction"]
+    Registry --> Audit["Audit and registry history"]
+    Registry -->|Relink or cancel bookings| Schedule["Appointments and boarding"]
+    Registry -->|Suppress or requeue eligible jobs| Messages["Appointment messages and recalls"]
+    Messages --> Worker["Reminder worker"]
+    API -->|Optional staff-initiated sympathy card| SMTP["SMTP provider"]
+```
+
 - Modules own their writes. Call typed in-process commands for synchronous work, passing a shared transaction context when consistency is required. Do not write another module's tables directly; chart composition and reporting can use explicitly published read contracts.
 - Keep an infrastructure outbox alongside authoritative writes. Commit event ID, tenant scope, schema version, aggregate ID and minimal payload in the same transaction. A worker dispatcher enqueues handlers, tracks delivery and retries with backoff; handlers deduplicate by event ID and use provider idempotency keys where supported. Persist failed jobs for review and replay; delivery is at least once, not exactly once.
 - The shipped inpatient commands use the same PostgreSQL `LISTEN/NOTIFY` board feed as appointment changes. `GET /board/events` sends a `board` event with connection health, not patient data. The read-only `#wall` view fetches `GET /board` and `GET /inpatient/wall` when events arrive and on a 15-second timer, so the display refreshes even without SSE. These routes all require a staff session with `appointments.read`; the ward endpoint omits client, financial and detailed clinical fields (PS-1, PS-7, UX-22).
@@ -130,7 +142,7 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Owner | Entities and key relationships |
 |---|---|
 | Identity | `tenant` 1:N `location` 1:N `room`/`resource`; `staff` attaches to tenant and location via membership and permission grants; credentials attach to staff |
-| Registry | `client` 1:N contact/consent; household member and ownership history model client-to-`patient` relationships; a patient retains identity across transfers |
+| Registry | `registry.client` stores primary and additional contact details, consent/preferences, notes, alerts, referral information, and tags. `registry.household_member` links named contacts and their roles to a client. `registry.patient.client_id` identifies the current owner; a patient retains identity across transfers. |
 | Scheduling | `shift` references staff/location; `appointment` belongs to a location and client, joins to one or more patients, type, provider and resource reservations; transitions timestamped |
 | Clinical | `visit` references patient and location. The demo stores one versioned SOAP note per visit in `clinical.note` (including vitals and structured exam findings), zero or more `clinical.note_addendum` rows linked to that note, and one `clinical.soap_template` per tenant/location/appointment type. Structured lab orders, analyte results, follow-ups, and attachments use the tables below. Vaccine administration can reference a stock lot. |
 | Inpatient | `inpatient.admission` links an open appointment and patient to a kennel, a live kennel block, the care team, and optional estimate revision and deposit. Each admission has recurring `treatment_order` rows and per-slot `treatment_entry` records. |
@@ -138,6 +150,31 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Billing | `billing.catalog_item` stores barcode, track-stock flag, purchase unit, conversion, cost and markup. `billing.bundle_component` links bundles to quantities of products or services. Estimates and charges snapshot prices; `billing.invoice_line.charge_component` distinguishes lines expanded from the same charge. Payment allocations support splits, credits and deposits; refunds reference the original payment. |
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
+
+### Implemented registry relationships
+
+Migration `029_client_households_merge_transfers_bereavement.sql` adds these relationships. Appointments, reservations and admissions reference the patient and responsible client independently; previous visits and bills can still reference the former owner after the patient's current owner changes.
+
+```mermaid
+erDiagram
+    CLIENT ||--o{ HOUSEHOLD_MEMBER : lists
+    CLIENT ||--o{ PATIENT : "currently owns"
+    CLIENT ||--o{ APPOINTMENT : "booking client"
+    PATIENT ||--o{ APPOINTMENT : attends
+    CLIENT ||--o{ BOARDING_RESERVATION : "reservation client"
+    PATIENT ||--o{ BOARDING_RESERVATION : boards
+    CLIENT ||--o{ INPATIENT_ADMISSION : "admission client"
+    PATIENT ||--o{ INPATIENT_ADMISSION : admitted
+    PATIENT ||--o{ OWNERSHIP_EVENT : has
+    PATIENT ||--o{ SYMPATHY_CARD : has
+    AUDIT_EVENT ||--o{ OWNERSHIP_EVENT : records
+    AUDIT_EVENT ||--o{ SYMPATHY_CARD : records
+    AUDIT_EVENT ||--o{ RECORD_MERGE : records
+```
+
+- `registry.ownership_event` stores from/to owner IDs and name snapshots, the reason, and an audit reference. Transfer moves booked or confirmed appointments and reserved boarding stays with a check-in date of today or later. It cancels eligibility of old estimate approvals on moved appointments without removing those approvals from history. Prior visits, billing, and other stays keep their previous owner.
+- `registry.record_merge` is append-only. It stores the source ID and snapshot, destination ID, record kind, and audit reference. Merges take locks on both records and relink dependents before removing the source in one transaction. Patient merge requires a common owner and agreement on deceased status and any nonempty microchips on both records. Deferrable constraints let related visit, lab and clinical rows be relinked together. Guards on posted records permit only a source-to-target ID relink backed by the merge history, not edits to the posted content.
+- `registry.patient.status` is `active`, `inactive`, `deceased`, or `transferred`; the legacy `deceased` flag must agree, and `deceased_on` and `deceased_cause` are only recorded for deceased patients. `registry.sympathy_card` stores the method (`logged` or `email`), message and audit reference.
 
 ### Shipped inpatient relationships
 
@@ -269,7 +306,7 @@ For surgery, approval and deposit can precede admission. The shipped admission c
 
 The demo's lab workflow is separate from the visit action coordinator: staff manually record in-house or reference orders, then enter analytes on the original order. Neither operation creates a charge. Results enter the assigned doctor's review queue (LB-1–LB-2); client follow-up is logged after review, not dispatched by an integration.
 
-For deceased patients, cancel applicable scheduled messages and suppress automated delivery even if a job was already queued (PT-4, CM-8, UX-32).
+When staff first set a patient's status to deceased, the registry transaction cancels future booked or confirmed visits, suppresses pending appointment messages and queued recall deliveries, and resolves open recalls as suppressed (PT-4, CM-8, UX-32). Staff can optionally record or email a sympathy card to the current owner's opted-in primary email from the API.
 
 ## 6. Staff UX, offline behavior and access
 

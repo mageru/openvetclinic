@@ -10,4 +10,6 @@ To move a **booked** or **confirmed** visit, select **Reschedule** beside it, se
 
 An active [inpatient admission](Inpatient) blocks cancellation. Discharge the patient first, then cancel from **Change status** if needed.
 
+When a pet changes owners, booked and confirmed appointments move to the new owner; visits already checked in or completed keep their original owner. Marking a patient deceased cancels future booked or confirmed visits and suppresses pending messages. You cannot book or reschedule a visit for a deceased patient. See [Clients & pets](Clients-and-Pets).
+
 See [Status board](Status-Board) to follow patients from check-in to checkout.
