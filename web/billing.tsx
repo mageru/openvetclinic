@@ -315,9 +315,7 @@ function CatalogPricing({ item, items, clinic, manage, busy, onSchedule }: {
     <h3>Bundle pricing</h3><p className="muted">The bundle uses the current prices of its components.</p>
     <BundleTotal components={item.components} items={items} clinic={clinic} showParts />
   </section>;
-  const current = effective(item, level, clinic.today);
   const pricingItem = { ...item, active: true };
-  const price = catalogPrice(pricingItem, items, level, clinic.today);
   return <>
     <section className="catalog-section">
       <h3>Current prices</h3>
@@ -329,8 +327,8 @@ function CatalogPricing({ item, items, clinic, manage, busy, onSchedule }: {
           onClick={() => setLevel(value)} disabled={busy}>{label}</button> : <div className="catalog-price" key={value}>{label}</div>;
       })}</div>
     </section>
-    {manage && <UpdateCatalogPrice key={level + ':' + item.fees.length} item={item} level={level} clinic={clinic}
-      current={current} price={price} busy={busy} onSchedule={onSchedule} />}
+    {manage && <UpdateCatalogPrice key={level + ':' + item.fees.length} item={pricingItem} items={items} level={level}
+      clinic={clinic} busy={busy} onSchedule={onSchedule} />}
     <section className="catalog-section">
       <h3>Fee history</h3>
       {!item.fees.length ? <p className="muted">No fixed prices have been scheduled yet.</p>
@@ -345,17 +343,20 @@ function CatalogPricing({ item, items, clinic, manage, busy, onSchedule }: {
   </>;
 }
 
-function UpdateCatalogPrice({ item, level, clinic, current, price, busy, onSchedule }: {
-  item: CatalogItem; level: FeeLevel; clinic: Clinic; current: ReturnType<typeof effective>; price?: Price; busy: boolean;
+function UpdateCatalogPrice({ item, items, level, clinic, busy, onSchedule }: {
+  item: CatalogItem; items: CatalogItem[]; level: FeeLevel; clinic: Clinic; busy: boolean;
   onSchedule: (fee: ReturnType<typeof feeInputs>) => void;
 }) {
-  const occupiedToday = current?.effective_on === clinic.today;
+  const occupiedToday = effective(item, level, clinic.today)?.effective_on === clinic.today;
   const tomorrow = new Date(clinic.today + 'T00:00:00Z');
   tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
   const [date, setDate] = useState(occupiedToday ? tomorrow.toISOString().slice(0, 10) : clinic.today);
-  const [value, setValue] = useState(price ? (price.unit_price_minor / 100).toFixed(2) : '');
-  const initial = [current?.minimum_minor ?? 0, current?.dispensing_minor ?? 0, current?.discount_bps ?? 0, current?.tax_bps ?? 0];
-  const [adjustments, setAdjustments] = useState(() => initial.map(field => (field / 100).toFixed(2)));
+  const [priceInput, setPriceInput] = useState<string>();
+  const [adjustmentInputs, setAdjustmentInputs] = useState<Partial<Record<number, string>>>({});
+  const price = date ? catalogPrice(item, items, level, date) : undefined;
+  const value = priceInput ?? (price ? (price.unit_price_minor / 100).toFixed(2) : '');
+  const defaults = [price?.minimum_minor ?? 0, price?.dispensing_minor ?? 0, price?.discount_bps ?? 0, price?.tax_bps ?? 0];
+  const adjustments = defaults.map((field, index) => adjustmentInputs[index] ?? (field / 100).toFixed(2));
   const [minimum, dispensing, discount, tax] = adjustments.map(field => Math.round(Number(field) * 100));
   const summary = [
     minimum && 'minimum ' + money(minimum, clinic.currency), dispensing && 'dispensing ' + money(dispensing, clinic.currency),
@@ -373,16 +374,16 @@ function UpdateCatalogPrice({ item, level, clinic, current, price, busy, onSched
     <div><h3>Update price</h3><p className="muted">{levelLabel(level)} · Previous prices are kept in fee history.</p></div>
     <div className="catalog-fields">
       <label>Unit price ({clinic.currency})<input type="number" name="price" value={value} min="0" max="100000" step=".01" required
-        onChange={e => setValue(e.target.value)} /></label>
+        onChange={e => setPriceInput(e.target.value)} /></label>
       <label>Effective date<input type="date" name="effective_on" value={date} required aria-invalid={duplicate || undefined}
         aria-describedby={occupiedToday || duplicate ? 'catalog-date-hint' : undefined} onChange={e => setDate(e.target.value)} /></label>
     </div>
     {(occupiedToday || duplicate) && <p id="catalog-date-hint" className="muted" aria-live="polite">{duplicate
       ? 'This level already has a price for that date. Choose a different date.'
       : 'Today already has a price at this level, so the date starts at tomorrow.'}</p>}
-    <details className="catalog-adjustments" open={initial.some(Boolean)}>
+    <details className="catalog-adjustments" open={defaults.some(Boolean)}>
       <summary>Adjustments: {summary || 'minimum, dispensing, discount, tax'}</summary>
-      <FeeAdjustments values={adjustments} onChange={(index, next) => setAdjustments(fields => fields.map((field, i) => i === index ? next : field))} />
+      <FeeAdjustments values={adjustments} onChange={(index, next) => setAdjustmentInputs(fields => ({ ...fields, [index]: next }))} />
     </details>
     <div className="catalog-actions">
       <p className="catalog-preview">1 {item.unit} total: <strong>{preview === undefined ? '—' : money(preview, clinic.currency)}</strong></p>
