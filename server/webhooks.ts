@@ -1,4 +1,5 @@
 import { createHmac, randomUUID } from 'node:crypto';
+import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
@@ -39,33 +40,51 @@ export function webhookUrl(value: string) {
   return url;
 }
 
-async function send(target: string, secret: string, eventId: string, eventType: string, body: string) {
+export async function sendWebhook(target: string, secret: string, eventId: string, eventType: string, body: string) {
   const url = webhookUrl(target);
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  const signal = AbortSignal.timeout(8_000);
+  const timeout = 8_000;
+  const deadline = performance.now() + timeout;
+  const signal = AbortSignal.timeout(timeout);
   let onAbort: () => void;
-  const destination = await new Promise<Awaited<ReturnType<typeof lookup>>>((resolve, reject) => {
+  const destinations = await new Promise<LookupAddress[]>((resolve, reject) => {
     onAbort = () => reject(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });
-    void lookup(host).then(resolve, reject);
+    void lookup(host, { all: true }).then(resolve, reject);
   }).finally(() => signal.removeEventListener('abort', onAbort));
-  const family = destination.family === 4 ? 'ipv4' : 'ipv6';
-  if (!localReceiver(url) && (blocked.check(destination.address, family) ||
-    (family === 'ipv6' && !globalV6.check(destination.address, 'ipv6')))) {
+  if (!destinations.length || (!localReceiver(url) && destinations.some(({ address, family }) =>
+    family === 4 ? blocked.check(address, 'ipv4') :
+      family !== 6 || blocked.check(address, 'ipv6') || !globalV6.check(address, 'ipv6')))) {
     throw new Error('Webhook destination must resolve to a public IP address.');
   }
-  const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
-  return new Promise<{ status: number; body: string }>((resolve, reject) => {
+
+  const headers = {
+    'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body),
+    'X-OVC-Event': eventType, 'X-OVC-Event-Id': eventId,
+    'X-OVC-Signature': signWebhookPayload(secret, Math.floor(Date.now() / 1000), body),
+  };
+  for (const [index, destination] of destinations.entries()) {
+    signal.throwIfAborted();
+    const connectTimeout = Math.max(1, Math.floor((deadline - performance.now()) / (destinations.length - index)));
+    const result = await requestAtAddress(url, destination, headers, body, signal, connectTimeout);
+    if (result) return result;
+  }
+  throw new Error('Could not connect to the webhook destination.');
+}
+
+function requestAtAddress(url: URL, destination: LookupAddress, headers: Record<string, string | number>,
+  body: string, signal: AbortSignal, connectTimeout: number) {
+  const secure = url.protocol === 'https:';
+  const request = secure ? httpsRequest : httpRequest;
+  return new Promise<{ status: number; body: string } | undefined>((resolve, reject) => {
+    let connected = false;
     const req = request(url, {
       method: 'POST', agent: false, family: destination.family,
       lookup: (_hostname, _options, callback) => callback(null, destination.address, destination.family),
-      signal,
-      headers: {
-        'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body),
-        'X-OVC-Event': eventType, 'X-OVC-Event-Id': eventId,
-        'X-OVC-Signature': signWebhookPayload(secret, Math.floor(Date.now() / 1000), body),
-      },
+      signal, headers,
     }, response => {
+      connected = true;
+      clearTimeout(timer);
       let excerpt = '';
       response.setEncoding('utf8');
       response.on('data', chunk => {
@@ -78,7 +97,16 @@ async function send(target: string, secret: string, eventId: string, eventType: 
       response.on('end', () => resolve({ status: response.statusCode!, body: excerpt }));
       response.on('error', reject);
     });
-    req.on('error', reject);
+    const timer = setTimeout(() => req.destroy(new Error('Webhook connection timed out.')), connectTimeout);
+    req.on('socket', socket => socket.once(secure ? 'secureConnect' : 'connect', () => {
+      connected = true;
+      clearTimeout(timer);
+    }));
+    req.on('error', error => {
+      clearTimeout(timer);
+      if (connected || signal.aborted) reject(error);
+      else resolve(undefined);
+    });
     req.end(body);
   });
 }
@@ -125,7 +153,7 @@ export async function deliverWebhookById(deliveryId: string) {
 
   let httpStatus: number | null = null, responseBody: string | null = null, error: string | null = null;
   try {
-    const result = await send(delivery.target_url, delivery.signing_secret, delivery.event_id,
+    const result = await sendWebhook(delivery.target_url, delivery.signing_secret, delivery.event_id,
       delivery.event_type, JSON.stringify(delivery.payload));
     httpStatus = result.status;
     responseBody = result.body.replaceAll('\u0000', '');
