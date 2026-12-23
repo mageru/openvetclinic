@@ -8,13 +8,13 @@ import { fileURLToPath } from 'node:url';
 import { AdminController } from './admin.js';
 import { AccountsReceivableController } from './ar.js';
 import { AttachmentsController } from './attachments.js';
-import { messagePath } from './appointment-message-links.js';
+import { estimateLinkPath, messagePath } from './appointment-message-links.js';
 import { AppointmentMessagesController } from './appointment-messages.js';
 import { AuditController } from './audit.js';
 import { AuthController, AuthGuard } from './auth.js';
 import { BackupsController, recoveryHoldActive } from './backups.js';
 import { BoardingController } from './boarding.js';
-import { CatalogController, EstimateController, ReconciliationController } from './billing.js';
+import { CatalogController, ClientEstimateController, EstimateController, ReconciliationController } from './billing.js';
 import { PatientChartController } from './chart.js';
 import { ClinicSettingsController } from './clinic-settings.js';
 import { ClinicalAlertsController } from './clinical-alerts.js';
@@ -65,7 +65,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
 
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
-    AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController, AccountsReceivableController,
+    AuditController, CatalogController, ClientEstimateController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController, AccountsReceivableController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, PurchasingController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
@@ -94,12 +94,14 @@ app.use(async (req: Request, res: Response, next: NextFunction) => {
     const provider = /^twilio\/(?:inbound|status\/[A-Za-z0-9-]+)$/.test(publicPath);
     const messageForm = /^(?:manage|unsubscribe)\/[A-Za-z0-9_.-]+$/.test(publicPath);
     const intakeForm = req.path.startsWith(intakePath + '/') && /^[A-Za-z0-9_.-]+$/.test(req.path.slice(intakePath.length + 1));
+    const estimateForm = req.path.startsWith(estimateLinkPath + '/') &&
+      /^[a-f0-9-]{36}\.[0-9]{10}\.[A-Za-z0-9_-]{43}\/decision$/.test(req.path.slice(estimateLinkPath.length + 1));
     const feedbackForm = [surveyPath, marketingUnsubscribePath].some(path =>
       req.path.startsWith(path + '/') && /^[a-f0-9-]{36}\.[0-9]{10}\.[A-Za-z0-9_-]{43}$/.test(req.path.slice(path.length + 1)));
     const accepted = provider || (messageForm && !crossSite)
       ? req.is('application/x-www-form-urlencoded')
       : req.path.toLowerCase().startsWith('/api/v1/public/') ? req.is('application/json')
-        : !publicPath && !crossSite && (req.is('application/json') || ((intakeForm || feedbackForm) && req.is('application/x-www-form-urlencoded')));
+        : !publicPath && !crossSite && (req.is('application/json') || ((intakeForm || feedbackForm || estimateForm) && req.is('application/x-www-form-urlencoded')));
     if (!safeMethod && !accepted) {
       res.status(415).json({ message: 'Use a same-origin JSON request.' });
       return;

@@ -16,6 +16,7 @@ export const stageSql = (asOf: string) => `
 const asOfSql = `COALESCE($3::date,${clinicToday})`;
 const due = `
   SELECT r.id,r.title,r.due_on::text,p.name AS patient,p.species,c.name AS client,c.phone,c.email,t.name AS clinic,
+    COALESCE(c.addresses[1],'') AS mailing_address,
     COALESCE(rule.email,true) AS send_email,COALESCE(rule.sms,true) AS send_sms,COALESCE(rule.postcard,false) AS postcard,
     ${stageSql(asOfSql)} AS stage
   FROM scheduling.patient_recall r
@@ -130,7 +131,7 @@ export async function processRecalls(providers: ReminderProviders, asOf?: string
   return result;
 }
 
-const columns = ['Client name', 'Phone', 'Email', 'Patient name', 'Species', 'Recall title', 'Due date', 'Stage', 'Clinic name'];
+const columns = ['Client name', 'Phone', 'Email', 'Patient name', 'Species', 'Recall title', 'Due date', 'Stage', 'Clinic name', 'Mailing address'];
 function csvField(value: string) {
   const safe = /^[\s\uFEFF]*[=+\-@]/u.test(value) || /^[\t\r\n]/u.test(value) ? "'" + value : value;
   return '"' + safe.replaceAll('"', '""') + '"';
@@ -139,17 +140,17 @@ export async function exportPostcards(asOf: string | undefined, actor: string) {
   return transaction(async db => {
     const { rows } = await db.query<{
       client: string; phone: string; email: string; patient: string; species: string;
-      title: string; due_on: string; stage: NoticeStage; clinic: string;
+      title: string; due_on: string; stage: NoticeStage; clinic: string; mailing_address: string;
     }>(`
       WITH due AS (${due}), exported AS (
         INSERT INTO scheduling.recall_delivery (tenant_id,location_id,recall_id,stage,channel,status)
         SELECT $1,$2,id,stage,'postcard','exported' FROM due WHERE postcard AND stage<>'upcoming' ORDER BY id
         ON CONFLICT (tenant_id,location_id,recall_id,stage,channel) DO NOTHING RETURNING recall_id
       )
-      SELECT client,phone,email,patient,species,title,due_on,stage,clinic FROM due JOIN exported ON id=recall_id
+      SELECT client,phone,email,patient,species,title,due_on,stage,clinic,mailing_address FROM due JOIN exported ON id=recall_id
       ORDER BY due_on,client,patient,id`, [...scope, asOf ?? null]);
     await audit(db, actor, 'recall.postcards.exported', location, { metadata: { count: rows.length } });
-    return [columns, ...rows.map(r => [r.client, r.phone, r.email, r.patient, r.species, r.title, r.due_on, r.stage, r.clinic])]
+    return [columns, ...rows.map(r => [r.client, r.phone, r.email, r.patient, r.species, r.title, r.due_on, r.stage, r.clinic, r.mailing_address])]
       .map(record => record.map(csvField).join(',')).join('\r\n') + '\r\n';
   });
 }

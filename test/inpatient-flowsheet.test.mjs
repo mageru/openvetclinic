@@ -72,6 +72,16 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
     assert.ok(!(await call(ops)).kennels.some(row => row.code === 'ISO-1'));
     const item = (await call('catalog')).find(row => row.code === 'IP-FLUIDS');
     const appointment = 'appointments/' + appt.id;
+    const onSite = () => call('board/on-site', 200, 'GET', undefined, front);
+    const findOnSite = async id => (await onSite()).patients.find(row => row.patient_id === id);
+    assert.equal((await findOnSite(appt.patient_id)).physical_location, 'Lobby');
+    await call(appointment + '/location', 400, 'PATCH', { physical_location: 'Imaginary room' });
+    const movedToTreatment = await call(appointment + '/location', 200, 'PATCH', { physical_location: 'Treatment' });
+    assert.ok(movedToTreatment.location_updated_at);
+    assert.equal((await findOnSite(appt.patient_id)).area, 'treatment');
+    assert.equal((await call('board')).find(row => row.id === appt.id).physical_location, 'Treatment');
+    await call(appointment + '/location', 200, 'PATCH', { physical_location: null });
+    assert.equal((await findOnSite(appt.patient_id)).physical_location, 'Lobby');
     const estimate = await call(appointment + '/estimates', 201, 'POST', {
       version: 0, expires_on: tomorrow, level: 'standard',
       lines: [{ item_id: item.id, low_quantity: 1, high_quantity: 3, optional: false }],
@@ -128,6 +138,14 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
     });
     const transfer = 'boarding/reservations/' + reservation.id;
     const boarded = await call(transfer + '/status', 200, 'POST', { version: reservation.version, status: 'checked_in' });
+    const onSiteBoarder = await findOnSite(boarder.id);
+    assert.equal(onSiteBoarder.kind, 'boarding');
+    assert.match(onSiteBoarder.physical_location, /TEST-BOARD/);
+    const onSiteInpatient = await findOnSite(appt.patient_id);
+    assert.equal(onSiteInpatient.kind, 'inpatient');
+    assert.equal(onSiteInpatient.physical_location, 'ICU · Kennel K-1');
+    assert.ok(onSiteInpatient.provider && onSiteInpatient.technician && onSiteInpatient.status_at);
+    assert.equal((await onSite()).patients.filter(row => row.patient_id === appt.patient_id).length, 1);
     assert.match((await call(transfer, 409, 'PATCH', { ...boardDates, version: boarded.version, kennel_id: kennel })).message,
       /still occupied by an inpatient/);
     await call('boarding/blocks/' + admitted.kennel_block_id, 409, 'DELETE', {});

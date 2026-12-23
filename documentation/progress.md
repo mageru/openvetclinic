@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **105 Done**, **51 Partial**, **9 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **108 Done**, **48 Partial**, **9 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -86,11 +86,11 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-4 | Diagnoses and coded problem list | Done | `server/chart.ts`, `web/chart.tsx`: coded active problems and visit-linked diagnoses; staff enter the VeNom code from their reference list (no local terminology catalog); `test/workflow.test.mjs`. |
 | MR-5 | Signed locked notes and addenda | Done | `database/019_soap_legal_notes.sql`, `server/visits.ts`, `web/soap-note.tsx`: shows the signer/time and allows append-only signed corrections with their own author/time and audit event; `test/workflow.test.mjs`. |
 | MR-6 | Clinical attachments and tablet camera capture | Partial | `server/attachments.ts`, `web/attachments.tsx`, `web/visit.tsx`, `web/chart.tsx`, `test/labs-attachments.test.mjs`: chart/visit file upload, tablet camera input, preview, download, and audited access. Radiographs can be attached as images or PDFs; DICOM/PACS integration remains separate (LB-3). |
-| MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: ranges, revisions, expiry, signature and charge conversion; no remote decision flow, clinical orders or multi-item bundle expansion. |
+| MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: expiring signed links record remote decisions against an exact revision; approved bundles convert to individual charges at snapshot prices. Covered in `test/workflow.test.mjs` and `test/inventory.test.mjs`. Conversion records completed charges, not prospective clinical orders. |
 | MR-8 | Consent form templates and e-signatures | Done | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: editable anesthesia, surgery and euthanasia templates; witnessed in-clinic e-signature on an exact form snapshot; immutable signed PDF archive. |
 | MR-9 | Species-specific dental chart | Done | Canine and feline Modified Triadan charts with tooth-level findings and procedures. |
 | MR-10 | Anesthesia and timed monitoring record | Done | Visit anesthesia record with phased drug dosing, recovery, and a chronological vitals log. |
-| MR-11 | Templated discharge instructions with delivery | Partial | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: patient-specific instructions from a clinic template, SMTP email and an optional expiring client link. No SMS or integration with a household portal. |
+| MR-11 | Templated discharge instructions with delivery | Done | `server/clinical-documents.ts`, `server/portal.ts`: saved instructions can be emailed, texted by expiring link to eligible numbers, and read in the visit household’s portal. Covered in `test/clinical-workflows.test.mjs` and `test/client-portal-refills.test.mjs`. |
 | MR-12 | Patient/visit communication log | Done | `server/communications.ts`, `server/chart.ts`, `web/communications.tsx`: log and filter calls, emails, SMS and in-person notes against patients and visits; recorded messages appear in the chart timeline. `test/communications-intake.test.mjs`. |
 | MR-13 | Internal notes and assigned tasks with due dates | Done | `server/clinical-tasks.ts`, `web/clinical-tools.tsx`: visit-linked internal task notes, active staff assignment, clinic-local due dates, completion and a staff queue. |
 | MR-14 | Clinician-reviewed AI note drafting | Missing | `web/visit.tsx` has manual note entry only. |
@@ -100,7 +100,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| PS-1 | Live status board with location, staff and elapsed time | Partial | `web/schedule.tsx`, `server/scheduling.ts`: live status/stage, provider and elapsed time on main; [#8](https://github.com/mageru/openvetclinic/pull/8) added technician assignment and boarding separately, not unified physical-location tracking. |
+| PS-1 | Live status board with location, staff and elapsed time | Done | `web/schedule.tsx`, `web/wall-board.tsx`, `server/scheduling.ts`: one live on-site roster across appointments, boarding and inpatient care, with location filters, staff and time in status. Staff can move appointment patients independently of visit status. Covered in `test/inpatient-flowsheet.test.mjs`. |
 | PS-2 | Inpatient admission, cage, estimate and deposit | Done | Inpatient admissions reserve a cage, assign ward and staff, and link an estimate revision and client deposit; discharge releases the cage. |
 | PS-3 | Hourly inpatient treatment flowsheet | Done | Clinic-local hourly orders, overdue alerts, and done/skipped entries with notes and vitals. |
 | PS-4 | Auto-charge completed treatments | Done | Done treatments with a catalog item capture one charge per slot for the visit invoice; skipped treatments are not billed. |
@@ -152,7 +152,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | CM-1 | Product/service-triggered recall rules | Done | `server/recalls.ts`, `server/visits.ts`, `web/recalls.tsx`: catalog rules create follow-up after vaccination or invoice checkout; renewed care supersedes the prior open recall. Covered in `test/vaccines-recalls.test.mjs`. |
-| CM-2 | Service recall escalation and postcard export | Partial | `server/recall-delivery.ts`, `server/run-reminders.ts`, `web/recalls.tsx`: staged email/SMS with consent checks, postcard CSV and delivery history. SMS history records provider acceptance, not delivery receipts; postcard CSV supplies contact details but no mailing address (now stored in client profiles but not exported). Covered in `test/vaccines-recalls.test.mjs`. |
+| CM-2 | Service recall escalation and postcard export | Done | `server/recall-delivery.ts`, `server/run-reminders.ts`, `web/recalls.tsx`: staged email/SMS with consent checks and delivery history, and postcard CSV with the first mailing address from the client profile. SMS status records provider acceptance. Covered in `test/vaccines-recalls.test.mjs`. |
 | CM-3 | Shared two-way SMS inbox | Done | `server/appointment-messages.ts`, `server/sms-inbox.ts`, `web/sms-inbox.tsx`, `test/sms-surveys-marketing.test.mjs`: signed, deduplicated Twilio ingestion, linked client and pet threads, assignment, templates, staff replies, and STOP/START handling. |
 | CM-4 | Client self-service portal | Partial | `server/portal.ts`, `server/portal-appointments.ts`, `web/portal.tsx`, `test/client-portal-refills.test.mjs`: mobile portal sign-in by email link, household pets, upcoming appointments, signed vaccine certificates, invoices, receipts and balance, appointment requests with staff review, and refill requests. Direct booking, online payments, clinic messaging and document uploads are not implemented. |
 | CM-5 | Pre-visit forms in the clinical record | Done | `server/intake-forms.ts`, `server/visits.ts`, `server/chart.ts`, `web/communications.tsx`: send or copy a signed, expiring new-client or history questionnaire link; attach the submission to the visit and chart. `test/communications-intake.test.mjs`. |

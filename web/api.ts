@@ -194,6 +194,8 @@ export const labels: Record<Status, string> = {
   no_show: 'No-show', cancelled: 'Cancelled',
 };
 export interface Appointment {
+  physical_location?: string | null;
+  location_updated_at?: string | null;
   id: string; patient_id: string; client_id: string; patient: string; client: string;
   patients: Pick<Patient, 'id' | 'name' | 'species' | 'breed'>[] | null;
   is_telemedicine: boolean; video_link: string | null; booked_online: boolean; deposit_required_cents: number;
@@ -211,6 +213,14 @@ export interface Appointment {
   drop_off_at: string | null; pick_up_at: string | null;
   local_drop_off_time: string | null; local_pick_up_time: string | null;
   pre_op_instructions: string; fasting_hours: number | null;
+}
+
+export type BoardArea = 'lobby' | 'exam' | 'treatment' | 'boarding';
+export interface OnSiteBoard {
+  locations: { name: string; area: BoardArea }[];
+  patients: { id: string; patient_id: string; patient: string; kind: 'appointment' | 'boarding' | 'inpatient';
+    status: string; status_at: string; appointment_id: string | null; physical_location: string; area: BoardArea;
+    provider: string | null; technician: string | null; location_updated_at: string | null }[];
 }
 
 export type SeriesFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly';
@@ -687,6 +697,8 @@ export interface PortalSummary {
   today: string; time_zone: string; currency: string; balance_due_minor: string;
   pets: Pick<Patient, 'id' | 'name' | 'species' | 'breed' | 'sex' | 'birth_date' | 'status' | 'deceased'>[];
   appointment_types: { id: string; name: string }[];
+  discharge_instructions: { id: string; patient_id: string; patient_name: string; title: string; body: string;
+    created_at: string; visit_date: string }[];
   appointments: ({ id: string; patient: string; appointment_type: string; starts_at: string; reason: string; status: Status } &
     Pick<Appointment, 'patients' | 'is_telemedicine' | 'video_link'>)[];
   vaccinations: { id: string; patient_id: string; patient: string; vaccine_name: string;

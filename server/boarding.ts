@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
+import { publishBoardChange } from './scheduling.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
 
 const kennelSize = z.enum(['small', 'medium', 'large', 'cat_condo', 'isolation']);
@@ -457,6 +458,7 @@ export class BoardingController {
         ]);
       if (!updated) throw new ConflictException('This reservation changed. Refresh and try again.');
       await audit(db, user.id, 'boarding.updated', reservationId);
+      if (res.status === 'checked_in') await publishBoardChange(db);
       return updated;
     }).catch(boardingConflict);
   }
@@ -513,6 +515,7 @@ export class BoardingController {
         RETURNING id, status, version, checked_in_at, checked_out_at`,
         [...scope, reservationId, input.status, input.cancel_reason ?? null]);
       await audit(db, user.id, 'boarding.' + input.status, reservationId);
+      if (input.status === 'checked_in' || input.status === 'checked_out') await publishBoardChange(db);
       return updated;
     }).catch(boardingConflict);
   }

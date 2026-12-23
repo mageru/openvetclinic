@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -783,17 +783,51 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await request(estimates, 400, 'POST', { ...estimateInput, expires_on: yesterday });
     await request(estimates, 400, 'POST', { ...estimateInput, lines: [estimateInput.lines[0], estimateInput.lines[0]] });
     const v1 = await request(estimates, 201, 'POST', estimateInput);
+    const expiring = await request(estimates + '/share', 201, 'POST', { version: v1.version });
+    const original = await request(estimates + '/share', 201, 'POST', { version: v1.version });
+    const remoteEstimatePage = await fetch(original.url);
+    assert.equal(remoteEstimatePage.status, 200);
+    assert.equal(remoteEstimatePage.headers.get('cache-control'), 'no-store');
+    assert.match(await remoteEstimatePage.text(), /Wound dressing.*Tax:/s);
+    assert.equal((await fetch(original.url.slice(0, -1) + (original.url.endsWith('A') ? 'B' : 'A'))).status, 404);
+    const hash = createHash('sha256').update(expiring.url.split('/').at(-1)).digest('hex');
+    const linkDb = new pg.Client({ connectionString: url.href });
+    await linkDb.connect();
+    try { await linkDb.query("UPDATE billing.estimate_link SET expires_at=now() WHERE token_hash=$1", [hash]); }
+    finally { await linkDb.end(); }
+    assert.equal((await fetch(expiring.url)).status, 410);
     assert.equal(v1.lines[0].price.id, originalFee.id);
     const approval = { status: 'approved', signer: 'Taylor Updated', signature: 'Taylor Updated', authorized: true,
       selected_optional: [] };
     await request(estimates + '/decision', 400, 'POST', { ...approval, version: 1, authorized: false });
     const approvedV1 = await request(estimates + '/decision', 201, 'POST', { ...approval, version: 1 });
+    assert.equal((await fetch(original.url)).status, 410);
     assert.ok(approvedV1.decided_at);
     const v2 = await request(estimates, 201, 'POST', { ...estimateInput, version: 1 });
     assert.equal(v2.status, 'draft');
     assert.equal((await request(draftCharges)).approved, null);
     await request(estimates + '/decision', 409, 'POST', { ...approval, version: 1 });
-    await request(estimates + '/decision', 201, 'POST', { ...approval, version: 2 });
+    const linkV2 = await request(estimates + '/share', 201, 'POST', { version: 2 });
+    const decideRemotely = (link, status, extra = {}, headers = {}) => fetch(link.url + '/decision', {
+      method: 'POST', headers, body: new URLSearchParams({ status, signer: 'Client Owner', signature: 'Client Owner', authorized: 'true', ...extra }),
+    });
+    assert.equal((await decideRemotely(linkV2, 'approved', { optional: itemId })).status, 400);
+    assert.equal((await decideRemotely(linkV2, 'approved', {}, { 'sec-fetch-site': 'cross-site' })).status, 415);
+    const approved = await decideRemotely(linkV2, 'approved');
+    assert.equal(approved.status, 201);
+    assert.match(await approved.text(), /Estimate approved/);
+    assert.equal((await decideRemotely(linkV2, 'declined')).status, 410);
+    assert.equal((await request(estimates))[0].decision_source, 'remote');
+    const declinePath = followUpPath + '/estimates';
+    const firstDraft = await request(declinePath, 201, 'POST', estimateInput);
+    const stale = await request(declinePath + '/share', 201, 'POST', { version: firstDraft.version });
+    const revised = await request(declinePath, 201, 'POST', { ...estimateInput, version: firstDraft.version });
+    assert.equal((await fetch(stale.url)).status, 410);
+    const toDecline = await request(declinePath + '/share', 201, 'POST', { version: revised.version });
+    const declined = await decideRemotely(toDecline, 'declined');
+    assert.equal(declined.status, 201);
+    assert.match(await declined.text(), /Estimate declined/);
+    assert.equal((await request(declinePath))[0].status, 'declined');
     await request(feePath, 201, 'POST', { ...fee, effective_on: today, unit_price_minor: 2000 });
 
     const moveStatus = (version, status) => request(estimateVisit + '/status', 200, 'POST', { version, status });

@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 import { api, errorText } from './api.js';
-import type { Appointment, WardPatient } from './api.js';
+import type { OnSiteBoard, WardPatient } from './api.js';
 
-const lanes = ['Waiting', 'In Exam', 'Treatment', 'Ready for Checkout'] as const;
+const lanes = ['Lobby / Front desk', 'Exam rooms', 'Treatment / Surgery', 'Boarding'] as const;
 const lanePageSize = 3;
 const wardPageSize = 4;
-const laneIndex: Partial<Record<Appointment['status'], number>> = { checked_in: 0, in_room: 1, with_doctor: 1, ready_for_checkout: 3 };
+const laneIndex = { lobby: 0, exam: 1, treatment: 2, boarding: 3 } as const;
 
 export function WallBoard({ name, timeZone, revision, connection }: {
   name: string; timeZone: string; revision: number; connection: string;
@@ -13,7 +13,7 @@ export function WallBoard({ name, timeZone, revision, connection }: {
   const [time, setTime] = useState(() => new Date());
   const [poll, setPoll] = useState(0);
   const [rotation, setRotation] = useState(0);
-  const [snapshot, setSnapshot] = useState<{ visits: Appointment[]; ward: WardPatient[] }>();
+  const [snapshot, setSnapshot] = useState<{ visits: OnSiteBoard['patients']; ward: WardPatient[] }>();
   const [error, setError] = useState('');
   useEffect(() => {
     const clock = window.setInterval(() => setTime(new Date()), 1000);
@@ -24,20 +24,19 @@ export function WallBoard({ name, timeZone, revision, connection }: {
   useEffect(() => {
     const request = new AbortController();
     const get = <T,>(path: string) => api<T>(path, 'GET', undefined, { passive: true, signal: request.signal });
-    Promise.all([get<Appointment[]>('board'), get<WardPatient[]>('inpatient/wall')]).then(([visits, ward]) => {
-      if (!request.signal.aborted) { setSnapshot({ visits, ward }); setError(''); }
+    Promise.all([get<OnSiteBoard>('board/on-site'), get<WardPatient[]>('inpatient/wall')]).then(([onSite, ward]) => {
+      if (!request.signal.aborted) { setSnapshot({ visits: onSite.patients, ward }); setError(''); }
     }).catch(e => { if (!request.signal.aborted) setError(errorText(e)); });
     return () => request.abort();
   }, [poll, revision]);
 
   const ward = snapshot?.ward ?? [];
-  const admitted = new Set(ward.map(row => row.patient_id));
   const columns: ({ id: string; name: string; detail: string })[][] = lanes.map(() => []);
   for (const a of snapshot?.visits ?? []) {
-    const index = laneIndex[a.status];
-    if (index !== undefined && !admitted.has(a.patient_id)) columns[index].push({ id: a.id, name: a.patient, detail: a.provider });
+    if (a.kind === 'inpatient') continue;
+    columns[laneIndex[a.area]].push({ id: a.patient_id, name: a.patient,
+      detail: [a.physical_location, a.provider, a.technician].filter(Boolean).join(' · ') });
   }
-  columns[2] = ward.map(a => ({ id: a.id, name: a.patient, detail: a.ward + ' · ' + a.kennel_code }));
   const pages = Math.max(1, Math.ceil(ward.length / wardPageSize), ...columns.map(rows => Math.ceil(rows.length / lanePageSize)));
   const page = rotation % pages;
   const displayTime = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' });

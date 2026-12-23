@@ -96,6 +96,19 @@ test('household portal sign-in, records and staff decision queues', { timeout: 4
       assert.equal((await json('portal/me', 200, vet + '; ' + mapleCookie)).client_id, maple.client_id);
     });
 
+    await t.test('saved discharge instructions are visible only to the visit household', async () => {
+      assert.deepEqual((await summary(mapleCookie)).discharge_instructions, []);
+      const { rows: [visit] } = await db.query('SELECT appointment_id FROM clinical.visit WHERE patient_id=$1 LIMIT 1', [maple.id]);
+      const saved = await json('appointments/' + visit.appointment_id + '/clinical-documents/discharge', 201, tech,
+        { title: 'Home care', body: 'Resume regular meals tomorrow.' });
+      const { discharge_instructions: [instruction] } = await summary(mapleCookie);
+      assert.equal(instruction.id, saved.id);
+      assert.equal(instruction.patient_id, maple.id);
+      assert.equal(instruction.body, saved.body);
+      assert.match(instruction.visit_date, /^\d{4}-\d{2}-\d{2}$/);
+      assert.deepEqual((await summary(figCookie)).discharge_instructions, []);
+    });
+
     await t.test('unchanged household profile saves preserve links and sessions; removing primary access revokes both', async () => {
       const path = 'clients/' + maple.client_id;
       const { rows: [profile] } = await db.query('SELECT name,email,phone,version FROM registry.client WHERE id=$1', [maple.client_id]);

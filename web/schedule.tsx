@@ -1,7 +1,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { api, ApiError, can, errorText, formatDay, formatTime, labels, money, seriesApi } from './api.js';
-import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, AuthUser, BookingInput, Client, Clinic, ClinicSettingsResponse, Patient, ProcedureInput, RescheduleInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
+import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, AuthUser, BoardArea, BookingInput, Client, Clinic, ClinicSettingsResponse, OnSiteBoard, Patient, ProcedureInput, RescheduleInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
 import { AttendanceWorkspace } from './attendance.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
 import { categoryName } from './clinic-settings.js';
@@ -437,6 +437,74 @@ function CalendarCard({ appointment, week = false, ...actions }: CalendarActions
 
 const boardConnection = { connecting: 'Connecting…', live: 'Live board', degraded: 'Delayed updates · reconnecting', reconnecting: 'Reconnecting…' };
 
+const physicalAreas: Record<'all' | BoardArea, string> = {
+  all: 'All', lobby: 'Lobby / Front desk', exam: 'Exam rooms', treatment: 'Treatment / Surgery', boarding: 'Boarding / Inpatient',
+};
+
+function OnSitePatients({ revision, canMove, onChange }: { revision: number; canMove: boolean; onChange: () => void }) {
+  const [data, setData] = useState<OnSiteBoard>();
+  const [area, setArea] = useState<keyof typeof physicalAreas>('all');
+  const [loadError, setLoadError] = useState('');
+  const [moveError, setMoveError] = useState('');
+  const [busy, setBusy] = useState<string>();
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    const abort = new AbortController();
+    api<OnSiteBoard>('board/on-site', 'GET', undefined, { passive: true, signal: abort.signal }).then(snapshot => {
+      if (!abort.signal.aborted) { setData(snapshot); setLoadError(''); }
+    }).catch(e => { if (!abort.signal.aborted) setLoadError(errorText(e)); });
+    return () => abort.abort();
+  }, [revision]);
+
+  async function move(appointmentId: string, physical_location: string | null) {
+    setBusy(appointmentId); setMoveError('');
+    try {
+      await api('appointments/' + appointmentId + '/location', 'PATCH', { physical_location });
+      onChange();
+    } catch (e) { setMoveError(errorText(e)); } finally { setBusy(undefined); }
+  }
+
+  const visible = data?.patients.filter(row => area === 'all' || row.area === area);
+  return <section className="panel detail-panel" aria-label="Patients on site">
+    <div className="panel-head"><div><h2>Patients on site</h2><p>Physical locations across visits, boarding and inpatient care.</p></div></div>
+    <div className="inpatient-actions" role="group" aria-label="Filter by physical location">
+      {(Object.keys(physicalAreas) as (keyof typeof physicalAreas)[]).map(key =>
+        <button className={'pill' + (area === key ? ' active' : '')} type="button" key={key} aria-pressed={area === key}
+          onClick={() => setArea(key)}>{physicalAreas[key]}</button>)}
+    </div>
+    <Alert error={moveError || loadError} />
+    {!data && !loadError && <p className="muted" role="status">Loading on-site patients…</p>}
+    {visible?.length === 0 && <Empty>No patients in this area.</Empty>}
+    {!!visible?.length && <div className="table-scroll"><table>
+      <thead><tr><th>Patient</th><th>Physical location</th><th>Status</th><th>DVM / assigned staff</th><th>Time in status</th></tr></thead>
+      <tbody>{visible.map(row => {
+        const minutes = Math.max(0, Math.floor((now - Date.parse(row.status_at)) / 60000));
+        const elapsed = minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm';
+        return <tr key={row.patient_id}>
+          <td>{row.patient}</td>
+          <td>{row.physical_location}
+            {canMove && row.kind === 'appointment' && row.appointment_id && <select className="compact"
+              aria-label={'Change physical location for ' + row.patient} value="" disabled={!!busy} onChange={event => {
+                const value = event.currentTarget.value;
+                void move(row.appointment_id!, value === 'default' ? null : value.slice(1));
+              }}>
+              <option value="" disabled>Move location…</option><option value="default">Use status default</option>
+              {data?.locations.map(location => <option key={location.name} value={'@' + location.name}>{location.name}</option>)}
+            </select>}
+          </td>
+          <td>{row.kind === 'inpatient' ? 'Admitted' : row.kind === 'boarding' ? 'Boarding · Checked in' : labels[row.status as Status]}</td>
+          <td>{[row.provider, row.technician].filter(Boolean).join(' · ') || 'Unassigned'}</td>
+          <td>{elapsed}</td>
+        </tr>;
+      })}</tbody>
+    </table></div>}
+  </section>;
+}
+
 interface DragState {
   appointment: Appointment;
   pointerId: number;
@@ -452,9 +520,9 @@ interface DragState {
   hoverLaneId: string | null;
 }
 
-export function Board({ rows, clinic, user, onChange, connection = 'live', pending = false, showSnapshot = true }: {
+export function Board({ rows, clinic, user, onChange, connection = 'live', pending = false, showSnapshot = true, revision }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void;
-  connection?: keyof typeof boardConnection; pending?: boolean; showSnapshot?: boolean;
+  connection?: keyof typeof boardConnection; pending?: boolean; showSnapshot?: boolean; revision: number;
 }) {
   const workspace = useContext(OfflineWorkspace);
   const offline = workspace?.offline;
@@ -656,6 +724,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       {!offline && <div className="inpatient-actions"><span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span>
         <a className="btn" href="#wall">Wall TV view</a></div>}</header>
     {!offline && <TriageBoardSummary />}
+    {!offline && <OnSitePatients revision={revision} canMove={canStatus} onChange={onChange} />}
     <p className="sr-only" aria-live="polite">{announcement}</p>
     <Alert error={moveError} />
     {pending && <LoadingSkeleton label="Loading status board…" />}
@@ -698,7 +767,8 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
             <small>{a.provider}{a.technician ? ` · Tech: ${a.technician}` : ''}</small>
             <p className="board-status"><AppointmentStatus appointment={a} /></p>
             <AppointmentDetails appointment={a} clinic={clinic} />
-            {change?.phase !== 'queued' && locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
+            {change?.phase !== 'queued' && (a.physical_location ?? locationLabel[a.status]) &&
+              <small>{a.physical_location ?? locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
             {moving && <small role="status">Moving…</small>}
             <AppointmentActions appointment={a} clinic={clinic} user={user} disabled={moving}
               onChange={() => { setMoveError(''); onChange(); }}

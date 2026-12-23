@@ -128,11 +128,18 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     await request(path + '/charges', 409, 'POST', { ...input, quantity: 15, source_action: randomUUID() });
     assert.equal((await stock())[0].on_hand, 5);
     await request('catalog/' + bundle, 200, 'PUT', { ...kit, active: true, components: [{ item_id: service.id, quantity: 2 }] });
-    const [converted] = await request(path + '/charges/convert', 201, 'POST', { version: 1, lines: [{ item_id: bundle, quantity: 2 }] });
-    assert.equal(converted.price.components.length, 2);
+    const conversion = { version: 1, lines: [{ item_id: bundle, quantity: 2 }] };
+    await request(path + '/charges/convert', 409, 'POST', { version: 1, lines: [{ item_id: bundle, quantity: 9 }] });
+    assert.deepEqual((await request(path + '/charges')).charges, []);
+    const converted = await request(path + '/charges/convert', 201, 'POST', conversion);
+    assert.equal(converted.length, 2);
+    assert.deepEqual(converted.map(row => [row.item_id,row.quantity]).sort(), [[item,4],[service.id,2]].sort());
+    assert.ok(converted.every(row => row.estimate_version === 1 && row.estimate_bundle_id === bundle));
+    assert.equal(converted.find(row => row.item_id === item).price.unit_price_minor, 300);
+    assert.deepEqual(await request(path + '/charges/convert', 201, 'POST', conversion), converted);
     assert.equal((await stock())[0].on_hand, 1);
     const receipt = await request(path + '/checkout', 201, 'POST', { version: visit.version, method: 'cash', acknowledge_unsigned: true,
-      charge_ids: [converted.id], estimate_version: 1, acknowledge_missed_charges: true });
+      charge_ids: converted.map(row => row.id), estimate_version: 1, acknowledge_missed_charges: true });
     assert.equal(receipt.lines.length, 2);
     assert.equal(receipt.lines.find(row => row.description === product.description).quantity, 4);
     assert.equal((await stock())[0].on_hand, 1);
