@@ -12,6 +12,7 @@ import { found } from './validation.js';
 const clientLinks = [
   'registry.patient', 'boarding.reservation', 'inpatient.admission',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
+  'billing.wellness_enrollment',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
 ];
 const patientLinks = [
@@ -19,6 +20,7 @@ const patientLinks = [
   'inpatient.admission', 'clinical.lab_order', 'clinical.lab_result', 'clinical.attachment',
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
   'registry.ownership_event', 'registry.sympathy_card',
+  'billing.insurance_policy', 'billing.wellness_enrollment',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
 ];
 type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string;
@@ -179,10 +181,12 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
         FROM registry.patient s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`,
       [...ids, source.microchip, alerts]);
     }
+    await db.query(`UPDATE registry.csv_import_record SET record_id=$3 WHERE (tenant_id,record_id,kind)=($1,$2,$4)`, [...ids, kind]);
     await db.query(`DELETE FROM registry.${kind} WHERE (tenant_id,id)=($1,$2)`, ids.slice(0, 2));
     await publishBoardChange(db);
     return { source_id: sourceId, target_id: targetId };
   }).catch((error: { code?: string; constraint?: string }) => {
+    if (error.constraint === 'wellness_enrollment_overlap') throw new ConflictException('These records have overlapping wellness enrollments. Resolve the overlap before merging.');
     if (error.code === '23P01') throw new ConflictException('These records have overlapping appointments or boarding stays. Resolve the overlap before merging.');
     if (error.code === '23505' && error.constraint === 'active_inpatient_patient') {
       throw new ConflictException('Both patients have an active inpatient admission at the same clinic. Resolve the admissions before merging.');

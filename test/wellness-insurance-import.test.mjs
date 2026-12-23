@@ -1,0 +1,186 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+import { extractText } from 'unpdf';
+
+test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }, async t => {
+  const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
+  const admin = new pg.Client({ connectionString: url.href });
+  const database = 'ovc_extension_' + randomBytes(8).toString('hex');
+  let db, server;
+  await admin.connect();
+  try {
+    await admin.query('CREATE DATABASE ' + database);
+    url.pathname = '/' + database;
+    const port = Number(process.env.TEST_PORT ?? 3001) + 43;
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: String(port), HOST: '127.0.0.1' };
+    execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+    db = new pg.Client({ connectionString: url.href });
+    await db.connect();
+    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let logs = '';
+    server.stdout.on('data', chunk => { logs += chunk; });
+    server.stderr.on('data', chunk => { logs += chunk; });
+    for (let i = 0; !logs.includes('Nest application successfully started') && i < 160 && server.exitCode === null; i++) await delay(50);
+    assert.match(logs, /Nest application successfully started/);
+    const base = 'http://127.0.0.1:' + port + '/api/v1/';
+    let adminCookie;
+    async function request(path, method = 'GET', body, status = 200, cookie = adminCookie) {
+      const response = await fetch(base + path, { method, headers: {
+        ...(cookie ? { cookie } : {}), ...(method === 'GET' ? {} : { 'content-type': 'application/json' }),
+      }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      const type = response.headers.get('content-type') ?? '';
+      const data = type.includes('json') ? JSON.parse(new TextDecoder().decode(bytes)) : bytes;
+      assert.equal(response.status, status, method + ' ' + path + ': ' + JSON.stringify(data) + (response.status === 500 ? '\n' + logs : ''));
+      return { data, cookie: response.headers.get('set-cookie')?.split(';')[0] };
+    }
+    const login = async name => (await request('auth/login', 'POST',
+      { email: name + '@willowcreek.vet', password: 'demo1234' }, 200)).cookie;
+    adminCookie = await login('admin');
+    const reception = await login('avery');
+    const { data: clinic } = await request('clinic');
+    const { rows: [dog, cat] } = await db.query(`SELECT a.id,a.version,a.patient_id,a.client_id
+      FROM scheduling.appointment a WHERE a.reason IN ('Annual wellness exam','Reduced appetite') ORDER BY a.starts_at`);
+    const { rows: [{ id: exam }] } = await db.query("SELECT id FROM billing.catalog_item WHERE code='EXAM'");
+    const enrollPath = 'patients/' + dog.patient_id + '/wellness-enrollments';
+    let receipt;
+
+    await t.test('wellness consent, plan ledger, partial line coverage, conflicting checkout, and void recovery', async () => {
+      const plan = { name: 'Essential Dog Wellness', price_minor: 12000, term_days: 365, species: 'Dog',
+        renewal_terms: 'Renew with fresh consent.', cancellation_terms: 'Cancel through reception.',
+        services: [{ item_id: exam, quantity: 1 }] };
+      await request('wellness-plans', 'POST', plan, 403, reception);
+      const { data: tier } = await request('wellness-plans', 'POST', plan, 201);
+      await request('wellness-plans', 'POST', { ...plan, name: plan.name.toUpperCase() }, 409);
+      const input = { plan_id: tier.id, owner_id: dog.client_id, consent_name: 'Olivia Bennett', owner_consented: true };
+      await request(enrollPath, 'POST', { ...input, owner_consented: false }, 400);
+      await request('patients/' + cat.patient_id + '/wellness-enrollments', 'POST', { ...input, owner_id: cat.client_id }, 409);
+      const { data: enrollment } = await request(enrollPath, 'POST', input, 201);
+      await request(enrollPath, 'POST', input, 409);
+      await request(enrollPath + '/' + enrollment.id + '/transactions', 'POST',
+        { kind: 'payment', amount_minor: 12000, method: 'cash', reference: 'Plan receipt 102' }, 201);
+      await request(enrollPath + '/' + enrollment.id + '/transactions', 'POST',
+        { kind: 'refund', amount_minor: 12001, method: 'cash', reference: 'Too much' }, 409);
+      await request(enrollPath + '/' + enrollment.id + '/transactions', 'POST',
+        { kind: 'refund', amount_minor: 1000, method: 'cash', reference: 'Plan adjustment' }, 201);
+      const { rows: [second] } = await db.query(`
+        WITH added AS (
+          INSERT INTO scheduling.appointment (tenant_id,location_id,client_id,patient_id,provider_id,type_id,starts_at,ends_at,reason,status)
+          SELECT tenant_id,location_id,client_id,patient_id,provider_id,type_id,
+            starts_at+interval '8 hours',ends_at+interval '8 hours','Second wellness visit','ready_for_checkout'
+          FROM scheduling.appointment WHERE id=$1 RETURNING *
+        ), visit AS (
+          INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id)
+          SELECT tenant_id,location_id,id,patient_id FROM added
+        ) SELECT id,version FROM added`, [dog.id]);
+      await db.query("UPDATE scheduling.appointment SET status='ready_for_checkout' WHERE id=$1", [dog.id]);
+      const prepare = async visit => {
+        const path = 'appointments/' + visit.id;
+        const { data: charge } = await request(path + '/charges', 'POST', { item_id: exam, quantity: 2, level: 'standard' }, 201);
+        assert.equal((await request(path + '/checkout?include=account')).data.wellness.services[0].remaining, 1);
+        const payload = { version: visit.version, acknowledge_unsigned: true, payments: [], charge_ids: [charge.id],
+          wellness: { enrollment_id: enrollment.id, redemptions: [{ charge_id: charge.id, component: 0, quantity: 1 }] } };
+        return { path, payload, charge };
+      };
+      const first = await prepare(dog), next = await prepare(second);
+      await request(next.path + '/visit/note', 'PUT', {
+        version: 0, subjective: 'Here for a routine wellness exam.', objective: '', assessment: '', plan: '', weight_kg: null, sign: true,
+      });
+      await request(first.path + '/checkout', 'POST', { ...first.payload, wellness: {
+        ...first.payload.wellness, redemptions: [{ ...first.payload.wellness.redemptions[0], quantity: 2 }],
+      } }, 409);
+      ({ data: receipt } = await request(first.path + '/checkout', 'POST', first.payload, 201));
+      assert.equal(receipt.lines[0].quantity, 2);
+      assert.equal(receipt.lines[0].wellness_quantity, 1);
+      assert.equal(Number(receipt.total_minor), Number(receipt.lines[0].wellness_savings_minor));
+      assert.equal(Number(receipt.total_minor), Number(receipt.lines[0].amount_minor));
+      await request(first.path + '/checkout', 'POST', first.payload, 409);
+      await request(next.path + '/checkout', 'POST', next.payload, 409);
+      const { data: rows } = await request(enrollPath);
+      assert.equal(rows[0].plan.id, tier.id);
+      assert.equal(rows[0].services[0].remaining, 0);
+      assert.deepEqual(rows[0].transactions.map(entry => entry.kind), ['payment', 'refund']);
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM billing.payment')).rows[0].n, 0);
+      await request('invoices/' + receipt.invoice_id + '/void', 'POST', { reason: 'Incorrect invoice' }, 201);
+      assert.equal((await request(enrollPath)).data[0].services[0].remaining, 1);
+      ({ data: receipt } = await request(next.path + '/checkout', 'POST', next.payload, 201));
+      await request(enrollPath + '/' + enrollment.id + '/cancel', 'PUT', { reason: 'Owner requested cancellation' });
+      assert.equal((await request(enrollPath)).data[0].status, 'cancelled');
+    });
+
+    await t.test('insurance policy eligibility, invoice-linked claims, and an audited form', async () => {
+      const policy = { insurer: 'Example Pet Insurance', policy_number: 'PET-101', holder: 'Olivia Bennett', starts_on: clinic.today };
+      const policyPath = 'patients/' + dog.patient_id + '/insurance-policies';
+      const { data: own } = await request(policyPath, 'POST', policy, 201);
+      await request(policyPath, 'POST', policy, 409);
+      const { data: other } = await request('patients/' + cat.patient_id + '/insurance-policies', 'POST', policy, 201);
+      const { data: expired } = await request(policyPath, 'POST', { ...policy, policy_number: 'OLD-1', starts_on: null, ends_on: '2020-01-01' }, 201);
+      const path = 'invoices/' + receipt.invoice_id + '/insurance-claims';
+      await request(path, 'POST', { policy_id: other.id }, 404);
+      await request(path, 'POST', { policy_id: expired.id }, 404);
+      let { data: claim } = await request(path, 'POST', { policy_id: own.id }, 201);
+      await request(path, 'POST', { policy_id: own.id }, 409);
+      await request(path + '/' + claim.id, 'PUT', { status: 'paid', version: claim.version, notes: '', claim_reference: '' }, 409);
+      for (const status of ['submitted', 'denied', 'submitted', 'approved', 'paid']) {
+        ({ data: claim } = await request(path + '/' + claim.id, 'PUT',
+          { status, version: claim.version, claim_reference: 'INS-985', notes: 'Tracked externally.' }));
+      }
+      assert.equal((await request(path)).data.claims[0].status, 'paid');
+      const form = path + '/' + claim.id + '/form.pdf';
+      await request(form, 'GET', undefined, 403, reception);
+      const { data: pdf } = await request(form);
+      const { text } = await extractText(pdf, { mergePages: true });
+      assert.match(text, /Pet insurance claim form/);
+      assert.match(text, /PET-101/);
+      assert.match(text, /Invoice #/);
+      assert.match(text, /Visit records/);
+      assert.match(text, /Here for a routine wellness exam/);
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM billing.payment')).rows[0].n, 0);
+    });
+
+    await t.test('CSV mapping, rejected and duplicate rows, dry run, atomic apply, and safe rerun', async () => {
+      const clients = '\uFEFFLegacy ID,Full Name,Email\r\nC-9,"Ada ""AJ"", Jones",ada@example.test\r\n';
+      const patients = 'source_id,client_source_id,name,species,birth_date,microchip\nP-9,C-9,Luna,Cat,2020-01-02,CSV-CHIP-9';
+      const payload = { source: 'Legacy sample', clients, patients,
+        mapping: { clients: { source_id: 'Legacy ID', name: 'Full Name', email: 'Email' } } };
+      await request('clinic-import/preview', 'POST', payload, 403, reception);
+      const { data: invalid } = await request('clinic-import/preview', 'POST', {
+        ...payload, clients: clients + 'C-10,Existing Contact,olivia@example.test\nC-11,Invalid,not-an-email',
+        patients: patients + '\nP-10,C-9,Copy,Cat,,985141000000001\nP-11,unknown,Lost,Cat,,\nP-12,C-9,Future,Cat,9999-01-01,',
+      }, 201);
+      assert.deepEqual(invalid.clients.map(row => row.status), ['ready', 'duplicate', 'rejected']);
+      assert.deepEqual(invalid.patients.map(row => row.status), ['ready', 'duplicate', 'rejected', 'rejected']);
+      assert.equal(invalid.can_apply, false);
+      await request('clinic-import/apply', 'POST', { ...payload, patients: patients + '\nP-10,C-9,Copy,Cat,,985141000000001' }, 409);
+      await request('clinic-import/preview', 'POST', { ...payload, clients: 'source_id,name\nC-9,"Unclosed', mapping: {} }, 400);
+      const { data: dry } = await request('clinic-import/preview', 'POST', payload, 201);
+      assert.equal(dry.clients[0].name, 'Ada "AJ", Jones');
+      assert.equal(dry.can_apply, true);
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM registry.csv_import_record')).rows[0].n, 0);
+      const { data: result } = await request('clinic-import/apply', 'POST', payload, 201);
+      assert.deepEqual(result.created, { clients: 1, patients: 1 });
+      assert.ok(result.batch_id);
+      const { rows: [pet] } = await db.query(`SELECT p.name,c.name AS owner,r.source FROM registry.csv_import_record r
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.record_id)
+        JOIN registry.client c ON (c.tenant_id,c.id)=(p.tenant_id,p.client_id) WHERE r.source_id='P-9'`);
+      assert.deepEqual(pet, { name: 'Luna', owner: 'Ada "AJ", Jones', source: 'legacy sample' });
+      const { data: rerun } = await request('clinic-import/apply', 'POST', payload, 201);
+      assert.deepEqual(rerun.created, { clients: 0, patients: 0 });
+      assert.equal(rerun.clients[0].status, 'already imported');
+      assert.equal(rerun.patients[0].status, 'already imported');
+      const { data: later } = await request('clinic-import/apply', 'POST',
+        { source: payload.source, patients: 'source_id,client_source_id,name,species\nP-10,C-9,Link,Dog' }, 201);
+      assert.deepEqual(later.created, { clients: 0, patients: 1 });
+    });
+  } finally {
+    if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
+    if (db) await db.end();
+    await admin.query('DROP DATABASE IF EXISTS ' + database);
+    await admin.end();
+  }
+});

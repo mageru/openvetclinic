@@ -9,6 +9,7 @@ import { AuditScreen } from './audit.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { ChartScreen } from './chart.js';
+import { ClinicImportScreen } from './clinic-import.js';
 import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
 import { CommandPalette, type PaletteCommand } from './command-palette.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
@@ -27,6 +28,7 @@ import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { Alert, Icon, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
+import { WellnessPlansScreen } from './wellness.js';
 import './style.css';
 
 const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | 'kennel' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
@@ -40,10 +42,12 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['inpatient', 'Inpatient', 'kennel', 'clinical.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
+  ['wellness-plans', 'Wellness plans', 'receipt'],
   ['inventory', 'Inventory', 'board', 'catalog.manage'],
   ['controlled-drugs', 'Controlled drug log', 'shield', 'controlled.read'],
   ['reports', 'Reports', 'receipt'],
   ['team', 'Team & roles', 'shield', 'staff.read'],
+  ['clinic-import', 'CSV clinic import', 'users', 'staff.manage'],
   ['audit', 'Audit log', 'shield', 'audit.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
   ['clinical-templates', 'Clinical templates', 'receipt', 'clinical.templates.manage'],
@@ -271,7 +275,10 @@ function App() {
   const allowedReports = reportKinds.filter(kind => canViewReport(user.permissions, kind));
   const reportKind = id === undefined ? allowedReports[0] : allowedReports.find(kind => kind === id);
   const canViewReceivables = can(user, 'billing.read') || can(user, 'reports.financial');
-  const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 || canViewReceivables : !perm || can(user, perm));
+  const canImportClinic = can(user, 'staff.manage') && can(user, 'clients.write');
+  const canViewWellness = can(user, 'billing.read') || can(user, 'billing.write') || can(user, 'catalog.manage');
+  const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 || canViewReceivables
+    : key === 'clinic-import' ? canImportClinic : key === 'wellness-plans' ? canViewWellness : !perm || can(user, perm));
   const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
@@ -407,6 +414,7 @@ function App() {
           {page === 'chart' && id && (can(user, 'clinical.read')
             ? <ChartScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'catalog' && (can(user, 'catalog.read') ? <CatalogScreen user={user} clinic={clinic} /> : <AccessDenied />)}
+          {page === 'wellness-plans' && (canViewWellness ? <WellnessPlansScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'controlled-drugs' && (can(user, 'controlled.read') ? <ControlledDrugsScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'inventory' && (can(user, 'catalog.manage') ? <InventoryScreen showReport={can(user, 'reports.financial')} /> : <AccessDenied />)}
           {page === 'reports' && (id === 'inventory' && can(user, 'reports.financial')
@@ -421,6 +429,7 @@ function App() {
           {page === 'team' && (can(user, 'staff.read') ? <TeamScreen user={user} onSelfUpdated={() => {
             api<{ user: AuthUser }>('auth/me').then(({ user: me }) => setUser(me)).catch(() => {});
           }} /> : <AccessDenied />)}
+          {page === 'clinic-import' && (canImportClinic ? <ClinicImportScreen /> : <AccessDenied />)}
           {page === 'audit' && (can(user, 'audit.read') ? <AuditScreen user={user} /> : <AccessDenied />)}
           {page === 'branding' && (can(user, 'branding.manage') && branding
             ? <BrandingScreen branding={branding} onUpdated={next => {
