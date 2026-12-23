@@ -42,26 +42,41 @@ async function resolveRange(rawStart: unknown, rawEnd: unknown) {
 
 const assignmentColumns = `a.id,a.shift_id,a.rotation_id,a.tier,a.escalation_notes,a.acknowledged_at,a.acknowledged_by,
   sh.staff_id,s.name AS staff_name,s.role AS staff_role,sh.shift_date::text,
-  to_char(sh.start_time,'HH24:MI') AS start_time,to_char(sh.end_time,'HH24:MI') AS end_time`;
+  to_char(sh.start_time,'HH24:MI') AS start_time,to_char(sh.end_time,'HH24:MI') AS end_time,
+  s.active AS staff_active, EXISTS (
+    SELECT 1 FROM scheduling.staff_shift leave
+    WHERE (leave.tenant_id,leave.location_id,leave.staff_id,leave.shift_date)
+        =(sh.tenant_id,sh.location_id,sh.staff_id,sh.shift_date)
+      AND leave.kind='time_off' AND leave.start_time < sh.end_time AND leave.end_time > sh.start_time
+  ) AS has_time_off_conflict`;
 const assignmentJoin = `FROM scheduling.on_call_assignment a
   JOIN scheduling.staff_shift sh ON (sh.tenant_id,sh.location_id,sh.id)=(a.tenant_id,a.location_id,a.shift_id)
   JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(sh.tenant_id,sh.location_id,sh.staff_id)`;
-type Assignment = {
+type AssignmentRow = {
   id: string; shift_id: string; rotation_id: string | null; tier: z.output<typeof tier>;
   escalation_notes: string; acknowledged_at: Date | null; acknowledged_by: string | null;
   staff_id: string; staff_name: string; staff_role: string; shift_date: string; start_time: string; end_time: string;
+  staff_active: boolean; has_time_off_conflict: boolean;
 };
+function withAvailability(assignment: AssignmentRow) {
+  const availability_warning = !assignment.staff_active ? 'Staff member is inactive; reassign duty'
+    : assignment.has_time_off_conflict ? 'Overlapping approved time off; reassign duty' : null;
+  return { ...assignment, availability_warning };
+}
+type Assignment = ReturnType<typeof withAvailability>;
+
 function listAssignments(start: string, end: string, staffId: string | null = null) {
-  return pool.query<Assignment>(`SELECT ${assignmentColumns} ${assignmentJoin}
+  return pool.query<AssignmentRow>(`SELECT ${assignmentColumns} ${assignmentJoin}
     WHERE (a.tenant_id,a.location_id)=($1,$2) AND sh.shift_date BETWEEN $3::date AND $4::date
       AND ($5::uuid IS NULL OR sh.staff_id=$5)
-    ORDER BY sh.shift_date,sh.start_time,a.tier DESC,a.id`, [...scope, start, end, staffId]);
+    ORDER BY sh.shift_date,sh.start_time,a.tier DESC,a.id`, [...scope, start, end, staffId])
+    .then(({ rows }) => rows.map(withAvailability));
 }
 
 async function getAssignment(db: PoolClient, assignmentId: string, lockShift = false) {
-  const { rows: [assignment] } = await db.query<Assignment>(`SELECT ${assignmentColumns} ${assignmentJoin}
+  const { rows: [assignment] } = await db.query<AssignmentRow>(`SELECT ${assignmentColumns} ${assignmentJoin}
     WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3) ${lockShift ? 'FOR UPDATE OF sh' : ''}`, [...scope, assignmentId]);
-  return found(assignment, 'On-call assignment');
+  return withAvailability(found(assignment, 'On-call assignment'));
 }
 
 async function createAssignment(db: PoolClient, actorId: string, staffName: string,
@@ -89,7 +104,7 @@ export class OnCallRotaController {
   @Get()
   async list(@Query('start') rawStart: string, @Query('end') rawEnd: string) {
     const range = await resolveRange(rawStart, rawEnd);
-    const [{ rows: rotations }, { rows: assignments }] = await Promise.all([
+    const [{ rows: rotations }, assignments] = await Promise.all([
       pool.query<Rotation>(`SELECT ${rotationColumns} FROM scheduling.on_call_rotation
         WHERE (tenant_id,location_id)=($1,$2) ORDER BY name,id`, scope),
       listAssignments(range.start, range.end),
@@ -232,7 +247,7 @@ export class MyRosterController {
   @Get()
   async list(@CurrentUser() user: AuthUser, @Query('start') rawStart: string, @Query('end') rawEnd: string) {
     const range = await resolveRange(rawStart, rawEnd);
-    const [{ rows: shifts }, { rows: assignments }, { rows: notifications }] = await Promise.all([
+    const [{ rows: shifts }, assignments, { rows: notifications }] = await Promise.all([
       pool.query(`SELECT id,staff_id,shift_date::text,to_char(start_time,'HH24:MI') AS start_time,
         to_char(end_time,'HH24:MI') AS end_time,kind,notes FROM scheduling.staff_shift
         WHERE (tenant_id,location_id,staff_id)=($1,$2,$3) AND shift_date BETWEEN $4::date AND $5::date

@@ -170,12 +170,19 @@ export class RosterController {
         kind: string;
         notes: string;
         staff_active: boolean;
+        fully_on_leave: boolean;
       }>(
         `SELECT sh.id, sh.staff_id, s.name AS staff_name, s.role AS staff_role,
            sh.shift_date::text AS shift_date,
            to_char(sh.start_time, 'HH24:MI') AS start_time,
            to_char(sh.end_time, 'HH24:MI') AS end_time,
-           sh.kind, sh.notes, s.active AS staff_active
+           sh.kind, sh.notes, s.active AS staff_active,
+           sh.kind IN ('shift','on_call') AND EXISTS (
+             SELECT 1 FROM scheduling.staff_shift leave
+             WHERE (leave.tenant_id,leave.location_id,leave.staff_id,leave.shift_date)
+                 =(sh.tenant_id,sh.location_id,sh.staff_id,sh.shift_date)
+               AND leave.kind='time_off' AND leave.start_time <= sh.start_time AND leave.end_time >= sh.end_time
+           ) AS fully_on_leave
          FROM scheduling.staff_shift sh
          JOIN identity.staff s ON (s.tenant_id, s.location_id, s.id) = (sh.tenant_id, sh.location_id, sh.staff_id)
          WHERE sh.tenant_id=$1 AND sh.location_id=$2
@@ -194,7 +201,8 @@ export class RosterController {
     ]);
 
     const coverage = days.map(day => {
-      const activeForDay = allShifts.filter(s => s.staff_active && s.shift_date === day && (s.kind === 'shift' || s.kind === 'on_call'));
+      const activeForDay = allShifts.filter(s => s.staff_active && !s.fully_on_leave && s.shift_date === day &&
+        (s.kind === 'shift' || s.kind === 'on_call'));
       const doctors = new Set(activeForDay.filter(s => s.staff_role === 'veterinarian').map(s => s.staff_id)).size;
       const technicians = new Set(activeForDay.filter(s => s.staff_role === 'technician').map(s => s.staff_id)).size;
       const kennel = new Set(activeForDay.filter(s => s.staff_role === 'kennel').map(s => s.staff_id)).size;
@@ -210,7 +218,7 @@ export class RosterController {
     const shifts = allShifts.filter(s =>
       (!staffId || s.staff_id === staffId) &&
       (!role || s.staff_role === role),
-    ).map(({ staff_active, ...shift }) => shift);
+    ).map(({ staff_active, fully_on_leave, ...shift }) => shift);
 
     return { start, end, today, staff, shifts, coverage };
   }
@@ -248,6 +256,13 @@ export class RosterController {
     const shiftId = parse(id, rawId);
     const input = parse(updateShiftSchema, raw);
     return transaction(async db => {
+      if (input.kind === 'on_call') {
+        // Take the same rotation lock as generation before locking the shift.
+        await db.query(`SELECT r.id FROM scheduling.on_call_rotation r
+          JOIN scheduling.on_call_assignment a
+            ON (a.tenant_id,a.location_id,a.rotation_id)=(r.tenant_id,r.location_id,r.id)
+          WHERE (a.tenant_id,a.location_id,a.shift_id)=($1,$2,$3) FOR UPDATE OF r`, [...scope, shiftId]);
+      }
       const { rows: [existing] } = await db.query<{ id: string; staff_id: string; shift_date: string; kind: string; name: string; role: string }>(
         `SELECT sh.id, sh.staff_id, sh.shift_date::text AS shift_date, sh.kind, s.name, s.role
          FROM scheduling.staff_shift sh
@@ -256,10 +271,18 @@ export class RosterController {
         [...scope, shiftId],
       );
       const current = found(existing, 'Shift');
-      const { rows: [assignment] } = await db.query(`SELECT 1 FROM scheduling.on_call_assignment
-        WHERE (tenant_id,location_id,shift_id)=($1,$2,$3)`, [...scope, shiftId]);
+      const { rows: [assignment] } = await db.query<{ id: string; rotation_id: string | null }>(
+        `SELECT id,rotation_id FROM scheduling.on_call_assignment
+         WHERE (tenant_id,location_id,shift_id)=($1,$2,$3)`, [...scope, shiftId]);
       if (assignment && input.kind !== 'on_call') {
         throw new ConflictException('A dedicated on-call assignment must remain an on-call shift.');
+      }
+      if (assignment?.rotation_id && input.shift_date !== current.shift_date) {
+        const { rowCount } = await db.query(`SELECT 1 FROM scheduling.on_call_assignment a
+          JOIN scheduling.staff_shift sh ON (sh.tenant_id,sh.location_id,sh.id)=(a.tenant_id,a.location_id,a.shift_id)
+          WHERE (a.tenant_id,a.location_id,a.rotation_id)=($1,$2,$3) AND sh.shift_date=$4::date AND a.id<>$5
+          LIMIT 1`, [...scope, assignment.rotation_id, input.shift_date, assignment.id]);
+        if (rowCount) throw new ConflictException('That on-call rotation already has a duty assigned on that date.');
       }
       const { rows: [updated] } = await db.query(`
         UPDATE scheduling.staff_shift
@@ -271,8 +294,8 @@ export class RosterController {
         [...scope, shiftId, input.shift_date, input.start_time, input.end_time, input.kind, input.notes]);
       await audit(db, user.id, 'staff_shift.updated', shiftId);
       if (assignment) {
-        await db.query(`UPDATE scheduling.on_call_assignment SET acknowledged_at=NULL, acknowledged_by=NULL
-          WHERE (tenant_id,location_id,shift_id)=($1,$2,$3)`, [...scope, shiftId]);
+        await db.query(`UPDATE scheduling.on_call_assignment SET escalation_notes=$4, acknowledged_at=NULL, acknowledged_by=NULL
+          WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, assignment.id, input.notes]);
       }
       await notifyShift(db, user.id, current.staff_id, shiftId, input.shift_date, 'shift_updated', 'Roster entry changed',
         `Entry for ${current.shift_date} is now ${input.kind.replaceAll('_', ' ')} on ${input.shift_date}, ${input.start_time}–${input.end_time}.`);

@@ -330,6 +330,7 @@ export interface OnCallAssignment {
   id: string; shift_id: string; rotation_id: string | null; tier: OnCallTier; staff_id: string; staff_name: string;
   staff_role: Role; shift_date: string; start_time: string; end_time: string; escalation_notes: string;
   acknowledged_at: string | null; acknowledged_by: string | null;
+  availability_warning: string | null;
 }
 export interface ShiftNotification {
   id: string; shift_id: string | null; kind: string; title: string; body: string; shift_date: string;

@@ -71,7 +71,8 @@ export function OnCallRota({ today, user, canManage }: { today: string; user: Au
           {duty.escalation_notes && <p>{duty.escalation_notes}</p>}
           <div className="actions">
             <Acknowledgement assignment={duty} user={user} busy={busy} onAcknowledge={() => void acknowledge(duty.id)} />
-            {canManage && <button type="button" className="btn" onClick={() => setModal({ kind: 'handoff', duty })}>Handoff</button>}
+            {canManage && <button type="button" className={duty.availability_warning ? 'btn primary' : 'btn'}
+              onClick={() => setModal({ kind: 'handoff', duty })}>Handoff</button>}
           </div>
         </article>)}</div>)}
     </section>

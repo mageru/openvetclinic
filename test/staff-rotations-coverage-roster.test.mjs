@@ -118,7 +118,9 @@ test('staff rotations, rule alerts, emergency coverage and personal roster', { t
     assert.equal(breached.length, 4);
     assert.ok(breached.every(alert => alert.rule_name === rule.name));
     assert.ok(breached.some(alert => alert.message.includes('anesthesia')));
-    assert.ok(!(await coverage(addDays(day, 1))).rule_alerts.some(alert => alert.rule_id === created.id));
+    const unmatched = await coverage(addDays(day, 1));
+    assert.deepEqual(unmatched.rule_alerts, []);
+    assert.deepEqual(unmatched.warnings, ['No veterinarian scheduled', 'No technician scheduled']);
     await call(manager, 'staff-credentials/skills/' + tech.id, 200, 'PUT', { skills: ['anesthesia'] });
     await shift(doctor.id, day);
     await shift(tech.id, day, '09:00', '11:00');
@@ -130,6 +132,19 @@ test('staff rotations, rule alerts, emergency coverage and personal roster', { t
     assert.equal(after.rule_alerts.filter(alert => alert.rule_id === created.id).length, 2);
     await call(manager, 'coverage-rules/' + created.id, 200, 'PATCH', { min_technicians: 1, min_kennel: 0 });
     assert.deepEqual((await coverage(day)).warnings, []);
+    const leave = await shift(tech.id, day, '09:00', '11:00', 'time_off');
+    const partlyAvailable = await coverage(day);
+    assert.equal(partlyAvailable.technicians, 1);
+    assert.equal(partlyAvailable.skills.anesthesia, 1);
+    await call(manager, 'staff-shifts/' + leave.id, 200, 'PATCH', {
+      shift_date: day, kind: 'time_off', start_time: '09:00', end_time: '13:00',
+    });
+    await shift(doctor.id, day, '08:00', '14:00', 'time_off');
+    const unavailable = await coverage(day);
+    assert.equal(unavailable.doctors, 0);
+    assert.equal(unavailable.technicians, 0);
+    assert.equal(unavailable.skills.anesthesia, undefined);
+    assert.ok(unavailable.rule_alerts.some(alert => alert.rule_id === created.id && alert.message.includes('anesthesia')));
     await call(manager, 'coverage-rules/' + created.id, 200, 'DELETE');
     await call(manager, 'coverage-rules/' + created.id, 404, 'DELETE');
   });
@@ -158,6 +173,44 @@ test('staff rotations, rule alerts, emergency coverage and personal roster', { t
     const ack = await call(maya, assignmentPath + '/acknowledge', 201, 'POST');
     assert.equal(ack.acknowledged_by, doctor.id);
     assert.equal((await call(maya, assignmentPath + '/acknowledge', 201, 'POST')).acknowledged_at, ack.acknowledged_at);
+    const listDuty = async (duty, date) => (await call(manager, path + range(date))).assignments.find(item => item.id === duty.id);
+    assert.equal((await listDuty(first, day)).availability_warning, null);
+    await shift(doctor.id, day, '18:00', '20:00', 'time_off');
+    assert.equal((await listDuty(first, day)).has_time_off_conflict, false);
+    const leave = await call(maya, 'time-off-requests', 201, 'POST', {
+      start_date: day, end_date: day, start_time: '21:00', end_time: '22:00', reason: 'Unavailable for duty',
+    });
+    await call(manager, `time-off-requests/${leave.id}/decide`, 201, 'POST', { decision: 'approved' });
+    const onLeave = await listDuty(first, day);
+    assert.equal(onLeave.has_time_off_conflict, true);
+    assert.equal(onLeave.availability_warning, 'Overlapping approved time off; reassign duty');
+    assert.equal(onLeave.acknowledged_at, ack.acknowledged_at);
+    assert.equal((await personal(maya, day)).assignments[0].availability_warning, onLeave.availability_warning);
+
+    const inactiveDuty = generated.assignments[2];
+    await db.query('UPDATE identity.staff SET active=false WHERE id=$1', [other.id]);
+    try {
+      const inactive = await listDuty(inactiveDuty, inactiveDuty.shift_date);
+      assert.equal(inactive.has_time_off_conflict, false);
+      assert.equal(inactive.staff_active, false);
+      assert.equal(inactive.availability_warning, 'Staff member is inactive; reassign duty');
+    } finally {
+      await db.query('UPDATE identity.staff SET active=true WHERE id=$1', [other.id]);
+    }
+    const shiftEdit = { kind: 'on_call', start_time: first.start_time, end_time: first.end_time, notes: 'Updated escalation' };
+    const collision = await call(manager, 'staff-shifts/' + first.shift_id, 409, 'PATCH', {
+      ...shiftEdit, shift_date: inactiveDuty.shift_date,
+    });
+    assert.equal(collision.message, 'That on-call rotation already has a duty assigned on that date.');
+    assert.equal((await listDuty(first, day)).escalation_notes, input.notes);
+    await call(manager, 'staff-shifts/' + first.shift_id, 200, 'PATCH', { ...shiftEdit, shift_date: day });
+    assert.equal((await listDuty(first, day)).escalation_notes, shiftEdit.notes);
+    assert.equal((await personal(maya, day)).assignments[0].escalation_notes, shiftEdit.notes);
+    const moved = generated.assignments[1];
+    const freeDay = addDays(day, 5);
+    await call(manager, 'staff-shifts/' + moved.shift_id, 200, 'PATCH', { ...shiftEdit, shift_date: freeDay });
+    assert.equal(await listDuty(moved, moved.shift_date), undefined);
+    assert.equal((await listDuty(moved, freeDay)).escalation_notes, shiftEdit.notes);
 
     const backupInput = { ...input, tier: 'backup', staff_id: other.id, shift_date: day, escalation_notes: 'Backup desk' };
     await call(manager, path + '/assignments', 201, 'POST', backupInput);
@@ -168,6 +221,7 @@ test('staff rotations, rule alerts, emergency coverage and personal roster', { t
     assert.equal(handoff.staff_id, accounting.id);
     assert.equal(handoff.acknowledged_at, null);
     assert.equal(handoff.escalation_notes, 'Use the emergency line');
+    assert.equal(handoff.availability_warning, null);
     const former = await personal(maya, day);
     assert.ok(!former.shifts.some(s => s.id === first.shift_id));
     assert.ok(former.notifications.some(n => n.kind === 'on_call_reassigned' && n.shift_id === first.shift_id));

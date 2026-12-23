@@ -42,6 +42,7 @@ export function useMyRoster(user: AuthUser, section: string) {
 export function Acknowledgement({ assignment, user, busy, onAcknowledge }: {
   assignment: OnCallAssignment; user: AuthUser; busy: boolean; onAcknowledge: () => void;
 }) {
+  if (assignment.availability_warning) return <span className="review-flag">{assignment.availability_warning}</span>;
   if (assignment.acknowledged_at) return <span className="pill">Acknowledged</span>;
   return assignment.staff_id === user.id
     ? <button type="button" className="btn" disabled={busy} onClick={onAcknowledge}>Acknowledge</button>

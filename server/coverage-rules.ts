@@ -47,11 +47,13 @@ export function evaluateCoverage(day: string, rules: CoverageRule[], counts: {
     warnings.push(message);
     if (rule) rule_alerts.push({ rule_id: rule.id, rule_name: rule.name, message });
   }
-  if (!rules.length) {
+  const weekday = weekdayIndex(day);
+  const matchingRules = rules.filter(rule => rule.weekdays.includes(weekday));
+  if (!matchingRules.length) {
     check(null, counts.doctors, 1, 'veterinarians');
     check(null, counts.technicians, 1, 'technicians');
   }
-  for (const rule of rules.filter(r => r.weekdays.includes(weekdayIndex(day)))) {
+  for (const rule of matchingRules) {
     check(rule, counts.doctors, rule.min_doctors, 'veterinarians');
     check(rule, counts.technicians, rule.min_technicians, 'technicians');
     check(rule, counts.kennel, rule.min_kennel, 'kennel staff');
