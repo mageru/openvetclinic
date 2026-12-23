@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { extractText } from 'unpdf';
 
 test('AR aging, statements and collections, accounting exports, and clinical compliance', { timeout: 45000 }, async () => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
@@ -158,6 +159,10 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     assert.equal(pdf.response.headers.get('content-type'), 'application/pdf');
     assert.match(pdf.response.headers.get('content-disposition'), /attachment; filename="account-statement-/);
     assert.equal(pdf.data.subarray(0, 4).toString(), '%PDF');
+    const { text: statement } = await extractText(Uint8Array.from(pdf.data), { mergePages: true });
+    assert.match(statement, /Invoiced: USD 10\.00\s+\|\s+Paid: USD 3\.00\s+\|\s+Balance: USD 6\.50/);
+    assert.match(statement, /Credit notes: −USD 1\.00\s+\|\s+Refunds: \+USD 0\.50/);
+    assert.equal(statement.match(/Credit notes:/g)?.length, 1);
     const email = prefix + '/statement/email';
     await request(email, { cookie: vet, method: 'POST', status: 403 });
     await db.query("UPDATE registry.client SET email='' WHERE id=$1", [other.id]);

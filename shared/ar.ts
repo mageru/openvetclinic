@@ -8,6 +8,9 @@ export interface OpenInvoice {
   posted_on: string;
   total_minor: string;
   paid_minor: string;
+  refunded_minor: string;
+  credit_note_minor: string;
+  credit_minor: string;
   balance_due_minor: string;
   bucket: number;
 }

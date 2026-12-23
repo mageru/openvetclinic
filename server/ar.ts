@@ -31,7 +31,7 @@ async function clinicDetails(db: PoolClient) {
 async function openInvoices(db: PoolClient, clinic: Awaited<ReturnType<typeof clinicDetails>>, clientId: string | null) {
   return (await db.query<OpenInvoice & { client_id: string }>(`
     SELECT id,client_id,invoice_number,(posted_at AT TIME ZONE $4)::date::text AS posted_on,
-      total_minor,paid_minor,balance_due_minor,
+      total_minor,paid_minor,refunded_minor,credit_note_minor,credit_minor,balance_due_minor,
       ${agingBucketSql('$3::date - (posted_at AT TIME ZONE $4)::date')} AS bucket
     FROM billing.invoice_account WHERE (tenant_id,location_id)=($1,$2) AND balance_due_minor>0
       AND ($5::uuid IS NULL OR client_id=$5)
@@ -67,7 +67,18 @@ async function buildStatement(clientId: string) {
     'Bill to: ' + client.name, ...client.addresses, ...[client.email, client.phone].filter(Boolean), '',
     'Aging from invoice date', ...agingLabels.map((label, index) => label + '  |  ' + money(aging.buckets_minor[index])),
     '', 'Open invoices',
-    ...invoices.map(i => `Invoice #${i.invoice_number}  |  ${i.posted_on}\nInvoiced: ${money(i.total_minor)}  |  Paid: ${money(i.paid_minor)}  |  Balance: ${money(i.balance_due_minor)}`),
+    ...invoices.flatMap(i => {
+      const adjustments = [
+        ...(i.credit_note_minor !== '0' ? ['Credit notes: −' + money(i.credit_note_minor)] : []),
+        ...(i.refunded_minor !== '0' ? ['Refunds: +' + money(i.refunded_minor)] : []),
+        ...(i.credit_minor !== '0' ? ['Transferred to account credit: +' + money(i.credit_minor)] : []),
+      ];
+      return [
+        `Invoice #${i.invoice_number}  |  ${i.posted_on}`,
+        `Invoiced: ${money(i.total_minor)}  |  Paid: ${money(i.paid_minor)}  |  Balance: ${money(i.balance_due_minor)}`,
+        ...(adjustments.length ? [adjustments.join('  |  ')] : []),
+      ];
+    }),
     ...(invoices.length ? [] : ['No open invoices.']),
     '', 'Open balance: ' + money(aging.total_due_minor), 'Available account credit: ' + money(available),
     'Net amount due: ' + money(netDue),
