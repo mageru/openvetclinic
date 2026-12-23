@@ -18,6 +18,9 @@ function ownerAt(patient: string, timestamp: string) {
   ))`;
 }
 
+const vaccinationOwnerAt = ownerAt('p', `CASE WHEN v.administered_on < (v.created_at AT TIME ZONE l.time_zone)::date
+  THEN v.administered_on::timestamp AT TIME ZONE l.time_zone ELSE v.created_at END`);
+
 export async function buildSubjectExport(db: PoolClient, clientId: string) {
   const args = [...scope, clientId];
   const { rows: [client] } = await db.query(`SELECT id,name,email,phone,additional_emails,additional_phones,addresses,
@@ -51,8 +54,7 @@ export async function buildSubjectExport(db: PoolClient, clientId: string) {
       JOIN registry.patient p ON (p.tenant_id,p.id)=(v.tenant_id,v.patient_id)
       JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
       LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
-      WHERE (v.tenant_id,v.location_id)=($1,$2) AND COALESCE(a.client_id,
-        ${ownerAt('p', 'LEAST(v.created_at,v.administered_on::timestamp AT TIME ZONE l.time_zone)')})=$3
+      WHERE (v.tenant_id,v.location_id)=($1,$2) AND COALESCE(a.client_id,${vaccinationOwnerAt})=$3
       ORDER BY v.administered_on,v.id`,
     communications: `SELECT id,patient_id,channel,direction,subject,body,contact_value,delivery_status,occurred_at
       FROM clinical.patient_communications WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY occurred_at,id`,
@@ -102,8 +104,7 @@ export async function retentionExceptions(db: PoolClient, clientId: string) {
         FROM clinical.vaccination v JOIN registry.patient p ON (p.tenant_id,p.id)=(v.tenant_id,v.patient_id)
         JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
         LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
-        WHERE v.tenant_id=$1 AND COALESCE(a.client_id,
-          ${ownerAt('p', 'LEAST(v.created_at,v.administered_on::timestamp AT TIME ZONE l.time_zone)')})=$2
+        WHERE v.tenant_id=$1 AND COALESCE(a.client_id,${vaccinationOwnerAt})=$2
       UNION ALL SELECT r.location_id,r.patient_id,r.created_at,true FROM clinical.prescription r
         JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.patient_id)
         WHERE r.tenant_id=$1 AND ${ownerAt('p', 'r.created_at')}=$2

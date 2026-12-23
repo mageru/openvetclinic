@@ -304,7 +304,7 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       }
     });
 
-    await t.test('a vaccination entered after transfer belongs to the owner on its administration date', async () => {
+    await t.test('vaccinations entered after transfer distinguish same-day from backdated doses', async () => {
       const { rows: [former, current] } = await db.query(`INSERT INTO registry.client (tenant_id,name)
         VALUES ($1,'Former Owner'),($1,'Current Owner') RETURNING id`, [client.tenant_id]);
       const { rows: [pet] } = await db.query(`INSERT INTO registry.patient (tenant_id,client_id,name,species)
@@ -312,15 +312,23 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       await call(manager, `clients/${former.id}/patients/${pet.id}/transfer`, 201, 'POST', {
         target_id: current.id, reason: 'New owner verified',
       });
-      const { rows: [vaccination] } = await db.query(`INSERT INTO clinical.vaccination
-        (tenant_id,location_id,patient_id,vaccine_name,administered_on,administered_by)
-        VALUES ($1,$2,$3,'Backdated vaccine',current_date-2,$4) RETURNING id`, [client.tenant_id, location, pet.id, vet.id]);
-      for (const [owner, expected] of [[former, [vaccination.id]], [current, []]]) {
+      const { rows: vaccinations } = await db.query(`INSERT INTO clinical.vaccination
+        (tenant_id,location_id,patient_id,vaccine_name,administered_on,administered_by,created_at)
+        SELECT $1,$2,$3,dose.name,(a.occurred_at AT TIME ZONE l.time_zone)::date-dose.days_ago,$4,
+          a.occurred_at+interval '1 microsecond'
+        FROM registry.ownership_event e JOIN audit.event a ON a.id=e.audit_id
+        JOIN identity.location l ON (l.tenant_id,l.id)=(e.tenant_id,$2)
+        CROSS JOIN (VALUES ('Backdated vaccine',2),('Same-day vaccine',0)) AS dose(name,days_ago)
+        WHERE (e.tenant_id,e.patient_id)=($1,$3) RETURNING id,vaccine_name`, [client.tenant_id, location, pet.id, vet.id]);
+      for (const [owner, vaccineName] of [[former, 'Backdated vaccine'], [current, 'Same-day vaccine']]) {
         const req = await call(manager, privacy, 201, 'POST', { client_id: owner.id, request_type: 'export', regulation: 'gdpr' });
         const data = await call(manager, privacy + '/' + req.id + '/export');
-        assert.deepEqual(data.vaccines.map(row => row.id), expected);
+        assert.deepEqual(data.vaccines.map(row => row.id), [vaccinations.find(row => row.vaccine_name === vaccineName).id]);
         assert.deepEqual(data.note_addenda, []);
         assert.deepEqual(data.deposits, []);
+        const deletion = await call(manager, privacy, 201, 'POST', { client_id: owner.id, request_type: 'deletion', regulation: 'gdpr' });
+        const result = await call(manager, privacy + '/' + deletion.id + '/execute-deletion', 200, 'POST');
+        assert.deepEqual(result.retained_exceptions.map(({ category, count }) => [category, count]), [['medical_records', 1]]);
       }
     });
 
