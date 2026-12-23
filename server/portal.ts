@@ -275,7 +275,7 @@ export class PortalController {
   @Post('messages')
   sendMessage(@Req() req: Request, @Body() raw: unknown) {
     return transaction(async db => {
-      const session = await requirePortalSession(db, req);
+      const session = await requirePortalSession(db, req, true);
       return sendPortalMessage(db, session.client_id, { id: null, name: session.display_name }, raw);
     });
   }
@@ -295,7 +295,7 @@ export class PortalController {
   @Post('patients/:patientId/attachments')
   uploadAttachment(@Req() req: Request, @Param('patientId') rawPatient: string, @Body() raw: unknown) {
     return transaction(async db => {
-      const session = await requirePortalSession(db, req);
+      const session = await requirePortalSession(db, req, true);
       const patientId = parse(id, rawPatient);
       await portalPet(db, session.client_id, patientId);
       const a = parse(attachmentInput, raw);

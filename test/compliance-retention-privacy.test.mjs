@@ -253,7 +253,36 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
         assert.equal(released.status, 'released');
       }
       await call(manager, root + 'legal-holds/' + holds[0].id + '/release', 409, 'POST', { release_reason: 'Already released' });
-      const done = await call(admin, action, 200, 'POST');
+      const waitForLock = async (query, count) => {
+        for (let i = 0; i < 100; i++) {
+          const { rowCount } = await adminDb.query(`SELECT 1 FROM pg_stat_activity
+            WHERE datname=$1 AND wait_event_type='Lock' AND query LIKE $2`, [dbName, query]);
+          if (rowCount === count) return;
+          await delay(25);
+        }
+        assert.fail(`Expected ${count} blocked queries matching ${query}`);
+      };
+      await db.query('BEGIN');
+      const pending = [];
+      try {
+        await db.query('SELECT id FROM portal.message WHERE id=$1 FOR UPDATE', [portalMessage.id]);
+        pending.push(request(admin, action, 'POST', {}));
+        await waitForLock('%UPDATE portal.message SET sender_name=%', 1);
+        pending.push(
+          request(portalCookie, 'portal/messages', 'POST', { body: 'Concurrent portal message' }),
+          request(portalCookie, `portal/patients/${pet.id}/attachments`, 'POST', {
+            category: 'pdf', title: 'Concurrent portal upload', file_name: 'record.pdf',
+            mime_type: 'application/pdf', content_base64: Buffer.from('%PDF-1.4\n%%EOF').toString('base64'),
+          }),
+        );
+        await waitForLock('%FROM portal.session s CROSS JOIN LATERAL%', 2);
+      } finally {
+        await db.query('ROLLBACK');
+        await Promise.allSettled(pending);
+      }
+      const [deleted, messageAttempt, uploadAttempt] = await Promise.all(pending);
+      assert.deepEqual([deleted.status, messageAttempt.status, uploadAttempt.status], [200, 401, 401]);
+      const done = await deleted.json();
       assert.equal(done.status, 'partially_fulfilled');
       assert.deepEqual(done.retained_exceptions.map(({ category, count }) => [category, count]),
         [['billing_ledger', 3], ['controlled_drug_logs', 1], ['medical_records', 4]]);
@@ -263,15 +292,18 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       const { rows: [redacted] } = await db.query('SELECT * FROM registry.client WHERE id=$1', [client.id]);
       assert.equal(redacted.name, 'Redacted Client');
       const messages = await call(admin, `clients/${client.id}/portal-messages`);
+      assert.ok(!messages.some(row => row.body === 'Concurrent portal message'));
       assert.equal(messages.find(row => row.id === portalMessage.id).sender_name, 'Anonymized client');
       assert.equal(messages.find(row => row.id === staffMessage.id).sender_name, staffMessage.sender_name);
       const attachments = await call(admin, `patients/${pet.id}/attachments`);
+      assert.ok(!attachments.some(row => row.title === 'Concurrent portal upload'));
       assert.equal(attachments.find(row => row.id === portalAttachment.id).uploaded_by_name, 'Anonymized client');
       for (const field of ['email', 'phone', 'notes', 'alerts']) assert.equal(redacted[field], '');
       for (const field of ['addresses', 'additional_phones', 'additional_emails']) assert.deepEqual(redacted[field], []);
       for (const field of ['marketing_consent', 'marketing_sms', 'reminder_email']) assert.equal(redacted[field], false);
       assert.equal((await db.query('SELECT id FROM registry.household_member WHERE client_id=$1', [client.id])).rowCount, 0);
       assert.equal((await db.query('SELECT id FROM portal.magic_link WHERE client_id=$1', [client.id])).rowCount, 0);
+      assert.equal((await db.query('SELECT id FROM portal.session WHERE client_id=$1', [client.id])).rowCount, 0);
       const intakeAfter = (await db.query(`SELECT id,status,sent_to,submitted_by_name,responses,summary
         FROM clinical.intake_form_requests WHERE client_id=$1`, [client.id])).rows;
       const savedIntake = title => intakeAfter.find(row => row.id === intakeForms.find(r => r.title === title).id);
