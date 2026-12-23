@@ -5,7 +5,7 @@ import { audit, location, tenant, transaction } from './db.js';
 import { deceasedReason } from './recall-delivery.js';
 import { suppressPatientRecalls } from './recalls.js';
 import { clinicalEmailProvider } from './reminder-providers.js';
-import { publishBoardChange } from './scheduling.js';
+import { generatedVideoLink, publishBoardChange } from './scheduling.js';
 import { queueReminders } from './reminders.js';
 import { found } from './validation.js';
 import { emitWebhookEvent } from './webhooks.js';
@@ -295,6 +295,9 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
       WHERE tenant_id=$1 AND patient_id=$2 AND status IN ('booked','confirmed') RETURNING id,location_id`,
     [tenant, patient.id, target.id]);
     for (const booking of bookings) {
+      await db.query(`UPDATE scheduling.appointment SET video_link=$4
+        WHERE (tenant_id,location_id,id)=($1,$2,$3) AND video_link IS NOT NULL AND ends_at>now()`,
+      [tenant, booking.location_id, booking.id, generatedVideoLink()]);
       const invalidated = await db.query(`UPDATE scheduling.appointment a SET transferred_estimate_version=(
         SELECT max(e.version) FROM billing.estimate_revision e
         WHERE (e.tenant_id,e.location_id,e.appointment_id)=(a.tenant_id,a.location_id,a.id))

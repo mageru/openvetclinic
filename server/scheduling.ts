@@ -344,12 +344,16 @@ async function checkClinicSlot(db: PoolClient, start: Date, end: Date, allowOver
   return conflict;
 }
 
+export function generatedVideoLink(roomId = randomUUID()) {
+  return `${videoBase.href.replace(/\/$/, '')}/OpenVetClinic-${roomId}`;
+}
+
 function videoLink(appointmentId: string, isTelemedicine: boolean, link?: string | null) {
   if (!isTelemedicine) {
     if (link) throw new BadRequestException('Choose a video visit type to add a video link.');
     return null;
   }
-  return link || `${videoBase.href.replace(/\/$/, '')}/OpenVetClinic-${appointmentId}`;
+  return link || generatedVideoLink(appointmentId);
 }
 
 async function validateVisitPatients(db: PoolClient, primary: string, additional: string[], start: Date, end: Date, appointmentId?: string) {

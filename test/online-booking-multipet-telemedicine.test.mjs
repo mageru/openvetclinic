@@ -218,6 +218,28 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       const moved = await staff('appointments/' + single.id);
       assert.equal(moved.client_id, outsider.id);
       assert.deepEqual(moved.patients.map(p => p.id), [moving.id]);
+      assert.equal(moved.video_link, null);
+      assert.equal((await staff('appointments/' + sharedPrimary.id)).video_link, sharedPrimary.video_link);
+    });
+
+    await t.test('each transferred video appointment receives a fresh meeting URL', async () => {
+      const moving = await pet(household.id, 'Hazel');
+      const bookings = [
+        await staff('appointments', 201, { ...input, patient_id: moving.id, time: '12:30' }),
+        await staff('appointments', 201, { ...input, patient_id: moving.id, time: '13:00',
+          video_link: 'https://video.example.test/custom-old-room' }),
+      ];
+      await staff(`clients/${household.id}/patients/${moving.id}/transfer`, 201, {
+        target_id: outsider.id, reason: 'Ownership changed',
+      });
+      const links = await Promise.all(bookings.map(async booking => {
+        const moved = await staff('appointments/' + booking.id);
+        assert.equal(moved.client_id, outsider.id);
+        assert.match(moved.video_link, /^https:\/\/video\.example\.test\/OpenVetClinic-[a-f0-9-]+$/);
+        assert.ok(bookings.every(old => old.video_link !== moved.video_link));
+        return moved.video_link;
+      }));
+      assert.equal(new Set(links).size, links.length);
     });
   } finally {
     if (db) await db.end();
