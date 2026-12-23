@@ -139,7 +139,12 @@ test('staff rotations, rule alerts, emergency coverage and personal roster', { t
     await call(manager, 'staff-shifts/' + leave.id, 200, 'PATCH', {
       shift_date: day, kind: 'time_off', start_time: '09:00', end_time: '13:00',
     });
-    await shift(doctor.id, day, '08:00', '14:00', 'time_off');
+    await shift(doctor.id, day, '11:00', '14:00', 'time_off');
+    const morningLeave = await shift(doctor.id, day, '08:00', '10:30', 'time_off');
+    assert.equal((await coverage(day)).doctors, 1);
+    await call(manager, 'staff-shifts/' + morningLeave.id, 200, 'PATCH', {
+      shift_date: day, kind: 'time_off', start_time: '08:00', end_time: '11:00',
+    });
     const unavailable = await coverage(day);
     assert.equal(unavailable.doctors, 0);
     assert.equal(unavailable.technicians, 0);
@@ -206,6 +211,14 @@ test('staff rotations, rule alerts, emergency coverage and personal roster', { t
     await call(manager, 'staff-shifts/' + first.shift_id, 200, 'PATCH', { ...shiftEdit, shift_date: day });
     assert.equal((await listDuty(first, day)).escalation_notes, shiftEdit.notes);
     assert.equal((await personal(maya, day)).assignments[0].escalation_notes, shiftEdit.notes);
+    const escalation = 'Call the emergency desk.\nIf unanswered, call the backup clinician.';
+    await db.query('UPDATE scheduling.on_call_assignment SET escalation_notes=$2 WHERE id=$1', [first.id, escalation]);
+    const timeEdit = await call(manager, 'staff-shifts/' + first.shift_id, 200, 'PATCH', {
+      ...shiftEdit, shift_date: day, end_time: '23:30',
+    });
+    assert.equal(timeEdit.end_time, '23:30');
+    assert.equal(timeEdit.notes, shiftEdit.notes);
+    assert.equal((await listDuty(first, day)).escalation_notes, escalation);
     const moved = generated.assignments[1];
     const freeDay = addDays(day, 5);
     await call(manager, 'staff-shifts/' + moved.shift_id, 200, 'PATCH', { ...shiftEdit, shift_date: freeDay });

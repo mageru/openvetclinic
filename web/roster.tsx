@@ -333,7 +333,7 @@ function ShiftDialog({ staff, shift, defaultStaffId, defaultDate, onClose, onSav
           <label>Start time<input name="start_time" type="time" required defaultValue={shift?.start_time ?? '08:00'} /></label>
           <label>End time<input name="end_time" type="time" required defaultValue={shift?.end_time ?? '17:00'} /></label>
         </div>
-        <label>Notes<input name="notes" maxLength={300} defaultValue={shift?.notes ?? ''} placeholder="Optional notes (e.g. Surgery AM, lunch break)" /></label>
+        <label>Notes<textarea name="notes" rows={2} maxLength={300} defaultValue={shift?.notes ?? ''} placeholder="Optional notes (e.g. Surgery AM, lunch break)" /></label>
         <Alert error={error} />
         <div className="dialog-actions">
           {shift && <button type="button" className="btn" disabled={busy} onClick={() => void remove()}>Delete</button>}
