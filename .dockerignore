@@ -1,0 +1,6 @@
+.git
+.env
+.env.*
+backups
+dist
+node_modules

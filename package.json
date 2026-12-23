@@ -15,6 +15,7 @@
     "db:restore": "node scripts/restore.mjs",
     "db:recovery-drill": "node scripts/recovery-drill.mjs",
     "demo": "docker compose up -d --wait && npm run db:migrate && npm run db:seed && npm run build && npm start",
+    "demo:reset": "node scripts/reset-demo.mjs",
     "test": "node --test test/*.test.mjs",
     "benchmark": "node scripts/benchmark.mjs"
   },
