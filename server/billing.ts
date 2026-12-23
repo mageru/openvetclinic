@@ -116,6 +116,15 @@ async function setComponents(db: PoolClient, item: string, kind: string, compone
   [...scope,item,part.item_id,part.quantity]);
 }
 
+async function insertCatalogFee(db: PoolClient, user: AuthUser, itemId: string, input: z.infer<typeof fee>) {
+  const { rows: [row] } = await db.query(`
+    INSERT INTO billing.fee (tenant_id,location_id,item_id,level,effective_on,unit_price_minor,minimum_minor,dispensing_minor,discount_bps,tax_bps)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [...scope, itemId, input.level, input.effective_on,
+    input.unit_price_minor, input.minimum_minor, input.dispensing_minor, input.discount_bps, input.tax_bps]);
+  await audit(db, user.id, 'catalog.fee_scheduled', row.id);
+  return row;
+}
+
 @Controller('catalog')
 export class CatalogController {
   @RequirePermission('catalog.read')
@@ -137,7 +146,7 @@ export class CatalogController {
   @RequirePermission('catalog.manage')
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
-    const input = parse(catalogItem, raw);
+    const input = parse(catalogItem.extend({ initial_fee: fee.optional() }), raw);
     if (input.track_stock && input.kind !== 'product') throw new BadRequestException('Only products can track stock.');
     return transaction(async db => {
       await lockStock(db);
@@ -149,6 +158,7 @@ export class CatalogController {
         input.barcode, input.purchase_unit, input.units_per_purchase ?? 1, input.purchase_cost_minor ?? 0, input.markup_bps, input.track_stock ?? false]);
       await setComponents(db, row.id, input.kind, input.components);
       await audit(db, user.id, 'catalog.created', row.id);
+      if (input.initial_fee) await insertCatalogFee(db, user, row.id, input.initial_fee);
       return row;
     }).catch(error => duplicate(error, 'That catalog code already exists.'));
   }
@@ -200,12 +210,7 @@ export class CatalogController {
     return transaction(async db => {
       found((await db.query('SELECT id FROM billing.catalog_item WHERE tenant_id=$1 AND location_id=$2 AND id=$3',
         [...scope, itemId])).rows[0], 'Catalog item');
-      const { rows: [row] } = await db.query(`
-        INSERT INTO billing.fee (tenant_id,location_id,item_id,level,effective_on,unit_price_minor,minimum_minor,dispensing_minor,discount_bps,tax_bps)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`, [...scope, itemId, input.level, input.effective_on,
-        input.unit_price_minor, input.minimum_minor, input.dispensing_minor, input.discount_bps, input.tax_bps]);
-      await audit(db, user.id, 'catalog.fee_scheduled', row.id);
-      return row;
+      return insertCatalogFee(db, user, itemId, input);
     }).catch(error => duplicate(error, 'That item already has a fee for this level and date.'));
   }
 }

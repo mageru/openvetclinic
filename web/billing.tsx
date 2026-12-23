@@ -37,6 +37,10 @@ function effective(item: CatalogItem, level: FeeLevel, today: string) {
   return item.fees.find(fee => fee.level === level && fee.effective_on <= today);
 }
 
+function markupUnitPrice(cost: number, units: number, markup: number) {
+  return Math.floor((cost * (10000 + markup) + 5000 * units) / (10000 * units));
+}
+
 function catalogPrice(item: CatalogItem, items: CatalogItem[], level: FeeLevel, today: string): Price | undefined {
   if (!item.active) return;
   const base = { id: item.id, level, effective_on: today, unit_price_minor: 0,
@@ -54,8 +58,7 @@ function catalogPrice(item: CatalogItem, items: CatalogItem[], level: FeeLevel, 
   const fee = effective(item, level, today);
   if (fee) return { ...fee, ...details };
   if (level === 'standard' && item.kind === 'product' && item.markup_bps !== null) {
-    return { ...base, ...details, unit_price_minor: Math.floor(
-      (item.purchase_cost_minor * (10000 + item.markup_bps) + 5000 * item.units_per_purchase) / (10000 * item.units_per_purchase)) };
+    return { ...base, ...details, unit_price_minor: markupUnitPrice(item.purchase_cost_minor, item.units_per_purchase, item.markup_bps) };
   }
 }
 
@@ -67,135 +70,328 @@ function Options({ items, level, clinic }: { items: CatalogItem[]; level: FeeLev
   })}</>;
 }
 
+const kindLabels = { service: 'Service', product: 'Product', bundle: 'Bundle' };
+const defaultUnits = { service: 'visit', product: 'each', bundle: 'bundle' };
+
 export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
   const [items, setItems] = useState<CatalogItem[]>([]);
-  const [selected, setSelected] = useState('');
-  const [editing, setEditing] = useState(false);
-  const [level, setLevel] = useState<FeeLevel>('standard');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [selected, setSelected] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [kind, setKind] = useState('all');
+  const [status, setStatus] = useState('active');
   const [notice, setNotice] = useState('');
-  const [kind, setKind] = useState<CatalogItem['kind']>('service');
-  const [components, setComponents] = useState<CatalogItem['components']>([]);
+  const [error, setError] = useState('');
   const item = items.find(row => row.id === selected);
   const manage = can(user, 'catalog.manage');
   const load = async () => setItems(await api<CatalogItem[]>('catalog'));
   useEffect(() => { void load().catch(e => setError(errorText(e))); }, []);
-  async function mutate(work: () => Promise<unknown>, success: string) {
-    setError(''); setNotice(''); setBusy(true);
-    try { await work(); await load(); setNotice(success); }
-    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
-  }
+  const query = search.trim().toLowerCase();
+  const matching = items.filter(row => (kind === 'all' || row.kind === kind)
+    && (status === 'all' || row.active === (status === 'active'))
+    && [row.code, row.description, row.category, row.barcode].some(value => value?.toLowerCase().includes(query)));
+
+  const open = (id: string) => { setNotice(''); setSelected(id); };
   return <div className="billing-stack">
     <header className="page-head"><div><div className="eyebrow">BILLING ADMINISTRATION</div><h1>Price catalog</h1>
-      <p>Manage standard items, dated fee schedules, discounts, and taxes.</p></div>
+      <p>Find services, products, and bundles. Set prices or schedule changes in advance.</p></div>
       {can(user, 'billing.reconcile') && <a className="btn" href="#reconciliation">End-of-day reconciliation</a>}</header>
     <Alert error={error} />{notice && <p role="status" className="reconnecting">{notice}</p>}
     <section className="panel detail-panel">
-      <div className="panel-head"><div><h2>Services &amp; products</h2><p>Historical fees are retained for provenance.</p></div>
-        {manage && <button className="btn primary" onClick={() => {
-          setSelected(''); setKind('service'); setComponents([]); setEditing(value => !value);
-        }}>New item</button>}</div>
+      <div className="panel-head"><div><h2>Catalog items</h2><p>Select an item to see its pricing and details.</p></div>
+        {manage && <button className="btn primary" onClick={() => open('new')}>New item</button>}</div>
+      <div className="catalog-toolbar">
+        <label>Search catalog<input type="search" placeholder="Code, description, category or barcode" value={search}
+          onChange={e => setSearch(e.target.value)} /></label>
+        <label>Item kind<select value={kind} onChange={e => setKind(e.target.value)}><option value="all">All kinds</option>
+          {catalogKinds.map(value => <option key={value} value={value}>{kindLabels[value]}s</option>)}</select></label>
+        <label>Status<select value={status} onChange={e => setStatus(e.target.value)}>
+          <option value="active">Active</option><option value="all">All statuses</option><option value="retired">Retired</option>
+        </select></label>
+      </div>
       <div className="table-scroll"><table><thead><tr><th>Code</th><th>Item</th><th>Category</th><th>Standard fee</th><th>Status</th><th>Details</th></tr></thead>
-        <tbody>{items.map(row => {
-          const fee = effective(row, 'standard', clinic.today);
-          return <tr key={row.id}><td>{row.code}</td><td>{row.description}<small className="price-source">{row.kind} · {row.unit}</small></td>
-            <td>{row.category}<small className="price-source">{taxLabels[row.tax_category]} tax</small></td><td>{fee ? money(fee.unit_price_minor, clinic.currency) : '—'}</td>
-            <td>{row.active ? 'Active' : 'Retired'}</td><td><button className="btn compact" aria-label={'View fees for ' + row.code} onClick={() => {
-              setEditing(false); setSelected(row.id);
-            }}>View fees</button></td></tr>;
+        <tbody>{matching.map(row => {
+          const price = catalogPrice({ ...row, active: true }, items, 'standard', clinic.today);
+          return <tr className="catalog-row" key={row.id} onClick={() => open(row.id)}>
+            <td>{row.code}</td><td>{row.description}<small className="price-source">{kindLabels[row.kind]} · {row.unit}</small></td>
+            <td>{row.category}<small className="price-source">{taxLabels[row.tax_category]} tax</small></td>
+            <td>{price ? money(price.components ? amount(price, 1).total_minor : price.unit_price_minor, clinic.currency) : 'No price set'}
+              {price && row.kind === 'bundle' && <small className="price-source">Bundle</small>}
+              {price && row.kind === 'product' && !effective(row, 'standard', clinic.today) && <small className="price-source">Markup</small>}</td>
+            <td>{row.active ? 'Active' : 'Retired'}</td><td><button className="btn compact"
+              aria-label={(manage ? 'Manage ' : 'View ') + row.code}>{manage ? 'Manage' : 'View'}</button></td></tr>;
         })}</tbody></table></div>
-      {!items.length && <p className="detail-form muted">No catalog items yet.</p>}
+      {!matching.length && <p className="detail-form muted">{items.length ? 'No items match these filters.' : 'No catalog items yet.'}</p>}
     </section>
-    {manage && editing && <section className="panel detail-panel">
-      <div className="panel-head"><h2>{item ? 'Edit ' + item.code : 'New catalog item'}</h2></div>
-      <form key={selected} className="detail-form" onSubmit={e => {
-        const data = formData(e);
-        void mutate(async () => {
-          const body = { ...Object.fromEntries(data), barcode: data.get('barcode') || null, purchase_unit: data.get('purchase_unit') || null,
-            units_per_purchase: Number(data.get('units_per_purchase') || 1), purchase_cost_minor: cents(data, 'purchase_cost'),
-            markup_bps: data.get('markup') ? cents(data, 'markup') : null, track_stock: data.has('track_stock'),
-            components: kind === 'bundle' ? components : [] };
-          const saved = item ? await api<{ id: string }>('catalog/' + item.id, 'PUT', { ...body, active: item.active })
-            : await api<{ id: string }>('catalog', 'POST', body);
-          setSelected(saved.id); setEditing(false);
-        }, 'Catalog item saved.');
-      }}>
-        <div className="billing-fields">
-          <label>Code<input name="code" defaultValue={item?.code} disabled={!!item} required maxLength={32} /></label>
-          <label>Description<input name="description" defaultValue={item?.description} required maxLength={160} /></label>
-          <label>Kind<select name="kind" value={kind} onChange={e => setKind(e.target.value as CatalogItem['kind'])}>
-            {catalogKinds.map(kind => <option key={kind}>{kind}</option>)}</select></label>
-          <label>Category<input name="category" defaultValue={item?.category} required maxLength={60} /></label>
-          <label>Tax category<select name="tax_category" defaultValue={item?.tax_category ?? 'standard'}>
-            {taxCategories.map(category => <option value={category} key={category}>{taxLabels[category]}</option>)}</select></label>
-          <label>Dispense unit<input name="unit" defaultValue={item?.unit} placeholder="each, dose, visit" required maxLength={40} /></label>
-          <label>Barcode<input name="barcode" defaultValue={item?.barcode ?? ''} maxLength={80} /></label>
-          {kind === 'product' && <>
-            <label>Purchase unit<input name="purchase_unit" defaultValue={item?.purchase_unit ?? ''} placeholder="box, case" maxLength={40} /></label>
-            <label>Dispense units per purchase unit<input type="number" name="units_per_purchase" min="1" max="10000"
-              defaultValue={item?.units_per_purchase ?? 1} required /></label>
-            <label>Cost per purchase unit<input type="number" name="purchase_cost" min="0" max="100000" step=".01"
-              defaultValue={(item?.purchase_cost_minor ?? 0) / 100} required /></label>
-            <label>Standard markup %<input type="number" name="markup" min="0" max="1000" step=".01"
-              defaultValue={item?.markup_bps == null ? '' : item.markup_bps / 100} />
-              <small>Used if there is no effective standard fee.</small></label>
-            <label className="billing-check"><input type="checkbox" name="track_stock" defaultChecked={item?.track_stock} /> Track inventory</label>
-          </>}
-        </div>
-        {kind === 'bundle' && <div className="billing-stack">
-          <h3>Bundle components</h3><p>Each component keeps its own price and expands onto the invoice.</p>
-          {components.map((part, i) => <div className="billing-inline" key={i}>
-            <label>Component {i + 1}<select value={part.item_id} required onChange={e =>
-              setComponents(rows => rows.map((row, index) => index === i ? { ...row, item_id: e.target.value } : row))}>
-              <option value="">Select an item</option>{items.filter(row => row.id !== item?.id && row.kind !== 'bundle' && (row.active || row.id === part.item_id))
-                .map(row => <option key={row.id} value={row.id}>{row.code} · {row.description}</option>)}</select></label>
-            <label>Quantity<input type="number" min="1" max="999" required value={part.quantity || ''}
-              onChange={e => setComponents(rows => rows.map((row, index) => index === i ? { ...row, quantity: Number(e.target.value) } : row))} /></label>
-            <button type="button" className="btn" onClick={() => setComponents(rows => rows.filter((_, index) => index !== i))}>Remove</button>
-          </div>)}
-          <div><button type="button" className="btn" disabled={components.length >= 20}
-            onClick={() => setComponents(rows => [...rows, { item_id: '', quantity: 1 }])}>Add component</button></div>
-        </div>}
-        <div className="detail-actions"><button className="btn" type="button" onClick={() => setEditing(false)}>Cancel</button>
-          <button className="btn primary" disabled={busy}>Save item</button></div>
-      </form>
-    </section>}
-    {item && !editing && <section className="panel detail-panel">
-      <div className="panel-head"><div><h2>{item.description}</h2><p>{item.code} · Fee history</p></div>
-        {manage && <div className="billing-inline"><button className="btn" onClick={() => {
-          setKind(item.kind); setComponents(item.components); setEditing(true);
-        }}>Edit item</button>
-          <button className="btn" disabled={busy} onClick={() => void mutate(() => api('catalog/' + item.id, 'PUT', {
-            ...item, components: undefined, active: !item.active,
-          }), item.active ? 'Catalog item retired.' : 'Catalog item reactivated.')}>{item.active ? 'Retire' : 'Reactivate'}</button></div>}</div>
-      {item.components.length > 0 && <ul className="detail-form">{item.components.map(part =>
-        <li key={part.item_id}>{part.quantity} × {items.find(row => row.id === part.item_id)?.description}</li>)}</ul>}
-      {item.components.length === 0 && <div className="table-scroll"><table><thead><tr><th>Fee level</th><th>Effective date</th><th>Unit price</th><th>Minimum</th><th>Dispensing</th><th>Discount</th><th>Tax</th></tr></thead>
-        <tbody>{item.fees.map(fee => <tr key={fee.id}><td>{levelLabel(fee.level)}</td><td>{fee.effective_on}</td>
-          <td>{money(fee.unit_price_minor, clinic.currency)}</td><td>{money(fee.minimum_minor, clinic.currency)}</td>
-          <td>{money(fee.dispensing_minor, clinic.currency)}</td><td>{fee.discount_bps / 100}%</td><td>{fee.tax_bps / 100}%</td></tr>)}</tbody></table></div>}
-      {manage && item.components.length === 0 && <form key={item.id} className="detail-form" onSubmit={e => {
-        const data = formData(e);
-        const form = e.currentTarget;
-        void mutate(async () => {
-          await api('catalog/' + item.id + '/fees', 'POST', {
-            level, effective_on: data.get('effective_on'), unit_price_minor: cents(data, 'price'), minimum_minor: cents(data, 'minimum'),
-            dispensing_minor: cents(data, 'dispensing'), discount_bps: cents(data, 'discount'), tax_bps: cents(data, 'tax'),
-          });
-          form.reset();
-        }, 'Fee schedule entry saved.');
-      }}>
-        <div className="billing-fields"><LevelSelect value={level} onChange={setLevel} />
-          <label>Effective date<input type="date" name="effective_on" defaultValue={clinic.today} required /></label>
-          {['price', 'minimum', 'dispensing', 'discount', 'tax'].map(key =>
-            <label key={key}>{({ price: 'Unit price', minimum: 'Minimum', dispensing: 'Dispensing fee', discount: 'Discount %', tax: 'Tax % (0 = exempt)' })[key]}
-              <input type="number" name={key} min="0" max={['discount', 'tax'].includes(key) ? 100 : 100000} step="0.01"
-                defaultValue={key === 'price' ? '' : '0'} required /></label>)}</div>
-        <div className="detail-actions"><button className="btn primary" disabled={busy}>Schedule fee</button></div>
-      </form>}
-    </section>}
+    {(item || selected === 'new') && <CatalogDialog key={selected} item={item} items={items} clinic={clinic} manage={manage}
+      onClose={() => setSelected(null)} onSave={async message => { await load(); setNotice(message); }} />}
   </div>;
+}
+
+function CatalogDialog({ item, items, clinic, manage, onClose, onSave }: {
+  item?: CatalogItem; items: CatalogItem[]; clinic: Clinic; manage: boolean;
+  onClose: () => void; onSave: (message: string) => Promise<void>;
+}) {
+  const [tab, setTab] = useState<'pricing' | 'details'>('pricing');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  async function save(work: () => Promise<unknown>, message: string, close = false) {
+    setBusy(true); setError(''); setNotice('');
+    try {
+      await work(); await onSave(message);
+      if (close) onClose(); else setNotice(message);
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  const isPricing = item && (tab === 'pricing' || !manage);
+  return <Dialog title={item?.description ?? 'New catalog item'} hint={item
+    ? [item.code, kindLabels[item.kind], item.active ? 'Active' : 'Retired'].join(' · ')
+    : 'Add a service, product, or bundle to your price catalog.'} onClose={() => { if (!busy) onClose(); }}>
+    <div className="catalog-dialog billing-stack">
+      {item && manage && <nav aria-label="Manage catalog item" className="billing-inline catalog-tabs">
+        <button type="button" className="btn compact" aria-pressed={tab === 'pricing'} disabled={busy}
+          onClick={() => { setTab('pricing'); setError(''); setNotice(''); }}>Pricing</button>
+        <button type="button" className="btn compact" aria-pressed={tab === 'details'} disabled={busy}
+          onClick={() => { setTab('details'); setError(''); setNotice(''); }}>Item details</button>
+      </nav>}
+      <Alert error={error} />{notice && <p className="reconnecting" role="status">{notice}</p>}
+      {isPricing ? <CatalogPricing item={item} items={items} clinic={clinic} manage={manage} busy={busy}
+        onSchedule={fee => save(() => api('catalog/' + item.id + '/fees', 'POST', fee), 'Price change saved.')} />
+      : <CatalogItemForm item={item} items={items} clinic={clinic} busy={busy} onCancel={onClose}
+        onSubmit={body => item
+          ? save(() => api('catalog/' + item.id, 'PUT', { ...body, active: item.active }), 'Item details saved.')
+          : save(() => api('catalog', 'POST', body), 'Catalog item created.', true)}
+        onToggleActive={item && (() => save(() => api('catalog/' + item.id, 'PUT', {
+          ...item, components: undefined, active: !item.active,
+        }), item.active ? 'Catalog item retired.' : 'Catalog item reactivated.'))} />}
+    </div>
+  </Dialog>;
+}
+
+const feeFields = [
+  ['minimum', 'Minimum'],
+  ['dispensing', 'Dispensing fee'],
+  ['discount', 'Discount %'],
+  ['tax', 'Tax %'],
+] as const;
+const feeInputs = (data: FormData, level: FeeLevel) => ({
+  level, effective_on: data.get('effective_on'), unit_price_minor: cents(data, 'price'), minimum_minor: cents(data, 'minimum'),
+  dispensing_minor: cents(data, 'dispensing'), discount_bps: cents(data, 'discount'), tax_bps: cents(data, 'tax'),
+});
+
+function FeeAdjustments({ values, onChange }: {
+  values?: readonly (string | number)[]; onChange?: (index: number, value: string) => void;
+}) {
+  return <div className="catalog-fields">{feeFields.map(([key, label], index) => <label key={key}>{label}
+    <input type="number" name={key} min="0" max={index < 2 ? 100000 : 100} step=".01"
+      {...(onChange ? { value: values?.[index], onChange: e => onChange(index, e.target.value) } : { defaultValue: 0 })} />
+  </label>)}</div>;
+}
+
+function CatalogItemForm({ item, items, clinic, busy, onCancel, onSubmit, onToggleActive }: {
+  item?: CatalogItem; items: CatalogItem[]; clinic: Clinic; busy: boolean; onCancel: () => void;
+  onSubmit: (body: object) => void; onToggleActive?: () => void;
+}) {
+  const [kind, setKind] = useState(item?.kind ?? 'service');
+  const [unit, setUnit] = useState(item?.unit ?? defaultUnits.service);
+  const [components, setComponents] = useState(item?.components ?? []);
+  const [units, setUnits] = useState(String(item?.units_per_purchase ?? 1));
+  const [cost, setCost] = useState(item ? String(item.purchase_cost_minor / 100) : '');
+  const [markup, setMarkup] = useState(item?.markup_bps == null ? '' : String(item.markup_bps / 100));
+  const [fixedPrice, setFixedPrice] = useState('');
+  const markupPrice = kind === 'product' && markup !== '' && cost !== '' && Number(units) >= 1
+    ? markupUnitPrice(Math.round(Number(cost) * 100), Number(units), Math.round(Number(markup) * 100)) : undefined;
+  const initialFee = !item && kind !== 'bundle';
+  const categories = [...new Set(items.map(row => row.category))].sort();
+  const updatePart = (index: number, fields: Partial<CatalogItem['components'][number]>) =>
+    setComponents(rows => rows.map((part, i) => i === index ? { ...part, ...fields } : part));
+  return <form className="billing-stack" onSubmit={e => {
+    const data = formData(e);
+    const nextComponents = kind === 'bundle' ? components : [];
+    onSubmit({
+      code: data.get('code') ?? undefined, description: data.get('description'), kind, category: data.get('category'),
+      unit, tax_category: data.get('tax_category'), barcode: data.get('barcode') || null,
+      purchase_unit: data.get('purchase_unit') || null, units_per_purchase: kind === 'product' ? Number(units) : 1,
+      purchase_cost_minor: kind === 'product' ? cents(data, 'purchase_cost') : 0,
+      markup_bps: kind === 'product' && markup !== '' ? cents(data, 'markup') : null,
+      track_stock: data.has('track_stock'),
+      components: JSON.stringify(item?.components) === JSON.stringify(nextComponents) ? undefined : nextComponents,
+      initial_fee: initialFee && fixedPrice !== '' ? feeInputs(data, 'standard') : undefined,
+    });
+  }}>
+    <div className="catalog-fields">
+      <label>Kind<select name="kind" value={kind} onChange={e => {
+        const next = e.target.value as CatalogItem['kind'];
+        if (!item && unit === defaultUnits[kind]) setUnit(defaultUnits[next]);
+        setKind(next);
+      }}>{catalogKinds.map(value => <option key={value} value={value}>{kindLabels[value]}</option>)}</select></label>
+      <label>Code<input name="code" defaultValue={item?.code} disabled={!!item} required maxLength={32} /></label>
+      <label className="catalog-wide">Description<input name="description" defaultValue={item?.description} required maxLength={160} /></label>
+      <label>Category<input name="category" list="catalog-categories" defaultValue={item?.category} required maxLength={60} /></label>
+      <datalist id="catalog-categories">{categories.map(category => <option key={category} value={category} />)}</datalist>
+      <label>Dispense unit<input name="unit" value={unit} onChange={e => setUnit(e.target.value)} required maxLength={40} /></label>
+      <label>Tax category<select name="tax_category" defaultValue={item?.tax_category ?? 'standard'}>
+        {taxCategories.map(value => <option value={value} key={value}>{taxLabels[value]}</option>)}</select></label>
+      <label><span>Barcode <span className="muted">(optional)</span></span><input name="barcode" defaultValue={item?.barcode ?? ''} maxLength={80} /></label>
+    </div>
+    {initialFee && <section className="catalog-section">
+      <h3>Standard pricing</h3>
+      <div className="catalog-fields">
+        <label>Unit price ({clinic.currency}, optional)<input type="number" name="price" min="0" max="100000" step=".01"
+          value={fixedPrice} onChange={e => setFixedPrice(e.target.value)} placeholder="0.00" /></label>
+      </div>
+      <p className="muted">{kind === 'product'
+        ? 'Leave blank to use configured markup or set prices only at other levels later.'
+        : 'Leave blank to set prices only at other levels, such as Staff or Shelter / rescue, later.'}</p>
+      {fixedPrice !== '' ? <details className="catalog-adjustments"><summary>Advanced pricing</summary>
+        <div className="catalog-fields"><label>Effective date<input type="date" name="effective_on" defaultValue={clinic.today}
+          required /></label></div>
+        <FeeAdjustments />
+      </details> : <p className="muted">Advanced pricing adjustments are available once you enter a Standard unit price.</p>}
+    </section>}
+    {kind === 'product' && <section className="catalog-section">
+      <h3>Inventory &amp; cost</h3>
+      <label className="billing-check"><input type="checkbox" name="track_stock" defaultChecked={item?.track_stock} /> Track inventory</label>
+      <div className="catalog-fields">
+        <label>Purchase unit<input name="purchase_unit" defaultValue={item?.purchase_unit ?? ''} placeholder="box, case" maxLength={40} /></label>
+        <label>Dispense units per purchase unit<input type="number" name="units_per_purchase" min="1" max="10000"
+          value={units} onChange={e => setUnits(e.target.value)} required /></label>
+        <label>Cost per purchase unit ({clinic.currency})<input type="number" name="purchase_cost" min="0" max="100000" step=".01"
+          value={cost} onChange={e => setCost(e.target.value)} required={markup !== ''} /></label>
+        <label>Standard markup %<input type="number" name="markup" min="0" max="1000" step=".01"
+          value={markup} onChange={e => setMarkup(e.target.value)} /></label>
+      </div>
+      <p className="muted">Markup applies when there is no effective fixed Standard price.</p>
+      {markupPrice !== undefined && <p className="catalog-preview">Price with markup: <strong>{money(markupPrice, clinic.currency)}</strong> per {unit}</p>}
+    </section>}
+    {kind === 'bundle' && <section className="catalog-section">
+      <h3>Bundle components</h3><p className="muted">Components keep their own prices and appear separately on the invoice.</p>
+      {components.map((part, i) => <div className="catalog-component" key={i}>
+        <label>Component {i + 1}<select value={part.item_id} required onChange={e => updatePart(i, { item_id: e.target.value })}>
+          <option value="">Select an item</option>{items.filter(row => row.id !== item?.id && row.kind !== 'bundle'
+            && (row.active || row.id === part.item_id)
+            && (row.id === part.item_id || !components.some(other => other.item_id === row.id)))
+            .map(row => <option key={row.id} value={row.id}>{row.code} · {row.description}{row.active ? '' : ' (retired)'}</option>)}</select></label>
+        <label>Quantity<input type="number" min="1" max="999" required value={part.quantity || ''}
+          onChange={e => updatePart(i, { quantity: Number(e.target.value) })} /></label>
+        <button type="button" className="btn" aria-label={'Remove component ' + (i + 1)}
+          onClick={() => setComponents(rows => rows.filter((_, index) => index !== i))}>Remove</button>
+      </div>)}
+      <div><button type="button" className="btn compact" disabled={components.length >= 20}
+        onClick={() => setComponents(rows => [...rows, { item_id: '', quantity: 1 }])}>Add component</button></div>
+      <BundleTotal components={components} items={items} clinic={clinic} />
+    </section>}
+    <div className="catalog-actions">
+      {onToggleActive && <button type="button" className="btn catalog-toggle-active" disabled={busy} onClick={onToggleActive}>{item?.active ? 'Retire item' : 'Reactivate item'}</button>}
+      {!item && <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>}
+      <button className="btn primary" disabled={busy}>{item ? 'Save item details' : 'Create item'}</button>
+    </div>
+  </form>;
+}
+
+function BundleTotal({ components, items, clinic, showParts = false }: {
+  components: CatalogItem['components']; items: CatalogItem[]; clinic: Clinic; showParts?: boolean;
+}) {
+  if (!components.length) return <p className="muted">Add components to see the Standard bundle total.</p>;
+  const rows = components.map(part => {
+    const item = items.find(row => row.id === part.item_id);
+    const price = item && catalogPrice(item, items, 'standard', clinic.today);
+    const total = price && Number.isInteger(part.quantity) && part.quantity > 0 ? amount(price, part.quantity).total_minor : undefined;
+    return { part, item, total };
+  });
+  const total = rows.every(row => row.total !== undefined) ? rows.reduce((sum, row) => sum + (row.total ?? 0), 0) : undefined;
+  return <>
+    {showParts && <ul className="catalog-breakdown">{rows.map(({ part, item, total }) =>
+      <li key={part.item_id}><span>{part.quantity} × {item?.description ?? 'Unavailable item'}</span>
+        <strong>{total === undefined ? 'Not priced' : money(total, clinic.currency)}</strong></li>)}</ul>}
+    <p className="catalog-preview">Standard bundle total: <strong>{total === undefined ? 'Not available' : money(total, clinic.currency)}</strong>
+      {total === undefined && <small className="price-source">Every component needs a quantity and an active Standard price.</small>}</p>
+  </>;
+}
+
+function CatalogPricing({ item, items, clinic, manage, busy, onSchedule }: {
+  item: CatalogItem; items: CatalogItem[]; clinic: Clinic; manage: boolean; busy: boolean;
+  onSchedule: (fee: ReturnType<typeof feeInputs>) => void;
+}) {
+  const [level, setLevel] = useState<FeeLevel>('standard');
+  if (item.kind === 'bundle' && item.components.length > 0) return <section className="catalog-section">
+    <h3>Bundle pricing</h3><p className="muted">The bundle uses the current prices of its components.</p>
+    <BundleTotal components={item.components} items={items} clinic={clinic} showParts />
+  </section>;
+  const pricingItem = { ...item, active: true };
+  return <>
+    <section className="catalog-section">
+      <h3>Current prices</h3>
+      <div className="catalog-prices">{feeLevels.map(value => {
+        const fee = catalogPrice(pricingItem, items, value, clinic.today);
+        const label = <><span>{levelLabel(value)}</span><strong>{fee ? money(fee.unit_price_minor, clinic.currency) : 'Not set'}</strong>
+          {fee && !effective(item, value, clinic.today) && <small>From markup</small>}</>;
+        return manage ? <button type="button" className="catalog-price" key={value} aria-pressed={level === value}
+          onClick={() => setLevel(value)} disabled={busy}>{label}</button> : <div className="catalog-price" key={value}>{label}</div>;
+      })}</div>
+    </section>
+    {manage && <UpdateCatalogPrice key={level + ':' + item.fees.length} item={pricingItem} items={items} level={level}
+      clinic={clinic} busy={busy} onSchedule={onSchedule} />}
+    <section className="catalog-section">
+      <h3>Fee history</h3>
+      {!item.fees.length ? <p className="muted">No fixed prices have been scheduled yet.</p>
+        : <div className="table-scroll"><table className="catalog-history"><thead><tr><th>Fee level</th><th>Effective date</th><th>Status</th>
+          <th>Unit price</th><th>Minimum</th><th>Dispensing</th><th>Discount</th><th>Tax</th></tr></thead>
+          <tbody>{item.fees.map(fee => <tr key={fee.id}><td>{levelLabel(fee.level)}</td><td>{fee.effective_on}</td>
+            <td>{fee.effective_on > clinic.today ? 'Scheduled' : effective(item, fee.level, clinic.today)?.id === fee.id ? 'Current' : 'Historical'}</td>
+            <td>{money(fee.unit_price_minor, clinic.currency)}</td><td>{money(fee.minimum_minor, clinic.currency)}</td>
+            <td>{money(fee.dispensing_minor, clinic.currency)}</td><td>{fee.discount_bps / 100}%</td><td>{fee.tax_bps / 100}%</td></tr>)}</tbody>
+        </table></div>}
+    </section>
+  </>;
+}
+
+function UpdateCatalogPrice({ item, items, level, clinic, busy, onSchedule }: {
+  item: CatalogItem; items: CatalogItem[]; level: FeeLevel; clinic: Clinic; busy: boolean;
+  onSchedule: (fee: ReturnType<typeof feeInputs>) => void;
+}) {
+  const occupiedToday = effective(item, level, clinic.today)?.effective_on === clinic.today;
+  const tomorrow = new Date(clinic.today + 'T00:00:00Z');
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const [date, setDate] = useState(occupiedToday ? tomorrow.toISOString().slice(0, 10) : clinic.today);
+  const [priceInput, setPriceInput] = useState<string>();
+  const [adjustmentInputs, setAdjustmentInputs] = useState<Partial<Record<number, string>>>({});
+  const price = date ? catalogPrice(item, items, level, date) : undefined;
+  const value = priceInput ?? (price ? (price.unit_price_minor / 100).toFixed(2) : '');
+  const defaults = [price?.minimum_minor ?? 0, price?.dispensing_minor ?? 0, price?.discount_bps ?? 0, price?.tax_bps ?? 0];
+  const adjustments = defaults.map((field, index) => adjustmentInputs[index] ?? (field / 100).toFixed(2));
+  const [minimum, dispensing, discount, tax] = adjustments.map(field => Math.round(Number(field) * 100));
+  const summary = [
+    minimum && 'minimum ' + money(minimum, clinic.currency), dispensing && 'dispensing ' + money(dispensing, clinic.currency),
+    discount && discount / 100 + '% discount', tax && tax / 100 + '% tax',
+  ].filter(Boolean).join(' · ');
+  const duplicate = item.fees.some(fee => fee.level === level && fee.effective_on === date);
+  const preview = value === '' ? undefined : amount({
+    id: item.id, level, effective_on: date, code: item.code, description: item.description, tax_category: item.tax_category,
+    unit_price_minor: Math.round(Number(value) * 100), minimum_minor: minimum, dispensing_minor: dispensing, discount_bps: discount, tax_bps: tax,
+  }, 1).total_minor;
+  return <form className="catalog-section" onSubmit={e => {
+    const data = formData(e);
+    if (!duplicate && !busy) onSchedule(feeInputs(data, level));
+  }}>
+    <div><h3>Update price</h3><p className="muted">{levelLabel(level)} · Previous prices are kept in fee history.</p></div>
+    <div className="catalog-fields">
+      <label>Unit price ({clinic.currency})<input type="number" name="price" value={value} min="0" max="100000" step=".01" required
+        onChange={e => setPriceInput(e.target.value)} /></label>
+      <label>Effective date<input type="date" name="effective_on" value={date} required aria-invalid={duplicate || undefined}
+        aria-describedby={occupiedToday || duplicate ? 'catalog-date-hint' : undefined} onChange={e => setDate(e.target.value)} /></label>
+    </div>
+    {(occupiedToday || duplicate) && <p id="catalog-date-hint" className="muted" aria-live="polite">{duplicate
+      ? 'This level already has a price for that date. Choose a different date.'
+      : 'Today already has a price at this level, so the date starts at tomorrow.'}</p>}
+    <details className="catalog-adjustments" open={defaults.some(Boolean)}>
+      <summary>Adjustments: {summary || 'minimum, dispensing, discount, tax'}</summary>
+      <FeeAdjustments values={adjustments} onChange={(index, next) => setAdjustmentInputs(fields => ({ ...fields, [index]: next }))} />
+    </details>
+    <div className="catalog-actions">
+      <p className="catalog-preview">1 {item.unit} total: <strong>{preview === undefined ? '—' : money(preview, clinic.currency)}</strong></p>
+      <button className="btn primary" disabled={busy || duplicate}>Save price change</button>
+    </div>
+  </form>;
 }
 
 const emptyLine = (key: number) => ({ key, item_id: '', low_quantity: 1, high_quantity: 1, optional: false });

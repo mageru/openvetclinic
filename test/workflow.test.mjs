@@ -762,6 +762,15 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const originalFee = await request(feePath, 201, 'POST', fee);
     await request(feePath, 409, 'POST', fee);
     await request(feePath, 201, 'POST', { ...fee, effective_on: nextDay, unit_price_minor: 3000 });
+    const newService = { code: 'RECHECK', description: 'Recheck exam', kind: 'service', category: 'Treatment', unit: 'visit' };
+    await request('catalog', 400, 'POST', { ...newService, initial_fee: { ...fee, unit_price_minor: -1 } });
+    assert.ok(!(await request('catalog')).some(row => row.code === newService.code));
+    const initialFee = { ...fee, effective_on: today, unit_price_minor: 4500 };
+    const { id: serviceId } = await request('catalog', 201, 'POST', { ...newService, initial_fee: initialFee });
+    const savedService = (await request('catalog')).find(row => row.id === serviceId);
+    assert.equal(savedService.fees.length, 1);
+    assert.deepEqual(savedService.fees[0], { ...initialFee, id: savedService.fees[0].id });
+    await request('catalog/' + serviceId + '/fees', 409, 'POST', initialFee);
     const optional = (await request('catalog')).find(row => row.code === 'FLEA');
     const bookedForEstimate = await request('appointments', 201, 'POST', { ...booking, time: '17:45' });
     const estimateVisit = 'appointments/' + bookedForEstimate.id;
