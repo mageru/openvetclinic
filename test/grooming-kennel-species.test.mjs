@@ -133,6 +133,24 @@ test('grooming, kennel matching, and managed patient species', { timeout: 60000 
       assert.equal(rows.length, 8);
     });
 
+    await t.test('ownership transfer and bereavement preserve past scheduled grooming history', async () => {
+      const input = { name: 'History test pet', species: 'Dog' };
+      const pet = await call(receptionist, 'clients/' + dog.client_id + '/patients', 201, 'POST', input);
+      const [groomer] = await call(kennel, 'grooming/groomers');
+      const service = (await call(kennel, 'grooming/services')).find(s => s.name === 'Bath & brush');
+      const booking = { patient_id: pet.id, groomer_staff_id: groomer.id, service_id: service.id, time: '15:00' };
+      const past = await call(kennel, 'grooming/appointments', 201, 'POST', { ...booking, date: '2000-01-15' });
+      const future = await call(kennel, 'grooming/appointments', 201, 'POST', { ...booking, date: '2099-01-15' });
+      await call(receptionist, 'clients/' + dog.client_id + '/patients/' + pet.id + '/transfer', 201, 'POST',
+        { target_client_id: cat.client_id, reason: 'New owner' });
+      await call(receptionist, 'clients/' + cat.client_id + '/patients/' + pet.id, 200, 'PUT', { ...input, status: 'deceased' });
+      const { rows } = await db.query('SELECT id,client_id,status,version FROM grooming.appointment WHERE patient_id=$1', [pet.id]);
+      assert.deepEqual(rows.find(r => r.id === past.id),
+        { id: past.id, client_id: dog.client_id, status: 'scheduled', version: past.version });
+      assert.deepEqual(rows.find(r => r.id === future.id),
+        { id: future.id, client_id: cat.client_id, status: 'cancelled', version: future.version + 2 });
+    });
+
     await t.test('size ranks use the latest weight and respect species and kennel availability', async () => {
       await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,author_id,weight_kg,weight_recorded_at)
         SELECT tenant_id,location_id,id,'00000000-0000-4000-8000-000000000003',18,now()

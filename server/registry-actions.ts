@@ -71,7 +71,7 @@ async function suppressAppointmentJobs(db: PoolClient, field: 'patient_id' | 'cl
 
 export async function applyBereavement(db: PoolClient, actor: string, patientId: string) {
   const { rows: grooming } = await db.query(`UPDATE grooming.appointment SET status='cancelled',cancel_reason=$3,version=version+1
-    WHERE tenant_id=$1 AND patient_id=$2 AND status='scheduled' RETURNING id`, [tenant, patientId, deceasedReason]);
+    WHERE tenant_id=$1 AND patient_id=$2 AND status='scheduled' AND starts_at>now() RETURNING id`, [tenant, patientId, deceasedReason]);
   for (const row of grooming) await audit(db, actor, 'grooming.cancelled', row.id, {
     subjectType: 'grooming_appointment', reason: deceasedReason,
   });
@@ -231,7 +231,7 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
     await db.query(`UPDATE boarding.reservation SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
       AND status='reserved' AND check_in_date>=CURRENT_DATE`, [tenant, patient.id, target.id]);
     await db.query(`UPDATE grooming.appointment SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
-      AND status='scheduled'`, [tenant, patient.id, target.id]);
+      AND status='scheduled' AND starts_at>now()`, [tenant, patient.id, target.id]);
     await suppressAppointmentJobs(db, 'patient_id', patient.id, 'Patient transferred to a different owner');
     for (const booking of bookings) await queueReminders(db, booking.id, booking.location_id);
     await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.transferred');
