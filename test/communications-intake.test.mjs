@@ -105,7 +105,10 @@ test('patient and visit communications, consent-checked owner updates, and signe
       const invalid = await fetch(request.link, { method: 'POST', body: new URLSearchParams({ submitted_by_name: 'Owner' }) });
       assert.equal(invalid.status, 400);
       assert.match(await invalid.text(), /concerns is required/i);
-      const answers = new URLSearchParams({ submitted_by_name: 'Taylor Owner', concerns: 'Limp after walks', medications: 'None' });
+      const history = '病史'.repeat(750);
+      const answers = new URLSearchParams({ submitted_by_name: 'Taylor Owner', concerns: 'Limp after walks', medications: 'None',
+        allergies: '過敏'.repeat(400), history });
+      assert.ok(Buffer.byteLength(answers.toString()) > 16 * 1024);
       const submitted = await fetch(request.link, { method: 'POST', body: answers });
       assert.equal(submitted.status, 200);
       assert.match(await submitted.text(), /Intake form submitted/);
@@ -114,6 +117,7 @@ test('patient and visit communications, consent-checked owner updates, and signe
       assert.equal(saved.status, 'submitted');
       assert.equal(saved.visit_id, null);
       assert.equal(saved.responses.concerns, 'Limp after walks');
+      assert.equal(saved.responses.history, history);
       const [limited] = await call('intake-forms?appointmentId=' + appt.id, 200, 'GET', undefined, front);
       assert.equal(limited.responses, undefined);
       const reopened = await call(forms, 201, 'POST', { form_type: 'new_client', channel: 'email' });

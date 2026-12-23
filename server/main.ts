@@ -55,7 +55,7 @@ class AppModule {}
 
 const app = await NestFactory.create<NestExpressApplication>(AppModule);
 app.useBodyParser('json', { limit: '6mb' });
-app.useBodyParser('urlencoded', { limit: '16kb', extended: false });
+app.useBodyParser('urlencoded', { limit: '128kb', extended: false });
 const prefix = 'api/v1';
 app.setGlobalPrefix(prefix);
 app.use((req: Request, res: Response, next: NextFunction) => {
