@@ -114,6 +114,8 @@ export interface Client {
   id: string; name: string; phone: string; email: string; patients: Patient[];
   version: number;
   reminder_email: boolean; reminder_sms: boolean;
+  marketing_email: boolean; marketing_sms: boolean;
+  marketing_email_changed_at: string | null; marketing_sms_changed_at: string | null; marketing_consent_source: string | null;
   appointment_contact: 'any' | 'email' | 'sms';
   additional_phones: string[]; additional_emails: string[]; addresses: string[];
   preferred_contact: 'none' | 'phone' | 'email' | 'sms' | 'mail'; marketing_consent: boolean;
@@ -122,6 +124,33 @@ export interface Client {
 }
 export type Status = 'booked' | 'confirmed' | 'checked_in' | 'in_room' | 'with_doctor' | 'ready_for_checkout' | 'checked_out' | 'no_show' | 'cancelled';
 export type CommunicationChannel = 'call' | 'email' | 'sms' | 'in_person';
+export type OutreachChannel = 'email' | 'sms';
+export type SmsThread = {
+  id: string; phone: string; client_id: string | null; patient_id: string | null;
+  assigned_staff_id: string | null; status: 'open' | 'closed'; unread_count: number;
+  client_name?: string; patient_name?: string; last_message_preview: string; last_message_at: string | null;
+};
+export type SmsConversation = { thread: SmsThread; messages: SmsMessage[] };
+export type SmsMessage = { id: string; body: string; direction: 'inbound' | 'outbound'; staff_name?: string;
+  delivery_status: 'received' | 'sent' | 'failed'; delivery_error: string | null; created_at: string };
+export type SmsTemplate = { id: string; name: string; body: string; category: string };
+export type SurveySettings = { enabled: boolean; default_message: string; google_review_url: string | null; min_rating_for_review: number };
+export type SurveyEncounter = { id: string; starts_at: string; patient_name: string; client_name: string };
+export type VisitSurvey = { id: string; patient_name: string; client_name: string; link: string | null;
+  status: 'sent' | 'submitted' | 'expired' | 'revoked'; sent_channel: OutreachChannel | 'link'; sent_at: string;
+  expires_at: string; rating: number | null; delivery_error?: string };
+export type SurveySummary = { sent_count: number; response_count: number; response_rate: number; average_rating: number | null;
+  average_nps: number | null; review_prompts_count: number; rating_breakdown: Record<number, number>;
+  recent_comments: { id: string; comment: string; rating: number; submitted_at: string }[] };
+export type MarketingSegment = { species?: string; has_open_recall?: boolean; visited_within_days?: number; not_visited_in_days?: number };
+export type MarketingCampaign = { id: string; name: string; subject: string; body: string; status: 'draft' | 'sent';
+  channel: OutreachChannel; segment_filter: MarketingSegment; audience_count: number; sent_count: number; suppressed_count: number;
+  failed_count: number; sent_at: string | null };
+export type MarketingPreview = { audience_count: number; eligible_count: number; suppressed_count: number; deceased_count: number;
+  recipients: { client_id: string; client_name: string; patient_name: string; suppression_reason: string | null }[] };
+export type MarketingDetail = { campaign: MarketingCampaign; recipients: {
+  id: string; client_name: string | null; patient_name: string | null; contact_value: string | null;
+  status: 'sent' | 'suppressed' | 'failed'; suppression_reason: string | null; delivery_error: string | null }[] };
 export interface Communication {
   id: string; channel: CommunicationChannel; body: string; occurred_at: string;
   subject?: string; author?: string; direction?: 'note' | 'inbound' | 'outbound'; contact_value?: string | null;

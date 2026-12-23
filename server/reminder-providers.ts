@@ -90,7 +90,8 @@ export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
     const origin = publicMessageOrigin(env);
     providers.sms = async ({ id, to, body, kind, manage }) => {
       const form = new URLSearchParams({ From: from, To: to,
-        Body: body + (manage ? (kind === 'intake_invite' ? '\nIntake form: ' : '\nManage: ') + manage : '') + '\nReply STOP to opt out.' });
+        Body: body + (manage ? (kind === 'intake_invite' ? '\nIntake form: ' :
+          kind === 'visit_survey' ? '\nSurvey: ' : '\nManage: ') + manage : '') + '\nReply STOP to opt out.' });
       if (origin && ['confirmation', 'reminder', 'pre_op', 'fasting'].includes(kind)) {
         form.set('StatusCallback', origin + messagePath + '/twilio/status/' + id);
       }

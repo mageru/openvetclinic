@@ -9,9 +9,9 @@ import { Public } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { suppressReminders } from './reminders.js';
 import { offerCancelledSlot, recordTransition } from './scheduling.js';
+import { ingestSms, lockSmsNumber, smsPhone } from './sms-inbox.js';
 import { id, parse } from './validation.js';
 
-const phone = /^\+[1-9][0-9]{7,14}$/;
 const smsSid = /^(?:SM|MM)[0-9a-fA-F]{32}$/;
 
 function twilioForm(req: Request, raw: unknown): Record<string, string> {
@@ -133,28 +133,32 @@ export class AppointmentMessagesController {
   @HttpCode(200)
   async inbound(@Req() req: Request, @Body() body: unknown, @Res() res: Response) {
     const form = twilioForm(req, body);
-    if (form.To !== process.env.TWILIO_FROM_NUMBER || !phone.test(form.From) || !smsSid.test(form.MessageSid)) {
+    if (!smsPhone.test(form.To) || form.To !== process.env.TWILIO_FROM_NUMBER || !smsPhone.test(form.From) || !smsSid.test(form.MessageSid)) {
       throw new ForbiddenException();
     }
     const keyword = (form.OptOutType ?? form.Body ?? '').trim().toUpperCase();
-    if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REVOKE', 'OPTOUT', 'START', 'UNSTOP'].includes(keyword)) {
-      await transaction(async db => {
-        const { rowCount } = await db.query('INSERT INTO scheduling.sms_event VALUES ($1,$2) ON CONFLICT DO NOTHING', [tenant, form.MessageSid]);
-        if (!rowCount) return;
-        if (keyword === 'START' || keyword === 'UNSTOP') {
-          await db.query('DELETE FROM scheduling.sms_opt_out WHERE tenant_id=$1 AND phone=$2', [tenant, form.From]);
-          return;
-        }
-        await db.query('SELECT id FROM registry.client WHERE tenant_id=$1 AND phone=$2 ORDER BY id FOR UPDATE', [tenant, form.From]);
-        const { rows } = await db.query(`UPDATE registry.client SET reminder_sms=false,reminder_sms_changed_at=now(),version=version+1
-          WHERE tenant_id=$1 AND phone=$2 AND reminder_sms RETURNING id`, [tenant, form.From]);
+    await transaction(async db => {
+      const { rowCount } = await db.query('INSERT INTO scheduling.sms_event VALUES ($1,$2) ON CONFLICT DO NOTHING', [tenant, form.MessageSid]);
+      if (!rowCount) return;
+      await lockSmsNumber(db, form.From);
+      await ingestSms(db, form.From, form.To, form.MessageSid, form.Body ?? '');
+      if (keyword === 'START' || keyword === 'UNSTOP') {
+        await db.query('DELETE FROM scheduling.sms_opt_out WHERE tenant_id=$1 AND phone=$2', [tenant, form.From]);
+      } else if (['STOP', 'STOPALL', 'UNSUBSCRIBE', 'CANCEL', 'END', 'QUIT', 'REVOKE', 'OPTOUT'].includes(keyword)) {
+        const { rows } = await db.query<{ id: string; reminder_sms: boolean }>(
+          'SELECT id,reminder_sms FROM registry.client WHERE tenant_id=$1 AND phone=$2 ORDER BY id FOR UPDATE', [tenant, form.From]);
+        await db.query(`UPDATE registry.client SET reminder_sms=false,
+          reminder_sms_changed_at=CASE WHEN reminder_sms THEN now() ELSE reminder_sms_changed_at END,
+          marketing_sms=false,marketing_sms_changed_at=now(),marketing_consent_source='twilio',version=version+1
+          WHERE tenant_id=$1 AND phone=$2`, [tenant, form.From]);
         await db.query('INSERT INTO scheduling.sms_opt_out VALUES ($1,$2) ON CONFLICT DO NOTHING', [tenant, form.From]);
         for (const client of rows) {
           await suppressClientChannel(db, client.id, 'sms', 'Client opted out by SMS');
-          await audit(db, null, 'client.reminder_sms.opt_out.twilio', client.id);
+          if (client.reminder_sms) await audit(db, null, 'client.reminder_sms.opt_out.twilio', client.id);
+          await audit(db, null, 'client.marketing_sms.opt_out.twilio', client.id);
         }
-      });
-    }
+      }
+    });
     res.type('xml').send('<Response/>');
   }
 

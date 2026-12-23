@@ -37,7 +37,7 @@ export function ClientProfileFields({ client, household, setHousehold }: {
         <label>Preferred contact method<select name="preferred_contact" defaultValue={client?.preferred_contact ?? 'none'}>
           {Object.entries(contactNames).map(([method, label]) => <option key={method} value={method}>{label}</option>)}
         </select></label>
-        <label className="billing-check"><input name="marketing_consent" type="checkbox" defaultChecked={client?.marketing_consent} /> Marketing consent</label>
+        <label className="billing-check"><input name="marketing_consent" type="checkbox" defaultChecked={client?.marketing_consent} /> General marketing preference (not a campaign opt-in)</label>
         <label>Client notes<textarea name="notes" rows={2} maxLength={4000} defaultValue={client?.notes} /></label>
         <label>Client alerts<textarea name="alerts" rows={2} maxLength={1000} defaultValue={client?.alerts} /></label>
       </div>
@@ -68,6 +68,16 @@ export function ClientProfileFields({ client, household, setHousehold }: {
   </div>;
 }
 
+export function MarketingConsentFields({ email, sms, setEmail, setSms }: {
+  email: boolean; sms: boolean; setEmail: (value: boolean) => void; setSms: (value: boolean) => void;
+}) {
+  return <fieldset className="reminder-options"><legend>Marketing messages</legend>
+    <p className="muted">Record the client’s explicit permission for each channel. This does not change their appointment reminders.</p>
+    <label><input type="checkbox" checked={email} onChange={e => setEmail(e.target.checked)} /> Marketing email opt-in</label>
+    <label><input type="checkbox" checked={sms} onChange={e => setSms(e.target.checked)} /> Marketing SMS opt-in</label>
+  </fieldset>;
+}
+
 export function ClientProfileDetails({ client, clinic, user }: { client: Client; clinic: Clinic; user?: AuthUser }) {
   const phones = [client.phone, ...client.additional_phones].filter(Boolean);
   const emails = [client.email, ...client.additional_emails].filter(Boolean);
@@ -78,8 +88,8 @@ export function ClientProfileDetails({ client, clinic, user }: { client: Client;
       {emails.length > 0 && <p><strong>Emails:</strong> {emails.join(' · ')}</p>}
       {client.addresses.map(address => <p key={address}>{address}</p>)}
       <p><strong>Preferred contact:</strong> {contactNames[client.preferred_contact]}</p>
-      <p>Email: {client.reminder_email ? 'Opted in' : 'Not opted in'} · SMS: {client.reminder_sms ? 'Opted in' : 'Not opted in'}
-        {' · '}Marketing: {client.marketing_consent ? 'Opted in' : 'Not opted in'}</p>
+      <p><strong>Appointment reminders:</strong> Email {client.reminder_email ? 'opted in' : 'not opted in'} · SMS {client.reminder_sms ? 'opted in' : 'not opted in'}</p>
+      <p><strong>Marketing:</strong> Email {client.marketing_email ? 'opted in' : 'not opted in'} · SMS {client.marketing_sms ? 'opted in' : 'not opted in'}</p>
       {referral.length > 0 && <p><strong>Referral:</strong> {referral.join(' · ')}</p>}
       {client.notes && <p><strong>Notes:</strong> {client.notes}</p>}
       {client.alerts && <p className="patient-alert"><strong>Alerts:</strong> {client.alerts}</p>}
