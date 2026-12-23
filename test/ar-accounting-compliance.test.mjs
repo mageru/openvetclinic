@@ -102,8 +102,8 @@ test('AR aging, statements and collections, accounting exports, and clinical com
       VALUES ($1,$2,$3,$4,$5,300,'cash','+cash-ref')`, target);
     await db.query(`INSERT INTO billing.credit_note (tenant_id,location_id,invoice_id,client_id,recorded_by,amount_minor,credit_minor,tax_minor,reason)
       VALUES ($1,$2,$3,$4,$5,100,0,10,'Credit adjustment')`, target);
-    await db.query(`INSERT INTO billing.refund (tenant_id,location_id,invoice_id,client_id,recorded_by,amount_minor,external_source_minor,tax_minor,method,reason)
-      VALUES ($1,$2,$3,$4,$5,50,50,5,'cash','Partial refund')`, target);
+    await db.query(`INSERT INTO billing.refund (tenant_id,location_id,invoice_id,client_id,recorded_by,amount_minor,external_source_minor,
+      tax_minor,method,reason,processor_ref) VALUES ($1,$2,$3,$4,$5,50,50,5,'cash','Partial refund','refund-processor-ref')`, target);
     await db.query(`INSERT INTO billing.deposit (tenant_id,location_id,client_id,recorded_by,amount_minor,method)
       VALUES ($1,$2,$3,$4,200,'check')`, [target[0], target[1], target[3], target[4]]);
     const { rows: [voided] } = await db.query(`
@@ -192,6 +192,10 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     assert.match(qb.data, /"'@Diagnostic, exam","2","4\.5000","9\.00","1\.00","1\.00"/);
     assert.match(qb.data, /"-0\.90","-0\.10".*"Credit note"/);
     assert.match(qb.data, /"3\.00","0\.00","0\.00","cash","'\+cash-ref".*"Payment"/);
+    const movementRows = qb.data.split('\r\n').filter(row => /"(Payment|Refund)"$/.test(row));
+    assert.equal(movementRows.length, 2);
+    assert.ok(movementRows.every(row => row.startsWith('"' + current.invoice_number + '",')));
+    assert.match(movementRows.find(row => row.endsWith('"Refund"')), /"cash","refund-processor-ref","recorded"/);
     assert.match(qb.data, /"2\.00","0\.00","0\.00","check".*"Deposit"/);
     assert.match(qb.data, /"-0\.50","-0\.05".*"Refund"/);
     assert.equal(qb.data.trim().split('\r\n').length, 6);
