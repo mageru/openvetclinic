@@ -42,7 +42,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | --- | --- |
 | Session | `POST /auth/login`, `GET /auth/me`, `PATCH /auth/preferences`, `POST /auth/logout`, `POST /auth/password` |
 | Workspace search | [`GET /search?q=…`](#workspace-search) |
-| Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) |
+| Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) and [species and breeds](#species-and-breeds) |
 | Clinic and scheduling | See [Clinic settings](#clinic-settings), [appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
 | Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), and [time clock](#time-clock-and-payroll) |
@@ -55,6 +55,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Patient recalls | `GET /recalls` (optional `patient_id`, `status`, `due_within_days`), `POST /patients/:patientId/recalls` (title and due date), `PATCH /recalls/:recallId` (complete or dismiss an open recall) |
 | Recall notices | `POST /recalls/process` processes due email/SMS notices and returns counts for `sent`, `failed`, and `suppressed`; `GET /recalls/postcards.csv` downloads a CSV **and marks the rows exported**, once per recall and stage |
 | Inpatient and TV board | See [Inpatient admissions, treatments, and wall view](#inpatient-admissions-treatments-and-wall-view) |
+| Boarding and grooming | See [Boarding and kennel matching](#boarding-and-kennel-matching) and [Grooming](#grooming) |
 | Price catalog | `GET /catalog`, `POST /catalog`, `PUT /catalog/:itemId`, `POST /catalog/:itemId/fees` |
 | Checkout | `GET /appointments/:appointmentId/checkout?include=account`, `POST /appointments/:appointmentId/checkout`; see [Missed charges and checkout](#missed-charges-and-checkout) |
 | Client accounts | `GET /clients/:clientId/account`, `POST /clients/:clientId/deposits`, `PUT /clients/:clientId/tax-exemption` |
@@ -206,9 +207,20 @@ For Accounting staff without a patient-registry permission, the list matches pri
 
 `household` is an optional array of objects with `name`, optional `phone` and `email`, and a nonempty `roles` array containing `primary`, `authorized_treatment`, and/or `authorized_pickup`. Including the array replaces the household; use `[]` to clear it or omit it to keep it.
 
-Patient writes accept `status` (`active`, `inactive`, `deceased`, `transferred`), `deceased_on` (date or null), and `deceased_cause` (string). The legacy `deceased` boolean remains synchronized with `status`. Entering deceased status cancels future booked or confirmed visits and suppresses pending appointment messages and open recalls. Booking/rescheduling and new boarding reservations for a deceased patient return 409.
+Patient writes accept `status` (`active`, `inactive`, `deceased`, `transferred`), `deceased_on` (date or null), and `deceased_cause` (string). The legacy `deceased` boolean remains synchronized with `status`. Entering deceased status cancels future booked or confirmed medical visits and future scheduled grooming appointments and suppresses pending appointment messages and open recalls. Booking or rescheduling medical or grooming appointments and creating boarding reservations for a deceased patient return 409.
 
 For merges and transfers, `target_id` must identify a different record and `reason` must be nonblank and at most 500 characters. Patient merges return 409 if owners, deceased flags, or two nonempty microchips conflict, or if conflicting stays or overlaps prevent relinking. A client merge moves invoices, ledger history, statement history, and collections follow-ups to the surviving account and retains collections flags. It returns 409 if the combined data exceeds profile limits. Transfers of deceased patients also return 409.
+
+## Species and breeds
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /species` | `clients.read` | Lists active species with nested active `breeds` arrays. |
+| `GET /species/manage` | `branding.manage` | Includes inactive species and breeds. Both lists sort by `sort_order` and then name. |
+| `POST /species`, `PATCH /species/:speciesId` | `branding.manage` | Create with `name` and `category`; optional `active` (default true) and integer `sort_order` (0–10,000, default 0). PATCH accepts changed fields only. |
+| `POST /species/:speciesId/breeds`, `PATCH /species/:speciesId/breeds/:breedId` | `branding.manage` | Create with `name` and optional `active` and `sort_order` as above. PATCH accepts changed fields only. |
+
+Categories are `companion`, `avian`, `reptile`, `small_mammal`, `equine`, `livestock`, and `other`. Each list entry has `id`, `name`, `active`, and `sort_order`; species also have `category`. Writes return the saved entry and are audited. Duplicate names return 409 (case-insensitive per tenant for species and per species for breeds). Patient writes still accept species and breed strings, not list IDs.
 
 ## Billing requests
 
@@ -309,6 +321,28 @@ The TV view fetches both `GET /board` and `GET /inpatient/wall` after `board` ev
 An admission conflict, editing a discharged admission, or marking an already charged slot skipped can return 409. Admission also returns 409 if the appointment belongs to a former owner or the selected estimate revision predates the transfer. Attempting to cancel a visit through `POST /appointments/:appointmentId/status` or post its final invoice through `POST /appointments/:appointmentId/checkout` while it has an active admission also returns 409. Discharge first.
 
 The boarding status route (`POST /boarding/reservations/:reservationId/status`, `boarding.manage`) rejects check-in if the patient or kennel has an active admission. `DELETE /boarding/blocks/:blockId` (`boarding.manage`) cannot remove a block linked to an admission; discharge releases it.
+
+## Boarding and kennel matching
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /boarding/kennels/match` | `boarding.read` | Query with `patient_id`, `check_in_date`, and `check_out_date` (YYYY-MM-DD; checkout exclusive). Pass optional `reservation_id` when editing to exclude the patient's current reserved or checked-in stay from the conflict check. Returns `{species, weight_kg, size_tier, kennels}`. Weight and tier can be null; `kennels` is a ranked array of `{id, name, code, size, species_allowed, active}` and can be empty. |
+| `POST /boarding/reservations`, `PATCH /boarding/reservations/:reservationId` | `boarding.manage` | Send the chosen `kennel_id`, dates, and optional `assigned_staff_id`, `feeding_instructions`, `medication_instructions`, `belongings`, `emergency_contact`, `vaccines_verified`, and `notes`. POST requires `patient_id`; PATCH retains the patient and requires the current `version`. |
+
+Eligible matches are recommendations, not holds. Create and update recheck species and size fit and availability. Incompatible selection returns 400; conflicting reservations or blocks and stale edits return 409. See [Boarding](Boarding#book-a-stay) for ranking and sizing.
+
+## Grooming
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /grooming/services` | `boarding.read` | Lists active and inactive services. |
+| `POST /grooming/services`, `PATCH /grooming/services/:serviceId` | `schedules.manage` | Create with `name`, `default_duration_min` (5–480), and integer `price_minor`. Optional: `description`, `species_allowed` (empty for any species), `notes`, and `active` (default true). PATCH accepts changed fields only. |
+| `GET /grooming/appointments?date=YYYY-MM-DD` | `boarding.read` | Lists appointments starting on that clinic-local day, including status, version, local times, duration, notes, and patient, client, service and groomer display names. |
+| `GET /grooming/groomers` | `boarding.manage` | Lists active staff at the location as `{id, name}`. |
+| `POST /grooming/appointments`, `PATCH /grooming/appointments/:appointmentId` | `boarding.manage` | Send `patient_id`, `groomer_staff_id`, `service_id`, `date`, and clinic-local `time` (HH:mm). Optional: `duration_min` (defaults to service duration), `coat_notes`, `style_instructions`, and `special_handling`. PATCH also requires `version`; only scheduled bookings can be edited and the patient cannot change. |
+| `POST /grooming/appointments/:appointmentId/status` | `boarding.manage` | Send `version` and the next `status`, or `status: "cancelled"` and a nonempty `cancel_reason`. Returns the updated booking fields, including pickup timestamps when recorded. |
+
+The allowed sequence is `scheduled` → `checked_in` → `bathing` → `drying` → `styling` → `ready_for_pickup` → `picked_up`. The app rejects stale writes, overlapping active bookings for the same groomer or patient, and invalid transitions with 409. A service restriction that does not match the patient species returns 400. These routes do not create boarding or medical appointments.
 
 ## Clinical documents
 

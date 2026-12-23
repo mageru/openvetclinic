@@ -15,8 +15,31 @@ flowchart LR
 - **Workspace search:** The palette filters commands in the browser and debounces nonblank record searches by 180 ms, canceling superseded requests. The API uses tenant-scoped registry queries and location-scoped invoices; each group contains at most eight results. Registry search also uses the invoice → visit → appointment relationship to find the billed client by exact invoice number when permitted. See [API](API#workspace-search).
 - **Appearance:** Migration `032_staff_theme_preference.sql` persists the light/dark preference on the staff record. Login and session reads return it. React sets `data-theme` on the root element; dark surface styles preserve the separate clinic branding variables set by `applyBranding()`.
 
+## Patient services and registry lists
+
+```mermaid
+flowchart LR
+    Grooming["Grooming day board"] --> GroomingAPI["Grooming API"]
+    GroomingAPI --> Bookings[("Grooming services and appointments")]
+    GroomingAPI --> Registry[("Patient demographics")]
+    Boarding["Boarding reservation form"] --> BoardingAPI["Boarding API"]
+    BoardingAPI --> Registry
+    BoardingAPI --> Weights[("Visit note weights")]
+    BoardingAPI --> Occupancy[("Kennels, reservations and blocks")]
+    Settings["Clinic settings"] --> SpeciesAPI["Species API"]
+    PatientForm["Patient form"] -->|"Read suggestions"| SpeciesAPI
+    SpeciesAPI --> Lists[("Species and breed lists")]
+    PatientForm -->|"Save species and breed as text"| Registry
+```
+
+- **Grooming:** Tenant-scoped services and location-scoped appointments live in the `grooming` schema. Overlap constraints protect the assigned groomer and patient on the grooming schedule, independently of boarding and medical visits. The status command checks the booking version, audits the action, and sets the ready and picked-up timestamps.
+- **Boarding:** The match route uses species and the latest non-null weight in a visit note at the location, then ranks compatible kennels after removing conflicts for the dates. Reservation writes lock the kennel and recheck fit and availability; check-in also checks for active inpatient occupancy. See [Boarding and kennel matching](API#boarding-and-kennel-matching).
+- **Species and breeds:** Migration `045_species_and_grooming.sql` adds `registry.species` and `registry.breed` and seeds defaults for existing and new tenants. Patient species and breed remain text, so editing or deactivating a suggestion does not update charts. See [Species and breeds](API#species-and-breeds).
+
+## Registry and clinical records
+
 - **Registry:** A patient points to its current client. Profiles store contact arrays, consent and preferences, notes and alerts, referral fields, and tags; household contacts live in `registry.household_member`. PostgreSQL enforces uniqueness for nonempty microchips regardless of lifecycle status; use the review records to investigate disputed values from a legacy database.
-- **Merge and ownership:** Merges relink dependents, snapshot and remove the source, and write audit history in a single transaction. Transfers retain the patient ID and write `registry.ownership_event`. Appointments, boarding reservations, and inpatient admissions have independent tenant-scoped client and patient foreign keys, so earlier records can still point to a former owner. A new inpatient admission requires an appointment for the current owner.
+- **Merge and ownership:** Merges relink dependents, snapshot and remove the source, and write audit history in a single transaction. Transfers retain the patient ID and write `registry.ownership_event`. Medical and grooming appointments, boarding reservations, and inpatient admissions have independent tenant-scoped client and patient foreign keys, so earlier records can still point to a former owner. A new inpatient admission requires an appointment for the current owner.
 - **Bereavement:** `registry.patient.status` is `active`, `inactive`, `deceased`, or `transferred`. A check constraint keeps `deceased` in sync and restricts `deceased_on` and `deceased_cause` to deceased patients. Recording a death cancels future booked/confirmed appointments and suppresses pending appointment messages and recall delivery. Staff can log or send a sympathy card through the API; this is separate from the reminder worker.
 - **Scheduling:** The schedule uses clinic-local dates and times. Database constraints protect against overlapping appointments; updates include version checks. The board endpoint returns a snapshot, and a server-sent event prompts the UI to reload when PostgreSQL LISTEN/NOTIFY reports a change.
 - **Clinical records:** Each checked-in visit has at most one SOAP note. The API resolves a template by tenant, location, and appointment type, with a built-in fallback. Draft writes check the expected note version and use a write ID for safe retries. Signing records the signer's name and time and locks the note. Database triggers reject changes to signed notes and addenda, and reject addenda for unsigned notes. Addendum creation and its audit event commit together.

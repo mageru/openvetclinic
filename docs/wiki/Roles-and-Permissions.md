@@ -40,6 +40,15 @@ The role alone does not make a status action available: the current appointment 
 
 Staff shift overrides still require an audited reason but do not require `schedules.manage`. An override never allows overlapping room or equipment assignments. The triage chief complaint is visible to anyone who can view the queue. Viewing an attendance fee does not grant billing or waiver access. See [Schedule](Schedule) for the workflows.
 
+### Boarding, grooming, and species lists
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| View the boarding calendar, kennel matches, and grooming day board | `boarding.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Manage boarding stays and advance, book, edit, or cancel grooming appointments | `boarding.manage` | Admin, Practice Manager, Receptionist / CSR, Kennel / Boarding Staff |
+| Configure grooming services | `schedules.manage` (the Grooming screen also requires `boarding.read`) | Admin, Practice Manager |
+| Manage species and breed suggestions | `branding.manage` | Admin, Practice Manager |
+
 ### Staff and roster workflows
 
 | Action | Required permission | Default access |

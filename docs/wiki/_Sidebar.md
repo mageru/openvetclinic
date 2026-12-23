@@ -9,6 +9,7 @@
 
 - [Signing in](Signing-In)
 - [Clients & pets](Clients-and-Pets)
+- [Species and breeds](Clients-and-Pets#species-and-breeds)
 - [CSV clinic import](Clients-and-Pets#csv-clinic-import)
 - [Schedule](Schedule)
 - [Clinic settings](Schedule#clinic-settings)
@@ -21,6 +22,8 @@
 - [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs)
 - [Dental and Anesthesia](Dental-and-Anesthesia)
 - [Inpatient](Inpatient)
+- [Boarding](Boarding)
+- [Grooming](Grooming)
 - [Labs and attachments](Labs-and-Attachments)
 - [Checkout](Checkout)
 - [Wellness plans](Clients-and-Pets#wellness-plans)
