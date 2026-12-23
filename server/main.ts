@@ -32,6 +32,7 @@ import { ReportsController } from './reports.js';
 import { RosterController } from './roster.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { SearchController } from './search.js';
+import { ShiftSwapsController, StaffCredentialsController, TimeClockController, TimeOffRequestsController } from './staff-workforce.js';
 import { VaccinesController } from './vaccines.js';
 import { VisitsController } from './visits.js';
 import { AttendanceController } from './attendance.js';
@@ -43,7 +44,8 @@ import { WaitlistController } from './waitlist.js';
     AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, PurchasingController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
-    InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController],
+    InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
+    StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}
