@@ -233,6 +233,24 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     assert.deepEqual(exportEvents.slice(0, 2).map(row => row.metadata),
       ['quickbooks', 'xero'].map(format => ({ kind: 'accounting', format, from: today, to: today })));
 
+    const { rows: payments } = await db.query(`INSERT INTO billing.payment
+      (tenant_id,location_id,invoice_id,client_id,recorded_by,amount_minor,method,recorded_at,processor_ref)
+      VALUES ($1,$2,$3,$4,$5,100,'cash',$6,NULL),($1,$2,$3,$4,$5,100,'cash',$6,'') RETURNING id`,
+      [...target, current.posted_at]);
+    const { rows: refunds } = await db.query(`INSERT INTO billing.refund
+      (tenant_id,location_id,invoice_id,client_id,recorded_by,amount_minor,external_source_minor,tax_minor,method,reason,recorded_at,processor_ref)
+      VALUES ($1,$2,$3,$4,$5,25,25,0,'cash','Cash refund',$6,NULL),($1,$2,$3,$4,$5,25,25,0,'cash','Cash refund',$6,'') RETURNING id`,
+      [...target, current.posted_at]);
+    const { data: qbWithDuplicates } = await request(exportPath + 'quickbooks' + range, { cookie: writer });
+    const cashRows = qbWithDuplicates.split('\r\n').filter(row => /"cash","(?:PAY|REF)-/.test(row));
+    assert.equal(cashRows.length, 4);
+    for (const [kind, referencePrefix, transactions] of [['Payment', 'PAY-', payments], ['Refund', 'REF-', refunds]]) {
+      for (const { id } of transactions) {
+        assert.ok(cashRows.some(row => row.startsWith('"' + current.invoice_number + '",')
+          && row.includes('"cash","' + referencePrefix + id + '","recorded"') && row.endsWith('"' + kind + '"')));
+      }
+    }
+
     assert.deepEqual(section(await report('?from=2000-01-01&to=2000-01-01'), 'Vaccine compliance'),
       [{ up_to_date: 0, overdue: 0, unknown: 0, rate: null }]);
     await db.query(`

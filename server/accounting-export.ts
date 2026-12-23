@@ -88,7 +88,7 @@ export async function accountingCsv(db: PoolClient, scope: string[], format: Acc
       WHERE (n.tenant_id,n.location_id)=($1,$2) AND e.occurred_at>=b.start_at AND e.occurred_at<b.end_at
       UNION ALL
       SELECT 'Payment',i.invoice_number::text,i.client_id,p.recorded_at,1,'','Invoice payment',1,
-        p.amount_minor,0,0,p.method,COALESCE(p.processor_ref,''),'recorded',i.currency
+        p.amount_minor,0,0,p.method,COALESCE(NULLIF(p.processor_ref,''),'PAY-'||p.id),'recorded',i.currency
       FROM billing.payment p CROSS JOIN bounds b
       JOIN billing.invoice_account i ON (i.tenant_id,i.location_id,i.id)=(p.tenant_id,p.location_id,p.invoice_id)
       WHERE $7 AND (p.tenant_id,p.location_id)=($1,$2) AND p.recorded_at>=b.start_at AND p.recorded_at<b.end_at
@@ -99,7 +99,7 @@ export async function accountingCsv(db: PoolClient, scope: string[], format: Acc
       WHERE $7 AND (d.tenant_id,d.location_id)=($1,$2) AND d.recorded_at>=b.start_at AND d.recorded_at<b.end_at
       UNION ALL
       SELECT 'Refund',i.invoice_number::text,r.client_id,r.recorded_at,1,'',r.reason,1,
-        -r.amount_minor,-r.tax_minor,0,r.method,COALESCE(r.processor_ref,''),'recorded',i.currency
+        -r.amount_minor,-r.tax_minor,0,r.method,COALESCE(NULLIF(r.processor_ref,''),'REF-'||r.id),'recorded',i.currency
       FROM billing.refund r CROSS JOIN bounds b
       JOIN billing.invoice i ON (i.tenant_id,i.location_id,i.id)=(r.tenant_id,r.location_id,r.invoice_id)
       WHERE $7 AND (r.tenant_id,r.location_id)=($1,$2) AND r.recorded_at>=b.start_at AND r.recorded_at<b.end_at
