@@ -85,18 +85,18 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       await record(first, [{ ...glucose, value_numeric: 89, ref_high: 60 }], 400);
       await record(first, [{ ...glucose }], 400);
       const { data: firstResults } = await record(first, [
-        { ...glucose, value_numeric: '145', observed_at: '2026-02-01T13:00:00Z' },
-        { analyte_code: 'POTASSIUM', analyte_name: 'Potassium', value_numeric: 7, unit: 'mmol/L', flag: 'critical_high' },
+        { ...glucose, value_numeric: '145', ref_text: 'Fasting sample', observed_at: '2026-02-01T13:00:00Z' },
+        { analyte_code: 'POTASSIUM', analyte_name: 'Potassium', value_numeric: 7, unit: 'mmol/L', ref_high: 5, flag: 'critical_high' },
         { analyte_code: 'NOTE', analyte_name: 'Smear', value_text: 'Review advised', flag: 'abnormal' },
       ]);
       assert.equal(firstResults.status, 'resulted');
       assert.equal(firstResults.abnormal_count, 3);
       assert.equal(firstResults.critical_count, 1);
       assert.equal(firstResults.results.find(r => r.analyte_code === 'GLU').flag, 'high');
-      await record(first, [{ analyte_code: 'NOTE', analyte_name: 'Smear', value_text: 'Earlier sample',
+      await record(first, [{ analyte_code: 'NOTE', analyte_name: 'Smear', value_text: 'Earlier sample', ref_text: 'Interpret manually',
         observed_at: '2026-01-31T15:30:00Z' }]);
       second = await create({ ...base, destination_type: 'reference', provider_name: 'IDEXX' });
-      await record(second, [{ ...glucose, value_numeric: 68, observed_at: '2026-01-18T13:00:00Z' }]);
+      await record(second, [{ ...glucose, ref_high: null, value_numeric: 68, observed_at: '2026-01-18T13:00:00Z' }]);
       third = await create({ ...base, assigned_doctor_id: otherDoctor.id });
       await record(third, [{ ...glucose, value_numeric: 97, observed_at: '2026-02-04T13:00:00Z' }]);
       const cancelled = await create(base);
@@ -117,6 +117,11 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.ok(labTimeline.find(row => row.id === first.id).record.results.some(result =>
         result.name === 'Smear' && result.numeric_value === null && result.text_value === 'Review advised'));
       const firstReadings = labTimeline.find(row => row.id === first.id).record.results;
+      assert.equal(firstReadings.find(result => result.name === 'Glucose').reference, '70–120 · Fasting sample');
+      assert.equal(firstReadings.find(result => result.name === 'Potassium').reference, '<= 5');
+      assert.equal(firstReadings.find(result => result.text_value === 'Earlier sample').reference, 'Interpret manually');
+      assert.equal(firstReadings.find(result => result.text_value === 'Review advised').reference, null);
+      assert.equal(labTimeline.find(row => row.id === second.id).record.results[0].reference, '>= 70');
       assert.equal(new Date(firstReadings.find(result => result.name === 'Glucose').observed_at).toISOString(),
         '2026-02-01T13:00:00.000Z');
       assert.deepEqual(firstReadings.filter(result => result.name === 'Smear').map(result =>
