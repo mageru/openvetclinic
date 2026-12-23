@@ -1,9 +1,10 @@
 import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { amount, variance } from '../shared/billing.js';
+import { variance } from '../shared/billing.js';
 import { examStatuses, examSystems, hasExamExceptions, vitalsFields, type NoteAddendum, type SoapText, type VitalKey } from '../shared/clinical.js';
 import { parseWeight, weightError } from '../shared/weight.js';
+import { checkoutParts, wellnessAmount, wellnessRedemptions } from '../shared/wellness.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
@@ -14,6 +15,7 @@ import { availableCredit, clientAccountSettings, paymentList, recordPayments } f
 import { createInvoiceRecalls } from './recalls.js';
 import { recordTransition } from './scheduling.js';
 import { found, id, noRawCardData, parse, required, text, version } from './validation.js';
+import { wellnessForCheckout } from './wellness.js';
 
 const fields = 'version, subjective, objective, assessment, plan, weight_kg, vitals, exam, author_id, signer_name, signed_at, updated_at, draft_write_id';
 const soapText = z.object({ subjective: text(12000), objective: text(12000), assessment: text(12000), plan: text(12000) });
@@ -54,6 +56,9 @@ const checkout = z.object({
   estimate_version: version.nullable().default(null),
   acknowledge_variance: z.boolean().default(false),
   acknowledge_missed_charges: z.boolean().default(false),
+  wellness: z.object({ enrollment_id: id, redemptions: z.array(z.object({
+    charge_id: id, component: z.int().nonnegative(), quantity: z.int().positive(),
+  })).min(1) }).optional(),
   lines: z.array(z.object({
     description: required(160), quantity: z.number().int().min(1).max(999),
     unit_price_minor: z.number().int().min(0).max(10000000),
@@ -88,9 +93,11 @@ async function receipt(db: PoolClient, visitId: string) {
         (SELECT id,amount_minor::text,credit_minor::text,tax_minor::text,reason,recorded_at,recorded_by
           FROM billing.credit_note WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x),'[]') AS credit_notes,
       (SELECT json_agg(x ORDER BY x.position) FROM
-        (SELECT position,description,quantity,unit_price_minor::text,amount_minor::text AS total_minor,
-          amount_minor::text,fee_minor::text,discount_minor::text,tax_minor::text,price_snapshot,override_reason,l.provider_id,s.name AS provider_name
+        (SELECT l.position,description,l.quantity,unit_price_minor::text,amount_minor::text AS total_minor,
+          amount_minor::text,fee_minor::text,discount_minor::text,tax_minor::text,price_snapshot,override_reason,l.provider_id,s.name AS provider_name,
+          r.quantity AS wellness_quantity,r.savings_minor::text AS wellness_savings_minor
           FROM billing.invoice_line l LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(l.tenant_id,l.location_id,l.provider_id)
+          LEFT JOIN billing.wellness_redemption r ON (r.tenant_id,r.location_id,r.invoice_id,r.position)=(l.tenant_id,l.location_id,l.invoice_id,l.position)
           WHERE (l.tenant_id,l.location_id,l.invoice_id)=(i.tenant_id,i.location_id,i.id)) x) AS lines
     FROM billing.invoice_account i LEFT JOIN LATERAL (
       SELECT method,amount_minor,recorded_at FROM billing.payment WHERE (tenant_id,location_id,invoice_id)=(i.tenant_id,i.location_id,i.id)
@@ -250,6 +257,8 @@ export class VisitsController {
       if (include !== 'account') return result;
       const settings = await clientAccountSettings(db, visit.client_id);
       return { ...result,
+        wellness: !currentReceipt && user.permissions.includes('billing.write')
+          ? await wellnessForCheckout(db, visit.patient_id, visit.client_id, visit.visit_date) : null,
         tax_exempt: settings.tax_exempt, available_credit_minor: (await availableCredit(db, visit.client_id)).available };
     });
   }
@@ -295,19 +304,26 @@ export class VisitsController {
         throw new ConflictException('This payment requires estimate review. Ask a staff member with estimate access to complete checkout.');
       }
       if (review?.overage && !input.acknowledge_variance) throw new ConflictException('Review and acknowledge the estimate overage before recording payment.');
+      const cover = new Map<string, number>();
+      if (input.wellness) {
+        const context = await wellnessForCheckout(db, visit.patient_id, visit.client_id, visit.visit_date, true);
+        const expected = new Map(input.wellness.redemptions.map(row => [row.charge_id + ':' + row.component, row.quantity]));
+        const current = context ? wellnessRedemptions(context, draft, tax_exempt) : [];
+        if (context?.enrollment_id !== input.wellness.enrollment_id || expected.size !== input.wellness.redemptions.length
+          || expected.size !== current.length || current.some(row => expected.get(row.charge_id + ':' + row.component) !== row.quantity)) {
+          throw new ConflictException('Wellness benefits changed. Review the current checkout before applying them.');
+        }
+        for (const row of current) cover.set(row.charge_id + ':' + row.component, row.quantity);
+      }
       const posted = [
-        ...draft.flatMap(row => {
-          const parts = row.price.components ?? [{ price: row.price, quantity: 1 }];
-          return parts.map((part, index) => {
-            const quantity = row.quantity * part.quantity;
-            return { id: row.id, component: index, price: part.price, quantity, description: part.price.description,
-              provider_id: row.provider_id,
-              unit_price_minor: part.price.unit_price_minor, override_reason: part.price.override_reason ?? null,
-              ...amount(part.price, quantity, { taxExempt: tax_exempt }) };
-          });
-        }),
+        ...draft.flatMap(row => checkoutParts(row).map(part => {
+          const covered = cover.get(row.id + ':' + part.component) ?? 0;
+          return { ...part, id: row.id, description: part.price.description, provider_id: row.provider_id,
+            unit_price_minor: part.price.unit_price_minor, override_reason: part.price.override_reason ?? null, covered,
+            ...wellnessAmount(part.price, part.quantity, covered, tax_exempt) };
+        })),
         ...input.lines.map(row => ({ ...row, id: null, component: 0, price: null, fee_minor: 0, discount_minor: 0, tax_minor: 0,
-          total_minor: row.quantity * row.unit_price_minor })),
+          total_minor: row.quantity * row.unit_price_minor, item_id: null, covered: 0, savings_minor: 0 })),
       ];
       const total = posted.reduce((sum, row) => sum + row.total_minor, 0);
       if (input.expected_total_minor !== undefined && total !== input.expected_total_minor) {
@@ -330,7 +346,15 @@ export class VisitsController {
           )),$15,$16)`, [...scope, invoice.id, index + 1, line.description,
           line.quantity, line.unit_price_minor, line.id, line.price, line.override_reason, line.fee_minor, line.discount_minor,
           line.tax_minor, line.price?.category, line.component, line.provider_id ?? visit.provider_id]);
+        if (line.covered && input.wellness) {
+          await db.query(`INSERT INTO billing.wellness_redemption
+            (tenant_id,location_id,invoice_id,position,enrollment_id,item_id,quantity,savings_minor)
+            VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [...scope, invoice.id, index + 1, input.wellness.enrollment_id,
+            line.item_id, line.covered, line.savings_minor]);
+        }
       }
+      if (cover.size && input.wellness) await audit(db, user.id, 'wellness.benefits_redeemed', input.wellness.enrollment_id,
+        { subjectType: 'wellness_enrollment', metadata: { invoice_id: invoice.id } });
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
       if (missing.length) await audit(db, user.id, 'invoice.missed_charges_acknowledged', invoice.id,
         { metadata: { source_actions: missing.map(row => row.source_action) } });

@@ -455,6 +455,8 @@ async function totals(db: PoolClient, day: string) {
       SELECT 'payments' AS kind,method,amount_minor,recorded_at FROM billing.payment WHERE tenant_id=$1 AND location_id=$2
       UNION ALL SELECT 'deposits',method,amount_minor,recorded_at FROM billing.deposit WHERE tenant_id=$1 AND location_id=$2
       UNION ALL SELECT 'refunds',method,amount_minor,recorded_at FROM billing.refund WHERE tenant_id=$1 AND location_id=$2
+      UNION ALL SELECT CASE kind WHEN 'payment' THEN 'payments' ELSE 'refunds' END,method,amount_minor,recorded_at
+        FROM billing.wellness_transaction WHERE tenant_id=$1 AND location_id=$2
     )
     SELECT kind,method,SUM(amount_minor)::text AS amount_minor FROM entries
     JOIN identity.location l ON l.tenant_id=$1 AND l.id=$2

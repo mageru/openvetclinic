@@ -40,4 +40,6 @@ To try the overnight theme, select **Dark mode** at the bottom of the sidebar, o
 
 After leaving part of a fictional invoice unpaid in [Checkout](Checkout), open [Reports → Accounts Receivable](Accounts-Receivable) to see its balance in **0–30 days** and download a statement PDF. To try the accounting exports as the demo Admin, open **Reports → Financial**, apply a range that includes the invoice date, and choose **Export QuickBooks CSV** or **Export Xero CSV**.
 
+With a separate fictional patient, choose [Send intake form](Schedule#pre-visit-intake-forms) in Schedule, select **Link only**, and open the copied link to submit sample answers. Check the patient in and review the submission under **Visit notes → Communications & intake**. On the Status board, try [Owner update](Status-Board#send-an-owner-update) using an opted-in fictional contact and an unconfigured delivery channel so no real message is sent. Review the result in the [communication log](Clients-and-Pets#communication-log).
+
 Press Ctrl+C in the terminal to stop the app and run `docker compose stop` to stop PostgreSQL without deleting the demo data. See [Development](Development) for separate setup and test commands.

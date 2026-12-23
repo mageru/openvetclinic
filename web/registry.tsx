@@ -5,9 +5,11 @@ import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, ledgerLabels, methods, money, positiveMinor } from './api.js';
 import type { AuthUser, Client, ClientAccount, Clinic, Patient, PatientStatus } from './api.js';
 import { ClientProfileDetails, ClientProfileFields, profileValues } from './client-profile.js';
+import { InsurancePoliciesDialog } from './insurance.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { RegistryActionDialog, type RegistryAction } from './registry-actions.js';
 import { Alert, Dialog, Empty, Icon, PatientBanner, PetIcon, formValues } from './ui.js';
+import { WellnessEnrollmentDialog } from './wellness.js';
 
 type Editor = { kind: 'client'; client?: Client } | { kind: 'patient'; owner: Client; patient?: Patient };
 
@@ -26,10 +28,13 @@ export function Registry({ book, clinic, user, clientId }: { book: (patient: Pat
   const [editor, setEditor] = useState<Editor>();
   const [account, setAccount] = useState<Client>();
   const [details, setDetails] = useState<Client>();
+  const [insurance, setInsurance] = useState<Patient>();
+  const [wellness, setWellness] = useState<{ patient: Patient; owner: Client }>();
   const [action, setAction] = useState<RegistryAction>();
   const [revision, setRevision] = useState(0);
   const canWrite = can(user, 'clients.write');
   const canBook = can(user, 'appointments.book');
+  const canViewPatientBilling = can(user, 'billing.read') || can(user, 'billing.write');
   const contactsOnly = user?.role === 'accounting' && !patientRegistryPermissions.some(permission => can(user, permission));
   useEffect(() => {
     let current = true;
@@ -81,15 +86,23 @@ export function Registry({ book, clinic, user, clientId }: { book: (patient: Pat
             {can(user, 'clinical.read') && <a className="btn compact" href={'#chart/' + p.id}>Chart<span className="sr-only"> for {p.name}</span></a>}
             {canWrite && <button className="btn compact" onClick={() => setEditor({ kind: 'patient', owner: client, patient: p })}>Edit<span className="sr-only"> {p.name}</span></button>}
             {canBook && !p.deceased && <button className="btn compact soft" onClick={() => book(p)}>Book<span className="sr-only"> {p.name}</span></button>}
-            {canWrite && <select className="action-select" aria-label={'More actions for ' + p.name} value=""
+            {(canWrite || canViewPatientBilling) && <select className="action-select" aria-label={'More actions for ' + p.name} value=""
               onChange={e => {
                 const kind = e.target.value;
-                if (kind === 'history' || kind === 'transfer' || kind === 'patient-merge') setAction({ kind, owner: client, patient: p });
+                if (kind === 'insurance') setInsurance(p);
+                else if (kind === 'wellness') setWellness({ patient: p, owner: client });
+                else if (kind === 'history' || kind === 'transfer' || kind === 'patient-merge') setAction({ kind, owner: client, patient: p });
               }}>
               <option value="">More…</option>
-              <option value="history">Ownership &amp; bereavement</option>
-              {!p.deceased && <option value="transfer">Transfer ownership</option>}
-              <option value="patient-merge">Merge patient</option>
+              {canWrite && <>
+                <option value="history">Ownership &amp; bereavement</option>
+                {!p.deceased && <option value="transfer">Transfer ownership</option>}
+                <option value="patient-merge">Merge patient</option>
+              </>}
+              {canViewPatientBilling && <>
+                <option value="wellness">Wellness plan</option>
+                <option value="insurance">Pet insurance policies</option>
+              </>}
             </select>}
           </div>
         </div>)}
@@ -103,6 +116,8 @@ export function Registry({ book, clinic, user, clientId }: { book: (patient: Pat
       setEditor(undefined); setRevision(v => v + 1);
     }} />}
     {account && <AccountLedger key={account.id} client={account} user={user} onClose={() => setAccount(undefined)} />}
+    {insurance && <InsurancePoliciesDialog key={insurance.id} patient={insurance} user={user} close={() => setInsurance(undefined)} />}
+    {wellness && <WellnessEnrollmentDialog key={wellness.patient.id} {...wellness} clinic={clinic} user={user} close={() => setWellness(undefined)} />}
     {details && <Dialog title="Client details" hint={details.name} onClose={() => setDetails(undefined)}>
       <ClientProfileDetails client={details} clinic={clinic} user={user} />
     </Dialog>}
@@ -283,8 +298,6 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
           <label>Color / markings<input name="markings" maxLength={160} defaultValue={patient?.markings} /></label>
           <label>Rabies tag<input name="rabies_tag" maxLength={50} defaultValue={patient?.rabies_tag} /></label>
           <label>Microchip<input name="microchip" maxLength={50} defaultValue={patient?.microchip} /></label>
-          <label>Insurer<input name="insurer" maxLength={120} defaultValue={patient?.insurer} /></label>
-          <label>Insurance policy number<input name="insurance_policy" maxLength={100} defaultValue={patient?.insurance_policy} /></label>
           <label>Patient photo (up to 250 KB)<input name="photo" type="file" accept={photoTypes} /></label>
         </div>
         {patient && <label className="billing-check"><input name="remove_photo" type="checkbox" /> Remove existing photo</label>}

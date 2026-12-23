@@ -91,6 +91,17 @@ For [vaccines and recalls](Vaccines-and-Recalls), clinical read access includes 
 
 Witnessing a client's consent signature is not signing a SOAP note and does not require `clinical.sign`. Task access does not grant chart access: staff without `clinical.read` use the task-only visit screen. The **Overdue tasks** card requires task access and access to daily metrics (`appointments.read` or `reports.financial`). See [Clinical workflows](Clinical-Workflows).
 
+### Communications, status updates, and intake
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| View the communication log, submitted intake answers, and admission update history | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| Log a communication or send an inpatient owner update | `clinical.write` (the chart and flowsheet also require `clinical.read`) | Admin, Veterinarian, Veterinary Technician |
+| View or send appointment owner updates on the Status board | `appointments.status` | All six clinic roles |
+| Send or revoke an intake link, or view an appointment's request status | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
+
+Booking access by itself does not expose intake answers or the communication log. The owner opens and submits an active intake link without signing in. Staff permission to send does not override consent or deceased-patient suppression.
+
 ## Prescriptions and controlled drugs
 
 | Action | Required permissions | Default roles |

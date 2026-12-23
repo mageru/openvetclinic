@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **80 Done**, **55 Partial**, **30 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **81 Done**, **57 Partial**, **27 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -41,7 +41,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | PT-5 | Transfer ownership and retain history | Done | `server/registry-actions.ts`, `test/registry-lifecycle.test.mjs`: transfer moves the patient and open bookings to the new owner, retains original owners on prior visits and stays, and exposes audited ownership history. |
 | PT-6 | Vaccination history and signed certificates | Done | `server/vaccines.ts`, `server/pdf.ts`, `web/vaccines.tsx`: chart vaccination history, rabies tags, and a veterinarian-signing workflow with downloadable vaccine/rabies PDFs. Covered in `test/vaccines-recalls.test.mjs`. |
 | PT-7 | Configurable species and breed lists | Partial | `web/registry.tsx`: exotic species suggestions and free text; no managed lists. |
-| PT-8 | Wellness plan enrollment and benefits | Missing | `server/billing.ts` has catalog and fee levels, not memberships or benefit redemption. |
+| PT-8 | Wellness plan enrollment and benefits | Done | `database/038_wellness_plans.sql`, `server/wellness.ts`, `server/visits.ts`, `web/wellness.tsx` and `test/wellness-insurance-import.test.mjs`: fixed-term tiers with manual renewal, cancellation, consent and eligibility, separate payment/refund records, and limited checkout redemption with invoice evidence. |
 
 ### 4.3 Medical appointments
 
@@ -139,7 +139,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | BL-7 | Refunds, voids and credit notes | Done | `server/payments.ts`, `web/visit.tsx`, `database/018_payment_ledger.sql`: restricted corrections with immutable records and staff audit events; `test/payment-ledger.test.mjs`. |
 | BL-8 | AR aging, statements and collections | Partial | `server/ar.ts`, `web/ar.tsx`, `test/ar-accounting-compliance.test.mjs`: client aging, available credits, PDF and SMTP statements, collections flags and follow-up history. Payment plans and interest/late fees are not implemented. |
 | BL-9 | Tokenized text-to-pay and saved cards | Missing | No processor or payment links in `server/visits.ts`. |
-| BL-10 | Insurance claims and direct pay | Missing | No policy/claims model in `database/`. |
+| BL-10 | Insurance claims and direct pay | Partial | `database/039_pet_insurance.sql`, `server/insurance.ts`, `web/insurance.tsx` and `test/wellness-insurance-import.test.mjs`: policies, invoice-linked claims, status progression, and a downloadable claim form with invoice lines and signed visit notes. Insurer-specific direct-pay integrations are not implemented. |
 | BL-11 | Checkout financing | Missing | No financing integration in `server/visits.ts`. |
 | BL-12 | Catch charted treatments without charges | Done | Visit and checkout flag unmatched dental procedures, anesthesia, and visit-linked vaccinations; checkout requires capture or acknowledgment. |
 | BL-13 | Reconcile payment methods, cash and bank deposits | Done | `server/billing.ts`, `web/billing.tsx`, `database/005_catalog_estimates.sql`: dated method totals, cash/bank counts and immutable reconciliation. |
@@ -189,7 +189,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | AD-1 | Clinic operational and financial settings | Done | `database/036_clinic_hours_rooms_resources.sql`, `server/clinic-settings.ts`, `web/clinic-settings.tsx`, `test/clinic-settings.test.mjs`: opening hours, holidays/closures, rooms/equipment and appointment types. Existing settings cover branding, fee and tax rules, and messaging templates (`server/admin.ts`, `server/billing.ts`, `server/reminder-settings.ts`). |
 | AD-2 | Multi-location operation and roll-ups | Missing | `database/001_foundation.sql` is location-aware but `server/db.ts` uses fixed scope. |
-| AD-3 | Validated migration/import and cutover | Missing | `scripts/database.mjs` applies schema and demo seed, not data imports or dry runs. |
+| AD-3 | Validated migration/import and cutover | Partial | `database/040_csv_registry_import.sql`, `server/clinic-import.ts`, `web/clinic-import.tsx` and `test/wellness-insurance-import.test.mjs`: client/pet CSV mapping, duplicate and rejection reports, dry runs, atomic apply, record counts and source ID provenance. Dedicated PIMS adapters, medical history, appointments, reminders, catalog and opening balances are not covered. See [registry import and recovery](clinic-csv-import.md). |
 | AD-4 | Append-only, reviewable audit and export | Partial | `database/016_identity_audit_controls.sql`, `server/audit.ts`, `web/audit.tsx`, `test/identity-audit.test.mjs`: append-only events with structured outcomes and changes, clinical visit reads, denied permissions, sign-ins, filtered review and audited CSV export. Coverage beyond implemented clinical views and workflows is not verified. |
 | AD-5 | Public integration API and webhooks | Partial | `server/main.ts`: versioned staff REST and Swagger; no external API credentials, scopes or webhooks. |
 | AD-6 | Localized formats, units and languages | Partial | `web/api.ts` and `server/scheduling.ts` handle currency and clinic time zone; US English and kg-only inputs, no locale settings. |

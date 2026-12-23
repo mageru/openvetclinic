@@ -19,10 +19,12 @@ import { ClinicSettingsController } from './clinic-settings.js';
 import { ClientDischargeController, ClinicalDocumentsController, DocumentTemplatesController } from './clinical-documents.js';
 import { ClinicalExportController } from './clinical-export.js';
 import { ClinicalTasksController } from './clinical-tasks.js';
+import { ClinicImportController } from './clinic-import.js';
 import { CommunicationsController } from './communications.js';
 import { ControlledDrugsController } from './controlled-drugs.js';
 import { DentalAnesthesiaController } from './dental-anesthesia.js';
 import { InventoryController } from './inventory.js';
+import { InsuranceClaimsController, InsurancePoliciesController } from './insurance.js';
 import { PurchasingController } from './purchasing.js';
 import { InpatientController } from './inpatient.js';
 import { IntakeFormsController, intakePath } from './intake-forms.js';
@@ -42,6 +44,7 @@ import { VisitsController } from './visits.js';
 import { AttendanceController } from './attendance.js';
 import { TriageController } from './triage.js';
 import { WaitlistController } from './waitlist.js';
+import { WellnessEnrollmentsController, WellnessPlansController } from './wellness.js';
 
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
@@ -50,7 +53,8 @@ import { WaitlistController } from './waitlist.js';
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
-    CommunicationsController, IntakeFormsController],
+    CommunicationsController, IntakeFormsController, ClinicImportController,
+    InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

@@ -50,7 +50,7 @@ Configure the proxy to:
 - Overwrite client-supplied `X-Forwarded-Proto` with `https` on HTTPS requests. The application uses it to set the session cookie's `Secure` attribute.
 - Preserve streaming at `/api/v1/board/events`: disable response buffering and use a read timeout longer than the stream's 15-second periodic events.
 - Allow 6 MB JSON request bodies for uploads. The app accepts attachments up to 4 MB before base64 encoding.
-- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, and `/api/v1/client-discharge/:token`.
+- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, and `/api/v1/intake/:token`.
 
 ## Configuration reference
 
@@ -65,8 +65,8 @@ Configure the proxy to:
 | `OVC_ADMIN_NAME` | Migration runner | `Clinic Admin` | Optional display name; trimmed and capped at 100 characters. |
 | `REMINDER_SMTP_URL` | API, worker | Unset | Set with `REMINDER_EMAIL_FROM` for live email. Use `smtp://` or `smtps://`. |
 | `REMINDER_EMAIL_FROM` | API, worker | Unset | Set with `REMINDER_SMTP_URL`. Use an address authorized by the SMTP provider. |
-| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Required for signed appointment links, private discharge links, and Twilio appointment status callbacks. |
-| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Same private random value of at least 32 bytes on both services for signed appointment links. Not needed for discharge links or Twilio callbacks. |
+| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Used for signed appointment and intake links, private discharge links, and Twilio appointment status callbacks. |
+| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Private random value of at least 32 bytes. Set on the API for signed intake links and on both services for signed appointment links. Not needed for discharge links or Twilio callbacks. |
 | `APPOINTMENT_CLINIC_PHONE` | API, worker | Unset | Optional public contact number for appointment emails and pages. After removing spaces, dots, parentheses, and hyphens, it must be 7–15 digits with an optional leading `+`; otherwise it is omitted. |
 | `APPOINTMENT_CLINIC_EMAIL` | API, worker | Unset | Optional public contact email for appointment emails and pages. Invalid addresses are omitted. This is not the sender setting. |
 | `TWILIO_ACCOUNT_SID` | API, worker | Unset | Required with the other Twilio variables for live SMS. Must be `AC` followed by 32 hexadecimal digits. |
@@ -117,11 +117,11 @@ Set `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM` together. Use `smtps://smtp.ex
 | Set SMTP on | What it sends |
 | --- | --- |
 | Worker | Queued appointment reminders and confirmations, preventive care recalls, and scheduled CSV reports. |
-| API | Staff-initiated discharge instructions, sympathy cards, and [account statement PDFs](Accounts-Receivable#download-or-email-a-statement), plus recalls triggered manually in the app. |
+| API | Staff-initiated owner updates, intake invitations, discharge instructions, sympathy cards, and [account statement PDFs](Accounts-Receivable#download-or-email-a-statement), plus recalls triggered manually in the app. |
 
 Set the public HTTPS `APPOINTMENT_MESSAGE_ORIGIN` and the same secret `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes on both services for appointment manage and unsubscribe links. Discharge email uses the origin alone to include a private 30-day link. Optionally set `APPOINTMENT_CLINIC_PHONE` and `APPOINTMENT_CLINIC_EMAIL` on both services for public contact details.
 
-With neither SMTP setting, appointment and recall email is simulated, scheduled reports are not processed, and the API cannot send discharge, sympathy, or account statement email. Statement PDFs can still be downloaded. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, initialization fails: the worker cannot start and API actions that initialize the provider fail when called.
+With neither SMTP setting, appointment and recall email and staff-initiated owner update and intake email are simulated. Scheduled reports are not processed, and the API cannot send discharge, sympathy, or account statement email. Statement PDFs can still be downloaded. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, initialization fails: the worker cannot start and staff-initiated communications record a failed delivery.
 
 **Sent** means SMTP accepted the message, not that it reached the inbox. The appointment worker retries explicit temporary SMTP rejections (4xx) up to four total attempts. It marks ambiguous outcomes as failed for staff follow-up rather than resending automatically. Check the appointment's **Messages** history and use the provider's logs for bounces and rejections.
 
@@ -138,6 +138,12 @@ In **Reminders & Recalls → Appointment reminders**, check that email is enable
 ### Optional Twilio SMS
 
 Set all three `TWILIO_*` variables on the API and worker for live SMS; if all are unset, SMS is simulated. Configure the Twilio number to POST incoming messages to `<origin>/api/v1/appointment-messages/twilio/inbound`. With the public origin set, the worker supplies the appointment status callback URL. Preserve the exact public URL and form parameters so the API can verify Twilio's signature. Verify sender registration, client consent, and opt-out handling before connecting a live number.
+
+### Owner updates and intake links
+
+The API sends these messages on demand using the same SMTP and Twilio settings as the worker; running the worker alone does not send them. A channel with no provider configured simulates delivery and logs the message kind and ID in the API output. Use fictional recipients when testing. Owner updates and intake invitations do not use the appointment reminder retry queue or Twilio appointment delivery callbacks.
+
+Configure the public origin and signing key on the API for intake, including **Link only** requests. A loopback development or test API (or one with `NODE_ENV` unset) can use its local origin and a temporary process key when those settings are absent; links signed with that key stop working when the API restarts. Keep a stable private key across API restarts and instances for a deployed clinic. Share links privately and do not cache or log token-bearing URLs.
 
 ## Set up monitoring
 

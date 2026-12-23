@@ -163,7 +163,7 @@ The demo ships credential and skill records with in-app expiry alerts (ST-1 and 
 | MR-9 | Shipped: adult Modified Triadan dental chart for canine (42 teeth) and feline (30 teeth), with per-tooth findings, procedures, notes, and optional catalog item and provider attribution. | P2 |
 | MR-10 | Shipped: structured anesthesia record with ASA status (1–5); pre-medication, induction, and maintenance drug rows (drug, dose, route, time); airway notes and fluid rate; and recovery status, extubation time, and notes. Log timed vitals, vaporizer, oxygen flow, anesthetic plane, and notes as separate observations. | P2 |
 | MR-11 | Discharge instructions from templates, emailed/texted to client and visible in client portal | P1 |
-| MR-12 | Communication log: calls, texts, emails tied to patient and visit | P0 |
+| MR-12 | Record calls, texts, emails, and in-person contact against a patient and optionally a visit. Show communications in the chart timeline and retain history when merging duplicate clients or patients. | P0 |
 | MR-13 | Internal notes and tasks (e.g. "call owner with lab results") assignable to staff with due dates | P0 |
 | MR-14 | AI-assisted note drafting from dictation or ambient recording, always reviewed and signed by clinician | P2 |
 | MR-15 | Record sharing: send full or partial history to another clinic or the owner (PDF and structured export) | P1 |
@@ -178,7 +178,7 @@ The demo implements witnessed, typed in-clinic signatures and immutable consent 
 | PS-2 | Hospitalization admission with cage/kennel assignment, reason, estimate and deposit | P1 |
 | PS-3 | Treatment sheet / flowsheet: scheduled meds, fluids, feeding, walks and vitals on an hourly grid; techs mark done/skipped with notes; overdue items highlighted | P1 |
 | PS-4 | A completed catalog-linked treatment slot records one draft visit charge, with no duplicate on retry. Scheduled or skipped treatments do not charge | P1 |
-| PS-5 | Patient status updates to owner by SMS (e.g. "Bella is out of surgery and waking up") | P1 |
+| PS-5 | Staff can send an SMS or email status update from the Status board or Inpatient Flowsheet (e.g. “Bella is out of surgery and waking up”). Verify current ownership and channel consent, suppress sends for deceased patients, and record the delivery outcome in the patient communication log. | P1 |
 | PS-6 | Boarding calendar: book by patient, dates and compatible kennel/run size; show upcoming reservations, actual occupancy and blocks for cleaning/maintenance. Prevent double assignment of a run, including conflicts with inpatient use. Track check-in/out, belongings, emergency contact, vaccine requirements and feeding/medication instructions and completion | P1 |
 | PS-7 | Read-only staff TV view (`#wall`) with visit lanes, ward and cage assignments, and overdue counts; refresh via SSE with a 15-second polling fallback | P1 |
 | PS-8 | Drag status-board cards between allowed columns with pointer or touch; offer an equivalent keyboard-accessible move control. Show valid destinations and collect any required reason. Use the same authorization, transition and revision checks as other moves; only broadcast confirmed moves, and restore current state with an actionable message after rejection or a concurrent update. Log moves and do not bypass checkout or required clinical acknowledgments | P0 |
@@ -235,7 +235,7 @@ See the [Inventory guide](../docs/wiki/Inventory.md) for the shipped IN-4 workfl
 | CM-2 | Reminder delivery by SMS, email and postcard export, with escalation (e.g. 4 weeks before, 1 week before, overdue) | P0 |
 | CM-3 | Two-way SMS inbox shared by front desk, threaded per client, with assignment and templates | P1 |
 | CM-4 | Client portal / mobile web: pets, upcoming appointments, vaccine certificates, invoices, pay balance, book, request refills, message clinic, upload documents | P1 |
-| CM-5 | Pre-visit forms (new client, history questionnaire) sent before appointment, filled into the record | P1 |
+| CM-5 | Staff can share a new-client form or history questionnaire before an appointment by private link, or by consent-checked SMS or email. The signed link expires, accepts one submission without sign-in, and can be revoked before use. Show answers in the patient chart and attach them to the visit at check-in. | P1 |
 | CM-6 | Post-visit surveys and review requests (Google) | P2 |
 | CM-7 | Bulk/marketing messages with segmentation, respecting consent and excluding deceased patients | P2 |
 | CM-8 | Bereavement workflow: on deceased status, suppress pending appointment messages and open recalls, cancel upcoming booked/confirmed appointments, and let staff optionally log or email a sympathy card | P1 |
@@ -427,6 +427,9 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 `Visit` → `ConsentForm` (signature and archived PDF) / `DischargeInstruction` → `DischargeDelivery` (optional expiring link); `Visit` → `StaffTask` (assignee, due date, completion). Location-level `DocumentTemplate` supplies the initial text for consent and discharge.
 `Appointment` (patients, DVM and/or technician, resources, type, status, transitions)
+
+`PatientCommunication` references the patient and client, with optional visit, appointment, and inpatient admission references. `IntakeFormRequest` references the patient, client, and appointment, with a visit reference after check-in and structured responses after submission.
+
 `InpatientAdmission` (appointment, patient, ward, kennel/block, optional estimate revision and deposit) → `TreatmentOrder` → `TreatmentEntry` (hourly slot, optional draft charge)
 `BoardingReservation` → `RunAssignment` / `CareLog`
 `CatalogItem` → `PriceLevel` (effective-dated prices), `BundleComponent` (product/service and quantity), `Lot` (number and expiry) → `Movement` (stock location, signed quantity, actor, reason); tracked vaccinations reference a lot and can link to a completed charge.
@@ -438,8 +441,8 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 ## 8. Key workflows (acceptance-level)
 
-1. **Wellness visit:** client books online → confirmation SMS → reminder 24h before → client completes pre-visit form → CSR checks in (status board updates) → tech records vitals and history → DVM exam and SOAP note; vaccinations recorded with lot numbers → veterinarian signs the vaccination and staff download its PDF certificate → review unmatched vaccinations and record completed charges → checkout: invoice, payment, receipt. Recording a vaccination with a due date or completing a catalog service with an active rule schedules preventive care follow-up. Online booking, pre-visit forms and broader automatic clinical charge capture are broader workflow goals.
-2. **Surgery day:** estimate approved and deposit taken → consent signed → admit with kennel assignment → save the anesthesia record and append timed observations; chart tooth findings and procedures for dental cases → treatment sheet for recovery → owner SMS updates → discharge instructions → compare invoice to estimate, capture or acknowledge missed charges, and verify production providers → pick-up and payment.
+1. **Wellness visit:** staff book the appointment → configured confirmation and reminder → staff optionally share an intake link and the owner submits answers → CSR checks in (status board updates and answers attach to the visit) → tech records vitals and history → DVM exam and SOAP note; vaccinations recorded with lot numbers → veterinarian signs the vaccination and staff download its PDF certificate → review unmatched vaccinations and record completed charges → checkout: invoice, payment, receipt. Recording a vaccination with a due date or completing a catalog service with an active rule schedules preventive care follow-up. Client self-booking and broader automatic clinical charge capture remain goals.
+2. **Surgery day:** estimate approved and deposit taken → consent signed → admit with kennel assignment → save the anesthesia record and append timed observations; chart tooth findings and procedures for dental cases → treatment sheet for recovery → staff optionally send a consent-checked owner SMS or email and review the logged result → discharge instructions → compare invoice to estimate, capture or acknowledge missed charges, and verify production providers → pick-up and payment.
 3. **Sick walk-in:** added to triage queue → seen by available DVM → staff record an in-house or reference lab order and assign a doctor → staff enter returned analytes in the chart, with any abnormal or critical flags and supporting report attachment → doctor reviews and signs off → staff log client contact → diagnosis and Rx with dose calculator → label printed, inventory decremented → follow-up recheck booked.
 4. **Staff week:** manager builds roster from templates → coverage warnings resolved → provider availability opens booking slots → staff view schedules on phone → time-off request approved and blocks bookings.
 5. **End of day:** reconcile payments and cash drawer → unsigned records report → pending lab results reviewed → AR follow-ups.
