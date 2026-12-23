@@ -13,7 +13,7 @@ import { emitWebhookEvent } from './webhooks.js';
 const clientLinks = [
   'registry.patient', 'boarding.reservation', 'inpatient.admission', 'grooming.appointment',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
-  'billing.wellness_enrollment',
+  'billing.wellness_enrollment', 'billing.payment_plan', 'billing.ar_late_fee',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
   'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys',
   'portal.appointment_request', 'portal.message', 'clinical.prescription_refill_request',

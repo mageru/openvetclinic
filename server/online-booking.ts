@@ -6,7 +6,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { loadBranding } from './admin.js';
 import { Public } from './auth.js';
-import { findClinicConflict, lockClinicSettings, requiredEquipment, selectAppointmentResources } from './clinic-availability.js';
+import { eligibleStaff, findClinicConflict, lockClinicSettings, requiredEquipment, selectAppointmentResources } from './clinic-availability.js';
 import { pool, scope, tenant, transaction } from './db.js';
 import { devLinks, requirePortalSession } from './portal.js';
 import { clinicalEmailProvider, reminderProviders } from './reminder-providers.js';
@@ -36,13 +36,15 @@ type OnlineType = {
   id: string; name: string; duration_minutes: number; requires_technician: boolean; is_telemedicine: boolean;
   online_allow_new_clients: boolean; online_lead_time_hours: number; online_max_days_ahead: number;
   online_deposit_cents: number; required_room_category: string | null; required_equipment_ids: string[]; providers: Staff[];
+  eligible_technician_ids: string[];
 };
 const typeQuery = `SELECT t.id,t.name,t.duration_minutes,t.requires_technician,t.is_telemedicine,
   t.online_allow_new_clients,t.online_lead_time_hours,t.online_max_days_ahead,t.online_deposit_cents,
-  t.required_room_category,${requiredEquipment},
+  t.required_room_category,${requiredEquipment},${eligibleStaff('assisting')} AS eligible_technician_ids,
   COALESCE((SELECT json_agg(json_build_object('id',s.id,'name',s.name) ORDER BY s.name,s.id)
     FROM identity.staff s
     WHERE (s.tenant_id,s.location_id)=(t.tenant_id,$2) AND s.active AND s.role=t.provider_role
+      AND (cardinality(${eligibleStaff()})=0 OR s.id=ANY(${eligibleStaff('primary')}))
       AND (NOT EXISTS (SELECT 1 FROM scheduling.appointment_type_provider ap
         WHERE (ap.tenant_id,ap.location_id,ap.type_id)=(t.tenant_id,$2,t.id))
       OR EXISTS (SELECT 1 FROM scheduling.appointment_type_provider ap
@@ -62,7 +64,8 @@ type Candidate = { time: string; starts_at: Date; ends_at: Date; available_staff
 async function findSlots(db: PoolClient, type: OnlineType, query: z.output<typeof slotRequest>, time?: string) {
   const providers = type.providers.filter(provider => !query.provider_id || provider.id === query.provider_id);
   const technicians = type.requires_technician ? (await db.query<Staff>(`SELECT id,name FROM identity.staff
-    WHERE (tenant_id,location_id)=($1,$2) AND role='technician' AND active ORDER BY name,id`, scope)).rows : [];
+    WHERE (tenant_id,location_id)=($1,$2) AND role='technician' AND active
+      AND (cardinality($3::uuid[])=0 OR id=ANY($3::uuid[])) ORDER BY name,id`, [...scope, type.eligible_technician_ids])).rows : [];
   const staffIds = [...new Set([...providers, ...technicians].map(staff => staff.id))];
   if (time) await lockStaffMembers(db, staffIds);
   const { rows } = await db.query<Candidate>(`
@@ -195,7 +198,7 @@ export class OnlineBookingController {
       pool.query<{ name: string }>('SELECT name FROM registry.species WHERE tenant_id=$1 AND active ORDER BY sort_order,name', [tenant]),
     ]);
     return { branding, ...found(clinic, 'Clinic'), species: species.map(row => row.name), types: types.map(({
-      required_room_category, required_equipment_ids, requires_technician, ...type
+      required_room_category, required_equipment_ids, requires_technician, eligible_technician_ids, ...type
     }) => type) };
   }
 

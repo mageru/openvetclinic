@@ -1,16 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { clinicSettingsApi, errorText, formatDay } from './api.js';
-import type { ClinicAppointmentType, ClinicHour, ClinicResource, ClinicResourceInput, ClinicSettingsResponse } from './api.js';
+import type { ClinicAppointmentType, ClinicAppointmentTypeInput, ClinicHour, ClinicResource, ClinicResourceInput, ClinicSettingsResponse } from './api.js';
 import { SpeciesSettings } from './species.js';
 import { Alert, formValues } from './ui.js';
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const categories = ['exam', 'surgery', 'dental', 'imaging', 'treatment', 'general'];
 const emptyResource: ClinicResourceInput = { name: '', kind: 'room', category: 'exam', notes: '', active: true };
-const emptyType: ClinicAppointmentType = {
+const emptyType: ClinicAppointmentTypeInput = {
   id: '', name: '', duration_minutes: 30, color: '#286348', provider_role: 'veterinarian',
   requires_technician: false, is_procedure: false, required_room_category: null, required_equipment_ids: [], active: true,
-  is_telemedicine: false, online_bookable: false, online_allow_new_clients: true, online_provider_ids: [],
+  is_telemedicine: false, online_bookable: false, online_allow_new_clients: true, online_provider_ids: [], eligible_provider_ids: [],
   online_lead_time_hours: 2, online_max_days_ahead: 30, online_deposit_cents: 0,
 };
 
@@ -180,23 +180,48 @@ function ResourceSettings({ resources, onUpdate }: { resources: ClinicResource[]
   </section>;
 }
 
+export function eligibleStaffOptions(staff: ClinicSettingsResponse['online_staff'], role: ClinicAppointmentType['provider_role']) {
+  return staff.filter(person => person.active && (person.role === role || person.role === 'technician'));
+}
+
 function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
-  row: ClinicAppointmentType; resources: ClinicResource[]; staff: ClinicSettingsResponse['online_staff']; editing?: boolean; busy: boolean;
-  onSave: (type: ClinicAppointmentType) => void; onCancel?: () => void;
+  row: ClinicAppointmentTypeInput; resources: ClinicResource[]; staff: ClinicSettingsResponse['online_staff']; editing?: boolean; busy: boolean;
+  onSave: (type: ClinicAppointmentTypeInput) => void; onCancel?: () => void;
 }) {
   const roomCategories = [...new Set([...categories, ...resources.filter(r => r.kind === 'room').map(r => r.category),
     ...(row.required_room_category ? [row.required_room_category] : [])])];
   const equipment = resources.filter(r => r.kind === 'equipment' && (r.active || row.required_equipment_ids.includes(r.id)));
   const [role, setRole] = useState(row.provider_role);
   const [providers, setProviders] = useState(row.online_provider_ids);
+  const [eligibleProviders, setEligibleProviders] = useState(row.eligible_provider_ids);
+  const [eligibleError, setEligibleError] = useState('');
+  const eligibleStaff = eligibleStaffOptions(staff, role);
   function submit(event: FormEvent<HTMLFormElement>) {
     const ids = new FormData(event.currentTarget).getAll('required_equipment_ids').map(String);
     const fields = formValues(event);
+    const requiresTechnician = Boolean(fields.requires_technician);
+    const selectedStaff = eligibleStaff.filter(person => eligibleProviders.includes(person.id));
+    const eligibleIds = selectedStaff.map(person => person.id);
+    const eligibleChanged = eligibleIds.length !== row.eligible_provider_ids.length ||
+      eligibleIds.some(id => !row.eligible_provider_ids.includes(id));
+    if (eligibleIds.length && (!editing || eligibleChanged || role !== row.provider_role ||
+        role === 'technician' && requiresTechnician && !row.requires_technician)) {
+      const primary = selectedStaff.filter(person => person.role === role);
+      if (!primary.length) {
+        setEligibleError('Select at least one active eligible staff member with the required primary provider role.');
+        return;
+      }
+      if (role === 'technician' && requiresTechnician && primary.length < 2) {
+        setEligibleError('Select at least two distinct active eligible technicians for the primary and assisting roles.');
+        return;
+      }
+    }
+    setEligibleError('');
     onSave({
       id: row.id || fields.id, name: fields.name, duration_minutes: Number(fields.duration_minutes), color: fields.color,
-      provider_role: fields.provider_role as ClinicAppointmentType['provider_role'], requires_technician: Boolean(fields.requires_technician),
+      provider_role: role, requires_technician: requiresTechnician,
       is_procedure: Boolean(fields.is_procedure), required_room_category: fields.required_room_category || null,
-      required_equipment_ids: ids, active: Boolean(fields.active),
+      required_equipment_ids: ids, eligible_provider_ids: eligibleIds, active: Boolean(fields.active),
       is_telemedicine: Boolean(fields.is_telemedicine), online_bookable: Boolean(fields.online_bookable),
       online_allow_new_clients: Boolean(fields.online_allow_new_clients), online_provider_ids: providers,
       online_lead_time_hours: Number(fields.online_lead_time_hours), online_max_days_ahead: Number(fields.online_max_days_ahead),
@@ -210,7 +235,9 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
       <label>Duration (minutes)<input name="duration_minutes" defaultValue={row.duration_minutes} type="number" min={5} max={480} required /></label>
       <label>Color<input name="color" defaultValue={row.color} type="color" /></label>
       <label>Allowed provider<select name="provider_role" value={role} onChange={event => {
-        setRole(event.target.value === 'technician' ? 'technician' : 'veterinarian');
+        const nextRole = event.target.value === 'technician' ? 'technician' : 'veterinarian';
+        setRole(nextRole);
+        setEligibleProviders(ids => eligibleStaffOptions(staff, nextRole).filter(person => ids.includes(person.id)).map(person => person.id));
         setProviders([]);
       }}>
         <option value="veterinarian">Doctor (DVM)</option><option value="technician">Technician</option>
@@ -253,6 +280,17 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
             ? [...ids, person.id] : ids.filter(id => id !== person.id))} />{person.name}{person.active ? '' : ' (inactive)'}
         </label>)}</div>
     </fieldset>
+    <fieldset className="workflow-fields">
+      <legend>Eligible Providers</legend>
+      <Alert error={eligibleError} />
+      <p className="muted">Leave all unchecked to allow any active staff member with the required role. If you select staff,
+        include a primary provider. Assisting technicians are restricted when any technicians are selected.</p>
+      <div className="clinic-checks">{eligibleStaff.map(person => <label className="workflow-checkbox" key={person.id}>
+        <input type="checkbox" checked={eligibleProviders.includes(person.id)} onChange={event => setEligibleProviders(ids =>
+          event.target.checked ? [...ids, person.id] : ids.filter(id => id !== person.id))} />
+        {person.name} ({person.role === 'veterinarian' ? 'DVM' : 'Technician'})
+      </label>)}</div>
+    </fieldset>
     <div className="actions">
       <button className="btn primary" disabled={busy}>{editing ? 'Save appointment type' : 'Add appointment type'}</button>
       {onCancel && <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>}
@@ -268,16 +306,19 @@ function TypeSettings({ initial, resources, staff }: {
   const [newForm, resetNewForm] = useState(0);
   const { save, busy, feedback } = useSettingsSave();
   const editor = useRef<HTMLDivElement>(null);
-  function submit(input: ClinicAppointmentType) {
+  function submit(input: ClinicAppointmentTypeInput) {
     void save(async () => {
       if (editing) {
-        const { id, required_equipment_ids, online_provider_ids, ...fields } = input;
+        const { id, required_equipment_ids, online_provider_ids, eligible_provider_ids, ...fields } = input;
         const unchanged = required_equipment_ids.length === editing.required_equipment_ids.length &&
           required_equipment_ids.every(item => editing.required_equipment_ids.includes(item));
         const providersUnchanged = online_provider_ids.length === editing.online_provider_ids.length &&
           online_provider_ids.every(id => editing.online_provider_ids.includes(id));
+        const eligibleUnchanged = eligible_provider_ids.length === editing.eligible_provider_ids.length &&
+          eligible_provider_ids.every(id => editing.eligible_provider_ids.includes(id));
         const updated = await clinicSettingsApi.updateAppointmentType(id, { ...fields,
-          ...(unchanged ? {} : { required_equipment_ids }), ...(providersUnchanged ? {} : { online_provider_ids }) });
+          ...(unchanged ? {} : { required_equipment_ids }), ...(providersUnchanged ? {} : { online_provider_ids }),
+          ...(eligibleUnchanged ? {} : { eligible_provider_ids }) });
         setTypes(rows => rows.map(type => type.id === id ? updated : type)); setEditing(undefined);
         return 'Appointment type saved.';
       }
@@ -298,7 +339,10 @@ function TypeSettings({ initial, resources, staff }: {
       <thead><tr><th>Appointment type</th><th>Duration / provider</th><th>Requirements</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>{types.map(row => <tr key={row.id}>
         <td><strong className="type-title"><i className="type-dot" style={{ background: row.color }} />{row.name}</strong><small>{row.id}</small></td>
-        <td>{row.duration_minutes} min · {row.provider_role === 'veterinarian' ? 'DVM' : 'Technician'}</td>
+        <td>{row.duration_minutes} min · {row.provider_role === 'veterinarian' ? 'DVM' : 'Technician'}
+          <small>{row.eligible_provider_ids.length ? `${row.eligible_provider_ids.length} eligible: ${row.eligible_provider_ids
+            .map(id => staff.find(person => person.id === id)?.name ?? 'Unknown staff').join(', ')}` : 'Any staff in the required role'}</small>
+        </td>
         <td>{[row.required_room_category && categoryName(row.required_room_category) + ' room',
           row.requires_technician && 'Assisting technician', ...row.required_equipment_ids.map(id => resources.find(r => r.id === id)?.name)]
           .filter(Boolean).join(', ') || 'None'}</td>

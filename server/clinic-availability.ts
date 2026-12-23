@@ -14,6 +14,17 @@ export const requiredEquipment = `ARRAY(
   WHERE (tenant_id,location_id,type_id)=(t.tenant_id,$2,t.id) ORDER BY resource_id
 ) AS required_equipment_ids`;
 
+export function eligibleStaff(role?: 'primary' | 'assisting') {
+  return `ARRAY(SELECT e.staff_id FROM scheduling.appointment_type_eligible_provider e
+    JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(e.tenant_id,e.location_id,e.staff_id)
+    WHERE (e.tenant_id,e.location_id,e.type_id)=(t.tenant_id,$2,t.id)
+    ${role === 'primary' ? 'AND s.role=t.provider_role' : role === 'assisting' ? "AND s.role='technician'" : ''}
+    ORDER BY e.staff_id)`;
+}
+
+export const eligibleProviderGroups = `${eligibleStaff()} AS eligible_provider_ids,${eligibleStaff('primary')} AS eligible_primary_provider_ids,
+  ${eligibleStaff('assisting')} AS eligible_technician_ids`;
+
 export async function lockClinicSettings(db: PoolClient, exclusive = false) {
   await db.query(`SELECT 1 FROM identity.location WHERE (tenant_id,id)=($1,$2) FOR ${exclusive ? 'NO KEY UPDATE' : 'SHARE'}`, scope);
 }

@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CurrentUser, RequireAnyPermission, type AuthUser } from './auth.js';
-import { closureWindow, lockClinicSettings, requiredEquipment } from './clinic-availability.js';
+import { closureWindow, eligibleProviderGroups, lockClinicSettings, requiredEquipment } from './clinic-availability.js';
 import { audit, location, scope, tenant, transaction } from './db.js';
 import { localStart, publishBoardChange } from './scheduling.js';
 import { date, found, id, parse, required, text } from './validation.js';
@@ -49,6 +49,7 @@ const appointmentTypeFields = z.object({
   requires_technician: z.boolean(), color: z.string().regex(/^#[0-9a-f]{6}$/i),
   is_procedure: z.boolean(), required_room_category: required(60).nullable(),
   required_equipment_ids: z.array(id).max(100), active: z.boolean(),
+  eligible_provider_ids: z.array(id).max(100),
   ...onlineTypeFields,
 });
 const appointmentTypeCreate = appointmentTypeFields.extend({
@@ -59,6 +60,7 @@ const appointmentTypeCreate = appointmentTypeFields.extend({
   is_procedure: appointmentTypeFields.shape.is_procedure.default(false),
   required_room_category: appointmentTypeFields.shape.required_room_category.default(null),
   required_equipment_ids: appointmentTypeFields.shape.required_equipment_ids.default([]),
+  eligible_provider_ids: appointmentTypeFields.shape.eligible_provider_ids.default([]),
   active: appointmentTypeFields.shape.active.default(true),
   is_telemedicine: onlineTypeFields.is_telemedicine.default(false),
   online_bookable: onlineTypeFields.online_bookable.default(false),
@@ -73,6 +75,7 @@ type Resource = z.output<typeof resourceFields>;
 const clinicTypes = `SELECT t.id,t.name,t.duration_minutes,t.provider_role,t.requires_technician,t.color,t.is_procedure,
   t.required_room_category,t.active,${requiredEquipment},t.is_telemedicine,t.online_bookable,t.online_allow_new_clients,
   t.online_lead_time_hours,t.online_max_days_ahead,t.online_deposit_cents,
+  ${eligibleProviderGroups},
   ARRAY(SELECT provider_id FROM scheduling.appointment_type_provider
     WHERE (tenant_id,location_id,type_id)=(t.tenant_id,$2,t.id) ORDER BY provider_id) AS online_provider_ids
   FROM scheduling.appointment_type t WHERE t.tenant_id=$1`;
@@ -120,6 +123,26 @@ async function saveTypeProviders(db: PoolClient, type: AppointmentType) {
     WHERE (tenant_id,location_id,type_id)=($1,$2,$3)`, [...scope, type.id]);
   await db.query(`INSERT INTO scheduling.appointment_type_provider (tenant_id,location_id,type_id,provider_id)
     SELECT $1,$2,$3,provider_id FROM unnest($4::uuid[]) provider_id`, [...scope, type.id, ids]);
+}
+
+async function saveEligibleProviders(db: PoolClient, type: AppointmentType) {
+  const ids = [...new Set(type.eligible_provider_ids.map(value => value.toLowerCase()))];
+  if (ids.length) {
+    const { rows } = await db.query<{ role: string }>(`SELECT role FROM identity.staff
+      WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND role IN ($4,'technician') AND active`,
+    [...scope, ids, type.provider_role]);
+    if (rows.length !== ids.length) throw new BadRequestException('Select active eligible staff with the required provider role or technician role.');
+    if (!rows.some(staff => staff.role === type.provider_role)) {
+      throw new BadRequestException('Select at least one active eligible staff member with the required primary provider role.');
+    }
+    if (type.provider_role === 'technician' && type.requires_technician && rows.length < 2) {
+      throw new BadRequestException('Select at least two distinct active eligible technicians for the primary and assisting roles.');
+    }
+  }
+  await db.query(`DELETE FROM scheduling.appointment_type_eligible_provider
+    WHERE (tenant_id,location_id,type_id)=($1,$2,$3)`, [...scope, type.id]);
+  await db.query(`INSERT INTO scheduling.appointment_type_eligible_provider (tenant_id,location_id,type_id,staff_id)
+    SELECT $1,$2,$3,staff_id FROM unnest($4::uuid[]) staff_id`, [...scope, type.id, ids]);
 }
 
 @Controller('clinic-settings')
@@ -255,6 +278,7 @@ export class ClinicSettingsController {
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, typeValues(input));
       await saveTypeEquipment(db, input, true);
       await saveTypeProviders(db, input);
+      await saveEligibleProviders(db, input);
       await audit(db, user.id, 'clinic.appointment_type.created', location, {
         subjectType: 'location', metadata: { appointment_type_id: input.id },
       });
@@ -278,6 +302,10 @@ export class ClinicSettingsController {
       if (input.required_equipment_ids !== undefined) await saveTypeEquipment(db, next, true);
       if (input.online_provider_ids !== undefined || input.provider_role !== undefined && input.provider_role !== current.provider_role) {
         await saveTypeProviders(db, next);
+      }
+      if (input.eligible_provider_ids !== undefined || next.provider_role !== current.provider_role ||
+          next.provider_role === 'technician' && next.requires_technician && !current.requires_technician) {
+        await saveEligibleProviders(db, next);
       }
       await audit(db, user.id, 'clinic.appointment_type.updated', location, {
         subjectType: 'location', metadata: { appointment_type_id: appointmentTypeId },

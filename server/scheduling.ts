@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { isReversibleAppointmentMove } from '../shared/appointment-undo.js';
 import { recordAttendance } from './attendance.js';
 import { auditPermissionDenied, checkSession, CurrentUser, RequireAnyPermission, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
-import { assignedEquipment, findClinicConflict, lockClinicSettings, requiredEquipment, saveAppointmentEquipment, selectAppointmentResources } from './clinic-availability.js';
+import { assignedEquipment, eligibleProviderGroups, findClinicConflict, lockClinicSettings, requiredEquipment, saveAppointmentEquipment, selectAppointmentResources } from './clinic-availability.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
@@ -266,12 +266,23 @@ export async function findStaffShiftConflict(
   return null;
 }
 
+type EligibleProviderGroups = { eligible_provider_ids: string[]; eligible_primary_provider_ids: string[]; eligible_technician_ids: string[] };
+
+function providerEligibilityError(type: EligibleProviderGroups, providerId: string, technicianId?: string | null) {
+  if (type.eligible_provider_ids.length && !type.eligible_primary_provider_ids.includes(providerId)) {
+    return 'Selected provider is not on the eligible provider list for this appointment type.';
+  }
+  if (technicianId && type.eligible_technician_ids.length && !type.eligible_technician_ids.includes(technicianId)) {
+    return 'Selected assisting technician is not on the eligible provider list for this appointment type.';
+  }
+}
+
 export async function offerOpenedSlot(db: PoolClient, slot: WaitlistSlot, appointmentId: string, actorId: string | null) {
   if (slot.starts_at.getTime() <= Date.now()) return;
-  const { rows: [type] } = await db.query<{
+  const { rows: [type] } = await db.query<EligibleProviderGroups & {
     active: boolean; provider_role: string; requires_technician: boolean;
     required_room_category: string | null; required_equipment_ids: string[];
-  }>(`SELECT active,provider_role,requires_technician,required_room_category,${requiredEquipment}
+  }>(`SELECT active,provider_role,requires_technician,required_room_category,${requiredEquipment},${eligibleProviderGroups}
     FROM scheduling.appointment_type t WHERE tenant_id=$1 AND id=$3`, [...scope, slot.type_id]);
   if (!type || (type.requires_technician && !slot.technician_id) || slot.provider_id === slot.technician_id) return;
   const staffIds = [slot.provider_id, ...(slot.technician_id ? [slot.technician_id] : [])];
@@ -279,6 +290,7 @@ export async function offerOpenedSlot(db: PoolClient, slot: WaitlistSlot, appoin
     SELECT id,name,role FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND active`, [...scope, staffIds]);
   if (staff.length !== staffIds.length || staff.some(member =>
     member.role !== (member.id === slot.provider_id ? type.provider_role : 'technician'))) return;
+  if (providerEligibilityError(type, slot.provider_id, slot.technician_id)) return;
   const offer = await queueWaitlistOffer(db, slot, null, null, async candidate => {
     const currentId = candidate.current_appointment_id ?? undefined;
     if ((!type.active && !currentId) || await findClinicConflict(db, slot.starts_at, candidate.ends_at)
@@ -408,7 +420,7 @@ export async function prepareBooking(db: PoolClient, entry: BookingInput | Booki
   allowClinicOverride = false, preferredRoomId?: string | null) {
   await lockClinicSettings(db);
   const start = 'starts_at' in entry ? entry.starts_at : await localStart(db, entry.date, entry.time);
-  const { rows: [typeRow] } = await db.query<{
+  const { rows: [typeRow] } = await db.query<EligibleProviderGroups & {
     id: string;
     duration_minutes: number;
     provider_role: string;
@@ -419,7 +431,7 @@ export async function prepareBooking(db: PoolClient, entry: BookingInput | Booki
     required_room_category: string | null;
     required_equipment_ids: string[];
   }>(
-    `SELECT id,duration_minutes,provider_role,requires_technician,is_procedure,is_telemedicine,active,required_room_category,${requiredEquipment}
+    `SELECT id,duration_minutes,provider_role,requires_technician,is_procedure,is_telemedicine,active,required_room_category,${requiredEquipment},${eligibleProviderGroups}
       FROM scheduling.appointment_type t WHERE tenant_id=$1 AND id=$3`,
     [...scope, entry.type_id],
   );
@@ -448,6 +460,8 @@ export async function prepareBooking(db: PoolClient, entry: BookingInput | Booki
       throw new BadRequestException('Select an active veterinary technician to assist.');
     }
   }
+  const eligibilityError = providerEligibilityError(apptType, provider.id, tech?.id);
+  if (eligibilityError) throw new BadRequestException(eligibilityError);
   const endsAt = 'starts_at' in entry && entry.ends_at ? entry.ends_at :
     new Date(start.getTime() + (entry.duration_minutes ?? apptType.duration_minutes) * 60000);
   const additionalIds = entry.additional_patient_ids ?? (excludeAppointmentId
@@ -523,7 +537,8 @@ export class SchedulingController {
         scope,
       ),
       pool.query(
-        `SELECT id,name,duration_minutes,provider_role,requires_technician,color,is_procedure,is_telemedicine,required_room_category,${requiredEquipment}
+        `SELECT id,name,duration_minutes,provider_role,requires_technician,color,is_procedure,is_telemedicine,required_room_category,
+          ${requiredEquipment},${eligibleProviderGroups}
           FROM scheduling.appointment_type t WHERE tenant_id=$1 AND active ORDER BY name`,
         scope,
       ),
@@ -789,7 +804,7 @@ export class SchedulingController {
     const input = parse(rescheduling, raw);
     return transaction(async db => {
       await lockClinicSettings(db);
-      const { rows: [existing] } = await db.query<{
+      const { rows: [existing] } = await db.query<EligibleProviderGroups & {
         id: string;
         patient_id: string;
         additional_patient_ids: string[];
@@ -819,7 +834,7 @@ export class SchedulingController {
               AND ap.patient_id<>a.patient_id AND pet.client_id=a.client_id) AS additional_patient_ids,
           (EXTRACT(EPOCH FROM (a.ends_at - a.starts_at)) * 1000)::bigint::text AS duration_ms,
           a.status, a.version, t.provider_role, t.requires_technician,t.is_procedure,
-          a.room_id,t.required_room_category,${requiredEquipment},
+          a.room_id,t.required_room_category,${requiredEquipment},${eligibleProviderGroups},
           to_char(a.drop_off_at AT TIME ZONE l.time_zone,'HH24:MI') AS drop_off_time,
           to_char(a.pick_up_at AT TIME ZONE l.time_zone,'HH24:MI') AS pick_up_time,
           a.pre_op_instructions,a.fasting_hours
@@ -851,6 +866,8 @@ export class SchedulingController {
           throw new BadRequestException('Selected assisting technician is not active.');
         }
       }
+      const eligibilityError = providerEligibilityError(existing, provider.id, tech?.id);
+      if (eligibilityError) throw new BadRequestException(eligibilityError);
       const start = await localStart(db, input.date, input.time);
       const endsAt = new Date(start.getTime() + (input.duration_minutes === undefined
         ? Number(existing.duration_ms) : input.duration_minutes * 60000));

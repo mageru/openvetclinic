@@ -36,8 +36,11 @@ function PatientPicker({ patientId, onChange }: { patientId: string; onChange: (
 const appointmentLabel = (instant: string, clinic: Clinic) =>
   formatDay(instant, clinic.time_zone) + ' at ' + formatTime(instant, clinic);
 const pretty = (status: string) => status.charAt(0).toUpperCase() + status.slice(1).replaceAll('_', ' ');
-const providersFor = (clinic: Clinic, typeId: string) =>
-  clinic.types.find(type => type.id === typeId)?.provider_role === 'technician' ? clinic.technicians : clinic.doctors;
+const providersFor = (clinic: Clinic, typeId: string) => {
+  const type = clinic.types.find(type => type.id === typeId);
+  const providers = type?.provider_role === 'technician' ? clinic.technicians : clinic.doctors;
+  return type?.eligible_provider_ids.length ? providers.filter(provider => type.eligible_primary_provider_ids.includes(provider.id)) : providers;
+};
 
 export function Waitlist({ clinic, user, onChange }: { clinic: Clinic; user?: AuthUser; onChange: () => void }) {
   const [rows, setRows] = useState<WaitlistEntry[]>();
@@ -191,11 +194,14 @@ function AddWaitlist({ clinic, onClose, onSaved }: { clinic: Clinic; onClose: ()
 function OfferSlot({ entry, clinic, onClose, onSaved }: { entry: WaitlistEntry; clinic: Clinic; onClose: () => void; onSaved: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [providerId, setProviderId] = useState(entry.preferred_provider_id ?? '');
+  const providers = providersFor(clinic, entry.type_id)
+    .filter(staff => !entry.preferred_provider_id || staff.id === entry.preferred_provider_id);
+  const [providerId, setProviderId] = useState(providers.some(staff => staff.id === entry.preferred_provider_id) ? entry.preferred_provider_id! : '');
   const [assistantId, setAssistantId] = useState('');
   const type = clinic.types.find(type => type.id === entry.type_id);
   const requiresTechnician = type?.requires_technician;
   const showAssistant = requiresTechnician || type?.provider_role !== 'technician';
+  const eligibleTechnicians = type?.eligible_technician_ids;
   async function submit(event: FormEvent<HTMLFormElement>) {
     const data = formValues(event);
     setBusy(true); setError('');
@@ -215,14 +221,14 @@ function OfferSlot({ entry, clinic, onClose, onSaved }: { entry: WaitlistEntry; 
           setProviderId(next);
           if (next === assistantId) setAssistantId('');
         }}>
-          <option value="">Select a provider</option>{providersFor(clinic, entry.type_id)
-            .filter(staff => !entry.preferred_provider_id || staff.id === entry.preferred_provider_id)
+          <option value="">Select a provider</option>{providers
             .map(staff => <option key={staff.id} value={staff.id}>{staff.name}</option>)}
         </select></label>
         {showAssistant && <label>Assisting technician<select name="technician_id" required={requiresTechnician}
           value={assistantId} onChange={event => setAssistantId(event.target.value)}>
           <option value="">{requiresTechnician ? 'Select a technician' : 'None'}</option>
-          {clinic.technicians.filter(staff => staff.id !== providerId)
+          {clinic.technicians.filter(staff => staff.id !== providerId &&
+            (!eligibleTechnicians?.length || eligibleTechnicians.includes(staff.id)))
             .map(staff => <option key={staff.id} value={staff.id}>{staff.name}</option>)}
         </select></label>}
         <label>Delivery channel<select name="channel">

@@ -183,6 +183,101 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     assert.deepEqual((await db.query(`SELECT action FROM audit.event WHERE subject_id=$1 AND action LIKE 'ar.%' ORDER BY occurred_at`, [client.id])).rows
       .map(row => row.action), ['ar.collections_flag_updated', 'ar.follow_up_logged', 'ar.collections_flag_updated', 'ar.statement_generated', 'ar.statement_emailed']);
 
+    const write = (path, body, status = 201, method = 'POST') => request(path, { cookie: writer, method, body, status });
+    const plans = prefix + '/payment-plans';
+    const fees = prefix + '/late-fees';
+    const policy = 'ar/late-fee-policy';
+    assert.deepEqual((await request(plans, { cookie: vet })).data, []);
+    assert.deepEqual((await request(fees, { cookie: vet })).data, []);
+    assert.equal((await request(policy, { cookie: writer })).data.enabled, false);
+    assert.match((await write(fees, {}, 400)).data.message, /enable a late fee policy/i);
+    const planFields = { title: 'Three installments', invoice_id: current.id, total_minor: 650,
+      installment_count: 3, start_date: '2028-01-31', cadence: 'monthly', notes: 'Agreed by phone' };
+    const foreignInvoice = receivables.clients.find(row => row.id === other.id).open_invoices[0].id;
+    await write(plans, { ...planFields, invoice_id: foreignInvoice }, 400);
+    await write(plans, { ...planFields, total_minor: 2 }, 400);
+    const { data: plan } = await write(plans, planFields);
+    assert.deepEqual(plan.installments.map(row => [row.installment_number, row.due_date, row.amount_minor, row.paid_minor]),
+      [[1, '2028-01-31', '216', '0'], [2, '2028-02-29', '216', '0'], [3, '2028-03-31', '218', '0']]);
+    const arRow = async () => (await age()).clients.find(row => row.id === client.id);
+    assert.equal((await arRow()).active_plan_count, 1);
+    assert.equal((await arRow()).next_installment_due_on, '2028-01-31');
+    const pay = (index, amount, status = 201) => write(`ar/payment-plans/${plan.id}/installments/${plan.installments[index].id}/pay`,
+      { amount_minor: amount, payment_reference: 'Receipt 18' }, status);
+    const partial = await pay(0, 116);
+    assert.equal(partial.data.installments[0].paid_minor, '116');
+    assert.equal(partial.data.installments[0].payment_reference, 'Receipt 18');
+    await pay(0, 101, 400);
+    await pay(0, 100);
+    assert.equal((await arRow()).next_installment_due_on, '2028-02-29');
+    await pay(1, 216);
+    assert.equal((await pay(2, 218)).data.status, 'completed');
+    await pay(2, 1, 400);
+    const { data: secondPlan } = await write(plans, { ...planFields, invoice_id: null, cadence: 'biweekly' });
+    assert.deepEqual(secondPlan.installments.map(row => row.due_date), ['2028-01-31', '2028-02-14', '2028-02-28']);
+    const cancel = 'ar/payment-plans/' + secondPlan.id + '/cancel';
+    assert.equal((await write(cancel, {}, 200, 'PATCH')).data.status, 'canceled');
+    await write(cancel, {}, 400, 'PATCH');
+    assert.equal((await arRow()).active_plan_count, 0);
+    assert.equal((await arRow()).next_installment_due_on, null);
+    assert.equal((await request(plans, { cookie: vet })).data.length, 2);
+    const flatPolicy = { enabled: true, grace_days: 30, fee_type: 'flat', flat_fee_minor: 125, monthly_interest_bps: 0 };
+    await write(policy, { ...flatPolicy, flat_fee_minor: 0 }, 400, 'PUT');
+    assert.equal((await write(policy, flatPolicy, 200, 'PUT')).data.flat_fee_minor, '125');
+    assert.deepEqual((await request(policy, { cookie: writer })).data, { ...flatPolicy, flat_fee_minor: '125' });
+    await write(fees, { invoice_id: current.id }, 400);
+    await write(fees, { invoice_id: foreignInvoice, fee_type: 'flat', amount_minor: 100 }, 400);
+    const oldInvoice = account.open_invoices[0];
+    const { data: fee } = await write(fees, { invoice_id: oldInvoice.id, reason: 'Invoice overdue' });
+    assert.equal(fee.amount_minor, '125');
+    assert.equal(fee.status, 'assessed');
+    assert.ok(fee.assessed_by_name);
+    assert.match((await write(fees, { invoice_id: oldInvoice.id }, 409)).data.message, /current billing period/);
+    const { data: customFee } = await write(fees, { fee_type: 'flat', amount_minor: 80 });
+    assert.equal(customFee.amount_minor, '80');
+    await write(policy, { ...flatPolicy, fee_type: 'percent', monthly_interest_bps: 500 }, 200, 'PUT');
+    const { data: interest } = await write(fees, { invoice_id: account.open_invoices[1].id });
+    assert.equal(interest.amount_minor, '50');
+    assert.equal((await arRow()).late_fees_due_minor, '255');
+    const { data: feePdf } = await request(prefix + '/statement.pdf', { cookie: writer });
+    const { text: feeStatement } = await extractText(Uint8Array.from(feePdf), { mergePages: true });
+    assert.match(feeStatement, /Open late fees and interest: USD 2\.55/);
+    assert.match(feeStatement, /Net amount due: USD 57\.05/);
+    const waive = 'ar/late-fees/' + fee.id + '/waive';
+    await write(waive, { reason: '  ' }, 400);
+    const { data: waived } = await write(waive, { reason: 'Courtesy adjustment' });
+    assert.equal(waived.status, 'waived');
+    assert.equal(waived.waived_by_name, waived.assessed_by_name);
+    assert.ok(waived.waived_at);
+    assert.equal((await arRow()).late_fees_due_minor, '130');
+    await write(waive, { reason: 'Duplicate waiver' }, 400);
+    const payFee = id => 'ar/late-fees/' + id + '/pay';
+    await request(payFee(customFee.id), { cookie: vet, method: 'POST', status: 403 });
+    assert.equal((await write(payFee(customFee.id), {})).data.status, 'paid');
+    assert.equal((await arRow()).late_fees_due_minor, '50');
+    await write(payFee(customFee.id), {}, 400);
+    await write(payFee(fee.id), {}, 400);
+    const feeList = (await request(fees, { cookie: vet })).data;
+    assert.equal(feeList.length, 3);
+    assert.equal(feeList.find(item => item.id === fee.id).waiver_reason, 'Courtesy adjustment');
+    const { data: reassessed } = await write(fees, { invoice_id: oldInvoice.id });
+    assert.equal(reassessed.amount_minor, '50');
+    assert.equal(reassessed.status, 'assessed');
+    const { rows: arAudit } = await db.query(`SELECT action,subject_id,actor_name,reason,metadata FROM audit.event
+      WHERE action =ANY($1::text[]) ORDER BY occurred_at`, [[
+      'ar.late_fee_policy_updated', 'ar.payment_plan_created', 'ar.installment_paid',
+      'ar.payment_plan_canceled', 'ar.late_fee_assessed', 'ar.late_fee_waived', 'ar.late_fee_paid',
+    ]]);
+    assert.equal(arAudit.filter(row => row.action === 'ar.installment_paid').length, 4);
+    assert.equal(arAudit.filter(row => row.action === 'ar.late_fee_policy_updated').length, 2);
+    assert.ok(arAudit.some(row => row.action === 'ar.payment_plan_created' && row.subject_id === plan.id));
+    assert.ok(arAudit.some(row => row.action === 'ar.payment_plan_canceled' && row.subject_id === secondPlan.id));
+    assert.ok(arAudit.some(row => row.action === 'ar.late_fee_assessed' && row.subject_id === interest.id && row.metadata.source === 'policy'));
+    assert.ok(arAudit.some(row => row.action === 'ar.late_fee_waived' && row.subject_id === fee.id &&
+      row.actor_name === waived.waived_by_name && row.reason === 'Courtesy adjustment'));
+    assert.equal(arAudit.filter(row => row.action === 'ar.late_fee_paid' && row.subject_id === customFee.id &&
+      row.metadata.amount_minor === '80').length, 1);
+
     const exportPath = 'reports/accounting/export?format=';
     const range = '&from=' + today + '&to=' + today;
     await request(exportPath + 'quickbooks', { cookie: vet, status: 403 });
