@@ -248,6 +248,22 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       for (let i = 1; i <= 30; i++) await requestCode(`shared-quota-${i}@example.test`);
       await requestCode(first, 'email', 429);
     });
+    await t.test('SMS verification matches a stored primary phone without the +1 prefix', async () => {
+      const localPhone = '(312) 555-0177';
+      const phone = '+13125550177';
+      const client = await staff('clients', 201, { name: 'Local phone household', phone: localPhone });
+      const existingPet = await pet(client.id, 'Oak');
+      await staff('clinic-settings/appointment-types/' + type.id, 200, { online_allow_new_clients: false }, 'PATCH');
+      const sms = await requestCode(phone, 'sms');
+      const data = { ...draft, email: undefined, phone, time: '13:30', pets: [{ name: 'Oak', species: 'Dog' }],
+        verification_id: sms.verification_id, code: sms.dev_code };
+      const duplicate = await staff('clients', 201, { name: 'International phone household', phone });
+      await book(data, 409);
+      await db.query("UPDATE registry.client SET phone='' WHERE id=$1", [duplicate.id]);
+      const booking = await book(data);
+      assert.deepEqual(booking.patients.map(p => p.id), [existingPet.id]);
+      assert.equal((await staff('appointments/' + booking.id)).client_id, client.id);
+    });
   } finally {
     if (db) await db.end();
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }

@@ -140,9 +140,11 @@ async function verifiedGuest(db: PoolClient, input: z.output<typeof guest>) {
 async function guestPets(db: PoolClient, input: z.output<typeof guest>, contact: Contact, allowNew: boolean) {
   const isEmail = contact.contact_channel === 'email';
   const value = isEmail ? contact.contact_value : contact.contact_value.slice(1);
+  const localNumber = !isEmail && /^1\d{10}$/.test(value) ? value.slice(1) : value;
   await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['online-booking-guest:' + contact.contact_value]);
   const { rows: clients } = await db.query<{ id: string }>(`SELECT c.id FROM registry.client c WHERE c.tenant_id=$1
-    AND ${isEmail ? 'lower(c.email)=$2' : 'c.phone_digits=$2'} ORDER BY c.id LIMIT 2 FOR NO KEY UPDATE`, [tenant, value]);
+    AND ${isEmail ? 'lower(c.email)=$2' : 'c.phone_digits IN ($2,$3)'} ORDER BY c.id LIMIT 2 FOR NO KEY UPDATE`,
+  isEmail ? [tenant, value] : [tenant, value, localNumber]);
   if (clients.length > 1) throw new ConflictException('We cannot match your contact details. Please call the clinic to book.');
   let clientId = clients[0]?.id;
   if (!clientId) {
