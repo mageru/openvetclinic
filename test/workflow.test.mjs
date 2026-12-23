@@ -570,10 +570,13 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const slow = await request('appointments', 201, 'POST', { ...booking, patient_id: checkedIn.patient_id, date: nextDay, time: '15:00' });
     const slowPath = 'appointments/' + slow.id;
     const bookedAt = (await request(slowPath)).status_at;
+    const confirmed = await request(slowPath + '/status', 200, 'POST', { version: slow.version, status: 'confirmed' });
+    const confirmedAt = (await request(slowPath)).status_at;
+    assert.ok(Date.parse(confirmedAt) > Date.parse(bookedAt));
     await request(slowPath + '/status', 200, 'POST', {
-      ...checkEarly, version: slow.version, acknowledge_future: true, arrived_at: new Date(Date.parse(bookedAt) - 4 * 60_000).toISOString(),
+      ...checkEarly, version: confirmed.version, acknowledge_future: true, arrived_at: new Date(Date.parse(confirmedAt) - 4 * 60_000).toISOString(),
     });
-    assert.equal((await request(slowPath)).status_at, bookedAt);
+    assert.equal((await request(slowPath)).status_at, confirmedAt);
     const earlyDoctor = await request(earlyPath + '/status', 200, 'POST', { version: earlyArrival.version, status: 'with_doctor' });
     const earlyReady = await request(earlyPath + '/status', 200, 'POST', { version: earlyDoctor.version, status: 'ready_for_checkout' });
     const unsignedPayment = { version: earlyReady.version, method: 'cash', lines: [

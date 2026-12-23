@@ -874,7 +874,7 @@ export class SchedulingController {
         SELECT a.status, a.version, a.patient_id, arrival.checked_in_at::text AS arrived_at,
           (a.starts_at AT TIME ZONE l.time_zone)::date >
             (COALESCE(arrival.checked_in_at,now()) AT TIME ZONE l.time_zone)::date AS future,
-          $4::timestamptz < COALESCE(booking.booked_at - interval '5 minutes', a.starts_at - interval '24 hours')
+          $4::timestamptz < COALESCE(prior.status_at - interval '5 minutes', a.starts_at - interval '24 hours')
             AS arrival_too_early
         FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
         LEFT JOIN LATERAL (
@@ -883,7 +883,10 @@ export class SchedulingController {
             AND t.version=1 AND t.status='booked'
         ) booking ON true
         CROSS JOIN LATERAL (
-          SELECT CASE WHEN $4::timestamptz IS NOT NULL THEN GREATEST($4::timestamptz,booking.booked_at) END AS checked_in_at
+          SELECT GREATEST(booking.booked_at, CASE WHEN a.status='confirmed' THEN a.status_at END) AS status_at
+        ) prior
+        CROSS JOIN LATERAL (
+          SELECT CASE WHEN $4::timestamptz IS NOT NULL THEN GREATEST($4::timestamptz,prior.status_at) END AS checked_in_at
         ) arrival
         WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3 FOR UPDATE OF a`, [...values, submittedArrival]);
       const row = found(result, 'Appointment');
