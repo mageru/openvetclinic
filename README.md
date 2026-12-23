@@ -91,7 +91,7 @@ The [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) also shows t
 ### Checkout & Billing
 Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
 
-![Checkout showing a completed bundle charge and its component quantities](docs/screenshots/checkout.png)
+![Checkout showing completed exam and lab charges with quantities, prices, and providers](docs/screenshots/checkout.png)
 
 ![Checkout receipt showing an itemized invoice and split payments](docs/wiki/images/checkout-ledger.jpg)
 
@@ -114,12 +114,12 @@ Upcoming reserved stays move with an ownership transfer; historical stays keep t
 ### Staff Roster
 Plan weekly shifts, breaks, and time off for doctors, technicians, and kennel staff with daily coverage indicators.
 
-![Weekly staff roster with shift blocks and coverage warnings](docs/screenshots/staff-roster.png)
+![Weekly staff roster with shift blocks and credential expiration alerts](docs/screenshots/staff-roster.png)
 
 ### Clients & Pets
 Open **Client details** to see additional phones, emails, addresses, contact preference, notes, referrals, and household members. Use **Filter by tag…** for client flags and the pet's **More…** menu to merge a duplicate patient, transfer ownership, or review ownership and bereavement history. See the [Clients & pets guide](docs/wiki/Clients-and-Pets.md). Open **Account & Ledger** to review deposits, available credit, and invoices.
 
-![Clients and pets registry with tag filtering, client details, and duplicate merge actions](docs/screenshots/clients-and-pets.png)
+![Clients and pets registry with search, a tag filter, and client cards with their pets](docs/screenshots/clients-and-pets.png)
 
 ![Client account ledger with a deposit, available credit, and an outstanding invoice balance](docs/wiki/images/client-account-ledger.jpg)
 
@@ -160,7 +160,7 @@ When upgrading a demo database with duplicate microchips, the migration clears t
 
 [Download the client portal walkthrough (MP4)](docs/videos/client-portal-walkthrough.mp4?raw=true). The video shows magic-link sign-in, household pets and an upcoming appointment, a signed rabies certificate PDF, invoices and receipts, an appointment request, and a veterinarian approving a prescription refill in the staff queue.
 
-Open **Client portal** from the staff sign-in page. For the local demo without SMTP, enter `olivia@example.test` and open the demo sign-in link. The portal accepts a clinic account’s primary or additional email and household members marked **Primary contact**. Pickup or treatment authorization alone does not grant access. The same email on multiple active households cannot sign in until the clinic resolves the duplicate.
+Open **Client portal** from the staff sign-in page to see household pets, upcoming visits, signed vaccine certificates, invoices and receipts, or to request an appointment or refill. For the local demo without SMTP, enter `olivia@example.test` and open the demo sign-in link. The portal accepts a clinic account’s primary or additional email and household members marked **Primary contact**. Pickup or treatment authorization alone does not grant access. The same email on multiple active households cannot sign in until the clinic resolves the duplicate. See the [client portal guide](docs/wiki/Client-Portal.md) for details and limitations.
 
 For email delivery, configure `REMINDER_SMTP_URL`, `REMINDER_EMAIL_FROM`, and `PORTAL_ORIGIN` (the public HTTPS origin, or loopback HTTP for local testing) on the API. `APPOINTMENT_MESSAGE_ORIGIN` is the fallback. Use `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` on deployed clinics: demo links are for loopback development only.
 
@@ -217,6 +217,10 @@ In **Clients & pets**, open a patient's **Chart → Vaccines & Recalls**. The de
 Under **Reminders & Recalls**, use **Recall rules** to set intervals, notice timing, templates, and channels for catalog items. Recording a vaccination or finalizing checkout with a qualifying catalog charge can create a recall. In **Due recalls & delivery**, review delivery outcomes, process notices on demand, or export pending postcard rows. The standalone reminder worker also processes due email and SMS recalls, using the client's channel opt-ins and SMS block status. Run the API with the same provider settings as the worker if you want on-demand processing to use those providers.
 
 See the [Vaccines and recalls guide](docs/wiki/Vaccines-and-Recalls.md) for setup, delivery stages, and export limits.
+
+## Client outreach
+
+Use **SMS Inbox** to share, assign, and reply to client text threads, and **Surveys** to collect feedback after checkout with a one-time link and an optional Google review prompt. **Marketing** previews and sends email or SMS campaigns segmented by species, open recalls, and visit recency. Marketing consent is separate from reminder consent, and campaigns never send on the basis of a deceased patient. See the [client outreach guide](docs/wiki/Client-Outreach.md).
 
 ## Daily reports
 

@@ -14,6 +14,7 @@ import { missedCharges } from './missed-charges.js';
 import { availableCredit, clientAccountSettings, paymentList, recordPayments } from './payments.js';
 import { createInvoiceRecalls } from './recalls.js';
 import { recordTransition } from './scheduling.js';
+import { emitWebhookEvent } from './webhooks.js';
 import { found, id, noRawCardData, parse, required, text, version } from './validation.js';
 import { wellnessForCheckout } from './wellness.js';
 
@@ -359,6 +360,7 @@ export class VisitsController {
       if (missing.length) await audit(db, user.id, 'invoice.missed_charges_acknowledged', invoice.id,
         { metadata: { source_actions: missing.map(row => row.source_action) } });
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
+      await emitWebhookEvent('invoice.created', { id: invoice.id, visit_id: visit.id }, db);
       await recordPayments(db, user.id, invoice.id, visit.client_id, total, payments);
       await createInvoiceRecalls(db, user.id, visit, appointmentId,
         draft.flatMap(line => [line.item_id, ...(line.price.components?.map(part => part.item_id) ?? [])]));

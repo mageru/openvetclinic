@@ -5,6 +5,7 @@ import { depositMethods, paymentMethods, proportionalTax } from '../shared/billi
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
 import { found, id, noRawCardData, parse, required, text } from './validation.js';
+import { emitWebhookEvent } from './webhooks.js';
 
 const minor = z.number().int().positive().max(10 ** 13);
 const processorRef = noRawCardData(z.string()).refine(
@@ -58,6 +59,7 @@ export async function recordPayments(db: PoolClient, actorId: string, invoiceId:
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,amount_minor,method,payer_name,processor_ref,recorded_at,recorded_by`,
     [...scope, invoiceId, clientId, row.amount_minor, row.method, row.payer_name, row.processor_ref, actorId]);
     await audit(db, actorId, 'payment.recorded', entry.id);
+    await emitWebhookEvent('payment.recorded', { id: entry.id, invoice_id: invoiceId }, db);
     recorded.push(entry);
   }
   return recorded;

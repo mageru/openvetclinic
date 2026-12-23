@@ -2,7 +2,32 @@
 
 With the local server running, see [Swagger UI](http://localhost:3000/api/docs) for the REST route reference. The base URL is `http://localhost:3000/api/v1`. The paths below are relative to that base.
 
-`POST /auth/login` accepts a JSON email and password and sets an HTTP-only `ovc_session` cookie. Keep and send that cookie for protected requests. The API expects same-origin JSON for writes. An unauthenticated request to a protected route returns 401; a signed-in account without the required permission receives 403. `GET /branding` and login are public.
+`POST /auth/login` accepts a JSON email and password and sets an HTTP-only `ovc_session` cookie. Keep and send that cookie for protected staff requests. Staff writes expect same-origin JSON. An unauthenticated request to a protected route returns 401; a signed-in account without the required permission receives 403. `GET /branding` and login are public.
+
+## Public integrations
+
+In **Administration → Integrations**, a staff member with `integrations.manage` can create, rotate, and revoke scoped API keys and manage webhook subscriptions. Copy the raw key or signing secret when it is issued: it is not shown again. Rotating or revoking an API key invalidates the previous value immediately.
+
+Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTTPS. These routes do not accept staff sessions as credentials. Missing, invalid, expired, and revoked keys return 401; valid keys without the requested scope return 403. Authorization decisions for recognized keys are audited.
+
+| Route | Required scope | Behavior |
+| --- | --- | --- |
+| `GET /public/me` | Any valid key | Returns the key's ID, name, prefix, scopes, and expiry. |
+| `GET /public/clients` | `clients:read` | Lists client IDs and primary contact information. |
+| `POST /public/clients` | `clients:write` | Creates a client with JSON `name` and optional `email` and `phone`. |
+| `GET /public/patients` | `patients:read` | Lists patients and their owner IDs. |
+| `GET /public/appointments` | `appointments:read` | Lists clinic-location appointments. |
+| `GET /public/invoices` | `billing:read` | Lists clinic-location invoices. |
+
+List routes return a JSON array sorted by ID, with at most `limit` rows (1–100, default 100). To read the next page, pass the last row's ID as `after`.
+
+### Webhook receivers
+
+Subscriptions send JSON POSTs to HTTPS destinations that resolve to public IP addresses. Redirects are not followed. An event has `id`, `type`, `occurred_at`, and `data`. The headers `X-OVC-Event` and `X-OVC-Event-Id` repeat the type and event ID. Supported operational events are `client.created`, `patient.created`, `appointment.booked`, `appointment.status_changed`, `invoice.created`, and `payment.recorded`. The **Test** action sends a `webhook.test` event to the selected subscription, including a paused one.
+
+`X-OVC-Signature` has the format `t=<Unix seconds>,v1=<hex digest>`. Verify the HMAC-SHA256 over the timestamp, a literal period, and the exact request body bytes (not re-serialized JSON), using the issued signing secret as the key. Compare signatures in constant time and reject stale timestamps. Deduplicate by event ID: retries keep the same ID and body, with a fresh timestamp and signature for each attempt.
+
+A 2xx response completes delivery. Other responses and network failures retry with exponential backoff starting at 30 seconds, up to the subscription's configured retry count. Staff can inspect and retry deliveries in **Delivery logs**; pausing a subscription stops its operational deliveries until it is re-enabled.
 
 ## Reporting
 
@@ -41,6 +66,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Area | Routes |
 | --- | --- |
 | Session | `POST /auth/login`, `GET /auth/me`, `PATCH /auth/preferences`, `POST /auth/logout`, `POST /auth/password` |
+| Client portal | See [Client portal](#client-portal) and [Staff portal request queues](#staff-portal-request-queues) |
 | Workspace search | [`GET /search?q=…`](#workspace-search) |
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) and [species and breeds](#species-and-breeds) |
 | Clinic and scheduling | See [Clinic settings](#clinic-settings), [appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
@@ -66,6 +92,34 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
+
+## Client portal
+
+The portal is independent of staff authentication. Protected portal routes require the `ovc_portal_session` HttpOnly, SameSite=Lax cookie scoped to `/api/v1/portal`; HTTPS sets Secure. A staff `ovc_session` cookie is not a substitute. The API scopes records to the verified household and clinic location, and rechecks contact eligibility when validating the session.
+
+| Method and path | Request and response |
+| --- | --- |
+| `POST /portal/magic-link` | Public. Send `{email}`. Returns `{ok: true}` for a valid email syntax, without reporting whether the address is eligible. An eligible, unambiguous address can receive a single-use link valid for 30 minutes. Local development may also return `dev_token` and `dev_url`. |
+| `POST /portal/verify` | Public. Send `{token}` from the link. Returns a session summary and sets the eight-hour portal cookie. Expired, used or invalidated links return 401. |
+| `GET /portal/me`, `POST /portal/logout` | GET returns the current session summary. POST revokes the current portal session if present, clears the portal cookie, and returns `{ok: true}` without signing out staff. |
+| `GET /portal/summary` | Returns session and clinic details, `client`, `pets`, `appointment_types`, `appointments`, `vaccinations`, `invoices`, `receipts`, `balance_due_minor`, `prescriptions`, `refill_requests`, and `appointment_requests`. |
+| `GET /portal/patients/:patientId/vaccines/:vaccineId/certificate.pdf` | Downloads a signed certificate available to this household. An unavailable certificate returns 404, including a certificate signed before an ownership transfer. |
+| `POST /portal/appointment-requests` | Send `patient_id`, `appointment_type` (active type ID), `preferred_date` (clinic-local today or later), and `reason`. Optional: `preferred_window` (`any`, `morning`, or `afternoon`) and `notes`. Returns a pending `{id, status}`, not a booking. |
+| `POST /portal/refill-requests` | Send `prescription_id` and optional `notes`. Returns pending `{id, status}`. A deceased pet, exhausted refills, or an existing pending request returns 409. |
+| `POST /portal/appointment-requests/:id/cancel`, `POST /portal/refill-requests/:id/cancel` | Cancels a pending request for the household and returns `{id, status}`. A request that is no longer pending returns 409. |
+
+The client's primary and additional account emails qualify, as does a household member's email with the **Primary contact** role. The same email on multiple active client accounts cannot be used to request a link. See [Client portal](Client-Portal) for user steps and [SMTP configuration](Admin-Deployment#configure-email-smtp) for delivery settings.
+
+## Staff portal request queues
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /portal-requests/appointments` | `appointments.read` | Lists pending appointment requests with matching upcoming bookings that are not linked to a different request. |
+| `POST /portal-requests/appointments/:id/decide` | `appointments.book` | Send `status: "scheduled"` with a matching `appointment_id`, or `status: "declined"` without one. Optional `review_notes`. Records an audited decision; it does not create an appointment. |
+| `GET /refill-requests?status=pending` | `clinical.read` | Lists location refill requests, with prescription, client and patient details, remaining refills, and available decision fields. The filter defaults to `pending`; also accepts `approved`, `denied`, `cancelled`, and `all`. |
+| `POST /refill-requests/:id/approve`, `POST /refill-requests/:id/deny` | `clinical.sign` | Send `decision_notes` (optional on approval, required on denial). Returns the updated request decision and records an audit event. Approval validates the living patient, current household and allowance, then reserves one authorized refill. It does not dispense medication. |
+
+Stale decisions, mismatched or already linked appointment bookings, and approvals with no remaining refills return 409.
 
 ## Clinic settings
 
@@ -101,6 +155,25 @@ Booking, recurring booking, and rescheduling accept optional `duration_minutes` 
 An hours or closure conflict returns 409 unless the caller also has `schedules.manage` and supplies a nonempty audited `override_reason`. Staff shift conflicts can use an audited reason without that extra permission. Staff, room, and equipment double-bookings return 409 even with a reason.
 
 Procedure writes accept `drop_off_time` and `pick_up_time` as clinic-local times on the appointment date, `pre_op_instructions` (up to 2,000 characters), and `fasting_hours` (integer 1–72). Drop-off cannot follow the start and pick-up cannot precede the end. Full appointment reads, including `GET /board`, include the stored `drop_off_at` and `pick_up_at` timestamps, local time fields, instructions, fasting hours, and any `series_id` and `occurrence_index`. See [Schedule](Schedule#procedure-windows-and-messages) for template tokens and delivery rules.
+
+## Client outreach
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `POST /appointment-messages/twilio/inbound` | No session; valid Twilio signature required | Accept an inbound SMS for the configured number, deduplicate by provider message ID, and add it to the inbox. STOP blocks the number and clears reminder and marketing SMS consent for matching primary numbers; START only removes the block. |
+| `GET /sms-inbox/threads`, `GET /sms-inbox/threads/:id`, `GET /sms-inbox/staff` | `clients.write` | List threads (filter by `status`, `assigned_staff_id`, or `q`), read a thread and its messages (marks read unless `markRead=false`), or list staff for assignment. |
+| `POST /sms-inbox/threads`, `PATCH /sms-inbox/threads/:id` | `clients.write` | Start a thread with `client_id` and optional `patient_id`, or change links, assignment, or thread status. |
+| `POST /sms-inbox/threads/:id/messages` | `clients.write` | Submit a reply with `body`. Closed threads, blocked numbers, and ineligible linked clients or pets return 409. |
+| `GET /sms-inbox/templates`, `POST /sms-inbox/templates`, `PATCH /sms-inbox/templates/:id`, `DELETE /sms-inbox/templates/:id` | `clients.write` | List, create, edit, or delete reply templates. |
+| `GET /surveys/settings`, `PUT /surveys/settings` | Read: `appointments.book`; write: `reminders.manage` | Read or update invitation text, enabled state, HTTPS review URL, and minimum review rating. |
+| `GET /surveys`, `GET /surveys/encounters`, `GET /surveys/summary` | `appointments.book` | List survey history, search checked-out appointments, or read clinic feedback metrics. |
+| `POST /surveys`, `POST /surveys/:id/revoke` | `appointments.book` | Create a survey for exactly one `appointment_id` or `visit_id`, with optional `channel` (`link`, `email`, or `sms`) and `expires_hours` (1–720), or revoke an active link. |
+| `GET /surveys/:token`, `POST /surveys/:token` | No session; valid signed link required | Render the form or accept one submission with `rating`, optional `nps_score` and `comment`. Unavailable links return 404; invalid form fields return 400 without consuming the link. |
+| `POST /marketing/preview`, `POST /marketing/campaigns` | `reminders.manage` | Preview counts or create a draft for an email or SMS `channel`. `segment_filter` accepts `species`, `has_open_recall`, `visited_within_days`, and `not_visited_in_days`. A draft also includes `name`, `body`, and an email `subject`. |
+| `GET /marketing/campaigns`, `GET /marketing/campaigns/:id`, `POST /marketing/campaigns/:id/send` | `reminders.manage` | List campaigns, view campaign and recipient outcomes, or send/resume a campaign. Record and skip previous outcomes on resume; recheck remaining recipients before delivery. |
+| `GET /marketing/unsubscribe/:token`, `POST /marketing/unsubscribe/:token` | No session; valid signed link required | Display confirmation, then disable marketing email only on submit. |
+
+Client create and update accept separate `marketing_email` and `marketing_sms` consent fields; see [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle).
 
 ## Waitlist and offers
 

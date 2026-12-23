@@ -10,6 +10,8 @@ Choose **New client** or **Edit client** to enter the client's name and primary 
 
 The general contact preference and marketing consent do not control appointment messages. Record appointment email and SMS consent and the appointment message channel separately. Appointment messages use the primary phone or email, not additional or household contacts.
 
+Record [marketing consent](Client-Outreach#segmented-marketing) separately for email and SMS. An email unsubscribe turns off marketing email only. An SMS STOP blocks that number for both appointment and marketing texts.
+
 Under **Household members**, add each person's name and optional phone and email. Assign at least one role: **Primary contact** (`primary`), **Can approve treatment** (`authorized_treatment`), or **Can pick up** (`authorized_pickup`). These labels document the household's arrangements; they do not grant a staff role or automatically approve treatment.
 
 ![Client details showing additional contacts, a mailing address, consent and referral information, and household roles](images/clients-and-pets.jpg)

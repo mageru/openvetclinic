@@ -41,6 +41,7 @@ export const PERMISSIONS = [
   'charges.write',
   'staff.read',
   'staff.manage',
+  'integrations.manage',
   'branding.manage',
   'reminders.manage',
   'audit.read',
@@ -259,6 +260,7 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
     items: [
       { key: 'staff.read', label: 'View staff & roles' },
       { key: 'staff.manage', label: 'Manage staff accounts' },
+      { key: 'integrations.manage', label: 'Manage API keys & webhooks' },
       { key: 'branding.manage', label: 'Customize logo & theme' },
       { key: 'reminders.manage', label: 'Configure appointment reminders' },
       { key: 'audit.read', label: 'Review audit log' },
