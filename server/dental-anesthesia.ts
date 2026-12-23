@@ -5,6 +5,7 @@ import { dentalProcedures, dentalSpecies, dentalSpeciesFor, monitoringFields, te
   type DentalChart, type DentalEntry, type MonitoringField } from '../shared/dental-anesthesia.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
+import { reverseChargeStock } from './inventory.js';
 import { found, id, parse, required, text } from './validation.js';
 
 const chartInput = z.object({ species: z.enum(dentalSpecies), notes: text(4000).default('') });
@@ -16,6 +17,7 @@ const toothInput = z.object({
 const timestamp = z.iso.datetime({ offset: true });
 const drug = z.object({ drug: required(120), dose: required(120), route: required(80), time: timestamp });
 const anesthesiaInput = z.object({
+  expected_updated_at: timestamp.optional(),
   asa_status: z.number().int().min(1).max(5).nullable().default(null),
   pre_med: z.array(drug).max(50).default([]), induction: z.array(drug).max(50).default([]), maintenance: z.array(drug).max(50).default([]),
   airway_notes: text(4000).default(''), fluid_rate_ml_hr: z.number().min(0).max(100000).nullable().default(null),
@@ -29,7 +31,7 @@ const monitoringInput = z.object({
     const schema = z.number().min(0).max(max);
     return [key, (step === 1 ? schema.int() : schema).nullish()];
   })) as Record<MonitoringField, z.ZodOptional<z.ZodNullable<z.ZodNumber>>>,
-  recorded_at: timestamp, plane: text(120).default(''), notes: text(4000).default(''),
+  recorded_at: timestamp.optional(), plane: text(120).default(''), notes: text(4000).default(''),
 }).refine(row => metricKeys.some(key => row[key] != null) || row.plane || row.notes,
   { message: 'Enter at least one vital, plane or monitoring note.' });
 const toothFields = 'id,tooth_number,finding,procedure_code,procedure_label,catalog_item_id,provider_id,notes,recorded_by,recorded_at';
@@ -84,13 +86,14 @@ async function validateClinicalBilling(db: PoolClient, input: { provider_id?: st
 export class DentalAnesthesiaController {
   @RequirePermission('clinical.read')
   @Get('dental')
-  getDental(@Param('appointmentId') rawId: string): Promise<DentalChart> {
+  getDental(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string): Promise<DentalChart> {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
       const visit = await chartVisit(db, appointmentId);
       const header = await chart(db, appointmentId);
       const { rows: entries } = await db.query<DentalEntry>(`SELECT ${toothFields} FROM clinical.dental_tooth_entry
         WHERE ${visitScope} ORDER BY tooth_number,recorded_at,id`, [...scope, appointmentId]);
+      await audit(db, user.id, 'dental.viewed', appointmentId, { subjectType: 'appointment' });
       return { chart: header, species: header?.species ?? dentalSpeciesFor(visit.species), entries, ...await clinicalOptions(db) };
     });
   }
@@ -146,7 +149,7 @@ export class DentalAnesthesiaController {
 
   @RequirePermission('clinical.read')
   @Get('anesthesia')
-  getAnesthesia(@Param('appointmentId') rawId: string) {
+  getAnesthesia(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
       await chartVisit(db, appointmentId);
@@ -154,6 +157,7 @@ export class DentalAnesthesiaController {
         WHERE ${visitScope}`, [...scope, appointmentId]);
       const { rows: monitoring } = await db.query(`SELECT ${logFields} FROM clinical.anesthesia_monitoring
         WHERE ${visitScope} ORDER BY recorded_at,id`, [...scope, appointmentId]);
+      await audit(db, user.id, 'anesthesia.viewed', appointmentId, { subjectType: 'appointment' });
       return { record: record ?? null, monitoring, ...await clinicalOptions(db) };
     });
   }
@@ -165,6 +169,13 @@ export class DentalAnesthesiaController {
     const input = parse(anesthesiaInput, raw);
     return transaction(async db => {
       await chartVisit(db, appointmentId, true);
+      if (input.expected_updated_at) {
+        const { rows: [current] } = await db.query<{ updated_at: Date }>(`SELECT updated_at FROM clinical.anesthesia_record
+          WHERE ${visitScope}`, [...scope, appointmentId]);
+        if (current && current.updated_at.getTime() !== Date.parse(input.expected_updated_at)) {
+          throw new ConflictException('The anesthesia record changed. Reopen it before saving your edits.');
+        }
+      }
       await validateClinicalBilling(db, input);
       const { rows: [row] } = await db.query(`INSERT INTO clinical.anesthesia_record
         (tenant_id,location_id,appointment_id,asa_status,pre_med,induction,maintenance,airway_notes,fluid_rate_ml_hr,
@@ -174,7 +185,8 @@ export class DentalAnesthesiaController {
           asa_status=EXCLUDED.asa_status,pre_med=EXCLUDED.pre_med,induction=EXCLUDED.induction,maintenance=EXCLUDED.maintenance,
           airway_notes=EXCLUDED.airway_notes,fluid_rate_ml_hr=EXCLUDED.fluid_rate_ml_hr,recovery_status=EXCLUDED.recovery_status,
           extubated_at=EXCLUDED.extubated_at,recovery_notes=EXCLUDED.recovery_notes,provider_id=EXCLUDED.provider_id,
-          catalog_item_id=EXCLUDED.catalog_item_id,recorded_by=EXCLUDED.recorded_by,updated_at=now()
+          catalog_item_id=EXCLUDED.catalog_item_id,recorded_by=EXCLUDED.recorded_by,
+          updated_at=GREATEST(clock_timestamp(),date_trunc('milliseconds',anesthesia_record.updated_at)+interval '1 millisecond')
         RETURNING ${recordFields}`, [...scope, appointmentId, input.asa_status, JSON.stringify(input.pre_med),
         JSON.stringify(input.induction), JSON.stringify(input.maintenance), input.airway_notes, input.fluid_rate_ml_hr,
         input.recovery_status, input.extubated_at, input.recovery_notes, input.provider_id, input.catalog_item_id, user.id]);
@@ -195,7 +207,8 @@ export class DentalAnesthesiaController {
       const params = [...scope, appointmentId, input.recorded_at, ...metricKeys.map(key => input[key]), input.plane, input.notes, user.id];
       const { rows: [row] } = await db.query(`INSERT INTO clinical.anesthesia_monitoring
         (tenant_id,location_id,appointment_id,recorded_at,${monitoringColumns},plane,notes,recorded_by)
-        VALUES (${params.map((_, index) => '$' + (index + 1)).join(',')}) RETURNING ${logFields}`, params);
+        VALUES (${params.map((_, index) => index === 3 ? 'COALESCE($4::timestamptz,clock_timestamp())' : '$' + (index + 1)).join(',')})
+        RETURNING ${logFields}`, params);
       await audit(db, user.id, 'anesthesia.monitoring_recorded', row.id);
       return row;
     });
@@ -221,6 +234,16 @@ export class DentalAnesthesiaController {
       await chartVisit(db, appointmentId, true);
       found((await db.query(`DELETE FROM ${table} WHERE ${visitScope} AND id=$4 RETURNING id`,
       [...scope, appointmentId, entryId])).rows[0], 'Chart entry');
+      if (table === 'clinical.dental_tooth_entry') {
+        const reason = 'Dental tooth entry deleted';
+        const { rows } = await db.query<{ id: string }>(`UPDATE billing.charge
+          SET excluded_at=now(),exclusion_reason=$5 WHERE ${visitScope} AND source_action=$4 AND excluded_at IS NULL
+          RETURNING id`, [...scope, appointmentId, entryId, reason]);
+        for (const row of rows) {
+          await reverseChargeStock(db, row.id, user.id, reason);
+          await audit(db, user.id, 'charge.excluded', row.id, { reason });
+        }
+      }
       await audit(db, user.id, action, entryId);
       return { id: entryId };
     });

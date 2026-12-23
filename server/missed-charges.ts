@@ -1,9 +1,13 @@
 import type { PoolClient } from 'pg';
-import type { MissedCharge } from '../shared/billing.js';
+import type { MissedCharge, Price } from '../shared/billing.js';
 import { scope } from './db.js';
 
 export async function missedCharges(db: PoolClient, appointmentId: string) {
-  const { rows } = await db.query<MissedCharge>(`
+  const { rows: [{ charted, active }] } = await db.query<{
+    charted: MissedCharge[];
+    active: { source_action: string | null; item_id: string; quantity: number; price: Price;
+      category: string; code: string; description: string; vaccinations: string[] }[];
+  }>(`
     WITH charted AS (
       SELECT t.id AS source_action, 'dental' AS kind,
         'Tooth ' || t.tooth_number || ' · ' || COALESCE(NULLIF(t.procedure_label,''),NULLIF(t.procedure_code,''),'Dental procedure') AS description,
@@ -20,20 +24,45 @@ export async function missedCharges(db: PoolClient, appointmentId: string) {
       SELECT v.id,'vaccination',v.vaccine_name,v.catalog_item_id,v.administered_by FROM clinical.vaccination v
       WHERE (v.tenant_id,v.location_id,v.appointment_id)=($1,$2,$3)
     ), active AS (
-      SELECT c.id,c.source_action,c.item_id,c.price,i.category,i.code,i.description
+      SELECT c.id,c.source_action,c.item_id,c.quantity,c.price,i.category,i.code,i.description,
+        ARRAY(SELECT v.vaccination_id FROM inventory.vaccination_charge v
+          WHERE (v.tenant_id,v.location_id,v.charge_id)=(c.tenant_id,c.location_id,c.id)) AS vaccinations
       FROM billing.charge c JOIN billing.catalog_item i ON (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.item_id)
       WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3) AND c.excluded_at IS NULL
     )
-    SELECT t.* FROM charted t WHERE NOT EXISTS (
-      SELECT FROM active c WHERE c.source_action=t.source_action OR c.item_id=t.catalog_item_id
-        OR (t.kind='anesthesia' AND (lower(c.category)='anesthesia' OR lower(c.price->>'category')='anesthesia'))
-        OR EXISTS (SELECT FROM jsonb_array_elements(COALESCE(c.price->'components','[]')) p
-          WHERE p->>'item_id'=t.catalog_item_id::text OR (t.kind='anesthesia' AND lower(p->'price'->>'category')='anesthesia'))
-        OR (t.kind='vaccination' AND (
-          (t.catalog_item_id IS NULL AND lower(t.description) IN (lower(c.description),lower(c.code)))
-          OR EXISTS (SELECT FROM inventory.vaccination_charge v
-            WHERE (v.tenant_id,v.location_id,v.vaccination_id,v.charge_id)=($1,$2,t.source_action,c.id))))
-    )
-    ORDER BY t.kind,t.description,t.source_action`, [...scope, appointmentId]);
-  return rows;
+    SELECT COALESCE((SELECT json_agg(charted ORDER BY kind,description,source_action) FROM charted),'[]') AS charted,
+      COALESCE((SELECT json_agg(active ORDER BY id) FROM active),'[]') AS active`, [...scope, appointmentId]);
+  const available = active.map(charge => ({
+    ...charge,
+    components: (charge.price.components ?? []).map(part => ({
+      item: part.item_id, category: part.price.category, perBundle: part.quantity, remaining: part.quantity * charge.quantity,
+    })),
+  }));
+  function take(charge: typeof available[number], item?: string | null) {
+    if (item && item !== charge.item_id) {
+      const part = charge.components.find(component => component.item === item && component.remaining > 0);
+      if (!part) return false;
+      part.remaining--;
+      return true;
+    }
+    if (!charge.quantity || charge.components.some(part => part.remaining < part.perBundle)) return false;
+    charge.quantity--;
+    for (const part of charge.components) part.remaining -= part.perBundle;
+    return true;
+  }
+  const unmatched = charted.filter(treatment => !available.some(charge =>
+    charge.source_action === treatment.source_action && (take(charge, treatment.catalog_item_id) || take(charge))));
+  const unlinked = unmatched.filter(treatment => treatment.kind !== 'vaccination' || !available.some(charge =>
+    charge.vaccinations.includes(treatment.source_action) && take(charge, treatment.catalog_item_id)));
+  const needsFallback = unlinked.filter(treatment => !treatment.catalog_item_id ||
+    !available.some(charge => take(charge, treatment.catalog_item_id)));
+  return needsFallback.filter(treatment => !available.some(charge => {
+    if (treatment.kind === 'anesthesia') {
+      if ([charge.category, charge.price.category].some(category => category?.toLowerCase() === 'anesthesia') && take(charge)) return true;
+      const part = charge.components.find(component => component.category?.toLowerCase() === 'anesthesia' && component.remaining > 0);
+      if (part) return take(charge, part.item);
+    }
+    return treatment.kind === 'vaccination' && !treatment.catalog_item_id
+      && [charge.code, charge.description].some(name => name.toLowerCase() === treatment.description.toLowerCase()) && take(charge);
+  }));
 }

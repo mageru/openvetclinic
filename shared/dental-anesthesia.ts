@@ -72,4 +72,6 @@ export type MonitoringField = keyof typeof monitoringFields;
 export type MonitoringEntry = Record<MonitoringField, number | null> & {
   id: string; recorded_at: string; plane: string; notes: string; recorded_by: string;
 };
-export type AnesthesiaLog = ClinicalBillingOptions & { record: AnesthesiaRecord | null; monitoring: MonitoringEntry[] };
+export type AnesthesiaLog = ClinicalBillingOptions & {
+  record: (AnesthesiaRecord & { updated_at: string }) | null; monitoring: MonitoringEntry[];
+};

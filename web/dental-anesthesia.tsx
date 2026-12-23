@@ -175,7 +175,6 @@ function readDrugs(fields: Record<string, string>, phase: AnesthesiaPhase) {
 export function AnesthesiaWorkspace(props: WorkspaceProps) {
   const { data, error, busy, editable, save } = useClinicalWorkspace<AnesthesiaLog>('anesthesia', props);
   const record = data?.record;
-  const [time, setTime] = useState(() => toInputTime(new Date().toISOString()));
   const clinic = props.clinic;
   return <div className="billing-stack">
     <section className="panel detail-panel">
@@ -183,9 +182,9 @@ export function AnesthesiaWorkspace(props: WorkspaceProps) {
       <div className="detail-form billing-stack">
         <Alert error={error} />
         {!data && !error && <p role="status">Loading anesthesia record…</p>}
-        {data && (editable ? <form className="billing-stack" onSubmit={event => {
+        {data && (editable ? <form key={record?.updated_at ?? 'new'} className="billing-stack" onSubmit={event => {
           const fields = formValues(event);
-          void save('', 'PUT', { asa_status: fields.asa_status ? Number(fields.asa_status) : null,
+          void save('', 'PUT', { asa_status: fields.asa_status ? Number(fields.asa_status) : null, expected_updated_at: record?.updated_at,
             pre_med: readDrugs(fields, 'pre_med'), induction: readDrugs(fields, 'induction'), maintenance: readDrugs(fields, 'maintenance'),
             airway_notes: fields.airway_notes, fluid_rate_ml_hr: fields.fluid_rate_ml_hr ? Number(fields.fluid_rate_ml_hr) : null,
             recovery_status: fields.recovery_status, recovery_notes: fields.recovery_notes,
@@ -231,12 +230,13 @@ export function AnesthesiaWorkspace(props: WorkspaceProps) {
           const form = event.currentTarget;
           const fields = formValues(event);
           void save('/monitoring', 'POST', {
-            recorded_at: new Date(fields.recorded_at).toISOString(), plane: fields.plane, notes: fields.notes,
+            recorded_at: fields.recorded_at ? new Date(fields.recorded_at).toISOString() : undefined, plane: fields.plane, notes: fields.notes,
             ...Object.fromEntries(metricKeys.map(key => [key, fields[key] === '' ? null : Number(fields[key])])),
-          }, () => { form.reset(); setTime(toInputTime(new Date().toISOString())); });
+          }, () => form.reset());
         }}>
           <fieldset className="clinical-fields" disabled={busy}>
-            <label>Observed at (device time)<input name="recorded_at" type="datetime-local" step="1" value={time} required onChange={e => setTime(e.target.value)} /></label>
+            <label>Observed at (device time)<input name="recorded_at" type="datetime-local" step="1" />
+              <small className="muted">Leave blank to use the current time at save.</small></label>
             {metricKeys.map(key => {
               const { label, max, step } = monitoringFields[key];
               return <label key={key}>{label}<input name={key} type="number" min="0" max={max} step={step} /></label>;

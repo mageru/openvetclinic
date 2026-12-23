@@ -90,10 +90,17 @@ test('visit dental and anesthesia charts, missed-charge checkout and provider pr
     const time = '2026-03-01T16:00:00.000Z';
     const drug = { drug: 'Test drug', dose: '1 mL', route: 'IV', time };
     await request(dogs + '/anesthesia', 400, 'PUT', { asa_status: 6 });
-    await request(dogs + '/anesthesia', 200, 'PUT', { asa_status: 2, pre_med: [drug],
+    const anesthesiaInput = { asa_status: 2, pre_med: [drug],
       induction: [{ ...drug, drug: 'Induction drug' }], maintenance: [{ ...drug, drug: 'Maintenance drug' }],
       recovery_status: 'Alert', extubated_at: time, recovery_notes: 'Smooth recovery', fluid_rate_ml_hr: 10,
-      airway_notes: 'Intubated', provider_id: other.id });
+      airway_notes: 'Intubated', provider_id: other.id };
+    await request(dogs + '/anesthesia', 200, 'PUT', anesthesiaInput);
+    const initial = (await request(dogs + '/anesthesia')).data.record;
+    const updated = (await request(dogs + '/anesthesia', 200, 'PUT', {
+      ...anesthesiaInput, expected_updated_at: initial.updated_at, recovery_notes: 'Updated recovery',
+    })).data;
+    assert.notEqual(updated.updated_at, initial.updated_at);
+    await request(dogs + '/anesthesia', 409, 'PUT', { ...anesthesiaInput, expected_updated_at: initial.updated_at });
     await request(dogs + '/anesthesia/monitoring', 400, 'POST', { recorded_at: time, spo2: 101 });
     await request(dogs + '/anesthesia/monitoring', 400, 'POST', { recorded_at: time });
     const later = (await request(dogs + '/anesthesia/monitoring', 201, 'POST', {
@@ -107,10 +114,20 @@ test('visit dental and anesthesia charts, missed-charge checkout and provider pr
     assert.equal(log.record.induction[0].drug, 'Induction drug');
     assert.equal(log.record.maintenance[0].drug, 'Maintenance drug');
     assert.equal(log.record.recovery_status, 'Alert');
+    assert.equal(log.record.recovery_notes, 'Updated recovery');
     assert.equal(log.record.extubated_at, time);
     assert.deepEqual(log.monitoring.map(row => row.id), [first.id, later.id]);
     assert.equal(log.monitoring[0].spo2, 98.5);
     await request(dogs + '/anesthesia/monitoring/' + later.id, 200, 'DELETE');
+    for (const heart_rate of [95, 96]) {
+      const before = Date.now();
+      const current = (await request(dogs + '/anesthesia/monitoring', 201, 'POST', { heart_rate })).data;
+      assert.ok(Date.parse(current.recorded_at) >= before && Date.parse(current.recorded_at) <= Date.now());
+    }
+    const reads = await db.query(`SELECT DISTINCT action FROM audit.event
+      WHERE subject_id=$1 AND subject_type='appointment' AND action IN ('dental.viewed','anesthesia.viewed')
+      ORDER BY action`, [dog.id]);
+    assert.deepEqual(reads.rows.map(row => row.action), ['anesthesia.viewed', 'dental.viewed']);
 
     // Use the seeded clinical visits, independently of scheduling and the wall clock.
     await db.query("UPDATE scheduling.appointment SET status='ready_for_checkout' WHERE id IN ($1,$2)", [dog.id, cat.id]);
@@ -121,7 +138,29 @@ test('visit dental and anesthesia charts, missed-charge checkout and provider pr
     assert.match((await request(dogs + '/checkout', 409, 'POST', checkout)).data.message, /missed charges/);
     const base = { item_id: dentalItem, quantity: 1, level: 'standard' };
     await request(dogs + '/charges', 400, 'POST', { ...base, provider_id: randomUUID() });
+    const secondTooth = (await request(dogs + '/dental/teeth', 201, 'POST', {
+      tooth_number: 108, procedure_code: 'extraction_simple', catalog_item_id: dentalItem,
+    })).data;
+    const linkedToothCharge = (await request(dogs + '/charges', 201, 'POST', { ...base, source_action: tooth.id })).data;
+    const missingDental = async () => (await request(dogs + '/missed-charges')).data
+      .filter(row => row.kind === 'dental').map(row => row.source_action);
+    assert.deepEqual(await missingDental(), [secondTooth.id], 'A source-linked unit must not cover another tooth');
     const dental = (await request(dogs + '/charges', 201, 'POST', base)).data;
+    assert.deepEqual(await missingDental(), [], 'A separate catalog charge covers the second tooth');
+    await request(dogs + '/dental/teeth/' + tooth.id, 200, 'DELETE');
+    const { rows: [excludedToothCharge] } = await db.query('SELECT excluded_at,exclusion_reason FROM billing.charge WHERE id=$1', [linkedToothCharge.id]);
+    assert.ok(excludedToothCharge.excluded_at);
+    assert.equal(excludedToothCharge.exclusion_reason, 'Dental tooth entry deleted');
+    assert.equal((await db.query("SELECT 1 FROM audit.event WHERE action='charge.excluded' AND subject_id=$1", [linkedToothCharge.id])).rowCount, 1);
+    assert.deepEqual((await request(dogs + '/charges')).data.charges.map(row => row.id), [dental.id]);
+    const thirdTooth = (await request(dogs + '/dental/teeth', 201, 'POST', {
+      tooth_number: 110, procedure_label: 'Additional extraction', catalog_item_id: dentalItem,
+    })).data;
+    assert.deepEqual(await missingDental(), [thirdTooth.id], 'One catalog-only unit covers just one tooth');
+    const extraUnits = (await request(dogs + '/charges', 201, 'POST', { ...base, quantity: 2 })).data;
+    assert.deepEqual(await missingDental(), []);
+    await request(dogs + '/charges/' + extraUnits.id + '/exclude', 201, 'POST', { reason: 'Restore one-unit fixture' });
+    await request(dogs + '/dental/teeth/' + thirdTooth.id, 200, 'DELETE');
     assert.equal(dental.provider_id, primary.id);
     await request(dogs + '/charges/' + dental.id, 400, 'PATCH', { provider_id: randomUUID() });
     await request(dogs + '/charges/' + dental.id, 200, 'PATCH', { provider_id: other.id });
