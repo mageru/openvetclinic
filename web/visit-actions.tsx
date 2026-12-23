@@ -103,7 +103,8 @@ function ActionEditor({ kind, data, appointment, endpoint, canBill, close, saved
     try {
       await api(endpoint, 'POST', { kind, catalog_item_id: item?.id, quantity: Number(values.charge_quantity || 1),
         ...(kind === 'vaccine' && { vaccination: { vaccine_name: vaccineName, stock_lot_id: values.stock_lot_id || undefined,
-          lot_number: values.lot_number, dose: values.dose, route: values.route, site: values.site, due_on: values.due_on || undefined } }),
+          lot_number: values.lot_number, dose: values.dose, route: values.route, site: values.site,
+          tag_number: values.tag_number || undefined, due_on: values.due_on || undefined } }),
       });
       saved();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
@@ -125,6 +126,7 @@ function ActionEditor({ kind, data, appointment, endpoint, canBill, close, saved
           <label>Dose<input name="dose" maxLength={60} /></label>
           <label>Route<input name="route" maxLength={60} /></label>
           <label>Site<input name="site" maxLength={60} /></label>
+          <label>Rabies tag<input name="tag_number" maxLength={60} /></label>
           <label>Next due date<input name="due_on" type="date" /></label>
         </div>}
         {item?.track_stock && !availableLots.length && kind === 'vaccine' && <p className="reconnecting">No unexpired stock is available for this vaccine.</p>}

@@ -92,6 +92,17 @@ test('one-step visit actions and clinical alert overrides', { timeout: 45000 }, 
       assert.equal(rows[0].charge_id, row.charge_id);
     });
 
+    await t.test('one-step rabies vaccination passes the tag through to the signed certificate', async () => {
+      await submit(dog, { kind: 'vaccine', vaccination: { vaccine_name: 'Distemper', tag_number: 'R-125' } }, 400);
+      const row = await submit(dog, { kind: 'vaccine', vaccination: { vaccine_name: 'Rabies', tag_number: 'R-125' } });
+      const vaccinePath = 'patients/' + dog.patient_id + '/vaccines/' + row.vaccination_id;
+      await request(vaccinePath + '/sign', 201, 'POST', {});
+      const { rows: [{ rabies_tag, certificate_lines }] } = await db.query(
+        'SELECT rabies_tag,certificate_lines FROM clinical.vaccination WHERE id=$1', [row.vaccination_id]);
+      assert.equal(rabies_tag, 'R-125');
+      assert.ok(certificate_lines.some(line => line.includes('R-125')));
+    });
+
     const rx = { drug: 'Baytril', ingredients: 'enrofloxacin', strength: '20', strength_unit: 'mg/tablet',
       dose: '20', dose_unit: 'mg', route: 'By mouth', frequency: 'Every 24 hours', weight_kg: '4',
       duration_days: 3, quantity: '3', quantity_unit: 'tablets', refills: 0 };
