@@ -351,11 +351,42 @@ erDiagram
     STAFF_SHIFT o|--o{ SHIFT_SWAP_REQUEST : offered_shift
     STAFF_SHIFT o|--o{ SHIFT_SWAP_REQUEST : return_shift
     STAFF ||--o{ TIME_ENTRY : clocks
+    SHIFT_ROTATION_TEMPLATE ||--|{ SHIFT_ROTATION_SLOT : defines
+    LOCATION ||--o{ COVERAGE_RULE : sets
+    LOCATION ||--o{ ON_CALL_ROTATION : defines
+    ON_CALL_ROTATION o|--o{ ON_CALL_ASSIGNMENT : generates
+    STAFF_SHIFT ||--o| ON_CALL_ASSIGNMENT : backs
+    STAFF o|--o{ ON_CALL_ASSIGNMENT : acknowledges
+    STAFF ||--o{ SHIFT_NOTIFICATION : receives
+    STAFF_SHIFT o|--o{ SHIFT_NOTIFICATION : references
 ```
 
 `identity.staff_credential` stores optional issue and expiry dates; the API computes alerts from the location's date. `identity.staff_skill` stores normalized tags. The two `scheduling` request tables retain the decision, reviewer, and note. Approval commits roster changes and appointment review flags together. Swap requests retain original dates and times even if a referenced shift is deleted; a stale shift cannot be approved. The database exclusion constraint prevents overlapping working or on-call shifts for the same staff member.
 
 `scheduling.time_entry` stores one open clock-in per staff member and location, an optional active break timestamp, and accumulated break seconds. Timesheets subtract breaks from elapsed time and group entries by the clinic-local clock-in date. The payroll endpoint audits exports and excludes open entries.
+
+Migration [058](../database/058_staff_rotations_coverage_oncall_notifications.sql) adds `scheduling.shift_rotation_template` and `shift_rotation_slot` for reusable cycles, `coverage_rule` for weekday role and skill thresholds, `on_call_rotation` and `on_call_assignment` for tiered duties, and `shift_notification` for recipient-scoped in-app notices. A rule's skill names match `identity.staff_skill` tags; they are not foreign keys. Coverage evaluates the location's distinct available staff before the staff or role filter is applied. A duty has one backing `staff_shift`; deleting a rotation preserves its assignments, while deleting the shift removes the assignment but preserves notices.
+
+#### Roster changes and personal notices
+
+```mermaid
+sequenceDiagram
+    actor Manager
+    participant API as Staff API
+    participant DB as PostgreSQL
+    actor Staff
+    Manager->>API: Apply rotation or hand off an on-call duty
+    API->>DB: Begin transaction and lock affected staff
+    API->>DB: Check overlaps, write shifts and assignments as applicable
+    API->>DB: Record notices, audit events and appointment review flags
+    API->>DB: Commit
+    API-->>Manager: Return result and flagged appointments
+    Staff->>API: GET /api/v1/my-roster
+    API->>DB: Read shifts, duties and notices for signed-in staff
+    API-->>Staff: Return personal roster and unread count
+    Staff->>API: Acknowledge own duty or mark own notices read
+    API->>DB: Update acknowledgement or read timestamp
+```
 
 ### Implemented scheduling workflows
 
