@@ -234,7 +234,12 @@ function CatalogItemForm({ item, items, clinic, busy, onCancel, onSubmit, onTogg
         <div className="catalog-unit-heading">
           <label htmlFor={unitId}>Dispense unit</label>
           <span className="catalog-unit-help">
-            <button type="button" aria-label="About dispense units" aria-describedby={unitHelpId}>?</button>
+            <button type="button" aria-label="About dispense units" aria-describedby={unitHelpId} onKeyDown={e => {
+              if (e.key !== 'Escape') return;
+              e.preventDefault();
+              e.stopPropagation();
+              e.currentTarget.blur();
+            }}>?</button>
             <span id={unitHelpId} role="tooltip">The unit used to bill clients, such as a visit, test, or dose.
               For tracked products, stock is also counted in this unit. For example, a box can contain 10 doses.</span>
           </span>
