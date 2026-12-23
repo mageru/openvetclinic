@@ -16,6 +16,7 @@ import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
 import { DashboardMetrics, ReportsScreen } from './reports.js';
+import { InventoryScreen, StockReportScreen } from './inventory.js';
 import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { Alert, Icon, RoleBadge, initials } from './ui.js';
@@ -30,6 +31,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
+  ['inventory', 'Inventory', 'board', 'catalog.manage'],
   ['controlled-drugs', 'Controlled drug log', 'shield', 'controlled.read'],
   ['reports', 'Reports', 'receipt'],
   ['team', 'Team & roles', 'shield', 'staff.read'],
@@ -292,7 +294,10 @@ function App() {
             ? <ChartScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'catalog' && (can(user, 'catalog.read') ? <CatalogScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'controlled-drugs' && (can(user, 'controlled.read') ? <ControlledDrugsScreen user={user} clinic={clinic} /> : <AccessDenied />)}
-          {page === 'reports' && (reportKind ? <ReportsScreen key={reportKind} kind={reportKind} clinic={clinic} user={user} /> : <AccessDenied />)}
+          {page === 'inventory' && (can(user, 'catalog.manage') ? <InventoryScreen showReport={can(user, 'reports.financial')} /> : <AccessDenied />)}
+          {page === 'reports' && (id === 'inventory' && can(user, 'reports.financial')
+            ? <StockReportScreen clinic={clinic} showStock={can(user, 'catalog.manage')} />
+            : reportKind ? <ReportsScreen key={reportKind} kind={reportKind} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'reconciliation' && (can(user, 'billing.reconcile') ? <ReconciliationScreen clinic={clinic} /> : <AccessDenied />)}
           {page === 'estimate' && id && (can(user, 'estimate.read') ? <EstimateScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'team' && (can(user, 'staff.read') ? <TeamScreen user={user} onSelfUpdated={() => {

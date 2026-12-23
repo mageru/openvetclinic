@@ -3,12 +3,13 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, scope, tenant, transaction } from './db.js';
+import { lockStock, stockProduct, useStock } from './inventory.js';
 import { certificatePdf } from './pdf.js';
 import { activeRecallRule, createRecall, getRecallPatient } from './recalls.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const vaccination = z.object({
-  appointment_id: id.nullish(), catalog_item_id: id.nullish(),
+  appointment_id: id.nullish(), catalog_item_id: id.nullish(), stock_lot_id: id.nullish(),
   vaccine_name: required(160), antigen: text(100).default(''), manufacturer: text(120).default(''),
   lot_number: text(80).default(''), expiration_date: date.nullish(), dose: text(60).default(''),
   route: text(60).default(''), site: text(60).default(''), administered_on: date, due_on: date.nullish(),
@@ -20,7 +21,7 @@ const isRabies = (name: string, antigen: string) => rabiesWord.test(name + ' ' +
 
 export async function listVaccinations(db: PoolClient, patientId: string) {
   return (await db.query(`
-    SELECT v.id,v.patient_id,v.appointment_id,v.catalog_item_id,v.vaccine_name,v.antigen,v.manufacturer,v.lot_number,
+    SELECT v.id,v.patient_id,v.appointment_id,v.catalog_item_id,v.stock_lot_id,v.vaccine_name,v.antigen,v.manufacturer,v.lot_number,
       v.expiration_date::text,v.dose,v.route,v.site,v.administered_on::text,v.due_on::text,v.rabies_tag,v.notes,
       v.administered_by,a.name AS administered_by_name,v.signed_by,s.name AS signed_by_name,v.signed_at,
       i.code AS catalog_code,i.description AS catalog_name
@@ -68,19 +69,31 @@ export class VaccinesController {
         SELECT id FROM scheduling.appointment WHERE (tenant_id,location_id,id,patient_id)=($1,$2,$3,$4) FOR KEY SHARE`,
       [...scope, v.appointment_id, patientId])).rows[0], 'Patient appointment');
       const { deceased } = await getRecallPatient(db, patientId, true);
-      if (v.catalog_item_id) found((await db.query('SELECT id FROM billing.catalog_item WHERE (tenant_id,location_id,id)=($1,$2,$3)',
-        [...scope, v.catalog_item_id])).rows[0], 'Catalog item');
+      let stockLot;
+      if (v.catalog_item_id) {
+        await lockStock(db);
+        const product = await stockProduct(db, v.catalog_item_id);
+        if (product.track_stock || v.stock_lot_id) {
+          if (!product.track_stock || !v.stock_lot_id) throw new BadRequestException('Select a stock lot for a tracked vaccine.');
+          stockLot = found((await db.query<{ id: string; lot_number: string; expires_on: string | null }>(`
+            SELECT id,lot_number,expires_on::text FROM inventory.lot WHERE (tenant_id,catalog_location_id,item_id,id)=($1,$2,$3,$4)`,
+          [...scope, v.catalog_item_id, v.stock_lot_id])).rows[0], 'Vaccine stock lot');
+        }
+      } else if (v.stock_lot_id) throw new BadRequestException('Select the vaccine catalog item first.');
       const rabies = isRabies(v.vaccine_name, v.antigen);
       if (v.rabies_tag && !rabies) throw new BadRequestException('Enter a rabies tag only for a rabies vaccine.');
       const rule = await activeRecallRule(db, v.catalog_item_id, v.administered_on);
       const dueOn = v.due_on ?? rule?.due_on;
       const { rows: [row] } = await db.query(`
         INSERT INTO clinical.vaccination (tenant_id,location_id,patient_id,appointment_id,catalog_item_id,vaccine_name,
-          antigen,manufacturer,lot_number,expiration_date,dose,route,site,administered_on,due_on,rabies_tag,notes,administered_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-        RETURNING id,patient_id,vaccine_name,antigen,administered_on::text,due_on::text,rabies_tag,signed_at`,
+          antigen,manufacturer,lot_number,expiration_date,dose,route,site,administered_on,due_on,rabies_tag,notes,administered_by,stock_lot_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+        RETURNING id,patient_id,vaccine_name,antigen,administered_on::text,due_on::text,rabies_tag,signed_at,stock_lot_id`,
       [...scope, patientId, v.appointment_id ?? null, v.catalog_item_id ?? null, v.vaccine_name, v.antigen, v.manufacturer,
-        v.lot_number, v.expiration_date ?? null, v.dose, v.route, v.site, v.administered_on, dueOn ?? null, v.rabies_tag, v.notes, user.id]);
+        stockLot?.lot_number ?? v.lot_number, stockLot ? stockLot.expires_on : v.expiration_date ?? null,
+        v.dose, v.route, v.site, v.administered_on, dueOn ?? null, v.rabies_tag, v.notes, user.id, stockLot?.id]);
+      if (stockLot && v.catalog_item_id) await useStock(db, v.catalog_item_id, 1, v.administered_on,
+        { actor: user.id, vaccination: row.id }, stockLot.id);
       if (v.rabies_tag) await db.query(`
         UPDATE registry.patient p SET rabies_tag=$3
         WHERE (p.tenant_id,p.id)=($1,$2) AND NOT EXISTS (

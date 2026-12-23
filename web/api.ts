@@ -289,7 +289,7 @@ export interface Recall {
   status: 'open' | 'completed' | 'dismissed' | 'suppressed'; status_reason: string;
   deliveries: { id: string; stage: Exclude<keyof typeof recallStages, 'upcoming'>; channel: string; status: string; detail: string }[];
 }
-export interface RecallCatalogItem { id: string; code: string; description: string; active: boolean }
+export interface RecallCatalogItem { id: string; code: string; description: string; active: boolean; track_stock: boolean }
 export interface RecallRule {
   id: string; catalog_item_id: string; catalog_code: string; catalog_name: string; name: string; interval_months: number;
   email: boolean; sms: boolean; postcard: boolean; first_notice_days: number; second_notice_days: number;
