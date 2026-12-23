@@ -16,6 +16,8 @@ Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Adm
 
 For inpatient care, open [Inpatient](Inpatient) and choose **Open flowsheet** for a seeded admission. To try a new admission, check a patient in and admit them before checkout. Select **Wall TV view** to see the [read-only board](Status-Board#wall-tv-view).
 
+To try [labs and attachments](Labs-and-Attachments), open the same patient's chart, place a fictional lab order, and enter a result. Assign the order to Alex Rivera to find it in **Lab results** under **My queue**. You can also upload a sample file from the chart or checked-in visit.
+
 To try [Inventory](Inventory), enable **Track inventory** on a demo product in **Price catalog**, then receive a fictional lot before recording the product as completed work. Check **Stock on hand** before and after recording the charge.
 
 The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and the clinic's daily activity at a glance. Different [roles](Roles-and-Permissions) see different actions.

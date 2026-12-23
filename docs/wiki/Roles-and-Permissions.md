@@ -29,3 +29,11 @@ For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and i
 | Record a new client deposit during admission | `clinical.write` and `billing.write` | Admin |
 
 The treatment-order dialog uses `catalog.read` to list catalog items. Opening the linked estimate from the census requires `estimate.read`. Access to the read-only TV view does not grant access to the flowsheet.
+
+For [labs and attachments](Labs-and-Attachments), the existing clinical permissions also apply:
+
+| Permission | Actions | Default roles |
+| --- | --- | --- |
+| `clinical.read` | View lab orders, analyte results, trends, doctor list, and results queue; list, preview, and download attachments | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| `clinical.write` | Create lab orders, update their status, enter results, and log client follow-up after sign-off; upload or delete attachments | Admin, Veterinarian, Veterinary Technician |
+| `clinical.sign` and Admin or Veterinarian role | Sign off on a resulted lab order; granting the permission to another role does not allow sign-off | Admin, Veterinarian |

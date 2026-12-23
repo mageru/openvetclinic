@@ -12,6 +12,7 @@
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
 - [Inpatient](Inpatient)
+- [Labs and attachments](Labs-and-Attachments)
 - [Checkout](Checkout)
 - [Inventory](Inventory)
 - [Team & roles](Team-and-Roles)

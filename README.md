@@ -10,6 +10,7 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
 - **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
+- **Labs & Clinical Attachments** — Record in-house and reference lab orders, flag abnormal and critical analytes, and view numeric trends in the patient chart. Use the **Lab results** queue to review results and log client follow-up after sign-off. Upload, preview, or download images and PDFs up to 4 MB from the chart or visit, with camera capture on supported devices.
 - **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, taxes, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout produces receipts and supports end-of-day reconciliation.
 - **Inventory & Stock Reporting** — Track products by location, lot, and expiry; receive purchase units into dispense units and record reasoned counts, adjustments, and transfers. Catalog entries support barcodes and cost-plus pricing. Review stock value, turnover, expiry, and shrinkage in the [inventory guide](docs/wiki/Inventory.md).
 - **Inpatient Care & Wall TV View** — Admit a checked-in patient to a ward and available cage, optionally link an estimate revision or deposit, and chart care on a clinic-local 24-hour flowsheet with overdue highlights. Completing a catalog-linked treatment records one draft visit charge per slot. Discharge releases the cage and is required before canceling the visit or posting the final invoice. The read-only `#wall` TV board combines visit lanes and the inpatient census, with SSE and a 15-second polling fallback.
@@ -44,6 +45,13 @@ Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a 
 Select a date to review overdue, scheduled, and completed treatment slots. The **Charged** badge identifies a completed slot that added a draft visit charge. See the [inpatient guide](docs/wiki/Inpatient.md).
 
 ![Hourly inpatient flowsheet with overdue highlights and a completed fluid therapy slot marked Charged](docs/screenshots/inpatient-flowsheet.png)
+
+### Lab Results & Attachments
+Review returned results with the assigned doctor's queue, compare individual analyte values over time, and add clinical files to the chart or visit.
+
+![Lab results queue showing assigned orders, pending review and follow-up counts, and high and critical analyte flags](docs/wiki/images/lab-results-queue.png)
+
+The [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) also shows the [trend chart](docs/wiki/images/lab-trends.png) and [attachment upload dialog](docs/wiki/images/clinical-attachments.png).
 
 ### Checkout & Billing
 Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
@@ -118,6 +126,8 @@ Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`. For li
 
 Open a checked-in visit to prepare consent, collect a witnessed in-clinic signature, download its archived PDF, email home care instructions, or assign a staff follow-up. Review example consent language with your clinic before use. Staff can find open and overdue tasks in **Staff tasks**. Authorized staff can use **Export record** in the patient chart to download a date-filtered PDF or JSON for manual sharing.
 
+Exports include structured lab orders and analyte results. Date filters use each result's observation date in the clinic's time zone.
+
 Discharge email is sent from the API using the same SMTP configuration as reminders. For the local Mailpit demo:
 
 ```sh
@@ -127,6 +137,12 @@ REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=care@example.test AP
 If the public origin is configured, each discharge email includes a private, 30-day link to that set of instructions. Without SMTP configured, the instructions can be saved but not emailed. If delivery cannot be confirmed, check with the client before creating a fresh copy to send.
 
 Without provider configuration, each channel logs only a simulation and message ID; simulations are not replayed after switching providers. “Sent” means the provider accepted the message, not that it was delivered. A signed Twilio receipt can mark SMS “Delivered” or “Failed” in appointment history; generic SMTP does not report delivery to the app. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent.
+
+### Lab orders, review, and attachments
+
+In **Patient chart → Labs**, place an in-house or reference lab order (IDEXX, Antech, Zoetis, or a custom provider), assign a doctor, and enter analyte results as they come in. Orders and results are recorded manually; the app does not send orders, import results from lab devices or providers, or create charges for lab orders. Open **Lab results** (`#labs`) to review your assigned orders or switch to **All doctors**. Admins and veterinarians can sign off with `clinical.sign`; users with `clinical.write` can log client follow-up after review. This records contact, not message delivery.
+
+The **Attachments** tab in a visit or patient chart accepts JPEG, PNG, WebP, and PDF. Uploads are checked against the declared MIME type and capped at 4 MB decoded; the server accepts JSON bodies up to 6 MB to accommodate base64. See the [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) for the workflow and the [API reference](docs/wiki/API.md#lab-orders-and-results) for permissions and routes.
 
 ## Daily reports
 
@@ -144,7 +160,7 @@ npm run build
 npm test
 ```
 
-The integration tests use temporary PostgreSQL databases and start isolated APIs on ports 3001 and 3002. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` overrides the first port; the second is one higher. Run `npm run db:migrate` separately to apply migrations without seeding.
+The integration tests use temporary PostgreSQL databases and start isolated APIs on separate ports. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` overrides the base port (default 3001); the labs and attachments suite uses the base plus 14. Run `npm run db:migrate` separately to apply migrations without seeding.
 
 ## Scope and safety
 
