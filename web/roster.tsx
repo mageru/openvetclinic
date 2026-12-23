@@ -3,6 +3,8 @@ import type { FormEvent } from 'react';
 import { api, can, errorText } from './api.js';
 import type { AuthUser, Clinic, RosterResponse, ShiftKind, StaffShift } from './api.js';
 import { Alert, Dialog, Empty, Icon, RoleBadge, formValues } from './ui.js';
+import { CredentialAlerts } from './staff-credentials.js';
+import { addDays, RequestWorkspace, TimeClockWorkspace } from './workforce.js';
 
 const KIND_LABELS: Record<ShiftKind, string> = {
   shift: 'Shift',
@@ -10,12 +12,6 @@ const KIND_LABELS: Record<ShiftKind, string> = {
   time_off: 'Time off',
   on_call: 'On call',
 };
-
-function addDays(isoDate: string, days: number): string {
-  const d = new Date(isoDate + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
 
 function shortDay(isoDate: string): { weekday: string; label: string } {
   const d = new Date(isoDate + 'T00:00:00Z');
@@ -25,6 +21,31 @@ function shortDay(isoDate: string): { weekday: string; label: string } {
 }
 
 export function RosterScreen({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
+  const schedules = can(user, 'schedules.read');
+  const [tab, setTab] = useState<'weekly' | 'time-off-requests' | 'shift-swaps' | 'clock'>(schedules ? 'weekly' : 'clock');
+  const section = schedules ? tab : 'clock';
+  return <>
+    <header className="page-head">
+      <div>
+        <div className="eyebrow">STAFF SCHEDULING</div>
+        <h1>Staff roster</h1>
+        <p>{schedules ? 'Plan coverage, manage schedule requests, and track hours worked.' : 'Clock in, record breaks, and view time worked.'}</p>
+      </div>
+    </header>
+    {schedules && <nav className="filter-pills workforce-nav" aria-label="Staff roster sections">
+      {([['weekly', 'Weekly roster'], ['time-off-requests', 'Time off'], ['shift-swaps', 'Shift swaps'], ['clock', 'Time clock']] as const)
+        .map(([key, label]) => <button key={key} type="button" className={'pill' + (section === key ? ' active' : '')}
+          aria-current={section === key ? 'true' : undefined} onClick={() => setTab(key)}>{label}</button>)}
+    </nav>}
+    {(section === 'weekly' || !schedules) && <CredentialAlerts />}
+    {section === 'weekly' && <WeeklyRoster clinic={clinic} user={user} />}
+    {(section === 'time-off-requests' || section === 'shift-swaps') &&
+      <RequestWorkspace key={section} kind={section} clinic={clinic} user={user} />}
+    {section === 'clock' && <TimeClockWorkspace clinic={clinic} user={user} />}
+  </>;
+}
+
+function WeeklyRoster({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
   const [weekStart, setWeekStart] = useState(clinic.today);
   const [roleFilter, setRoleFilter] = useState<'all' | 'veterinarian' | 'technician' | 'kennel'>('all');
   const [data, setData] = useState<RosterResponse>();
@@ -39,7 +60,7 @@ export function RosterScreen({ clinic, user }: { clinic: Clinic; user: AuthUser 
 
   useEffect(() => {
     let active = true;
-    const query = `staff-shifts?start=${weekStart}&end=${weekEnd}` + (roleFilter === 'all' ? '' : `&role=${roleFilter}`);
+    const query = `staff-shifts?start=${weekStart}&end=${weekEnd}&all_staff=true` + (roleFilter === 'all' ? '' : `&role=${roleFilter}`);
     api<RosterResponse>(query).then(res => {
       if (active) { setData(res); setError(''); }
     }).catch(e => { if (active) setError(errorText(e)); });
@@ -59,26 +80,21 @@ export function RosterScreen({ clinic, user }: { clinic: Clinic; user: AuthUser 
   }
 
   return <>
-    <header className="page-head">
-      <div>
-        <div className="eyebrow">STAFF SCHEDULING</div>
-        <h1>Staff roster</h1>
-        <p>Manage weekly shifts, breaks, and time off for doctors, technicians, and kennel staff.</p>
-      </div>
-      {canManage && <div className="actions">
-        <button type="button" className="btn" onClick={() => setShowTemplate(true)}>
-          <Icon name="calendar" size={16} /> Apply weekday template
-        </button>
-        <button type="button" className="btn primary" onClick={() => setEditing({ date: weekStart })}>
-          <Icon name="plus" size={16} /> Add shift or block
-        </button>
-      </div>}
-    </header>
-
     <Alert error={error} />
     {notice && <p className="reconnecting" role="status">{notice}</p>}
 
     <section className="panel">
+      <div className="panel-head">
+        <div><h2>Weekly roster</h2><p>View scheduled shifts, breaks, and approved time off.</p></div>
+        {canManage && <div className="actions">
+          <button type="button" className="btn" onClick={() => setShowTemplate(true)}>
+            <Icon name="calendar" size={16} /> Apply weekday template
+          </button>
+          <button type="button" className="btn primary" onClick={() => setEditing({ date: weekStart })}>
+            <Icon name="plus" size={16} /> Add shift or block
+          </button>
+        </div>}
+      </div>
       <div className="panel-head roster-head">
         <div className="filter-pills" role="group" aria-label="Filter by staff role">
           {([
@@ -104,7 +120,7 @@ export function RosterScreen({ clinic, user }: { clinic: Clinic; user: AuthUser 
       </div>
 
       {!data && !error && <p className="muted" style={{ padding: '18px 20px' }}>Loading staff roster…</p>}
-      {data && !data.staff.length && <Empty>No active clinical or kennel staff match this filter.</Empty>}
+      {data && !data.staff.length && <Empty>No active staff match this filter.</Empty>}
       {data && data.staff.length > 0 && (
         <div className="table-scroll">
           <table className="roster-table">

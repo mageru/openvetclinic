@@ -22,11 +22,13 @@ import {
   can,
   errorText,
   type AuthUser,
+  type StaffCredentials,
   type StaffMember,
   type StaffSession,
   type TokenInfo,
 } from './api.js';
 import { Alert, Dialog, Icon, RoleBadge, formValues } from './ui.js';
+import { CredentialAlerts, StaffCredentialsDialog } from './staff-credentials.js';
 
 export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpdated?: () => void }) {
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -35,6 +37,9 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
   const [editor, setEditor] = useState<{ mode: 'create' } | { mode: 'edit'; member: StaffMember }>();
   const [action, setAction] = useState<{ kind: 'grants' | 'link' | 'revoke'; member: StaffMember }>();
   const [revision, setRevision] = useState(0);
+  const [credentials, setCredentials] = useState<StaffCredentials>();
+  const [credentialError, setCredentialError] = useState('');
+  const [credentialMember, setCredentialMember] = useState<StaffMember>();
   const canManage = can(user, 'staff.manage');
 
   useEffect(() => {
@@ -42,6 +47,14 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
     api<StaffMember[]>('staff').then(rows => {
       if (current) { setStaff(rows); setError(''); setLoading(false); }
     }).catch(e => { if (current) { setError(errorText(e)); setLoading(false); } });
+    return () => { current = false; };
+  }, [revision]);
+
+  useEffect(() => {
+    let current = true;
+    api<StaffCredentials>('staff-credentials').then(result => {
+      if (current) { setCredentials(result); setCredentialError(''); }
+    }).catch(e => { if (current) setCredentialError(errorText(e)); });
     return () => { current = false; };
   }, [revision]);
 
@@ -57,6 +70,8 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
       </button>}
     </header>
     <Alert error={error} />
+    <Alert error={credentialError} />
+    <CredentialAlerts revision={revision} />
 
     <section className="panel" style={{ marginBottom: 22 }}>
       <div className="panel-head">
@@ -69,7 +84,7 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
         <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>Staff member</th><th>Email</th><th>Role</th><th>Status</th><th>Active sessions</th>{canManage && <th>Actions</th>}</tr>
+              <tr><th>Staff member</th><th>Email</th><th>Role</th><th>Status</th><th>Active sessions</th><th>Credentials &amp; skills</th>{canManage && <th>Actions</th>}</tr>
             </thead>
             <tbody>
               {staff.map(member => {
@@ -84,6 +99,14 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
                     </span>
                   </td>
                   <td>{member.active_session_count}</td>
+                  <td>
+                    {credentials && <>
+                      <button className="btn compact" onClick={() => setCredentialMember(member)}>
+                        {credentials.credentials.filter(c => c.staff_id === member.id).length} credentials<span className="sr-only"> for {member.name}</span>
+                      </button>
+                      <small>{credentials.skills.filter(s => s.staff_id === member.id).map(s => s.skill).join(', ') || 'No skills listed'}</small>
+                    </>}
+                  </td>
                   {canManage && <td>
                     <div className="billing-inline">
                       <button className="btn compact" disabled={lockedForNonAdmin}
@@ -150,6 +173,11 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
         setRevision(v => v + 1);
         if (editedSelf) onSelfUpdated?.();
       }} />}
+    {credentialMember && credentials && <StaffCredentialsDialog
+      member={credentialMember} canManage={canManage}
+      credentials={credentials.credentials.filter(c => c.staff_id === credentialMember.id)}
+      skills={credentials.skills.filter(s => s.staff_id === credentialMember.id).map(s => s.skill)}
+      onClose={() => setCredentialMember(undefined)} onSaved={() => setRevision(v => v + 1)} />}
     {action && (action.kind === 'grants'
       ? <GrantsDialog member={action.member} onClose={() => setAction(undefined)}
         onSaved={() => { setAction(undefined); setRevision(v => v + 1); }} />

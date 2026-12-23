@@ -59,7 +59,7 @@ function dateRange(start: string, end: string): string[] {
   return result;
 }
 
-async function flagAffectedAppointments(
+export async function flagAffectedAppointments(
   db: PoolClient,
   staffId: string,
   staffName: string,
@@ -124,11 +124,13 @@ export class RosterController {
     @Query('end') rawEnd?: string,
     @Query('staff_id') rawStaffId?: string,
     @Query('role') rawRole?: string,
+    @Query('all_staff') rawAllStaff?: string,
   ) {
     const startInput = parse(date.optional(), rawStart);
     const endInput = parse(date.optional(), rawEnd);
     const staffId = rawStaffId ? parse(id, rawStaffId) : null;
     const role = parse(roleQuery, rawRole);
+    const allStaff = parse(z.enum(['true', 'false']).optional(), rawAllStaff) === 'true';
 
     const { rows: [loc] } = await pool.query<{ today: string }>(
       'SELECT (now() AT TIME ZONE time_zone)::date::text AS today FROM identity.location WHERE tenant_id=$1 AND id=$2',
@@ -145,11 +147,11 @@ export class RosterController {
       pool.query<{ id: string; name: string; role: string }>(
         `SELECT id, name, role FROM identity.staff
          WHERE tenant_id=$1 AND location_id=$2 AND active=true
-           AND role IN ('veterinarian', 'technician', 'kennel')
+           AND ($5 OR role IN ('veterinarian', 'technician', 'kennel'))
            AND ($3::text IS NULL OR role=$3::text)
            AND ($4::uuid IS NULL OR id=$4::uuid)
          ORDER BY CASE role WHEN 'veterinarian' THEN 1 WHEN 'technician' THEN 2 ELSE 3 END, name`,
-        [...scope, role ?? null, staffId],
+        [...scope, role ?? null, staffId, allStaff],
       ),
       pool.query<{
         id: string;
@@ -306,8 +308,12 @@ export class RosterController {
         const shiftDate = addDays(input.week_start, offset);
         const { rows: [inserted] } = await db.query<{ id: string }>(`
           INSERT INTO scheduling.staff_shift (tenant_id, location_id, staff_id, shift_date, start_time, end_time, kind, notes)
-          VALUES ($1, $2, $3, $4::date, $5::time, $6::time, 'shift', $7)
-          ON CONFLICT DO NOTHING
+          SELECT $1, $2, $3, $4::date, $5::time, $6::time, 'shift', $7
+          WHERE NOT EXISTS (
+            SELECT 1 FROM scheduling.staff_shift
+            WHERE (tenant_id, location_id, staff_id, shift_date)=($1,$2,$3,$4::date)
+              AND kind IN ('shift', 'on_call') AND start_time < $6::time AND end_time > $5::time
+          )
           RETURNING id`,
           [...scope, staff.id, shiftDate, input.start_time, input.end_time, input.notes]);
         if (inserted) {
