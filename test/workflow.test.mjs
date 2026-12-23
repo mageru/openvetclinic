@@ -547,7 +547,13 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const earlyPath = 'appointments/' + early.id;
     const checkEarly = { version: early.version, status: 'checked_in' };
     assert.match((await request(earlyPath + '/status', 409, 'POST', checkEarly)).message, /Confirm early check-in/);
-    const earlyArrival = await request(earlyPath + '/status', 200, 'POST', { ...checkEarly, acknowledge_future: true });
+    const arrivedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, acknowledge_future: true, arrived_at: 'bad-date' });
+    await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, acknowledge_future: true,
+      arrived_at: new Date(Date.now() + 60_000).toISOString() });
+    await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, status: 'confirmed', arrived_at: arrivedAt });
+    const earlyArrival = await request(earlyPath + '/status', 200, 'POST', { ...checkEarly, acknowledge_future: true, arrived_at: arrivedAt });
+    assert.equal((await request(earlyPath)).status_at, arrivedAt);
     const earlyDoctor = await request(earlyPath + '/status', 200, 'POST', { version: earlyArrival.version, status: 'with_doctor' });
     const earlyReady = await request(earlyPath + '/status', 200, 'POST', { version: earlyDoctor.version, status: 'ready_for_checkout' });
     const unsignedPayment = { version: earlyReady.version, method: 'cash', lines: [

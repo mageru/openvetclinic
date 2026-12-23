@@ -5,7 +5,7 @@ import type { Appointment, AuthUser, SessionInfo } from './api.js';
 type OfflineSession = { user: AuthUser; validUntil: number };
 export type StaffSession = { user: AuthUser; session: SessionInfo };
 type CheckInResult = Pick<Appointment, 'id' | 'status' | 'version'>;
-type CheckInRequest = { id: string; version: number; acknowledgeFuture: boolean };
+type CheckInRequest = { id: string; version: number; acknowledgeFuture: boolean; queuedAt?: string };
 type QueuedCheckIn = CheckInRequest & { error?: string };
 type CheckInState =
   | { phase: 'sending' | 'queued' }
@@ -123,9 +123,9 @@ export function listQueuedCheckIns(storage: Storage, scope: string): QueuedCheck
     .flatMap(key => read<QueuedCheckIn>(storage, key) ?? []);
 }
 
-export function queueOfflineCheckIn(storage: Storage, scope: string, request: CheckInRequest) {
+export function queueOfflineCheckIn(storage: Storage, scope: string, request: CheckInRequest, queuedAt = new Date().toISOString()) {
   const key = queuePrefix(scope) + request.id;
-  if (!storage.getItem(key)) storage.setItem(key, JSON.stringify(request));
+  if (!storage.getItem(key)) storage.setItem(key, JSON.stringify({ ...request, queuedAt }));
 }
 
 export async function flushOfflineCheckInQueue(storage: Storage, scope: string, options: {
@@ -153,7 +153,7 @@ export async function sendCheckIn(user: AuthUser, request: CheckInRequest): Prom
   const path = 'appointments/' + request.id;
   try {
     return await api<CheckInResult>(path + '/status', 'POST', {
-      status: 'checked_in', version: request.version, acknowledge_future: request.acknowledgeFuture,
+      status: 'checked_in', version: request.version, acknowledge_future: request.acknowledgeFuture, arrived_at: request.queuedAt,
     }, { expectedStaff: user.id });
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) {
@@ -232,6 +232,7 @@ export function useOfflineWorkspace(user: AuthUser | null | undefined, offline: 
   async function checkIn(request: CheckInRequest) {
     if (!user || !scope) throw new Error('Sign in to check in a patient.');
     if (submitting.current.has(request.id) || queued.some(item => item.id === request.id)) return 'queued';
+    const requestedAt = new Date().toISOString();
     submitting.current.add(request.id);
     setChanges(current => ({ ...current, [request.id]: { phase: 'sending' } }));
     try {
@@ -240,7 +241,7 @@ export function useOfflineWorkspace(user: AuthUser | null | undefined, offline: 
         catch (e) { if (!(e instanceof ApiNetworkError)) throw e; }
       }
       if (owner.current !== scope || signedOutLocally()) throw new Error('Sign in to check in a patient.');
-      try { queueOfflineCheckIn(localStorage, scope, request); }
+      try { queueOfflineCheckIn(localStorage, scope, request, requestedAt); }
       catch { throw new Error('Check-in could not be saved on this device. Try again once connected.'); }
       if (owner.current === scope) reload();
       return 'queued';

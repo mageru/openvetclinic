@@ -26,6 +26,9 @@ test('offline reads and check-ins persist within their staff scope and recover s
     const scope = staffScope(user);
     const otherScope = staffScope({ ...user, id: 'jamie' });
     const item = (id, version = 2) => ({ id, version, acknowledgeFuture: false });
+    const queuedAt = '2026-01-01T12:00:00.000Z';
+    const queuedItem = (id, version = 2) => ({ ...item(id, version), queuedAt });
+    const queue = (storage, scope, request) => queueOfflineCheckIn(storage, scope, request, queuedAt);
 
     await t.test('a valid session can read its snapshots, including an empty schedule; logout and expiry remove them', sub => {
       sub.mock.method(globalThis, 'fetch', () => { throw new Error('No network read expected'); });
@@ -101,19 +104,19 @@ test('offline reads and check-ins persist within their staff scope and recover s
     await t.test('queue deduplicates without overwriting the acknowledged version, and only reads the signed-in staff scope', () => {
       const storage = new MemoryStorage();
       assert.deepEqual(listQueuedCheckIns(storage, scope), []);
-      queueOfflineCheckIn(storage, scope, item('one'));
-      queueOfflineCheckIn(storage, scope, item('one', 8));
-      queueOfflineCheckIn(storage, otherScope, item('one', 9));
-      assert.deepEqual(listQueuedCheckIns(storage, scope), [item('one')]);
-      assert.deepEqual(listQueuedCheckIns(storage, otherScope), [item('one', 9)]);
+      queue(storage, scope, item('one'));
+      queueOfflineCheckIn(storage, scope, item('one', 8), '2026-01-01T13:00:00.000Z');
+      queue(storage, otherScope, item('one', 9));
+      assert.deepEqual(listQueuedCheckIns(storage, scope), [queuedItem('one')]);
+      assert.deepEqual(listQueuedCheckIns(storage, otherScope), [queuedItem('one', 9)]);
       assert.deepEqual(displayedAppointment({ ...item('one'), status: 'booked', has_visit: false }, { phase: 'queued' }),
         { ...item('one'), status: 'checked_in', has_visit: false });
     });
 
     await t.test('flush leaves conflicts visible, continues with other appointments, and stops on network loss', async () => {
       const storage = new MemoryStorage();
-      for (const id of ['stale', 'synced', 'disconnected', 'untouched']) queueOfflineCheckIn(storage, scope, item(id));
-      queueOfflineCheckIn(storage, otherScope, item('other'));
+      for (const id of ['stale', 'synced', 'disconnected', 'untouched']) queue(storage, scope, item(id));
+      queue(storage, otherScope, item('other'));
       const completed = [];
       await assert.rejects(flushOfflineCheckInQueue(storage, scope, {
         active: () => true,
@@ -127,9 +130,24 @@ test('offline reads and check-ins persist within their staff scope and recover s
       }), ApiNetworkError);
       assert.deepEqual(completed, ['synced']);
       assert.deepEqual(listQueuedCheckIns(storage, scope), [
-        { ...item('stale'), error: 'Appointment changed.' }, item('disconnected'), item('untouched'),
+        { ...queuedItem('stale'), error: 'Appointment changed.' }, queuedItem('disconnected'), queuedItem('untouched'),
       ]);
-      assert.deepEqual(listQueuedCheckIns(storage, otherScope), [item('other')]);
+      assert.deepEqual(listQueuedCheckIns(storage, otherScope), [queuedItem('other')]);
+    });
+
+    await t.test('replay sends the original arrival time even after a retry', async sub => {
+      const storage = new MemoryStorage();
+      queue(storage, scope, item('one'));
+      const results = [];
+      sub.mock.method(globalThis, 'fetch', async (_, { body }) => {
+        assert.equal(JSON.parse(body).arrived_at, queuedAt);
+        return Response.json({ id: 'one', status: 'checked_in', version: 3 });
+      });
+      await flushOfflineCheckInQueue(storage, scope, {
+        active: () => true, send: request => sendCheckIn(user, request), confirmed: result => results.push(result),
+      });
+      assert.equal(results.length, 1);
+      assert.deepEqual(listQueuedCheckIns(storage, scope), []);
     });
 
     await t.test('replay recognizes a previously created visit but does not silently discard a stale booking', async sub => {
