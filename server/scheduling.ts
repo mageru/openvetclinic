@@ -226,15 +226,36 @@ export async function findStaffShiftConflict(
 
 export async function offerOpenedSlot(db: PoolClient, slot: WaitlistSlot, appointmentId: string, actorId: string | null) {
   if (slot.starts_at.getTime() <= Date.now()) return;
-  if (await findClinicConflict(db, slot.starts_at, slot.ends_at)) return;
+  const { rows: [type] } = await db.query<{
+    active: boolean; provider_role: string; requires_technician: boolean;
+    required_room_category: string | null; required_equipment_ids: string[];
+  }>(`SELECT active,provider_role,requires_technician,required_room_category,${requiredEquipment}
+    FROM scheduling.appointment_type t WHERE tenant_id=$1 AND id=$3`, [...scope, slot.type_id]);
+  if (!type || (type.requires_technician && !slot.technician_id) || slot.provider_id === slot.technician_id) return;
   const staffIds = [slot.provider_id, ...(slot.technician_id ? [slot.technician_id] : [])];
-  const { rows: staff } = await db.query<{ id: string; name: string }>(`
-    SELECT id,name FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND active`, [...scope, staffIds]);
-  if (staff.length !== staffIds.length || await hasStaffOverlap(db, staffIds, slot.starts_at, slot.ends_at)) return;
-  for (const member of staff) {
-    if (await findStaffShiftConflict(db, member.id, member.name, slot.starts_at, slot.ends_at)) return;
-  }
-  const offer = await queueWaitlistOffer(db, slot);
+  const { rows: staff } = await db.query<{ id: string; name: string; role: string }>(`
+    SELECT id,name,role FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND active`, [...scope, staffIds]);
+  if (staff.length !== staffIds.length || staff.some(member =>
+    member.role !== (member.id === slot.provider_id ? type.provider_role : 'technician'))) return;
+  const offer = await queueWaitlistOffer(db, slot, null, null, async candidate => {
+    const currentId = candidate.current_appointment_id ?? undefined;
+    if ((!type.active && !currentId) || await findClinicConflict(db, slot.starts_at, candidate.ends_at)
+      || await hasStaffOverlap(db, staffIds, slot.starts_at, candidate.ends_at, currentId)) return false;
+    for (const member of staff) {
+      if (await findStaffShiftConflict(db, member.id, member.name, slot.starts_at, candidate.ends_at)) return false;
+    }
+    try {
+      await selectAppointmentResources(db, {
+        room_id: type.required_room_category ? undefined : candidate.room_id,
+        equipment_ids: currentId ? await assignedEquipment(db, currentId) : undefined,
+      }, type.required_room_category, type.required_equipment_ids, slot.starts_at, candidate.ends_at,
+      currentId, candidate.room_id, false);
+      return true;
+    } catch (error) {
+      if (error instanceof ConflictException) return false;
+      throw error;
+    }
+  });
   if (offer) await audit(db, actorId, 'waitlist.offer.queued', offer.id, {
     subjectType: 'waitlist_offer', metadata: { opened_appointment_id: appointmentId },
   });

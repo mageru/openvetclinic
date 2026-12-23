@@ -49,6 +49,7 @@ export type ResourceSelection = { room_id?: string | null; equipment_ids?: strin
 export async function selectAppointmentResources(
   db: PoolClient, selection: ResourceSelection, requiredRoomCategory: string | null,
   requiredEquipmentIds: string[], startsAt: Date, endsAt: Date, excludeAppointmentId?: string, preferredRoomId?: string | null,
+  lockResources = true,
 ) {
   const roomId = selection.room_id?.toLowerCase();
   const equipmentIds = [...new Set([...requiredEquipmentIds, ...(selection.equipment_ids ?? [])].map(id => id.toLowerCase()))];
@@ -57,7 +58,8 @@ export async function selectAppointmentResources(
     SELECT id,name,kind,category,active FROM scheduling.resource
     WHERE (tenant_id,location_id)=($1,$2)
       AND (id=ANY($3::uuid[]) OR ($4::uuid IS NULL AND kind='room' AND category=$5 AND active))
-    ORDER BY id FOR UPDATE`, [...scope, roomId ? [roomId, ...equipmentIds] : equipmentIds, roomId ?? null, requiredRoomCategory]);
+    ORDER BY id ${lockResources ? 'FOR UPDATE' : ''}`,
+  [...scope, roomId ? [roomId, ...equipmentIds] : equipmentIds, roomId ?? null, requiredRoomCategory]);
   const resources = new Map(rows.map(row => [row.id, row]));
   const explicitRoom = roomId ? resources.get(roomId) : undefined;
   if (roomId && (!explicitRoom?.active || explicitRoom.kind !== 'room' ||

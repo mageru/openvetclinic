@@ -64,6 +64,7 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     });
     const patient = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Juniper', species: 'Dog' });
     const other = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Peach', species: 'Cat' });
+    const third = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Hazel', species: 'Dog' });
     const book = { patient_id: patient.id, provider_id, type_id: 'wellness', date: day, time: '11:00', reason: 'Follow-up' };
     const placeNearNow = async (appointmentId, firstOffset, lastOffset) => {
       const { rowCount } = await db.query(`UPDATE scheduling.appointment a
@@ -116,7 +117,10 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     assert.match(instructions.find(m => m.kind === 'fasting')?.body, /fast for 10 hours/);
 
     assert.deepEqual(await call('waitlist'), []);
-    const laterSeries = await call('appointments/series', 201, 'POST', { ...book, date: addDays(day, 8), frequency: 'weekly', occurrences: 2 });
+    const equipment = (await call('clinic-settings')).resources.find(row => row.name === 'Digital X-Ray');
+    const laterSeries = await call('appointments/series', 201, 'POST', {
+      ...book, date: addDays(day, 8), frequency: 'weekly', occurrences: 2, equipment_ids: [equipment.id],
+    });
     const [later, following] = laterSeries.appointments;
     const opening = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: addDays(day, 1) });
     assert.deepEqual((await call('appointments?patient_id=' + patient.id)).map(row => row.id), [procedure.id, later.id, following.id]);
@@ -126,6 +130,15 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
       patient_id: patient.id, type_id: book.type_id, preferred_provider_id: provider_id, current_appointment_id: later.id,
       earliest_date: addDays(day, 1), latest_date: addDays(day, 8), preferred_time_window: 'morning',
     });
+    const equipmentDay = addDays(day, 4);
+    const equipmentOpening = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: equipmentDay });
+    await call('appointments', 201, 'POST', {
+      ...book, patient_id: third.id, provider_id: clinic.doctors[1].id, date: equipmentDay, equipment_ids: [equipment.id],
+    });
+    await call('appointments/' + equipmentOpening.id + '/status', 200, 'POST', {
+      version: equipmentOpening.version, status: 'cancelled', reason: 'Opening with unavailable equipment',
+    });
+    assert.equal((await call('waitlist'))[0].latest_offer, null);
     const blocked = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: addDays(day, 3) });
     await call('staff-shifts', 201, 'POST', { staff_id: provider_id, shift_date: addDays(day, 3), start_time: '11:00', end_time: '11:30', kind: 'time_off' });
     await call('appointments/' + blocked.id + '/status', 200, 'POST', { version: blocked.version + 1, status: 'cancelled', reason: 'Provider on leave' });
