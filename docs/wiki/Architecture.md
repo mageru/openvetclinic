@@ -2,6 +2,19 @@
 
 The app serves one clinic workspace. NestJS on Node.js serves both the Vite-built React app and the same-origin REST API. React uses hash-based navigation; no separate frontend server is required to run the built application.
 
+```mermaid
+flowchart LR
+    Palette["React command palette"] -->|"Filter permitted commands locally"| Routes["Workspace routes and quick actions"]
+    Palette -->|"Debounced GET /api/v1/search"| Search["NestJS search controller"]
+    Search -->|"Permission-filtered queries"| Records[("PostgreSQL registry and billing")]
+    Theme["React workspace appearance"] <-->|"GET /api/v1/auth/me · PATCH /api/v1/auth/preferences"| Auth["NestJS auth controller"]
+    Auth <--> Staff[("identity.staff.theme_preference")]
+    Theme -->|"data-theme"| CSS["Workspace CSS and clinic branding"]
+```
+
+- **Workspace search:** The palette filters commands in the browser and debounces nonblank record searches by 180 ms, canceling superseded requests. The API uses tenant-scoped registry queries and location-scoped invoices; each group contains at most eight results. Registry search also uses the invoice → visit → appointment relationship to find the billed client by exact invoice number when permitted. See [API](API#workspace-search).
+- **Appearance:** Migration `032_staff_theme_preference.sql` persists the light/dark preference on the staff record. Login and session reads return it. React sets `data-theme` on the root element; dark surface styles preserve the separate clinic branding variables set by `applyBranding()`.
+
 - **Registry:** A patient points to its current client. Profiles store contact arrays, consent and preferences, notes and alerts, referral fields, and tags; household contacts live in `registry.household_member`. PostgreSQL enforces uniqueness for nonempty microchips regardless of lifecycle status; use the review records to investigate disputed values from a legacy database.
 - **Merge and ownership:** Merges relink dependents, snapshot and remove the source, and write audit history in a single transaction. Transfers retain the patient ID and write `registry.ownership_event`. Appointments, boarding reservations, and inpatient admissions have independent tenant-scoped client and patient foreign keys, so earlier records can still point to a former owner. A new inpatient admission requires an appointment for the current owner.
 - **Bereavement:** `registry.patient.status` is `active`, `inactive`, `deceased`, or `transferred`. A check constraint keeps `deceased` in sync and restricts `deceased_on` and `deceased_cause` to deceased patients. Recording a death cancels future booked/confirmed appointments and suppresses pending appointment messages and recall delivery. Staff can log or send a sympathy card through the API; this is separate from the reminder worker.

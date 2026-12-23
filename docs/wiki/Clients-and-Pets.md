@@ -2,6 +2,8 @@
 
 Choose **Clients & pets** in the sidebar. Search by client or pet name, email, phone, microchip, household member contact details, or tag. Use **Filter by tag…** or click a tag badge to show only clients with that exact tag. Check for an existing record before adding another one.
 
+With billing read access, enter an exact invoice number (for example, `123` or `#123`) to find the billed client. An exact invoice match appears before ordinary matches such as phone numbers. To open the invoice itself, use [workspace search](Getting-Started#search-the-workspace) instead.
+
 ## Client profiles and households
 
 Choose **New client** or **Edit client** to enter the client's name and primary phone and email. Under **Contact details, notes & flags**, enter each additional phone, email, mailing address, and tag on its own line. You can also record a preferred contact method, marketing consent, notes, alerts, and the referral source, clinic, and veterinarian. Tags and flags use the same lowercase tags; alerts are separate and appear on the client card. **Client details** shows the saved profile and household.

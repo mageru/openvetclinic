@@ -58,6 +58,7 @@ flowchart LR
 | Path | Contract |
 |---|---|
 | Interactive read | Staff web app requests a patient summary or a calendar window. The API checks scope, fetches a bounded read model, and records an access event for medical-record views. The chart timeline loads separately in pages. |
+| Workspace search | The palette filters permitted commands locally and debounces record lookups through `GET /api/v1/search?q=…`. The API returns at most eight records per result type, filtered by the signed-in staff member's permissions. |
 | Interactive write | The API validates the caller and current record version, executes a domain command, and returns the committed state. On rejection, the UI retains input and explains what to do next. |
 | Long or unreliable work | The API accepts the request and records a job or outbox event. The worker performs the work and publishes a durable result; the UI shows status without holding the original request open. |
 | Vendor callback | Verify the callback, durably record the provider event, and acknowledge it without retrying a vendor call inline. Process duplicates and out-of-order events against the affected aggregate's current state. Acknowledgment means accepted, not applied. |
@@ -141,7 +142,7 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 
 | Owner | Entities and key relationships |
 |---|---|
-| Identity | `tenant` 1:N `location` 1:N `room`/`resource`; `staff` attaches to tenant and location via membership and permission grants; credentials attach to staff |
+| Identity | `tenant` 1:N `location` 1:N `room`/`resource`; `staff` attaches to tenant and location via membership and permission grants; credentials attach to staff. The shipped `identity.staff.theme_preference` is `light` by default and also accepts `dark`. |
 | Registry | `registry.client` stores primary and additional contact details, consent/preferences, notes, alerts, referral information, and tags. `registry.household_member` links named contacts and their roles to a client. `registry.patient.client_id` identifies the current owner; a patient retains identity across transfers. |
 | Scheduling | `shift` references staff/location; `appointment` belongs to a location and client, joins to one or more patients, type, provider and resource reservations; transitions timestamped |
 | Clinical | `visit` references patient and location. The demo stores one versioned SOAP note per visit in `clinical.note` (including vitals and structured exam findings), zero or more `clinical.note_addendum` rows linked to that note, and one `clinical.soap_template` per tenant/location/appointment type. Structured lab orders, analyte results, follow-ups, and attachments use the tables below. Vaccine administration can reference a stock lot. |
@@ -230,7 +231,20 @@ erDiagram
 
 ### Search and reporting
 
-Normalize phones, microchips and invoice identifiers into indexed lookup fields. Use tenant-scoped trigram indexes for partial client/patient names and full-text indexes for supported text searches. Return bounded, permission-filtered results to the Ctrl+K palette (CL-3, UX-18). Use exact identifier matches ahead of fuzzy results.
+The shipped palette (UX-18) filters permitted navigation and quick actions locally. It debounces nonblank `GET /api/v1/search?q=…` requests by 180 ms and cancels superseded requests. The controller queries tenant-scoped registry data and location-scoped invoices and returns separate, bounded groups. Registry lookup (CL-3) reuses invoice-number parsing; with `billing.read`, it follows invoice → visit → appointment to find the billed client, ranking the exact invoice match ahead of other client matches.
+
+```mermaid
+flowchart LR
+    Palette["Command palette (Ctrl+K / Cmd+K)"] -->|"Local filter"| Commands["Permitted screens and quick actions"]
+    Palette -->|"Debounced query"| Search["GET /api/v1/search"]
+    Registry["Clients & pets"] --> Clients["GET /api/v1/clients"]
+    Search -->|"clients.read; Accounting restrictions"| Contacts[("Registry contacts and patients")]
+    Search -->|"billing.read; location scope"| Billing[("Invoices linked to visit and appointment")]
+    Clients -->|"clients.read"| Contacts
+    Clients -->|"billing.read; exact invoice number"| Billing
+```
+
+For search performance, use indexed lookup fields for normalized identifiers, tenant-scoped trigram indexes for partial names, and full-text indexes where appropriate.
 
 Start with reporting views over approved read models; use materialized views for heavier aggregates with explicit freshness timestamps. Keep cash-drawer and payment reconciliation on current transactional data. Export large reports via the worker; if measured report load competes with clinic queries, move latency-tolerant reads to a replica. Benchmark search <300 ms p95, page loads <1.5 s p95 and a 15-provider calendar <1 s at 50 concurrent users with realistic clinic history (NF-2, NF-11).
 
@@ -311,6 +325,18 @@ When staff first set a patient's status to deceased, the registry transaction ca
 ## 6. Staff UX, offline behavior and access
 
 **Clinical safety.** Build shared components for the persistent identity banner, recent patient-switch confirmation and unit-aware input (UX-1–UX-5). Enforce permissions, ranges and alert tiers server-side as well as in the UI; audit overrides with a reason (UX-11–UX-13). Use signed revisions, templates and conflict-aware autosave (MR-2, MR-5). Keep chart tabs pinned by patient ID; never redirect a pending action to the newly selected patient. Show draft/saved/conflict state, keyboard shortcuts and recoverable errors. Test the top ten workflows with representative staff, current Chrome/Edge/Safari and tablets; WCAG 2.1 AA, 44×44 px targets and visual status cues not based on color alone (NF-1, NF-9, NF-10, UX-10, UX-17, UX-19, UX-21).
+
+**Shipped palette and appearance (UX-18, UX-24).** Header **Search** or **Ctrl+K** / **Cmd+K** opens the modal. Arrow keys move through results, Enter activates one, and Escape closes the modal and restores previous focus when its target is still present. Palette navigation uses the workspace confirmation guard for unsaved chart entries. Staff can choose light or dark in the sidebar or palette. Login and `GET /api/v1/auth/me` load the saved preference; `PATCH /api/v1/auth/preferences` updates only the signed-in staff record.
+
+```mermaid
+flowchart LR
+    UI["Staff theme toggle"] -->|"PATCH /api/v1/auth/preferences"| Auth["Auth controller"]
+    Auth -->|"Updates current staff only"| Staff[("identity.staff.theme_preference")]
+    Staff -->|"Read at sign-in and session checks"| Auth
+    Auth -->|"user.themePreference in login and GET /api/v1/auth/me"| UI
+    UI -->|"Root data-theme"| CSS["Light / dark surfaces"]
+    Branding["applyBranding()"] -->|"Clinic brand variables"| CSS
+```
 
 **Shipped SOAP draft recovery (UX-8).** The editor keeps unsynced SOAP and addendum drafts in plaintext browser `localStorage`, keyed by staff account, tenant, location and visit. With browser storage available, edits survive network loss, idle timeout or tab close. The open SOAP editor retries after reconnect; otherwise the same staff account must reopen the visit in the same browser once the server is reachable. A note version mismatch or server-side signature stops autosave and leaves the local text available to copy. Deliberate sign-out clears unsynced drafts for that account. Recovery does not provide offline chart access or offline signing.
 

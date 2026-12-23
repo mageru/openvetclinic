@@ -23,6 +23,16 @@ The role alone does not make a status action available: the current appointment 
 
 Household roles record the client's contacts and authorizations; they are not staff permissions. Sympathy card email also requires a deceased patient and the current owner's email opt-in. See [Clients & pets](Clients-and-Pets).
 
+### Workspace search
+
+The [command palette](Getting-Started#search-the-workspace) only offers screens and quick actions available to the current staff member. Search results do not grant extra access:
+
+- `clients.read` allows client matches and, except for billing-contact-only Accounting users, pet matches. A pet result opens the chart if you have `clinical.read`; otherwise it opens the client's registry record.
+- `billing.read` allows invoice results in the palette and, with `clients.read`, invoice-number lookup in **Clients & pets**. Neither grants billing write access.
+- Accounting users without a patient-registry permission can search primary billing contacts only for client matches. They receive no pet results; their invoice results omit pet names and cannot match on them.
+
+Any signed-in staff member can change their own [appearance preference](Account#appearance), regardless of branding permissions.
+
 [Inventory](Inventory) and stock movements require `catalog.manage` (Admin and Practice Manager by default). The stock report requires `reports.financial`, independently of inventory management. Recording a tracked vaccination and reading its available lots require `clinical.write`; recording or excluding completed charges requires `charges.write`.
 
 For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and its signed addenda, and `clinical.write` permits saving drafts. Signing a note or appending a signed addendum requires both `clinical.write` and `clinical.sign`. Managing location- and visit-type templates requires `clinical.templates.manage` (Admin only by default). No permission allows editing a signed note or addendum.

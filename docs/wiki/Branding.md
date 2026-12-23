@@ -8,3 +8,5 @@ Admins and practice managers can open **Branding** in the sidebar.
 4. Select **Save branding** to apply the changes. To restore the original branding, select **Reset defaults**, then save.
 
 Branding appears in the workspace and on the sign-in screen. Do not upload private information as a logo.
+
+Staff can choose [Dark mode](Account#appearance) for their own workspace without changing the clinic's logo or configured brand colors. The appearance preference does not require branding permissions.

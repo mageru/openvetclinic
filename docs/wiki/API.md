@@ -6,7 +6,8 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 
 | Area | Routes |
 | --- | --- |
-| Session | `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, `POST /auth/password` |
+| Session | `POST /auth/login`, `GET /auth/me`, `PATCH /auth/preferences`, `POST /auth/logout`, `POST /auth/password` |
+| Workspace search | [`GET /search?q=…`](#workspace-search) |
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) |
 | Clinic and scheduling | `GET /clinic`, `GET /appointments?date=YYYY-MM-DD`, `POST /appointments`, `GET /appointments/:appointmentId`, `PATCH /appointments/:appointmentId`, `POST /appointments/:appointmentId/status` |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
@@ -18,11 +19,27 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
 
+## Staff appearance preferences
+
+`POST /auth/login` and `GET /auth/me` include `user.themePreference` (`light` or `dark`; default `light`). Send `PATCH /auth/preferences` with `{"themePreference":"dark"}` or `{"themePreference":"light"}` to update the signed-in staff account. The response echoes the saved preference as `{"themePreference":"dark"}` or `{"themePreference":"light"}`. Invalid values, missing values, and extra fields return 400. This endpoint does not change clinic branding.
+
+## Workspace search
+
+`GET /search?q=…` requires a session. The optional `q` is trimmed and limited to 100 characters; longer terms return 400. Omitted or blank queries return `{"clients":[],"pets":[],"invoices":[]}`. Each array contains at most eight matches; an unavailable category returns an empty array. Text matches are case-insensitive literal substrings, and phone searches compare digits, ignoring common phone punctuation.
+
+| Results | Permission and matched fields | Fields returned |
+| --- | --- | --- |
+| `clients` | `clients.read`: primary name, email and phone, additional emails and phones, tags, and household member name, email and phone | `id`, `name`, `phone`, `email` |
+| `pets` | `clients.read` plus the Accounting restriction below: pet name, microchip, rabies tag, or current owner name | `id`, `client_id`, `name`, `species`, `microchip`, `rabies_tag`, `client_name` |
+| `invoices` | `billing.read`: exact invoice number (optional leading `#`) or UUID, or billed client or pet name from the linked appointment. Invoices are scoped to the clinic location. | `id`, `appointment_id`, `invoice_number`, `client_name`, `pet_name`, `currency`, `total_minor`, `status` |
+
+Accounting staff without any of `appointments.book`, `appointments.read`, `clinical.read`, `boarding.read`, or `clients.write` are limited to billing contacts: client matching uses only the primary name, email and phone, `pets` is empty, and invoice matches exclude pet-name searching and return `pet_name: null`.
+
 ## Clients, households, and patient lifecycle
 
 | Method and path | Permission | Request and response |
 | --- | --- | --- |
-| `GET /clients?q=…&tag=…` | `clients.read` | Both filters are optional. `q` searches client and household contacts, patient name or microchip, and tags; `tag` is an exact lowercase match after normalization. Returns up to 100 clients with profile fields, `household` and `patients` arrays, and client `version`. |
+| `GET /clients?q=…&tag=…&client=…` | `clients.read` | All filters are optional. `q` searches client and household contacts, patient name or microchip, and tags. With `billing.read`, an exact invoice number (optional leading `#`) also matches the billed client at the clinic location and ranks that match first. `tag` is an exact lowercase match after normalization; `client` restricts results to a client UUID. Returns up to 100 clients with profile fields, `household` and `patients` arrays, and client `version`. |
 | `POST /clients`, `PUT /clients/:clientId` | `clients.write` | Create or update the profile described below. PUT requires the current `version`; a stale version returns 409. Both return the saved client and profile. |
 | `POST /clients/:clientId/patients`, `PUT /clients/:clientId/patients/:patientId` | `clients.write` | Create or update demographics (including required `name` and `species`) and lifecycle fields. Returns the saved patient. |
 | `POST /clients/:clientId/merge` | `clients.write` **and** `billing.override` | The path identifies the source client. Send `target_id` (the client to keep) and `reason`; returns `source_id` and `target_id`. |
@@ -33,7 +50,7 @@ Use the current appointment or note version for updates that require it. After a
 
 Client writes require `name` and accept primary `phone` and `email`. The optional profile fields are `additional_phones`, `additional_emails`, `addresses`, and `tags` (arrays of strings); `preferred_contact` (`none`, `phone`, `email`, `sms`, `mail`); `marketing_consent` (boolean); and `notes`, `alerts`, `referral_source`, `referring_clinic`, and `referring_vet` (strings). Tags are lowercased and deduplicated. Opt-ins `reminder_email` and `reminder_sms` and the appointment channel preference `appointment_contact` (`any`, `email`, `sms`) are independent of those profile settings.
 
-For Accounting staff without a patient-registry permission, the list only searches and returns primary billing contacts with empty `patients` arrays; it omits profiles and ignores the tag filter. Kennel staff receive patient demographics without insurance fields.
+For Accounting staff without a patient-registry permission, the list matches primary billing contact details or, with `billing.read`, exact invoice numbers. It returns only billing contacts with empty `patients` arrays, omits profiles, and ignores the tag filter. Kennel staff receive patient demographics without insurance fields.
 
 `household` is an optional array of objects with `name`, optional `phone` and `email`, and a nonempty `roles` array containing `primary`, `authorized_treatment`, and/or `authorized_pickup`. Including the array replaces the household; use `[]` to clear it or omit it to keep it.
 

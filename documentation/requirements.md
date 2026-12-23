@@ -88,7 +88,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 |---|---|---|
 | CL-1 | Client record: names, multiple phones/emails, addresses, preferred contact method, communication consent (SMS/email/marketing), notes, alerts (e.g. "payment required at booking") | P0 |
 | CL-2 | Households: multiple people linked to one account with roles (primary, authorized to approve treatment, authorized to pick up) | P1 |
-| CL-3 | Fast search by client name, phone, pet name, microchip, invoice number | P0 |
+| CL-3 | Fast search by client name, phone, pet name, microchip, or exact invoice number. Invoice lookup in the registry requires billing read access and returns the billed client. | P0 |
 | CL-4 | Account balance, credit, deposits and payment history on the client view | P0 |
 | CL-5 | Merge duplicate clients and patients with audit trail | P1 |
 | CL-6 | Referral source and referring clinic/vet tracking | P1 |
@@ -335,7 +335,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 | ID | Requirement |
 |---|---|
-| UX-18 | A global search / command palette (Ctrl+K) finds clients, pets, invoices and actions. Results match on partial name, phone digits or microchip. |
+| UX-18 | A global search and command palette (header Search, Ctrl+K, or Cmd+K) finds permitted clients, pets, invoices, screens and actions. Match partial names, phone digits, microchips and other supported fields, and exact invoice numbers. Arrow keys move the selection, Enter opens it, and Escape closes the palette and restores focus. |
 | UX-19 | Keyboard shortcuts for all front-desk and charting actions, shown in tooltips. Expert speed and novice discoverability can coexist. |
 | UX-20 | Interactions feel instant: optimistic UI updates and skeleton loaders. Keep to the performance budgets in NF-2. |
 
@@ -346,7 +346,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | UX-21 | Exam-room and treatment-area screens are tablet-first. Touch targets are at least 44×44 px, usable with gloves and one hand, and controls are reachable in landscape and portrait. |
 | UX-22 | The whiteboard/status board is readable from 3 m on a wall TV, with high-contrast large type and auto-refresh with no interaction. |
 | UX-23 | The front-desk layout supports multitasking, such as taking a phone call while checking out another client. Users can park and resume tasks without losing state. |
-| UX-24 | Optional dark mode for overnight and emergency shifts. |
+| UX-24 | Optional dark mode for overnight and emergency shifts. Default to light, save the choice per staff account, and preserve clinic branding in either theme. |
 
 **Error prevention and recovery**
 

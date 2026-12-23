@@ -7,6 +7,8 @@ When the visit is in **Ready to pay**, select **Checkout**. Only staff with bill
 3. Select **Record payment**. If the SOAP note is unsigned, review the warning and choose whether to continue. This records a full payment, not a charge to the client.
 4. Review the paid invoice and receipt. To return to it later, choose **Receipt** on the checked-out visit.
 
+Staff with billing read access can also find an invoice in [workspace search](Getting-Started#search-the-workspace). Enter the exact invoice number with or without `#`, then select the invoice to open that visit's checkout. Finding an invoice does not grant permission to record a payment.
+
 For an [inpatient admission](Inpatient), review the draft visit charges from completed catalog-linked treatments; do not add the same work again. Draft charges do not count toward the 50 custom-line limit. A linked deposit is a reference on the admission, not an automatic payment or credit application. Discharge the patient in **Inpatient** before posting the final invoice; moving the appointment to **Ready to pay** does not discharge the patient or release the cage.
 
 An unsigned SOAP note prompts a reminder but does not block checkout. If the visit has already been paid, open the existing receipt instead of trying to record payment again.

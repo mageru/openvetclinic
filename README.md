@@ -8,7 +8,9 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 
 - **Clinic Overview & Live Status Board** — At-a-glance daily metrics and a real-time patient board (`Expected` → `Checked in` → `In care` → `Ready to pay` → `Checked out`) backed by PostgreSQL `LISTEN/NOTIFY` and Server-Sent Events (SSE), with drag-and-drop and keyboard lane moves, clinical alerts, and conflict handling.
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
-- **Clients & Pets Registry** — Search client and household contacts, patient names and microchips, or filter by client tags. Manage multiple contact details, household authorizations, audited duplicate merges, and ownership transfers that preserve past visits and billing. Bereavement cancels upcoming appointments, suppresses reminders and recalls, and supports optional sympathy cards.
+- **Workspace Search & Command Palette** — Select **Search** or press **Ctrl+K** (**Cmd+K** on Mac) to find permitted clients, pets, invoices, screens, and quick actions. Use the arrow keys and Enter to open a result, or Escape to close and restore focus.
+- **Personal Dark Mode** — Switch to a darker workspace for overnight shifts without changing the clinic's branding. The theme is saved to your staff account.
+- **Clients & Pets Registry** — Search client and household contacts, patient names and microchips, or filter by client tags. Staff with billing read access can also find the billed client by exact invoice number. Manage multiple contact details, household authorizations, audited duplicate merges, and ownership transfers that preserve past visits and billing. Bereavement cancels upcoming appointments, suppresses reminders and recalls, and supports optional sympathy cards.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
 - **Labs & Clinical Attachments** — Record in-house and reference lab orders, flag abnormal and critical analytes, and view numeric trends in the patient chart. Use the **Lab results** queue to review results and log client follow-up after sign-off. Upload, preview, or download images and PDFs up to 4 MB from the chart or visit, with camera capture on supported devices.
 - **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, taxes, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout produces receipts and supports end-of-day reconciliation.
@@ -20,6 +22,16 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across six roles (`Admin`, `Practice Manager`, `Veterinarian (DVM)`, `Veterinary Technician`, `Receptionist / CSR`, and `Kennel / Boarding Staff`), staff account management, and customizable clinic name, tagline, logo, and theme color.
 
 ## Screenshots
+
+### Workspace Search
+Find a pet or invoice from any signed-in workspace screen. See the [workspace search guide](docs/wiki/Getting-Started.md#search-the-workspace) for keyboard controls.
+
+![Command palette showing a pet match and a highlighted invoice result](docs/wiki/images/command-palette.png)
+
+### Dark Mode
+Select **Dark mode** in the sidebar or use the palette to [change your appearance preference](docs/wiki/Account.md#appearance).
+
+![Dark mode clinic overview with custom branding and the sidebar theme toggle](docs/wiki/images/dark-mode.png)
 
 ### Live Status Board
 Track arrivals, active exams, and checkouts across the clinic in real time with drag-and-drop or keyboard moves.
