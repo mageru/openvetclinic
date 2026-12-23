@@ -158,6 +158,8 @@ When upgrading a demo database with duplicate microchips, the migration clears t
 
 ## Client portal
 
+[Download the client portal walkthrough (MP4)](docs/videos/client-portal-walkthrough.mp4?raw=true). The video shows magic-link sign-in, household pets and an upcoming appointment, a signed rabies certificate PDF, invoices and receipts, an appointment request, and a veterinarian approving a prescription refill in the staff queue.
+
 Open **Client portal** from the staff sign-in page. For the local demo without SMTP, enter `olivia@example.test` and open the demo sign-in link. The portal accepts a clinic account’s primary or additional email and household members marked **Primary contact**. Pickup or treatment authorization alone does not grant access. The same email on multiple active households cannot sign in until the clinic resolves the duplicate.
 
 For email delivery, configure `REMINDER_SMTP_URL`, `REMINDER_EMAIL_FROM`, and `PORTAL_ORIGIN` (the public HTTPS origin, or loopback HTTP for local testing) on the API. `APPOINTMENT_MESSAGE_ORIGIN` is the fallback. Use `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` on deployed clinics: demo links are for loopback development only.
