@@ -13,6 +13,7 @@ import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
 import { InpatientScreen } from './inpatient.js';
+import { LabQueueScreen } from './labs.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
@@ -31,6 +32,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['schedule', 'Schedule', 'calendar', 'appointments.read'],
   ['board', 'Status board', 'board', 'appointments.read'],
   ['tasks', 'Staff tasks', 'clock', 'clinical.tasks'],
+  ['labs', 'Lab results', 'board', 'clinical.read'],
   ['roster', 'Staff roster', 'clock', 'schedules.read'],
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
   ['inpatient', 'Inpatient', 'kennel', 'clinical.read'],
@@ -301,6 +303,7 @@ function App() {
             : <AccessDenied />)}
           {page === 'tasks' && (can(user, 'clinical.tasks')
             ? <TaskWorkspace key={id ?? 'queue'} appointmentId={id} standalone today={clinic.today} user={user} onChange={refresh} /> : <AccessDenied />)}
+          {page === 'labs' && (can(user, 'clinical.read') ? <LabQueueScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'roster' && (can(user, 'schedules.read')
             ? <RosterScreen clinic={clinic} user={user} />
             : <AccessDenied />)}

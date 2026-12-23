@@ -6,6 +6,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { Request, Response, NextFunction } from 'express';
 import { fileURLToPath } from 'node:url';
 import { AdminController } from './admin.js';
+import { AttachmentsController } from './attachments.js';
 import { messagePath } from './appointment-message-links.js';
 import { AppointmentMessagesController } from './appointment-messages.js';
 import { AuditController } from './audit.js';
@@ -19,6 +20,7 @@ import { ClinicalTasksController } from './clinical-tasks.js';
 import { ControlledDrugsController } from './controlled-drugs.js';
 import { InventoryController } from './inventory.js';
 import { InpatientController } from './inpatient.js';
+import { LabsController } from './labs.js';
 import { PaymentsController } from './payments.js';
 import { PrescriptionsController } from './prescriptions.js';
 import { RecallRulesController, RecallsController } from './recalls.js';
@@ -34,13 +36,14 @@ import { VisitsController } from './visits.js';
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
     AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, DocumentTemplatesController, ClinicalDocumentsController,
-    ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController, InpatientController],
+    ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
+    InpatientController, LabsController, AttachmentsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}
 
 const app = await NestFactory.create<NestExpressApplication>(AppModule);
-app.useBodyParser('json', { limit: '1mb' });
+app.useBodyParser('json', { limit: '6mb' });
 app.useBodyParser('urlencoded', { limit: '16kb', extended: false });
 const prefix = 'api/v1';
 app.setGlobalPrefix(prefix);
