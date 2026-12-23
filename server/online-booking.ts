@@ -44,7 +44,7 @@ const typeQuery = `SELECT t.id,t.name,t.duration_minutes,t.requires_technician,t
   COALESCE((SELECT json_agg(json_build_object('id',s.id,'name',s.name) ORDER BY s.name,s.id)
     FROM identity.staff s
     WHERE (s.tenant_id,s.location_id)=(t.tenant_id,$2) AND s.active AND s.role=t.provider_role
-      AND (cardinality(${eligibleStaff('primary')})=0 OR s.id=ANY(${eligibleStaff('primary')}))
+      AND (cardinality(${eligibleStaff()})=0 OR s.id=ANY(${eligibleStaff('primary')}))
       AND (NOT EXISTS (SELECT 1 FROM scheduling.appointment_type_provider ap
         WHERE (ap.tenant_id,ap.location_id,ap.type_id)=(t.tenant_id,$2,t.id))
       OR EXISTS (SELECT 1 FROM scheduling.appointment_type_provider ap

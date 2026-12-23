@@ -259,7 +259,8 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
     </fieldset>
     <fieldset className="workflow-fields">
       <legend>Eligible Providers</legend>
-      <p className="muted">Leave a role unchecked to allow any active staff member in that role.</p>
+      <p className="muted">Leave all unchecked to allow any active staff member with the required role. If you select staff,
+        include a primary provider. Assisting technicians are restricted when any technicians are selected.</p>
       <div className="clinic-checks">{staff.filter(person => (person.active && (person.role === role || person.role === 'technician')) ||
         eligibleProviders.includes(person.id)).map(person => <label className="workflow-checkbox" key={person.id}>
         <input type="checkbox" checked={eligibleProviders.includes(person.id)} onChange={event => setEligibleProviders(ids =>

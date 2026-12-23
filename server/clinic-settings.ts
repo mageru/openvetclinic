@@ -2,7 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CurrentUser, RequireAnyPermission, type AuthUser } from './auth.js';
-import { closureWindow, eligibleProviderGroups, eligibleStaff, lockClinicSettings, requiredEquipment } from './clinic-availability.js';
+import { closureWindow, eligibleProviderGroups, lockClinicSettings, requiredEquipment } from './clinic-availability.js';
 import { audit, location, scope, tenant, transaction } from './db.js';
 import { localStart, publishBoardChange } from './scheduling.js';
 import { date, found, id, parse, required, text } from './validation.js';
@@ -75,7 +75,7 @@ type Resource = z.output<typeof resourceFields>;
 const clinicTypes = `SELECT t.id,t.name,t.duration_minutes,t.provider_role,t.requires_technician,t.color,t.is_procedure,
   t.required_room_category,t.active,${requiredEquipment},t.is_telemedicine,t.online_bookable,t.online_allow_new_clients,
   t.online_lead_time_hours,t.online_max_days_ahead,t.online_deposit_cents,
-  ${eligibleStaff()} AS eligible_provider_ids,${eligibleProviderGroups},
+  ${eligibleProviderGroups},
   ARRAY(SELECT provider_id FROM scheduling.appointment_type_provider
     WHERE (tenant_id,location_id,type_id)=(t.tenant_id,$2,t.id) ORDER BY provider_id) AS online_provider_ids
   FROM scheduling.appointment_type t WHERE t.tenant_id=$1`;

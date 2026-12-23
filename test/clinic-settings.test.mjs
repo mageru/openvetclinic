@@ -154,7 +154,7 @@ test('clinic settings, calendar ranges, and resource and closure conflicts', { t
     assert.equal((await call(edit, 200, 'PATCH', reschedule)).provider_id, allowedDoctor.id);
     await call(createType + '/' + restricted.id, 200, 'PATCH', { eligible_provider_ids: [allowedTech.id] });
     assert.deepEqual((await getType()).eligible_provider_ids, [allowedTech.id]);
-    await call('appointments', 201, 'POST', { ...visit, time: '15:00', provider_id: otherDoctor.id });
+    await call('appointments', 400, 'POST', { ...visit, time: '15:00', provider_id: otherDoctor.id });
     await call(createType + '/' + restricted.id, 200, 'PATCH', { eligible_provider_ids: [] });
     assert.deepEqual((await getType()).eligible_provider_ids, []);
     await call('appointments', 201, 'POST', { ...visit, time: '16:00', provider_id: otherDoctor.id, technician_id: otherTech.id });
@@ -172,6 +172,16 @@ test('clinic settings, calendar ranges, and resource and closure conflicts', { t
     await call('appointments/' + bookedTechVisit.id, 400, 'PATCH', {
       date: techVisit.date, time: '17:45', version: bookedTechVisit.version, technician_id: unlistedTech.id,
     });
+    await call(createType + '/' + restricted.id, 200, 'PATCH', { eligible_provider_ids: [allowedDoctor.id], online_bookable: true });
+    assert.deepEqual((await call('online-booking/config')).types.find(row => row.id === restricted.id).providers.map(row => row.id),
+      [allowedDoctor.id]);
+    await db.query("UPDATE identity.staff SET role='receptionist' WHERE id=$1", [allowedDoctor.id]);
+    const changedRole = await getType();
+    assert.deepEqual(changedRole.eligible_provider_ids, [allowedDoctor.id]);
+    assert.deepEqual(changedRole.eligible_primary_provider_ids, []);
+    assert.match((await call('appointments', 400, 'POST', { ...visit, time: '15:00', provider_id: otherDoctor.id })).message,
+      /provider is not on the eligible provider list/);
+    assert.deepEqual((await call('online-booking/config')).types.find(row => row.id === restricted.id).providers, []);
     assert.ok(audit.some(row => row.reason === 'Manager approved' && /Facility inspection/.test(row.metadata.clinic_conflict)));
   } finally {
     if (db) await db.end();

@@ -22,7 +22,7 @@ export function eligibleStaff(role?: 'primary' | 'assisting') {
     ORDER BY e.staff_id)`;
 }
 
-export const eligibleProviderGroups = `${eligibleStaff('primary')} AS eligible_primary_provider_ids,
+export const eligibleProviderGroups = `${eligibleStaff()} AS eligible_provider_ids,${eligibleStaff('primary')} AS eligible_primary_provider_ids,
   ${eligibleStaff('assisting')} AS eligible_technician_ids`;
 
 export async function lockClinicSettings(db: PoolClient, exclusive = false) {

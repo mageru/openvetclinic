@@ -23,8 +23,8 @@ function offerMoveUndo(offer: ReturnType<typeof useOfferUndo>, appointment: Appo
   } });
 }
 
-function eligibleOptions<T extends { id: string }>(options: T[], ids?: string[]) {
-  return ids?.length ? options.filter(option => ids.includes(option.id)) : options;
+function eligibleOptions<T extends { id: string }>(options: T[], ids?: string[], restricted = Boolean(ids?.length)) {
+  return restricted ? options.filter(option => ids?.includes(option.id)) : options;
 }
 
 const locationLabel: Partial<Record<Status, string>> = {
@@ -960,7 +960,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const rescheduleRequiresTech = rescheduleType?.requires_technician ?? reschedule?.requires_technician;
   const isRescheduleProcedure = rescheduleType?.is_procedure ?? reschedule?.is_procedure;
   const eligibleProviders = eligibleOptions(rescheduleRole === 'technician' ? clinic.technicians : clinic.doctors,
-    rescheduleType?.eligible_primary_provider_ids);
+    rescheduleType?.eligible_primary_provider_ids, Boolean(rescheduleType?.eligible_provider_ids.length));
   const eligibleTechnicians = eligibleOptions(clinic.technicians, rescheduleType?.eligible_technician_ids);
   const canCancelSeries = canStatus && !!a.series_id && (a.status === 'booked' || a.status === 'confirmed');
   const canSendIntake = !primaryAction && canBook && !['cancelled', 'no_show'].includes(a.status);
@@ -1083,7 +1083,8 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
   const types = settings?.appointment_types.filter(t => t.active) ?? clinic.types;
   const selectedType = types.find(t => t.id === typeId);
   const isTechLead = selectedType?.provider_role === 'technician';
-  const primaryOptions = eligibleOptions(isTechLead ? clinic.technicians : clinic.doctors, selectedType?.eligible_primary_provider_ids);
+  const primaryOptions = eligibleOptions(isTechLead ? clinic.technicians : clinic.doctors, selectedType?.eligible_primary_provider_ids,
+    Boolean(selectedType?.eligible_provider_ids.length));
   const technicianOptions = eligibleOptions(clinic.technicians, selectedType?.eligible_technician_ids);
   const canOverrideClinicHours = can(user, 'schedules.manage');
 

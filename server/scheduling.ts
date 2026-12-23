@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { isReversibleAppointmentMove } from '../shared/appointment-undo.js';
 import { recordAttendance } from './attendance.js';
 import { auditPermissionDenied, checkSession, CurrentUser, RequireAnyPermission, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
-import { assignedEquipment, eligibleProviderGroups, eligibleStaff, findClinicConflict, lockClinicSettings, requiredEquipment, saveAppointmentEquipment, selectAppointmentResources } from './clinic-availability.js';
+import { assignedEquipment, eligibleProviderGroups, findClinicConflict, lockClinicSettings, requiredEquipment, saveAppointmentEquipment, selectAppointmentResources } from './clinic-availability.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
@@ -266,10 +266,10 @@ export async function findStaffShiftConflict(
   return null;
 }
 
-type EligibleProviderGroups = { eligible_primary_provider_ids: string[]; eligible_technician_ids: string[] };
+type EligibleProviderGroups = { eligible_provider_ids: string[]; eligible_primary_provider_ids: string[]; eligible_technician_ids: string[] };
 
 function providerEligibilityError(type: EligibleProviderGroups, providerId: string, technicianId?: string | null) {
-  if (type.eligible_primary_provider_ids.length && !type.eligible_primary_provider_ids.includes(providerId)) {
+  if (type.eligible_provider_ids.length && !type.eligible_primary_provider_ids.includes(providerId)) {
     return 'Selected provider is not on the eligible provider list for this appointment type.';
   }
   if (technicianId && type.eligible_technician_ids.length && !type.eligible_technician_ids.includes(technicianId)) {
@@ -538,7 +538,7 @@ export class SchedulingController {
       ),
       pool.query(
         `SELECT id,name,duration_minutes,provider_role,requires_technician,color,is_procedure,is_telemedicine,required_room_category,
-          ${requiredEquipment},${eligibleStaff()} AS eligible_provider_ids,${eligibleProviderGroups}
+          ${requiredEquipment},${eligibleProviderGroups}
           FROM scheduling.appointment_type t WHERE tenant_id=$1 AND active ORDER BY name`,
         scope,
       ),

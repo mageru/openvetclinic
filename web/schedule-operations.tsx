@@ -39,8 +39,7 @@ const pretty = (status: string) => status.charAt(0).toUpperCase() + status.slice
 const providersFor = (clinic: Clinic, typeId: string) => {
   const type = clinic.types.find(type => type.id === typeId);
   const providers = type?.provider_role === 'technician' ? clinic.technicians : clinic.doctors;
-  const eligible = type?.eligible_primary_provider_ids;
-  return eligible?.length ? providers.filter(provider => eligible.includes(provider.id)) : providers;
+  return type?.eligible_provider_ids.length ? providers.filter(provider => type.eligible_primary_provider_ids.includes(provider.id)) : providers;
 };
 
 export function Waitlist({ clinic, user, onChange }: { clinic: Clinic; user?: AuthUser; onChange: () => void }) {
