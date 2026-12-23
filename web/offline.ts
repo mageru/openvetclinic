@@ -89,7 +89,7 @@ export function markPendingStaffLogout() {
   catch { pendingLogoutInMemory = marker; }
 }
 
-export function completePendingStaffLogout() {
+export function completePendingStaffLogout(): Promise<void> {
   if (pendingLogoutRequest) return pendingLogoutRequest;
   const complete = async () => {
     const marker = readPendingStaffLogout();
@@ -101,8 +101,11 @@ export function completePendingStaffLogout() {
     catch { /* Storage may have been unavailable when marking the logout. */ }
     pendingLogoutInMemory = undefined;
   };
-  pendingLogoutRequest = (navigator.locks ? navigator.locks.request(pendingStaffLogoutKey, complete) : complete())
-    .finally(() => { pendingLogoutRequest = undefined; });
+  const run = async () => {
+    if (navigator.locks) await navigator.locks.request(pendingStaffLogoutKey, complete);
+    else await complete();
+  };
+  pendingLogoutRequest = run().finally(() => { pendingLogoutRequest = undefined; });
   return pendingLogoutRequest;
 }
 
