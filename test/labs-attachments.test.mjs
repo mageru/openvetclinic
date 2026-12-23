@@ -51,8 +51,8 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
     for (let i = 0; !logs.includes('Nest application successfully started') && i < 100 && server.exitCode === null; i++) await delay(50);
     assert.match(logs, /Nest application successfully started/);
 
-    async function request(path, cookie, status = 200, method = 'GET', body) {
-      const res = await fetch('http://127.0.0.1:' + port + '/api/v1/' + path, {
+    async function request(path, cookie, status = 200, method = 'GET', body, requestPort = port) {
+      const res = await fetch('http://127.0.0.1:' + requestPort + '/api/v1/' + path, {
         method, headers: { ...(cookie ? { cookie } : {}), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
@@ -193,6 +193,8 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       const queueOrder = async () => (await request(queue + '?scope=all&status=needs_followup', vet)).data.find(row => row.id === second.id);
       const eligible = await queueOrder();
       assert.equal(eligible.client_id, owner.id);
+      assert.equal(eligible.email_configured, true);
+      assert.equal(eligible.sms_configured, true);
       assert.equal(eligible.email_allowed, false);
       assert.equal(eligible.sms_allowed, true);
       assert.match((await send(vet, 409)).data.message, /email consent/i);
@@ -235,6 +237,28 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.deepEqual(followups.map(row => row.communication_id), [sentEmail.id, sentSms.id]);
       const { rowCount } = await db.query("SELECT 1 FROM audit.event WHERE action='lab.client_followup.sent' AND subject_id=$1", [second.id]);
       assert.equal(rowCount, 2);
+
+      const noProviders = { ...env, PORT: String(Number(process.env.TEST_PORT ?? '3001') + 89) };
+      for (const key of ['REMINDER_SMTP_URL', 'REMINDER_EMAIL_FROM', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM_NUMBER']) delete noProviders[key];
+      const unconfigured = spawn(process.execPath, ['dist/server/main.js'], { env: noProviders, stdio: ['ignore', 'pipe', 'pipe'] });
+      try {
+        let startup = '';
+        for (const stream of [unconfigured.stdout, unconfigured.stderr]) stream.on('data', chunk => { startup += chunk; });
+        for (let i = 0; !startup.includes('Nest application successfully started') && i < 100 && unconfigured.exitCode === null; i++) await delay(50);
+        assert.match(startup, /Nest application successfully started/);
+        const { data: rows } = await request(queue + '?scope=all&status=all', vet, 200, 'GET', undefined, noProviders.PORT);
+        const unconfiguredOrder = rows.find(row => row.id === second.id);
+        assert.equal(unconfiguredOrder.email_allowed, true);
+        assert.equal(unconfiguredOrder.sms_allowed, true);
+        assert.equal(unconfiguredOrder.email_configured, false);
+        assert.equal(unconfiguredOrder.sms_configured, false);
+      } finally {
+        if (unconfigured.exitCode === null) {
+          const exited = once(unconfigured, 'exit');
+          unconfigured.kill();
+          await exited;
+        }
+      }
     });
 
     await t.test('direct follow-up refuses the stale recipient shown before a patient transfer', async () => {

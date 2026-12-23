@@ -27,6 +27,7 @@ type Series = {
 };
 type ChartAction = { order: LabOrder; kind: 'results' | 'review' | 'followup' | 'cancel' };
 type Action = ChartAction | { order: LabOrder; kind: 'send_followup'; channel: 'email' | 'sms' };
+type QueuedLabOrder = LabOrder & { email_configured: boolean; sms_configured: boolean };
 const stamp = (date: string, clinic: Clinic) => formatDay(date, clinic.time_zone) + ', ' + formatTime(date, clinic);
 const canReview = (user: AuthUser) => can(user, 'clinical.sign') && (user.role === 'veterinarian' || user.role === 'admin');
 const needsFollowup = (order: LabOrder) => order.status === 'reviewed' && !order.client_notified_at;
@@ -340,7 +341,7 @@ export function LabQueueScreen({ user, clinic }: { user: AuthUser; clinic: Clini
   const [scope, setScope] = useState(canReview(user) ? 'mine' : 'all');
   const [status, setStatus] = useState('pending_review');
   const [abnormalOnly, setAbnormalOnly] = useState(false);
-  const [data, setData] = useState<{ scope: string; orders: LabOrder[] }>();
+  const [data, setData] = useState<{ scope: string; orders: QueuedLabOrder[] }>();
   const [error, setError] = useState('');
   const [action, setAction] = useState<Action>();
   const [revision, setRevision] = useState(0);
@@ -349,7 +350,7 @@ export function LabQueueScreen({ user, clinic }: { user: AuthUser; clinic: Clini
   const open = (next: Action) => { setNotice(''); setAction(next); };
   useEffect(() => {
     let active = true;
-    api<LabOrder[]>(`labs/queue?scope=${scope}&status=all`).then(orders => { if (active) { setData({ scope, orders }); setError(''); } })
+    api<QueuedLabOrder[]>(`labs/queue?scope=${scope}&status=all`).then(orders => { if (active) { setData({ scope, orders }); setError(''); } })
       .catch(e => { if (active) setError(errorText(e)); });
     return () => { active = false; };
   }, [scope, revision]);
@@ -388,15 +389,15 @@ export function LabQueueScreen({ user, clinic }: { user: AuthUser; clinic: Clini
         <ReviewSummary order={order} clinic={clinic} />
         {order.status === 'reviewed' && sendAllowed && <p>
           {order.patient_deceased ? 'Direct messages are suppressed for deceased patients.' :
-            `Direct follow-up: Email ${order.email_allowed ? 'available' : 'not available'} · SMS ${order.sms_allowed ? 'available' : 'not available'}`}
+            `Direct follow-up: Email ${!order.email_configured ? 'provider not configured' : order.email_allowed ? 'available' : 'not available'} · SMS ${!order.sms_configured ? 'provider not configured' : order.sms_allowed ? 'available' : 'not available'}`}
         </p>}
         <div className="chart-entry-actions">
           <ReviewActions order={order} user={user} open={open} />
           {order.status === 'reviewed' && sendAllowed && !order.patient_deceased && <>
-            <button className="btn compact" disabled={!order.email_allowed}
-              onClick={() => open({ order, kind: 'send_followup', channel: 'email' })}>Send email</button>
-            <button className="btn compact" disabled={!order.sms_allowed}
-              onClick={() => open({ order, kind: 'send_followup', channel: 'sms' })}>Send SMS</button>
+            {order.email_configured && order.email_allowed && <button className="btn compact"
+              onClick={() => open({ order, kind: 'send_followup', channel: 'email' })}>Send email</button>}
+            {order.sms_configured && order.sms_allowed && <button className="btn compact"
+              onClick={() => open({ order, kind: 'send_followup', channel: 'sms' })}>Send SMS</button>}
           </>}
         </div>
       </li>)}</ul>}

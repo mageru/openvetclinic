@@ -6,7 +6,7 @@ import { computeLabFlag, followupChannels, labDestinations, labFlags, type LabFl
 import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { deliveryChannel, ownerBlock, ownerDeliveryEligibility, recordCommunication } from './communications.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
-import { reminderProviders } from './reminder-providers.js';
+import { clinicalEmailProvider, clinicalSmsProvider, reminderProviders } from './reminder-providers.js';
 import type { DeliveryMessage } from './reminder-worker.js';
 import { found, id, parse, required, text } from './validation.js';
 
@@ -33,6 +33,11 @@ const queueInput = z.object({
   scope: z.enum(['mine', 'all']).default('mine'), status: z.enum(['pending_review', 'needs_followup', 'all']).default('pending_review'),
   abnormal_only: z.enum(['true', 'false']).default('false'),
 });
+
+function providerConfigured(provider: typeof clinicalEmailProvider | typeof clinicalSmsProvider) {
+  try { return Boolean(provider(process.env)); }
+  catch { return false; }
+}
 
 export async function labPatient(db: PoolClient, patientId: string) {
   return found((await db.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2', [tenant, patientId])).rows[0], 'Patient');
@@ -225,7 +230,9 @@ export class LabsController {
         AND (NOT $5::boolean OR r.abnormal_count>0)`,
       [...scope, filter.scope === 'mine' ? user.id : null, filter.status, filter.abnormal_only === 'true']);
       await audit(db, user.id, 'lab.queue.viewed', user.id);
-      return rows;
+      const email_configured = providerConfigured(clinicalEmailProvider);
+      const sms_configured = providerConfigured(clinicalSmsProvider);
+      return rows.map(row => ({ ...row, email_configured, sms_configured }));
     });
   }
 
