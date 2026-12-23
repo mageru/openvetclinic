@@ -8,6 +8,7 @@ import { ClientProfileDetails, ClientProfileFields, MarketingConsentFields, prof
 import { InsurancePoliciesDialog } from './insurance.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { RegistryActionDialog, type RegistryAction } from './registry-actions.js';
+import type { Species } from './species.js';
 import { Alert, Dialog, Empty, Icon, PatientBanner, PetIcon, formValues } from './ui.js';
 import { WellnessEnrollmentDialog } from './wellness.js';
 
@@ -231,6 +232,18 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
   const [saving, setSaving] = useState(false);
   const client = editor.kind === 'client' ? editor.client : undefined;
   const patient = editor.kind === 'patient' ? editor.patient : undefined;
+  const [species, setSpecies] = useState(patient?.species ?? '');
+  const [speciesList, setSpeciesList] = useState<Species[]>([]);
+  const [speciesError, setSpeciesError] = useState('');
+  const patientEditor = editor.kind === 'patient';
+  useEffect(() => {
+    if (!patientEditor) return;
+    const controller = new AbortController();
+    api<Species[]>('species', 'GET', undefined, { signal: controller.signal }).then(setSpeciesList)
+      .catch(e => { if (!controller.signal.aborted) setSpeciesError(errorText(e)); });
+    return () => controller.abort();
+  }, [patientEditor]);
+  const breeds = speciesList.find(row => row.name.toLowerCase() === species.trim().toLowerCase())?.breeds ?? [];
   const [household, setHousehold] = useState(client?.household ?? []);
   const [status, setStatus] = useState<PatientStatus>(patient?.status ?? 'active');
   const [email, setEmail] = useState(client?.email ?? '');
@@ -291,9 +304,11 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
         <ClientProfileFields client={client} household={household} setHousehold={setHousehold} />
       </> : <>
         <div className="form-grid">
-          <label>Species<input name="species" list="species" required maxLength={50} defaultValue={patient?.species} />
-            <datalist id="species">{['Dog', 'Cat', 'Rabbit', 'Bird', 'Reptile', 'Other'].map(s => <option key={s} value={s} />)}</datalist></label>
-          <label>Breed<input name="breed" maxLength={80} defaultValue={patient?.breed} /></label>
+          <label>Species<input name="species" list="patient-species" required maxLength={50} value={species} onChange={e => setSpecies(e.target.value)} />
+            <datalist id="patient-species">{speciesList.map(s => <option key={s.id} value={s.name} />)}</datalist></label>
+          <label>Breed<input name="breed" list="patient-breeds" maxLength={80} defaultValue={patient?.breed} />
+            <datalist id="patient-breeds">{breeds.map(b => <option key={b.id} value={b.name} />)}</datalist></label>
+          <Alert error={speciesError && 'Species suggestions could not be loaded. You can still enter species and breed manually.'} />
           <label>Sex<select name="sex" defaultValue={patient?.sex ?? 'Unknown'}>
             {[...new Set(['Unknown', 'Female', 'Male', ...(patient ? [patient.sex] : [])])].map(s => <option key={s}>{s}</option>)}</select></label>
           <label>Birth date<input name="birth_date" type="date" defaultValue={patient?.birth_date ?? ''} /></label>

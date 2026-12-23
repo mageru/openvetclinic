@@ -23,6 +23,7 @@ import { ClinicImportController } from './clinic-import.js';
 import { CommunicationsController } from './communications.js';
 import { ControlledDrugsController } from './controlled-drugs.js';
 import { DentalAnesthesiaController } from './dental-anesthesia.js';
+import { GroomingController } from './grooming.js';
 import { InventoryController } from './inventory.js';
 import { InsuranceClaimsController, InsurancePoliciesController } from './insurance.js';
 import { PurchasingController } from './purchasing.js';
@@ -40,6 +41,7 @@ import { RosterController } from './roster.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { SmsInboxController } from './sms-inbox.js';
 import { SearchController } from './search.js';
+import { SpeciesController } from './species.js';
 import { ShiftSwapsController, StaffCredentialsController, TimeClockController, TimeOffRequestsController } from './staff-workforce.js';
 import { SurveysController, surveyPath } from './surveys.js';
 import { VaccinesController } from './vaccines.js';
@@ -57,6 +59,7 @@ import { WellnessEnrollmentsController, WellnessPlansController } from './wellne
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
     CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
+    SpeciesController, GroomingController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

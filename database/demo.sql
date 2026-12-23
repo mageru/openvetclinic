@@ -7,6 +7,15 @@ INSERT INTO identity.location VALUES (
 INSERT INTO identity.branding (tenant_id)
 VALUES ('00000000-0000-4000-8000-000000000001')
 ON CONFLICT DO NOTHING;
+INSERT INTO grooming.service (tenant_id,id,name,description,default_duration_min,price_minor,species_allowed,notes)
+VALUES
+  ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000701',
+    'Bath & brush','Shampoo, blow dry and brush out',45,4500,'Dog','Confirm shampoo sensitivity at check-in.'),
+  ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000702',
+    'Full groom','Bath, dry, haircut and finishing',90,8500,'Dog','Confirm coat length and style at check-in.'),
+  ('00000000-0000-4000-8000-000000000001','00000000-0000-4000-8000-000000000703',
+    'Cat coat care','Brush out and coat maintenance',30,4000,'Cat','Use a quiet workspace.')
+ON CONFLICT DO NOTHING;
 INSERT INTO billing.catalog_item (tenant_id,location_id,code,description,kind,category,unit)
 SELECT l.tenant_id,l.id,s.code,s.description,s.kind,s.category,s.unit
 FROM identity.location l CROSS JOIN (VALUES

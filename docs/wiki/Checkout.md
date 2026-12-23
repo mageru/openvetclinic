@@ -22,6 +22,12 @@ After an [ownership transfer](Clients-and-Pets#transfer-ownership), past visits 
 
 Record cash, check, external terminal or hosted card payments, and gift cards only after receiving them outside OpenVetClinic. The app does not process payments or external refunds. Never enter card numbers or other card details.
 
+## Apply wellness benefits
+
+After adding completed work and before entering payment amounts, review **Wellness benefits** for an eligible enrollment. The enrollment must be valid on the visit date and belong to the current owner on the visit. Select **Apply wellness benefits** to discount eligible catalog service units up to the remaining quantity, including eligible bundle components. The uncovered units are billed normally; custom lines are not eligible. Review the revised total before posting. If the benefits or charges change, review the updated selection before applying it again.
+
+The posted receipt shows included units and savings on each discounted line. Voiding the invoice restores its benefit units without erasing the original receipt; issuing a refund or credit note alone does not restore them. The [plan payment ledger](Clients-and-Pets#wellness-plans) is separate from the visit invoice.
+
 ## Review the receipt or correct a posted invoice
 
 Select **Receipt** on the checked-out visit, or open the invoice from the client's **Account & Ledger**. It shows the posted charges, the balance due, and payment and correction entries. Use **Record additional payment** if the client pays the remaining balance later.
@@ -38,9 +44,17 @@ All three actions require billing correction permission and a reason.
 
 Open [Reports → Accounts Receivable](Accounts-Receivable) to review balances left after checkout or restored by a refund, download or email a client statement, and track collections. Record any later payment on the posted invoice, not in the collections log.
 
+## Pet insurance claims
+
+Open a posted invoice and find **Pet insurance claims**. With billing write access, select a policy that covers the patient on the visit date and choose **Create claim** to start a draft. If needed, use **Pet insurance policies** on the invoice to add or correct coverage. A voided invoice cannot start a new claim.
+
+Use **Update claim** to track what happened with the insurer: **Draft → Submitted → Approved → Paid**, or **Submitted → Denied → Submitted**. You can record a claim reference and notes. With clinical export, clinical read, and billing read access, use **Download claim form** to get a PDF with invoice lines, the signed SOAP note and its structured exam, and signed addenda, if available. Draft clinical notes are not included. Review the PDF before sharing it through an approved channel; OpenVetClinic does not submit it to an insurer.
+
+Marking a claim **Paid** does not change the invoice balance or create a payment. Record money actually received on the invoice separately.
+
 ## Reconcile the day
 
-With reconciliation permission, open **End-of-day reconciliation** from **Price catalog** and choose a business date. Compare invoice payments, client deposits, and refunds by method with external receipts. Expected cash is cash payments plus cash client deposits minus cash refunds, before bank deposits. Enter the cash drawer count and bank deposit total to record the reconciliation.
+With reconciliation permission, open **End-of-day reconciliation** from **Price catalog** and choose a business date. Compare invoice and wellness plan payments, client deposits, and refunds by method with external receipts. Expected cash is cash payments (including plan payments) plus cash client deposits minus cash refunds (including plan refunds), before bank deposits. Enter the cash drawer count and bank deposit total to record the reconciliation.
 
 ## Missed-charge check
 

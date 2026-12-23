@@ -110,6 +110,8 @@ Ordinary migrations skip provisioning if an active admin already has a password.
 
 Take an encrypted PostgreSQL backup before upgrading and keep regular backups. Clinical attachment contents are stored in PostgreSQL with their records, not in the release directory. Test restores in an isolated database and verify sign-in and attachment downloads. Keep the delivery worker stopped on the restored copy so it cannot process copied queues.
 
+For a registry-only cutover from CSV, use the [client and pet CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md). Rehearse a dry run on a restored copy, verify a pre-import backup, and pause registry writes before applying the import.
+
 ## Configure email (SMTP)
 
 Set `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM` together. Use `smtps://smtp.example.com:465` for implicit TLS or `smtp://smtp.example.com:587` for STARTTLS. Ports 465 and 587 are the respective defaults. With `smtp://`, STARTTLS is required except for `localhost` and `127.0.0.1`. If authentication is required, percent-encode the username and password in the SMTP URI and store the URI as a secret.
