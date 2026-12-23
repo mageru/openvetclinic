@@ -70,6 +70,14 @@ test('AR aging, statements and collections, accounting exports, and clinical com
         JOIN (VALUES (0),(30),(31),(60),(61),(90),(91),(92)) d(days)
           ON (d.days=60 AND a.reason='Reduced appetite') OR (d.days<>60 AND a.reason='Annual wellness exam')
         RETURNING *
+      ), bundle AS (
+        INSERT INTO billing.catalog_item (tenant_id,location_id,code,description,kind,category,unit)
+        SELECT tenant_id,location_id,'TEST-BUNDLE','Parent wellness bundle','bundle','Wellness','each'
+        FROM bookings WHERE reason='30' RETURNING *
+      ), bundle_charge AS (
+        INSERT INTO billing.charge (tenant_id,location_id,appointment_id,item_id,quantity,price)
+        SELECT b.tenant_id,b.location_id,b.id,c.id,1,'{"components":[{"price":{"description":"Bundled diagnostic"}}]}'
+        FROM bookings b JOIN bundle c USING (tenant_id,location_id) WHERE b.reason='30' RETURNING *
       ), visits AS (
         INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id,opened_at)
         SELECT tenant_id,location_id,id,patient_id,starts_at FROM bookings RETURNING *
@@ -77,11 +85,14 @@ test('AR aging, statements and collections, accounting exports, and clinical com
         INSERT INTO billing.invoice (tenant_id,location_id,visit_id,currency,total_minor,posted_at)
         SELECT tenant_id,location_id,id,'USD',1000,opened_at FROM visits RETURNING *
       ), lines AS (
-        INSERT INTO billing.invoice_line (tenant_id,location_id,invoice_id,position,description,quantity,unit_price_minor,tax_minor,discount_minor)
-        SELECT i.tenant_id,i.location_id,i.id,1,'@Diagnostic, exam',
+        INSERT INTO billing.invoice_line (tenant_id,location_id,invoice_id,position,description,quantity,unit_price_minor,
+          tax_minor,discount_minor,charge_id,price_snapshot)
+        SELECT i.tenant_id,i.location_id,i.id,1,CASE WHEN c.id IS NOT NULL THEN 'Bundled diagnostic' ELSE '@Diagnostic, exam' END,
           CASE WHEN b.reason='30' THEN 999 ELSE 2 END,CASE WHEN b.reason='30' THEN 1 ELSE 500 END,
-          CASE WHEN b.reason='30' THEN 2 ELSE 100 END,CASE WHEN b.reason='30' THEN 1 ELSE 100 END
+          CASE WHEN b.reason='30' THEN 2 ELSE 100 END,CASE WHEN b.reason='30' THEN 1 ELSE 100 END,
+          c.id,c.price->'components'->0->'price'
         FROM invoices i JOIN visits v ON v.id=i.visit_id JOIN bookings b ON b.id=v.appointment_id
+        LEFT JOIN bundle_charge c ON c.appointment_id=b.id
       )
       SELECT count(*) FROM invoices`, [today]);
     const { rows: [current] } = await db.query(`SELECT i.*,a.provider_id FROM billing.invoice_account i
@@ -195,6 +206,9 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     const historical = await request(exportPath + 'xero&from=' + posted + '&to=' + posted, { cookie: writer });
     assert.match(historical.data, /"998","0\.01",,,"0\.02"/);
     assert.match(historical.data, /"1","0\.00",,,"0\.00"/);
+    const bundled = await request(exportPath + 'quickbooks&from=' + posted + '&to=' + posted, { cookie: writer });
+    assert.match(bundled.data, /"Bundled diagnostic","Bundled diagnostic","998"/);
+    assert.doesNotMatch(bundled.data, /Parent wellness bundle/);
     for (const format of ['quickbooks', 'xero']) {
       const exportOn = async day => (await request(exportPath + format + '&from=' + day + '&to=' + day, { cookie: writer })).data;
       const original = await exportOn(voided.posted_on);

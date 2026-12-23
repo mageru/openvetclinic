@@ -61,7 +61,9 @@ export async function accountingCsv(db: PoolClient, scope: string[], format: Acc
       SELECT $3::date::timestamp AT TIME ZONE $5 AS start_at,($4::date + 1)::timestamp AT TIME ZONE $5 AS end_at
     ), entries AS (
       SELECT e.kind,e.number,i.client_id,e.occurred_at,
-        COALESCE(l.position,1) AS position,COALESCE(c.description,'Veterinary services') AS item,
+        COALESCE(l.position,1) AS position,
+        COALESCE(CASE WHEN jsonb_typeof(ch.price->'components')='array' THEN l.description ELSE c.description END,
+          'Veterinary services') AS item,
         COALESCE(l.description,'Veterinary services') AS description,COALESCE(l.quantity,1) AS quantity,
         e.direction*COALESCE(l.amount_minor-l.tax_minor,i.total_minor) AS amount,e.direction*COALESCE(l.tax_minor,0) AS tax,
         e.direction*COALESCE(l.discount_minor,0) AS discount,'' AS method,e.reference,e.status,i.currency
