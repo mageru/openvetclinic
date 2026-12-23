@@ -17,6 +17,7 @@ import { BoardingController } from './boarding.js';
 import { CatalogController, EstimateController, ReconciliationController } from './billing.js';
 import { PatientChartController } from './chart.js';
 import { ClinicSettingsController } from './clinic-settings.js';
+import { ClinicalAlertsController } from './clinical-alerts.js';
 import { ClientDischargeController, ClinicalDocumentsController, DocumentTemplatesController } from './clinical-documents.js';
 import { ClinicalExportController } from './clinical-export.js';
 import { ClinicalTasksController } from './clinical-tasks.js';
@@ -54,6 +55,7 @@ import { SpeciesController } from './species.js';
 import { ShiftSwapsController, StaffCredentialsController, TimeClockController, TimeOffRequestsController } from './staff-workforce.js';
 import { SurveysController, surveyPath } from './surveys.js';
 import { VaccinesController } from './vaccines.js';
+import { VisitActionsController } from './visit-actions.js';
 import { VisitsController } from './visits.js';
 import { AttendanceController } from './attendance.js';
 import { TriageController } from './triage.js';
@@ -72,7 +74,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     SpeciesController, GroomingController, ComplianceController, OnboardingController, BackupsController,
     PortalController, PortalAppointmentsController, RefillsController, OnlineBookingController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
-    IntegrationsController, PublicApiController],
+    IntegrationsController, PublicApiController, VisitActionsController, ClinicalAlertsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

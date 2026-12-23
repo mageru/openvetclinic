@@ -3,6 +3,7 @@ import type { FormEvent, ReactNode } from 'react';
 import type { Patient, Role, Status } from './api.js';
 import { api, errorText, formatDay, labels } from './api.js';
 import { entryKinds, type EntryKind } from '../shared/clinical.js';
+import type { AlertTier, ClinicalAlert } from '../shared/clinical-alerts.js';
 import { ROLE_META } from '../shared/rbac.js';
 import { usePatientWorkspace } from './patient-context.js';
 
@@ -45,6 +46,29 @@ export function PetIcon({ species }: { species: string }) {
 }
 export function Alert({ error }: { error: string }) {
   return error ? <p className="error" role="alert">{error}</p> : null;
+}
+export const alertTierLabels: Record<AlertTier, string> = {
+  hard_stop: 'Hard stop', interruptive_warning: 'Warning · reason required', passive_info: 'Information',
+};
+export function ClinicalAlertList({ alerts, onFix, overrideReason, onReasonChange, disabled }: {
+  alerts: ClinicalAlert[]; onFix: (alert: ClinicalAlert) => void; overrideReason: string;
+  onReasonChange?: (reason: string) => void; disabled: boolean;
+}) {
+  if (!alerts.length) return null;
+  return <div aria-label="Clinical alerts" aria-live="polite">
+    {alerts.map(alert => <div key={alert.code + alert.what} className={
+      alert.tier === 'hard_stop' ? 'error' : alert.tier === 'interruptive_warning' ? 'reconnecting' : 'reconnecting clinical-alert-info'
+    }>
+      <strong>{alertTierLabels[alert.tier]} · {alert.title}</strong>
+      <div>{alert.what}</div>
+      <div><strong>Why it matters:</strong> {alert.why}</div>
+      <div><strong>What to do:</strong> {alert.action}</div>
+      {alert.fix && <button className="btn compact" type="button" disabled={disabled} onClick={() => onFix(alert)}>{alert.fix.label}</button>}
+    </div>)}
+    {onReasonChange && !alerts.some(alert => alert.tier === 'hard_stop') && alerts.some(alert => alert.tier === 'interruptive_warning') &&
+      <label>Override reason<textarea value={overrideReason} onChange={event => onReasonChange(event.target.value)}
+        required maxLength={1000} disabled={disabled} /></label>}
+  </div>;
 }
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty"><Icon name="calendar" size={24} /><p>{children}</p></div>;
