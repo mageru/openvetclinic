@@ -190,12 +190,29 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
   const [role, setRole] = useState(row.provider_role);
   const [providers, setProviders] = useState(row.online_provider_ids);
   const [eligibleProviders, setEligibleProviders] = useState(row.eligible_provider_ids);
+  const [eligibleError, setEligibleError] = useState('');
   function submit(event: FormEvent<HTMLFormElement>) {
     const ids = new FormData(event.currentTarget).getAll('required_equipment_ids').map(String);
     const fields = formValues(event);
+    const requiresTechnician = Boolean(fields.requires_technician);
+    const eligibleChanged = eligibleProviders.length !== row.eligible_provider_ids.length ||
+      eligibleProviders.some(id => !row.eligible_provider_ids.includes(id));
+    if (eligibleProviders.length && (!editing || eligibleChanged || role !== row.provider_role ||
+        role === 'technician' && requiresTechnician && !row.requires_technician)) {
+      const primary = staff.filter(person => person.active && person.role === role && eligibleProviders.includes(person.id));
+      if (!primary.length) {
+        setEligibleError('Select at least one active eligible staff member with the required primary provider role.');
+        return;
+      }
+      if (role === 'technician' && requiresTechnician && primary.length < 2) {
+        setEligibleError('Select at least two distinct active eligible technicians for the primary and assisting roles.');
+        return;
+      }
+    }
+    setEligibleError('');
     onSave({
       id: row.id || fields.id, name: fields.name, duration_minutes: Number(fields.duration_minutes), color: fields.color,
-      provider_role: fields.provider_role as ClinicAppointmentType['provider_role'], requires_technician: Boolean(fields.requires_technician),
+      provider_role: role, requires_technician: requiresTechnician,
       is_procedure: Boolean(fields.is_procedure), required_room_category: fields.required_room_category || null,
       required_equipment_ids: ids, eligible_provider_ids: eligibleProviders, active: Boolean(fields.active),
       is_telemedicine: Boolean(fields.is_telemedicine), online_bookable: Boolean(fields.online_bookable),
@@ -259,6 +276,7 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
     </fieldset>
     <fieldset className="workflow-fields">
       <legend>Eligible Providers</legend>
+      <Alert error={eligibleError} />
       <p className="muted">Leave all unchecked to allow any active staff member with the required role. If you select staff,
         include a primary provider. Assisting technicians are restricted when any technicians are selected.</p>
       <div className="clinic-checks">{staff.filter(person => (person.active && (person.role === role || person.role === 'technician')) ||

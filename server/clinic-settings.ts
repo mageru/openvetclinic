@@ -127,10 +127,18 @@ async function saveTypeProviders(db: PoolClient, type: AppointmentType) {
 
 async function saveEligibleProviders(db: PoolClient, type: AppointmentType) {
   const ids = [...new Set(type.eligible_provider_ids.map(value => value.toLowerCase()))];
-  const { rowCount } = await db.query(`SELECT id FROM identity.staff
-    WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND role IN ($4,'technician') AND active`,
-  [...scope, ids, type.provider_role]);
-  if (rowCount !== ids.length) throw new BadRequestException('Select active eligible staff with the required provider role or technician role.');
+  if (ids.length) {
+    const { rows } = await db.query<{ role: string }>(`SELECT role FROM identity.staff
+      WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND role IN ($4,'technician') AND active`,
+    [...scope, ids, type.provider_role]);
+    if (rows.length !== ids.length) throw new BadRequestException('Select active eligible staff with the required provider role or technician role.');
+    if (!rows.some(staff => staff.role === type.provider_role)) {
+      throw new BadRequestException('Select at least one active eligible staff member with the required primary provider role.');
+    }
+    if (type.provider_role === 'technician' && type.requires_technician && rows.length < 2) {
+      throw new BadRequestException('Select at least two distinct active eligible technicians for the primary and assisting roles.');
+    }
+  }
   await db.query(`DELETE FROM scheduling.appointment_type_eligible_provider
     WHERE (tenant_id,location_id,type_id)=($1,$2,$3)`, [...scope, type.id]);
   await db.query(`INSERT INTO scheduling.appointment_type_eligible_provider (tenant_id,location_id,type_id,staff_id)
@@ -295,7 +303,8 @@ export class ClinicSettingsController {
       if (input.online_provider_ids !== undefined || input.provider_role !== undefined && input.provider_role !== current.provider_role) {
         await saveTypeProviders(db, next);
       }
-      if (input.eligible_provider_ids !== undefined || input.provider_role !== undefined && input.provider_role !== current.provider_role) {
+      if (input.eligible_provider_ids !== undefined || next.provider_role !== current.provider_role ||
+          next.provider_role === 'technician' && next.requires_technician && !current.requires_technician) {
         await saveEligibleProviders(db, next);
       }
       await audit(db, user.id, 'clinic.appointment_type.updated', location, {
