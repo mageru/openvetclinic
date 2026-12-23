@@ -10,15 +10,15 @@ import { audit, scope, transaction } from './db.js';
 import { lockStock, lots } from './inventory.js';
 import { issuePrescription, prescription } from './prescriptions.js';
 import { recordVaccination, vaccination } from './vaccines.js';
-import { id, parse } from './validation.js';
+import { id, parse, text } from './validation.js';
 import { findVisit } from './visits.js';
 
 const common = z.object({ catalog_item_id: id.nullish(), quantity: z.int().min(1).max(999).default(1) });
 const action = z.discriminatedUnion('kind', [
   common.extend({ kind: z.literal('treatment'), catalog_item_id: id }),
   common.extend({ kind: z.literal('vaccine'), quantity: z.literal(1).default(1),
-    vaccination: vaccination.omit({ appointment_id: true, catalog_item_id: true, administered_on: true })
-      .extend({ tag_number: vaccination.shape.rabies_tag.optional() }) }),
+    vaccination: vaccination.omit({ appointment_id: true, catalog_item_id: true })
+      .extend({ administered_on: vaccination.shape.administered_on.optional(), tag_number: text(60).optional() }) }),
   common.extend({ kind: z.literal('prescription'), prescription }),
 ]);
 
@@ -120,9 +120,10 @@ export class VisitActionsController {
         prescriptionId = issued.row.id;
         note = `Prescription: ${rx.drug}, ${amountText(rx.dose, rx.dose_unit)}, ${rx.route.toLowerCase()}, ${rx.frequency.toLowerCase()} for ${rx.duration_days} day(s).`;
       } else if (input.kind === 'vaccine') {
-        const { tag_number, ...v } = input.vaccination;
+        const { tag_number, administered_on, ...v } = input.vaccination;
         const record = await recordVaccination(db, user, visit.patient_id,
-          { ...v, rabies_tag: tag_number ?? v.rabies_tag, appointment_id: appointmentId, catalog_item_id: item, administered_on: visit.today });
+          { ...v, rabies_tag: tag_number ?? v.rabies_tag, appointment_id: appointmentId, catalog_item_id: item,
+            administered_on: administered_on ?? visit.visit_date });
         vaccinationId = record.id;
         const details = [record.lot_number && 'lot ' + record.lot_number, v.dose, v.route, v.site, record.due_on && 'due ' + record.due_on].filter(Boolean);
         note = 'Vaccination: ' + v.vaccine_name + (details.length ? ' (' + details.join(', ') + ')' : '') + '.';

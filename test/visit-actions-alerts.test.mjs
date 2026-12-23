@@ -106,6 +106,26 @@ test('one-step visit actions and clinical alert overrides', { timeout: 45000 }, 
     const rx = { drug: 'Baytril', ingredients: 'enrofloxacin', strength: '20', strength_unit: 'mg/tablet',
       dose: '20', dose_unit: 'mg', route: 'By mouth', frequency: 'Every 24 hours', weight_kg: '4',
       duration_days: 3, quantity: '3', quantity_unit: 'tablets', refills: 0 };
+    await t.test('vaccinations default to the historical visit date and accept a different administration date', async () => {
+      const { rows: [original] } = await db.query('SELECT starts_at,ends_at FROM scheduling.appointment WHERE id=$1', [dog.id]);
+      const daysAgo = days => new Date(Date.parse(today) - days * 86400000).toISOString().slice(0, 10);
+      try {
+        await db.query(`UPDATE scheduling.appointment SET starts_at=starts_at-interval '7 days',
+          ends_at=ends_at-interval '7 days' WHERE id=$1`, [dog.id]);
+        const record = vaccination => submit(dog, { kind: 'vaccine', vaccination: { vaccine_name: 'Rabies', ...vaccination } });
+        const older = await record({ due_on: daysAgo(2), rabies_tag: 'LEGACY-TAG' });
+        const specified = await record({ administered_on: daysAgo(6), due_on: daysAgo(1) });
+        const { rows } = await db.query(`SELECT v.id,v.administered_on::text,v.rabies_tag,r.due_on::text
+          FROM clinical.vaccination v JOIN scheduling.patient_recall r ON r.vaccination_id=v.id
+          WHERE v.id=ANY($1::uuid[])`, [[older.vaccination_id, specified.vaccination_id]]);
+        assert.deepEqual(rows.find(row => row.id === older.vaccination_id),
+          { id: older.vaccination_id, administered_on: daysAgo(7), rabies_tag: 'LEGACY-TAG', due_on: daysAgo(2) });
+        assert.equal(rows.find(row => row.id === specified.vaccination_id)?.administered_on, daysAgo(6));
+      } finally {
+        await db.query('UPDATE scheduling.appointment SET starts_at=$2,ends_at=$3 WHERE id=$1',
+          [dog.id, original.starts_at, original.ends_at]);
+      }
+    });
     await t.test('replayed source UUIDs deduplicate regardless of case', async () => {
       const source = 'abcdefab-abcd-4abc-8abc-abcdefabcdef';
       const add = (source_action, quantity = 1, status = 201) => request(path(dog) + '/charges', status, 'POST', {
