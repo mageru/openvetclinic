@@ -282,10 +282,35 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       const dying = await pet(household.id, 'Pine');
       const surviving = await pet(household.id, 'Quince');
       const sharedPrimary = await staff('appointments', 201, { ...input, patient_id: dying.id,
-        additional_patient_ids: [surviving.id], time: '14:00' });
+        additional_patient_ids: [surviving.id], type_id: 'dental', technician_id: technician.id, time: '13:30',
+        drop_off_time: '13:00', pick_up_time: '14:45', fasting_hours: 8, pre_op_instructions: 'Pine-specific instructions' });
       const sharedAdditional = await staff('appointments', 201, { ...input, patient_id: surviving.id,
         additional_patient_ids: [dying.id], time: '14:30' });
       const solo = await staff('appointments', 201, { ...input, patient_id: dying.id, time: '16:00' });
+      const path = 'appointments/' + sharedPrimary.id;
+      await db.query(`INSERT INTO scheduling.reminder (tenant_id,location_id,appointment_id,appointment_start,booking_version,
+        channel,kind,status,scheduled_at,next_attempt_at,template,message_revision)
+        SELECT a.tenant_id,a.location_id,a.id,a.starts_at,a.version,'email',r.kind,r.status,a.starts_at,a.starts_at,'Test',
+          a.message_revision FROM scheduling.appointment a
+        CROSS JOIN (VALUES ('pre_op','queued'),('fasting','sending'),('confirmation','sent')) r(kind,status)
+        WHERE a.id=$1 ON CONFLICT (tenant_id,location_id,appointment_id,booking_version,channel,kind)
+        DO UPDATE SET status=excluded.status`, [sharedPrimary.id]);
+      const { id: itemId } = (await staff('catalog')).find(item => item.code === 'EXAM');
+      const estimate = { version: 0, expires_on: staffDay, level: 'standard',
+        lines: [{ item_id: itemId, low_quantity: 1, high_quantity: 1, optional: false }] };
+      const decision = { version: 1, status: 'approved', signer: household.name, signature: household.name,
+        authorized: true, selected_optional: [] };
+      await staff(path + '/estimates', 201, estimate);
+      await staff(path + '/estimates/decision', 201, decision);
+      assert.equal((await staff(path + '/charges')).approved.version, 1);
+      const formInput = { form_type: 'history_questionnaire' };
+      const submittedForm = await staff(path + '/intake-forms', 201, formInput);
+      const openForm = await staff(path + '/intake-forms', 201, formInput);
+      const submission = await fetch(submittedForm.link, { method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ submitted_by_name: household.name, concerns: 'Only pertinent to Pine' }) });
+      assert.equal(submission.status, 201);
+      await submission.json();
+
       await staff(`clients/${household.id}/patients/${dying.id}`, 200, { name: 'Pine', species: 'Dog', deceased: true }, 'PUT');
       for (const booking of [sharedPrimary, sharedAdditional]) {
         const updated = await staff('appointments/' + booking.id);
@@ -295,6 +320,39 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
         assert.deepEqual(updated.patients.map(p => p.id), [surviving.id]);
       }
       assert.equal((await staff('appointments/' + solo.id)).status, 'cancelled');
+      const promoted = await staff(path);
+      assert.equal(promoted.pre_op_instructions, '');
+      assert.equal(promoted.fasting_hours, null);
+      assert.equal(promoted.drop_off_at, null);
+      assert.equal(promoted.pick_up_at, null);
+      assert.equal(promoted.needs_scheduling_review, true);
+      assert.equal(promoted.scheduling_review_note, 'Primary pet changed; review procedure instructions, estimates, and intake forms.');
+      assert.equal((await staff('appointments/' + sharedAdditional.id)).needs_scheduling_review, false);
+      const { rows: jobs } = await db.query(`SELECT kind,status FROM scheduling.reminder
+        WHERE appointment_id=$1 AND channel='email'`, [sharedPrimary.id]);
+      assert.deepEqual(Object.fromEntries(jobs.map(job => [job.kind, job.status])),
+        { confirmation: 'sent', fasting: 'suppressed', pre_op: 'suppressed' });
+      assert.equal((await staff(path + '/charges')).approved, null);
+      assert.equal((await staff(path + '/estimates'))[0].superseded_by_transfer, true);
+      assert.deepEqual(await staff('intake-forms?appointmentId=' + sharedPrimary.id), []);
+      const expiredLink = await fetch(openForm.link);
+      assert.equal(expiredLink.status, 404);
+      await expiredLink.text();
+      const replacementForm = await staff(path + '/intake-forms', 201, formInput);
+      await staff(path + '/status', 200, { status: 'checked_in', version: promoted.version, acknowledge_future: true });
+      const [attached] = await staff('intake-forms?appointmentId=' + sharedPrimary.id);
+      assert.equal(attached.id, replacementForm.id);
+      assert.ok(attached.visit_id);
+      const oldForms = await staff('intake-forms?patientId=' + dying.id);
+      const oldSubmission = oldForms.find(form => form.id === submittedForm.id);
+      assert.equal(oldSubmission.visit_id, null);
+      assert.equal(oldSubmission.appointment_id, null);
+      assert.equal(oldSubmission.responses.concerns, 'Only pertinent to Pine');
+      assert.equal(oldForms.find(form => form.id === openForm.id).status, 'revoked');
+      await staff(path + '/charges/convert', 409, { version: 1, lines: [{ item_id: itemId, quantity: 1 }] });
+      const replacementEstimate = await staff(path + '/estimates', 201, { ...estimate, version: 1 });
+      await staff(path + '/estimates/decision', 201, { ...decision, version: replacementEstimate.version });
+      assert.equal((await staff(path + '/charges')).approved.version, replacementEstimate.version);
     });
     await t.test('clinic-wide verification quota caps concurrent requests across different destinations', async () => {
       const recentRequests = async () => (await db.query(`SELECT count(*)::integer AS total FROM portal.booking_verification

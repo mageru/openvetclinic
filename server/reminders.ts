@@ -47,8 +47,8 @@ export async function queueReminders(db: PoolClient, appointmentId: string, loca
     defaultConfirmation.confirmation_template, defaultProcedureReminders.pre_op_template, defaultProcedureReminders.fasting_template]);
 }
 
-export async function suppressReminders(db: PoolClient, appointmentId: string, reason: string) {
+export async function suppressReminders(db: PoolClient, appointmentId: string, reason: string, locationId = scope[1]) {
   await db.query(`UPDATE scheduling.reminder SET status='suppressed', last_error=$4
     WHERE (tenant_id, location_id, appointment_id)=($1,$2,$3) AND status IN ('queued', 'sending')`,
-  [...scope, appointmentId, reason]);
+  [scope[0], locationId, appointmentId, reason]);
 }

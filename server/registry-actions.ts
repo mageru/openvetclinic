@@ -6,7 +6,7 @@ import { deceasedReason } from './recall-delivery.js';
 import { suppressPatientRecalls } from './recalls.js';
 import { clinicalEmailProvider } from './reminder-providers.js';
 import { generatedVideoLink, publishBoardChange } from './scheduling.js';
-import { queueReminders } from './reminders.js';
+import { queueReminders, suppressReminders } from './reminders.js';
 import { found } from './validation.js';
 import { emitWebhookEvent } from './webhooks.js';
 
@@ -79,7 +79,7 @@ async function detachFromSharedAppointments(db: PoolClient, patientId: string, a
     WHERE (ap.tenant_id,ap.patient_id)=($1,$2) AND a.status IN ('booked','confirmed')
       AND (NOT $3::boolean OR a.starts_at>now()) ORDER BY a.location_id,a.id FOR UPDATE OF a`,
   [tenant, patientId, bereavement]);
-  return db.query(`WITH changed AS (
+  const detached = await db.query<{ id: string; location_id: string; promoted: boolean }>(`WITH changed AS (
     UPDATE scheduling.appointment a SET patient_id=CASE WHEN a.patient_id=$2 THEN remaining.id ELSE a.patient_id END,
       version=a.version+1
     FROM scheduling.appointment_patient ap
@@ -96,10 +96,27 @@ async function detachFromSharedAppointments(db: PoolClient, patientId: string, a
       AND (a.tenant_id,a.location_id,a.id)=(ap.tenant_id,ap.location_id,ap.appointment_id)
       AND a.status IN ('booked','confirmed') AND (NOT $3::boolean OR a.starts_at>now())
       AND (a.patient_id<>$2 OR remaining.id IS NOT NULL)
-    RETURNING a.tenant_id,a.location_id,a.id
+    RETURNING a.tenant_id,a.location_id,a.id,visit.patient_id=$2 AS promoted
   ) DELETE FROM scheduling.appointment_patient ap USING changed a
-    WHERE (ap.tenant_id,ap.location_id,ap.appointment_id,ap.patient_id)=(a.tenant_id,a.location_id,a.id,$2)`,
+    WHERE (ap.tenant_id,ap.location_id,ap.appointment_id,ap.patient_id)=(a.tenant_id,a.location_id,a.id,$2)
+    RETURNING a.id,a.location_id,a.promoted`,
   [tenant, patientId, bereavement]);
+  for (const appointment of detached.rows) {
+    if (!appointment.promoted) continue;
+    const key = [tenant, appointment.location_id, appointment.id];
+    await db.query(`UPDATE scheduling.appointment a SET pre_op_instructions='',fasting_hours=NULL,drop_off_at=NULL,pick_up_at=NULL,
+      needs_scheduling_review=true,scheduling_review_note='Primary pet changed; review procedure instructions, estimates, and intake forms.',
+      message_revision=message_revision+1,transferred_estimate_version=GREATEST(transferred_estimate_version,(
+        SELECT max(e.version) FROM billing.estimate_revision e
+        WHERE (e.tenant_id,e.location_id,e.appointment_id)=(a.tenant_id,a.location_id,a.id)
+      ))
+      WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)`, key);
+    await suppressReminders(db, appointment.id, 'Primary pet changed', appointment.location_id);
+    await db.query(`UPDATE clinical.intake_form_requests SET appointment_id=NULL,
+      status=CASE WHEN status='sent' THEN 'revoked' ELSE status END
+      WHERE (tenant_id,location_id,appointment_id,patient_id)=($1,$2,$3,$4)`, [...key, patientId]);
+  }
+  return detached;
 }
 
 export async function applyBereavement(db: PoolClient, actor: string, patientId: string) {
