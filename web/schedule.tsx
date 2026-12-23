@@ -728,7 +728,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         technician_id: data.technician_id || null,
         override_reason: canOverride ? data.override_reason || undefined : undefined,
         version: reschedule.version,
-        ...(reschedule.is_procedure ? procedurePayload(data) : {}),
+        ...(isRescheduleProcedure ? procedurePayload(data) : {}),
         ...resources,
       };
       await api('appointments/' + a.id, 'PATCH', input);
@@ -767,6 +767,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
     clinic.types.find(type => type.id === reschedule.type_id) : undefined;
   const rescheduleRole = rescheduleType?.provider_role ?? reschedule?.provider_role;
   const rescheduleRequiresTech = rescheduleType?.requires_technician ?? reschedule?.requires_technician;
+  const isRescheduleProcedure = rescheduleType?.is_procedure ?? reschedule?.is_procedure;
   const eligibleProviders = rescheduleRole === 'technician' ? clinic.technicians : clinic.doctors;
   const canCancelSeries = canStatus && !!a.series_id && (a.status === 'booked' || a.status === 'confirmed');
   const canSendIntake = !primaryAction && canBook && !['cancelled', 'no_show'].includes(a.status);
@@ -852,7 +853,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         )}
       </div>
       <AppointmentResourceFields type={rescheduleType} settings={settings} settingsError={settingsError} appointment={reschedule} />
-      {(rescheduleType?.is_procedure ?? reschedule.is_procedure) && <ProcedureFields appointment={reschedule} />}
+      {isRescheduleProcedure && <ProcedureFields appointment={reschedule} />}
       {needsOverride && canOverride && <OverrideReason />}
       <Alert error={error} />
       <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(() => setReschedule(undefined))}>Cancel</button>

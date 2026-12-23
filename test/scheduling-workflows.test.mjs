@@ -196,6 +196,15 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
       .format(new Date(addDays(day, -1)));
     assert.ok(deliver().some(message => message.kind === 'pre_op' && message.body.includes(nextDay + ' at 12:30 AM')));
 
+    await call('clinic-settings/appointment-types/dental', 200, 'PATCH', { is_procedure: false });
+    const nonProcedureMove = { date: addDays(day, 1), time: '11:00', version: movedProcedure.version };
+    await call('appointments/' + procedure.id, 400, 'PATCH', { ...nonProcedureMove, drop_off_time: '08:30' });
+    const nonProcedure = await call('appointments/' + procedure.id, 200, 'PATCH', nonProcedureMove);
+    assert.equal(nonProcedure.drop_off_at, null);
+    assert.equal(nonProcedure.pick_up_at, null);
+    assert.equal(nonProcedure.fasting_hours, null);
+    assert.equal(nonProcedure.pre_op_instructions, '');
+
     assert.deepEqual(await call('triage'), []);
     const stable = await call('triage', 201, 'POST', { patient_id: other.id, priority: 'stable', chief_complaint: 'Limping' });
     const critical = await call('triage', 201, 'POST', { patient_id: patient.id, priority: 'critical', chief_complaint: 'Collapse',

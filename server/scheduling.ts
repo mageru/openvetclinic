@@ -652,12 +652,12 @@ export class SchedulingController {
       const start = await localStart(db, input.date, input.time);
       const endsAt = new Date(start.getTime() + (input.duration_minutes === undefined
         ? Number(existing.duration_ms) : input.duration_minutes * 60000));
-      const procedure = await procedureDetails(db, existing.is_procedure, input.date, start, endsAt, {
+      const procedure = await procedureDetails(db, existing.is_procedure, input.date, start, endsAt, existing.is_procedure ? {
         drop_off_time: input.drop_off_time === undefined ? existing.drop_off_time : input.drop_off_time,
         pick_up_time: input.pick_up_time === undefined ? existing.pick_up_time : input.pick_up_time,
         pre_op_instructions: input.pre_op_instructions ?? existing.pre_op_instructions,
         fasting_hours: input.fasting_hours === undefined ? existing.fasting_hours : input.fasting_hours,
-      });
+      } : input);
       await checkCrossRoleOverlap(db, staffIds, start, endsAt, appointmentId);
 
       const conflicts: string[] = [];
