@@ -175,6 +175,30 @@ h3 { font-size: 15px; }
 .btn.link-btn { padding: 0; border-color: transparent; color: var(--green); }
 .actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .panel { background: white; border: 1px solid var(--line); box-shadow: var(--shadow); border-radius: 13px; min-width: 0; }
+.outreach-split, .outreach-columns { display: grid; gap: 14px; margin-bottom: 14px; align-items: start; }
+.outreach-split { grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); }
+.outreach-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.outreach-panel { display: grid; gap: 13px; padding: 18px; }
+.outreach-title, .outreach-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.outreach-title { justify-content: space-between; }
+.outreach-stats span { background: var(--soft); border-radius: 8px; padding: 8px 12px; }
+.outreach-form, .sms-thread-list, .survey-ratings { display: grid; gap: 10px; }
+.outreach-form > .btn { justify-self: start; }
+.outreach-preview { max-height: 18rem; overflow: auto; }
+.outreach-message, .survey-comment p, .sms-bubble p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.sms-thread-list { max-height: 30rem; overflow: auto; }
+.sms-thread.btn { display: grid; grid-template-columns: minmax(0, 1fr) auto; text-align: left; white-space: normal; }
+.sms-thread strong { overflow-wrap: anywhere; }
+.sms-thread small { grid-column: 1 / -1; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sms-thread[aria-pressed="true"] { border-color: var(--green); }
+.sms-conversation { display: flex; flex-direction: column; gap: 10px; max-height: 32rem; overflow: auto; min-height: 9rem; border-block: 1px solid var(--line); padding-block: 12px; }
+.sms-bubble { border: 1px solid var(--line); border-radius: 10px; max-width: 85%; padding: 10px 13px; align-self: start; }
+.sms-bubble.outbound { align-self: end; background: var(--soft); }
+.sms-bubble small { color: var(--muted); }
+.survey-ratings > div { display: grid; grid-template-columns: 4rem minmax(0, 1fr) 2rem; align-items: center; gap: 8px; }
+.survey-ratings meter { width: 100%; }
+.survey-comment + .survey-comment { border-top: 1px solid var(--line); padding-top: 10px; }
+@media (max-width: 900px) { .outreach-split, .outreach-columns { grid-template-columns: minmax(0, 1fr); } }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 18px 0 22px; }
 .metric { display: grid; gap: 5px; padding: 14px 16px; text-decoration: none; }
 .metric:hover { border-color: var(--green); }

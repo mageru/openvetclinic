@@ -14,7 +14,8 @@ const clientLinks = [
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
   'billing.wellness_enrollment',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
-  'clinical.patient_communications', 'clinical.intake_form_requests', 'portal.appointment_request', 'clinical.prescription_refill_request',
+  'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys',
+  'portal.appointment_request', 'clinical.prescription_refill_request',
 ];
 const patientLinks = [
   'scheduling.appointment', 'boarding.reservation', 'grooming.appointment', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
@@ -22,7 +23,8 @@ const patientLinks = [
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
   'registry.ownership_event', 'registry.sympathy_card',
   'billing.insurance_policy', 'billing.wellness_enrollment',
-  'clinical.patient_communications', 'clinical.intake_form_requests', 'portal.appointment_request', 'clinical.prescription_refill_request',
+  'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.sms_threads',
+  'portal.appointment_request', 'clinical.prescription_refill_request',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
 ];
 type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string;
@@ -164,6 +166,15 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await db.query('UPDATE registry.household_member SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
       await db.query("UPDATE clinical.intake_form_requests SET status='revoked' WHERE (tenant_id,client_id)=($1,$2) AND status='sent'",
         ids.slice(0, 2));
+      await db.query(`UPDATE clinical.sms_threads SET client_id=$3,
+        patient_id=CASE WHEN phone=$4 THEN patient_id END,updated_at=clock_timestamp()
+        WHERE (tenant_id,client_id)=($1,$2)`, [...ids, target.phone]);
+      await db.query(`UPDATE clinical.marketing_campaign_recipients r SET client_id=t.id,
+        unsubscribe_current_revision=CASE WHEN r.contact_value=s.email AND s.email=t.email
+          AND r.unsubscribe_current_revision=s.marketing_email_changed_at AND s.marketing_email AND t.marketing_email
+          THEN t.marketing_email_changed_at END
+        FROM registry.client s,registry.client t
+        WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3) AND (r.tenant_id,r.client_id)=(s.tenant_id,s.id)`, ids);
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
@@ -217,6 +228,10 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
       WHERE (tenant_id,client_id,id)=($1,$2,$3) FOR UPDATE`, [tenant, source.id, patientId]);
     if (found(patient, 'Patient').deceased) throw new ConflictException('A deceased patient cannot be transferred.');
     await db.query("UPDATE registry.patient SET client_id=$3,status='transferred' WHERE (tenant_id,id)=($1,$2)", [tenant, patient.id, target.id]);
+    await db.query(`UPDATE clinical.sms_threads SET patient_id=NULL,updated_at=clock_timestamp()
+      WHERE (tenant_id,patient_id)=($1,$2)`, [tenant, patient.id]);
+    await db.query("UPDATE clinical.visit_surveys SET status='revoked' WHERE (tenant_id,patient_id)=($1,$2) AND status='sent'",
+      [tenant, patient.id]);
     const { rows: bookings } = await db.query<{ id: string; location_id: string }>(`
       UPDATE scheduling.appointment SET client_id=$3,message_revision=message_revision+1,version=version+1
       WHERE tenant_id=$1 AND patient_id=$2 AND status IN ('booked','confirmed') RETURNING id,location_id`,

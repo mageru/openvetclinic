@@ -14,14 +14,18 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
     : kind === 'fasting' ? 'Fasting reminder'
     : kind === 'waitlist' ? 'Earlier appointment offer'
     : kind === 'status_update' ? 'Patient status update'
-    : kind === 'intake_invite' ? 'Pre-visit intake form' : 'Appointment reminder';
-  const action = kind === 'intake_invite' ? 'Open intake form' : 'Manage your appointment';
+    : kind === 'intake_invite' ? 'Pre-visit intake form'
+    : kind === 'visit_survey' ? 'Post-visit survey'
+    : kind === 'marketing' ? message.subject ?? 'Clinic news' : 'Appointment reminder';
+  const action = kind === 'intake_invite' ? 'Open intake form' :
+    kind === 'visit_survey' ? 'Open survey' : 'Manage your appointment';
+  const unsubscribeLabel = kind === 'marketing' ? 'Unsubscribe from marketing emails' : 'Unsubscribe from appointment emails';
   const brand = escapeHtml(clinic);
   const text = [clinic, subject, body, manage && action + ': ' + manage,
     contacts.length && 'Need help? Contact ' + clinic + ': ' + contacts.map(({ label }) => label).join(' · '),
-    unsubscribe && 'Unsubscribe from appointment emails: ' + unsubscribe].filter(Boolean).join('\n\n');
+    unsubscribe && unsubscribeLabel + ': ' + unsubscribe].filter(Boolean).join('\n\n');
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1"><title>${subject}</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(subject)}</title>
   </head><body style="margin:0;background:#f6f7f3;color:#192b23;font-family:${font}">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f6f7f3">
       <tr><td align="center" style="padding:24px 12px">
@@ -33,8 +37,8 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
             </tr></table>
           </td></tr>
           <tr><td bgcolor="#ffffff" style="background:#ffffff;padding:26px 24px;border:1px solid #dfe7de;border-top:0;border-radius:0 0 16px 16px;font-family:${font}">
-            <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;font-weight:bold;color:#4e6157">${kind === 'recall' ? 'Preventive care' : 'Your visit'}</div>
-            <h1 style="margin:8px 0 14px;color:#192b23;font-size:27px;line-height:1.2">${subject}</h1>
+            <div style="font-size:12px;letter-spacing:1.5px;text-transform:uppercase;font-weight:bold;color:#4e6157">${kind === 'marketing' ? 'Clinic news' : kind === 'recall' ? 'Preventive care' : 'Your visit'}</div>
+            <h1 style="margin:8px 0 14px;color:#192b23;font-size:27px;line-height:1.2">${escapeHtml(subject)}</h1>
             <p style="margin:0;color:#344a3e;font-size:16px;line-height:1.55;overflow-wrap:anywhere">${escapeHtml(body).replace(/\r?\n/g, '<br>')}</p>
             ${manage ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:22px"><tr>
               <td bgcolor="${main}" style="background:${main};border-radius:8px;border:1px solid #687972;mso-padding-alt:14px 18px">
@@ -44,7 +48,7 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
           <tr><td style="padding:16px 12px;color:#4e6157;font-family:${font};font-size:14px;line-height:1.55;overflow-wrap:anywhere">
             <strong>Need help?</strong> Contact ${brand}.
             ${contacts.map(({ href, label }) => '<br><a href="' + escapeHtml(href) + '" style="color:#192b23;text-decoration:underline">' + escapeHtml(label) + '</a>').join('')}
-            ${unsubscribe ? '<br><a href="' + escapeHtml(unsubscribe) + '" target="_blank" rel="noopener noreferrer" style="color:#344a3e;text-decoration:underline">Unsubscribe from appointment emails</a>' : ''}
+            ${unsubscribe ? '<br><a href="' + escapeHtml(unsubscribe) + '" target="_blank" rel="noopener noreferrer" style="color:#344a3e;text-decoration:underline">' + unsubscribeLabel + '</a>' : ''}
           </td></tr>
         </table>
       </td></tr>

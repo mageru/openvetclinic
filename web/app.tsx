@@ -19,6 +19,7 @@ import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js'
 import { InpatientScreen } from './inpatient.js';
 import { LabQueueScreen } from './labs.js';
 import { LoginScreen, TokenScreen } from './login.js';
+import { Marketing } from './marketing.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
@@ -28,6 +29,8 @@ import { InventoryScreen, StockReportScreen } from './inventory.js';
 import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { appointmentQuery, type ScheduleView } from './schedule-calendar.js';
+import { SmsInbox } from './sms-inbox.js';
+import { Surveys } from './surveys.js';
 import { Alert, Icon, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
@@ -48,6 +51,9 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['grooming', 'Grooming', 'kennel', 'boarding.read'],
   ['inpatient', 'Inpatient', 'kennel', 'clinical.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
+  ['sms-inbox', 'SMS Inbox', 'users', 'clients.write'],
+  ['surveys', 'Surveys', 'board', 'appointments.book'],
+  ['marketing', 'Marketing', 'users', 'reminders.manage'],
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
   ['wellness-plans', 'Wellness plans', 'receipt'],
   ['inventory', 'Inventory', 'board', 'catalog.manage'],
@@ -483,6 +489,9 @@ function App() {
               }} />
             : <AccessDenied />)}
           {page === 'reminders' && (can(user, 'reminders.manage') ? <ReminderSettings clinicName={clinicDisplayName} /> : <AccessDenied />)}
+          {page === 'sms-inbox' && (can(user, 'clients.write') ? <SmsInbox /> : <AccessDenied />)}
+          {page === 'surveys' && (can(user, 'appointments.book') ? <Surveys canManage={can(user, 'reminders.manage')} /> : <AccessDenied />)}
+          {page === 'marketing' && (can(user, 'reminders.manage') ? <Marketing /> : <AccessDenied />)}
           {page === 'clinical-templates' && (can(user, 'clinical.templates.manage') ? <DocumentTemplatesScreen /> : <AccessDenied />)}
           {(page === 'visit' || page === 'checkout') && id && (
             (page === 'visit' ? can(user, 'clinical.read') : can(user, 'billing.read') || can(user, 'billing.write'))

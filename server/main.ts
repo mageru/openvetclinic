@@ -30,6 +30,7 @@ import { PurchasingController } from './purchasing.js';
 import { InpatientController } from './inpatient.js';
 import { IntakeFormsController, intakePath } from './intake-forms.js';
 import { LabsController } from './labs.js';
+import { MarketingController, marketingUnsubscribePath } from './marketing.js';
 import { PaymentsController } from './payments.js';
 import { PortalAppointmentsController } from './portal-appointments.js';
 import { PortalController } from './portal.js';
@@ -41,9 +42,11 @@ import { ReminderSettingsController } from './reminder-settings.js';
 import { ReportsController } from './reports.js';
 import { RosterController } from './roster.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
+import { SmsInboxController } from './sms-inbox.js';
 import { SearchController } from './search.js';
 import { SpeciesController } from './species.js';
 import { ShiftSwapsController, StaffCredentialsController, TimeClockController, TimeOffRequestsController } from './staff-workforce.js';
+import { SurveysController, surveyPath } from './surveys.js';
 import { VaccinesController } from './vaccines.js';
 import { VisitsController } from './visits.js';
 import { AttendanceController } from './attendance.js';
@@ -58,7 +61,8 @@ import { WellnessEnrollmentsController, WellnessPlansController } from './wellne
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
-    CommunicationsController, IntakeFormsController, ClinicImportController, SpeciesController, GroomingController,
+    CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
+    SpeciesController, GroomingController,
     PortalController, PortalAppointmentsController, RefillsController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
@@ -80,9 +84,11 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     const provider = /^twilio\/(?:inbound|status\/[A-Za-z0-9-]+)$/.test(publicPath);
     const messageForm = /^(?:manage|unsubscribe)\/[A-Za-z0-9_.-]+$/.test(publicPath);
     const intakeForm = req.path.startsWith(intakePath + '/') && /^[A-Za-z0-9_.-]+$/.test(req.path.slice(intakePath.length + 1));
+    const feedbackForm = [surveyPath, marketingUnsubscribePath].some(path =>
+      req.path.startsWith(path + '/') && /^[a-f0-9-]{36}\.[0-9]{10}\.[A-Za-z0-9_-]{43}$/.test(req.path.slice(path.length + 1)));
     const accepted = provider || (messageForm && !crossSite)
       ? req.is('application/x-www-form-urlencoded')
-      : !publicPath && !crossSite && (req.is('application/json') || (intakeForm && req.is('application/x-www-form-urlencoded')));
+      : !publicPath && !crossSite && (req.is('application/json') || ((intakeForm || feedbackForm) && req.is('application/x-www-form-urlencoded')));
     if (!safeMethod && !accepted) {
       res.status(415).json({ message: 'Use a same-origin JSON request.' });
       return;

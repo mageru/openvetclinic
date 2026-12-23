@@ -10,8 +10,8 @@ export const databaseConfig = {
 export const pool = new pg.Pool(databaseConfig);
 pool.on('error', (error) => console.error('Idle database connection lost:', error.message));
 
-export async function transaction<T>(operation: (db: PoolClient) => Promise<T>) {
-  const db = await pool.connect();
+export async function transaction<T>(operation: (db: PoolClient) => Promise<T>, connection?: PoolClient) {
+  const db = connection ?? await pool.connect();
   try {
     await db.query('BEGIN');
     const result = await operation(db);
@@ -21,7 +21,7 @@ export async function transaction<T>(operation: (db: PoolClient) => Promise<T>) 
     await db.query('ROLLBACK');
     throw error;
   } finally {
-    db.release();
+    if (!connection) db.release();
   }
 }
 

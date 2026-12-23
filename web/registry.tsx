@@ -4,7 +4,7 @@ import { depositMethods } from '../shared/billing.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, ledgerLabels, methods, money, positiveMinor } from './api.js';
 import type { AuthUser, Client, ClientAccount, Clinic, Patient, PatientStatus } from './api.js';
-import { ClientProfileDetails, ClientProfileFields, profileValues } from './client-profile.js';
+import { ClientProfileDetails, ClientProfileFields, MarketingConsentFields, profileValues } from './client-profile.js';
 import { InsurancePoliciesDialog } from './insurance.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { RegistryActionDialog, type RegistryAction } from './registry-actions.js';
@@ -14,7 +14,7 @@ import { WellnessEnrollmentDialog } from './wellness.js';
 
 type Editor = { kind: 'client'; client?: Client } | { kind: 'patient'; owner: Client; patient?: Patient };
 
-type ConsentEdits = { reminder_email?: boolean; reminder_sms?: boolean };
+type ConsentEdits = { reminder_email?: boolean; reminder_sms?: boolean; marketing_email?: boolean; marketing_sms?: boolean };
 
 export function clientEditorPayload(values: ReturnType<typeof formValues>, client: Client | undefined, edits: ConsentEdits) {
   return { ...values, version: client?.version, ...edits };
@@ -250,6 +250,8 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
   const [phone, setPhone] = useState(client?.phone ?? '');
   const [emailEdit, setEmailEdit] = useState<boolean>();
   const [smsEdit, setSmsEdit] = useState<boolean>();
+  const [marketingEmail, setMarketingEmail] = useState<boolean>();
+  const [marketingSms, setMarketingSms] = useState<boolean>();
   const emailOptIn = emailEdit ?? (email.trim() === client?.email && client.reminder_email);
   const smsOptIn = smsEdit ?? (phone.trim() === client?.phone && client.reminder_sms);
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -259,7 +261,8 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
     try {
       if (editor.kind === 'client') {
         await api(client ? 'clients/' + client.id : 'clients', client ? 'PUT' : 'POST',
-          { ...clientEditorPayload(values, client, { reminder_email: emailEdit, reminder_sms: smsEdit }), ...profileValues(values, household) });
+          { ...clientEditorPayload(values, client, { reminder_email: emailEdit, reminder_sms: smsEdit,
+            marketing_email: marketingEmail, marketing_sms: marketingSms }), ...profileValues(values, household) });
       } else {
         const photo = data.get('photo');
         const photo_data_url = photo instanceof File && photo.size ? await readPhoto(photo)
@@ -279,13 +282,13 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
       {editor.kind === 'client' ? <>
         <div className="form-grid">
           <label>Phone<input name="phone" type="tel" maxLength={40} value={phone} onChange={e => {
-            if (e.target.value.trim() !== phone.trim()) setSmsEdit(undefined);
+            if (e.target.value.trim() !== phone.trim()) { setSmsEdit(undefined); setMarketingSms(undefined); }
             setPhone(e.target.value);
           }} /></label>
           <label>Email<input name="email" type="email" maxLength={254} value={email} onChange={e => {
-            if (e.target.value.trim() !== email.trim()) setEmailEdit(undefined);
+            if (e.target.value.trim() !== email.trim()) { setEmailEdit(undefined); setMarketingEmail(undefined); }
             setEmail(e.target.value);
-          }} required={emailOptIn} /></label>
+          }} required={emailOptIn || marketingEmail} /></label>
         </div>
         <fieldset className="reminder-options"><legend>Appointment and preventive care messages</legend>
           <p className="muted">Enable only channels the client has agreed to use. SMS numbers must include the country code (e.g. +13125550100).</p>
@@ -295,6 +298,9 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
             <option value="any">Any opted-in channel</option><option value="email">Prefer email</option><option value="sms">Prefer SMS</option>
           </select></label>
         </fieldset>
+        <MarketingConsentFields email={marketingEmail ?? (email.trim() === client?.email && client.marketing_email)}
+          sms={marketingSms ?? (phone.trim() === client?.phone && client.marketing_sms)}
+          setEmail={setMarketingEmail} setSms={setMarketingSms} />
         <ClientProfileFields client={client} household={household} setHousehold={setHousehold} />
       </> : <>
         <div className="form-grid">

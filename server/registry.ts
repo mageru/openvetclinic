@@ -3,21 +3,25 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { photoDataUrl } from '../shared/clinical.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
-import { emailField, getClientProfile, householdField, householdSelect, profileColumns, profileFields, saveClientProfile } from './client-profile.js';
+import { emailField, getClientProfile, householdField, householdSelect, marketingConsentColumns, marketingConsentFields,
+  profileColumns, profileFields, saveClientProfile, saveMarketingConsent } from './client-profile.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { applyBereavement, mergeRecord, patientAlertLimit, patientHistory, recordSympathyCard, transferPatient } from './registry-actions.js';
 import { billingContactsOnly, clientMatch, contactMatch, invoiceAppointmentJoin, searchTerms } from './search.js';
+import { lockSmsNumber, smsPhone } from './sms-inbox.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const client = z.object({
   ...profileFields.shape,
+  ...marketingConsentFields.shape,
   household: householdField.optional(),
   name: required(100), phone: text(40).default(''), email: emailField.default(''),
   reminder_email: z.boolean().optional(), reminder_sms: z.boolean().optional(),
   appointment_contact: z.enum(['any', 'email', 'sms']).optional(),
 }).superRefine((value, context) => {
   if (value.reminder_email && !value.email) context.addIssue({ code: 'custom', message: 'Enter an email address to enable email reminders.' });
-  if (value.reminder_sms && !/^[+][1-9][0-9]{7,14}$/.test(value.phone)) {
+  if (value.marketing_email && !value.email) context.addIssue({ code: 'custom', message: 'Enter an email address to enable marketing emails.' });
+  if ((value.reminder_sms || value.marketing_sms) && !smsPhone.test(value.phone)) {
     context.addIssue({ code: 'custom', message: 'Enter the SMS number in international format, e.g. +13125550100.' });
   }
 });
@@ -64,7 +68,7 @@ export class RegistryController {
     }
     return (await pool.query(`
       SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms, c.appointment_contact, c.version,
-        ${profileColumns.map(key => 'c.' + key).join(',')}, ${householdSelect('c')},
+        ${[...profileColumns, ...marketingConsentColumns].map(key => 'c.' + key).join(',')}, ${householdSelect('c')},
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
           (SELECT ${user.role === 'kennel' ? patientDemographics : patientFields}
            FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
@@ -79,19 +83,21 @@ export class RegistryController {
   @RequirePermission('clients.write')
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
-    const { name, email, phone, reminder_email, reminder_sms, appointment_contact, ...profile } = parse(client, raw);
+    const { name, email, phone, reminder_email, reminder_sms, marketing_email, marketing_sms, appointment_contact, ...profile } = parse(client, raw);
     return transaction(async (db) => {
+      if (reminder_sms || marketing_sms) await lockSmsNumber(db, phone);
       const { rows: [row] } = await db.query(`INSERT INTO registry.client
         (tenant_id,name,email,phone,reminder_email,reminder_sms,reminder_email_changed_at,reminder_sms_changed_at,appointment_contact)
         VALUES ($1,$2,$3,$4,COALESCE($5,false),COALESCE($6,false),
           CASE WHEN $5 IS NOT NULL THEN now() END, CASE WHEN $6 IS NOT NULL THEN now() END,COALESCE($7,'any'))
         RETURNING ${clientFields}`, [tenant, name, email, phone, reminder_email, reminder_sms, appointment_contact]);
-      if (row.reminder_sms) await ensureSmsAvailable(db, row.phone);
+      if (row.reminder_sms || marketing_sms) await ensureSmsAvailable(db, row.phone);
       await audit(db, user.id, 'client.created', row.id);
       if (reminder_email !== undefined) await audit(db, user.id, consentAction('email', reminder_email), row.id);
       if (reminder_sms !== undefined) await audit(db, user.id, consentAction('sms', reminder_sms), row.id);
       if (appointment_contact) await audit(db, user.id, 'client.appointment_contact.' + appointment_contact, row.id);
       await saveClientProfile(db, user.id, row.id, profile);
+      await saveMarketingConsent(db, user.id, row.id, { marketing_email, marketing_sms }, { email: false, sms: false });
       return { ...row, ...await getClientProfile(db, row.id) };
     });
   }
@@ -99,9 +105,10 @@ export class RegistryController {
   @RequirePermission('clients.write')
   @Put(':clientId')
   update(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Body() raw: unknown) {
-    const { name, email, phone, reminder_email, reminder_sms, appointment_contact, version, ...profile } = parse(clientUpdate, raw);
+    const { name, email, phone, reminder_email, reminder_sms, marketing_email, marketing_sms, appointment_contact, version, ...profile } = parse(clientUpdate, raw);
     const clientId = parse(id, rawId);
     return transaction(async (db) => {
+      if (reminder_sms || marketing_sms) await lockSmsNumber(db, phone);
       const { rows: [current] } = await db.query<{ version: number }>(
         'SELECT version FROM registry.client WHERE tenant_id=$1 AND id=$2 FOR UPDATE', [tenant, clientId]);
       if (found(current, 'Client').version !== version) {
@@ -127,7 +134,7 @@ export class RegistryController {
           c.appointment_contact<>next.appointment_contact AS preference_changed`,
       [tenant, clientId, name, email, phone, reminder_email, reminder_sms, appointment_contact]);
       const { email_changed, sms_changed, email_moved, sms_moved, preference_changed, ...row } = found(result, 'Client');
-      if (reminder_sms && row.reminder_sms) await ensureSmsAvailable(db, row.phone);
+      if ((reminder_sms && row.reminder_sms) || marketing_sms) await ensureSmsAvailable(db, row.phone);
       if (email_changed) await audit(db, user.id, consentAction('email', row.reminder_email), row.id);
       if (sms_changed) await audit(db, user.id, consentAction('sms', row.reminder_sms), row.id);
       if (preference_changed) await audit(db, user.id, 'client.appointment_contact.' + row.appointment_contact, row.id);
@@ -142,6 +149,7 @@ export class RegistryController {
       }
       await audit(db, user.id, 'client.updated', row.id);
       await saveClientProfile(db, user.id, row.id, profile);
+      await saveMarketingConsent(db, user.id, row.id, { marketing_email, marketing_sms }, { email: email_moved, sms: sms_moved });
       return { ...row, ...await getClientProfile(db, row.id) };
     });
   }
