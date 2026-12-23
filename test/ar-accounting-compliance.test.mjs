@@ -250,13 +250,19 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     assert.ok(waived.waived_at);
     assert.equal((await arRow()).late_fees_due_minor, '130');
     await write(waive, { reason: 'Duplicate waiver' }, 400);
+    const payFee = id => 'ar/late-fees/' + id + '/pay';
+    await request(payFee(customFee.id), { cookie: vet, method: 'POST', status: 403 });
+    assert.equal((await write(payFee(customFee.id), {})).data.status, 'paid');
+    assert.equal((await arRow()).late_fees_due_minor, '50');
+    await write(payFee(customFee.id), {}, 400);
+    await write(payFee(fee.id), {}, 400);
     const feeList = (await request(fees, { cookie: vet })).data;
     assert.equal(feeList.length, 3);
     assert.equal(feeList.find(item => item.id === fee.id).waiver_reason, 'Courtesy adjustment');
     const { rows: arAudit } = await db.query(`SELECT action,subject_id,actor_name,reason,metadata FROM audit.event
       WHERE action =ANY($1::text[]) ORDER BY occurred_at`, [[
       'ar.late_fee_policy_updated', 'ar.payment_plan_created', 'ar.installment_paid',
-      'ar.payment_plan_canceled', 'ar.late_fee_assessed', 'ar.late_fee_waived',
+      'ar.payment_plan_canceled', 'ar.late_fee_assessed', 'ar.late_fee_waived', 'ar.late_fee_paid',
     ]]);
     assert.equal(arAudit.filter(row => row.action === 'ar.installment_paid').length, 4);
     assert.equal(arAudit.filter(row => row.action === 'ar.late_fee_policy_updated').length, 2);
@@ -265,6 +271,8 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     assert.ok(arAudit.some(row => row.action === 'ar.late_fee_assessed' && row.subject_id === interest.id && row.metadata.source === 'policy'));
     assert.ok(arAudit.some(row => row.action === 'ar.late_fee_waived' && row.subject_id === fee.id &&
       row.actor_name === waived.waived_by_name && row.reason === 'Courtesy adjustment'));
+    assert.equal(arAudit.filter(row => row.action === 'ar.late_fee_paid' && row.subject_id === customFee.id &&
+      row.metadata.amount_minor === '80').length, 1);
 
     const exportPath = 'reports/accounting/export?format=';
     const range = '&from=' + today + '&to=' + today;

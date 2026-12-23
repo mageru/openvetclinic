@@ -214,7 +214,14 @@ function ClientPaymentTerms({ client, path, canWrite, policy, today, currency, o
             <label>Waiver reason<input name="reason" required maxLength={2000} /></label>
             <div className="actions"><button className="btn primary" disabled={busy}>Confirm waiver</button>
               <button className="btn" type="button" disabled={busy} onClick={() => setWaiving('')}>Cancel</button></div>
-          </form> : <button className="btn compact" disabled={busy} onClick={() => setWaiving(fee.id)}>Waive</button>)}</td>}
+          </form> : <div className="actions">
+            <button className="btn compact" disabled={busy} onClick={() => {
+              if (window.confirm('Mark this fee as paid? This records an existing payment and does not charge the client.')) {
+                void act(async () => showFee(await api<LateFee>('ar/late-fees/' + fee.id + '/pay', 'POST')), 'Late fee marked paid.');
+              }
+            }}>Mark paid</button>
+            <button className="btn compact" disabled={busy} onClick={() => setWaiving(fee.id)}>Waive</button>
+          </div>)}</td>}
         </tr>)}</tbody>
       </table></div> : <Empty>No late fees assessed yet.</Empty>)}
     </section>

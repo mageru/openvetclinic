@@ -407,6 +407,24 @@ export class AccountsReceivableController {
   }
 
   @RequirePermission('billing.write')
+  @Post('late-fees/:feeId/pay')
+  payFee(@Param('feeId') rawId: string, @CurrentUser() user: AuthUser) {
+    const feeId = parse(id, rawId);
+    return transaction(async db => {
+      const { rows: [fee] } = await db.query<{ client_id: string; amount_minor: string }>(`UPDATE billing.ar_late_fee
+        SET status='paid' WHERE (tenant_id,location_id,id)=($1,$2,$3) AND status='assessed' RETURNING client_id,amount_minor`,
+      [...scope, feeId]);
+      if (!fee) {
+        found((await db.query('SELECT 1 FROM billing.ar_late_fee WHERE (tenant_id,location_id,id)=($1,$2,$3)', [...scope, feeId])).rows[0],
+          'Late fee');
+        throw new BadRequestException('Only assessed fees can be marked paid.');
+      }
+      await audit(db, user.id, 'ar.late_fee_paid', feeId, { subjectType: 'ar_late_fee', metadata: fee });
+      return (await lateFees(db, fee.client_id, feeId))[0];
+    });
+  }
+
+  @RequirePermission('billing.write')
   @Post('late-fees/:feeId/waive')
   waiveFee(@Param('feeId') rawId: string, @Body() raw: unknown, @CurrentUser() user: AuthUser) {
     const feeId = parse(id, rawId);
