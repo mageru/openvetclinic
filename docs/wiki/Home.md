@@ -1,10 +1,16 @@
 # OpenVetClinic
 
-OpenVetClinic is a browser workspace for a single veterinary clinic. Use the local demo to follow a patient from booking and arrival through SOAP notes, checkout, and receipt, or try [Inventory](Inventory) to track stock and review the stock report.
+OpenVetClinic is a browser workspace for a single veterinary clinic. Use the local demo to follow a patient from booking and arrival through SOAP notes, [consent, discharge, and staff follow-up](Clinical-Workflows), checkout, and receipt, or try [Inventory](Inventory) to track stock and review the stock report.
 
-- **Clinic staff:** [Getting started](Getting-Started), [roles and permissions](Roles-and-Permissions), [inpatient care](Inpatient), [labs and attachments](Labs-and-Attachments), and the other workflow pages in the sidebar.
+For preventive care, use [Vaccines and recalls](Vaccines-and-Recalls) to review vaccination history, download signed certificates, and schedule or deliver follow-up.
+
+- **Clinic staff:** [Getting started](Getting-Started), [workspace search](Getting-Started#search-the-workspace), [dark mode](Account#appearance), [roles and permissions](Roles-and-Permissions), [inpatient care](Inpatient), [labs and attachments](Labs-and-Attachments), [prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs), [Reports](Reports), and the other workflow pages in the sidebar.
+- **Scheduling:** [Recurring visits](Schedule#recurring-appointments), [waitlist offers](Schedule#waitlist-and-earlier-slot-offers), [procedure windows and messages](Schedule#procedure-windows-and-messages), [emergency triage](Schedule#emergency-triage), and [attendance](Schedule#attendance-and-no-shows).
+- **Procedures:** [Dental and Anesthesia](Dental-and-Anesthesia) covers tooth charting, anesthesia records, and timed monitoring.
+- **Inventory and purchasing:** [Inventory](Inventory) covers lot balances, [reorder and par levels](Inventory#reorder-and-par-levels), [vendor catalogs](Inventory#vendors-and-vendor-catalogs), and [purchase orders and receipts](Inventory#purchase-orders).
+- **Staff operations:** [Credentials and skills](Team-and-Roles#credentials-and-skills), [time-off and shift swap requests](Schedule#staff-roster), and the [time clock and payroll export](Schedule#use-the-time-clock-and-export-payroll).
 - **Administrators:** [Admin deployment and configuration](Admin-Deployment).
 - **Developers:** [Development](Development), [architecture](Architecture), and [API reference](API).
 - **Source:** [mageru/openvetclinic](https://github.com/mageru/openvetclinic)
 
-This is a demo. Use fictional data and keep it on a trusted local machine. Checkout records payments already received; it does not process cards or move money.
+This is a demo. Use fictional data and keep it on a trusted local machine. The [client ledger](Clients-and-Pets#account--ledger) and [checkout](Checkout) track deposits, payments, and corrections. OpenVetClinic does not process cards or move money.
