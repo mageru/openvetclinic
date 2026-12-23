@@ -26,7 +26,7 @@ const patientLinks = [
   'clinical.visit_action', 'clinical.alert_event',
   'registry.ownership_event', 'registry.sympathy_card',
   'billing.insurance_policy', 'billing.wellness_enrollment',
-  'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.sms_threads',
+  'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.sms_threads', 'clinical.record_share',
   'portal.appointment_request', 'portal.message', 'clinical.prescription_refill_request',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
   'compliance.legal_hold',
@@ -262,6 +262,8 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await db.query('DELETE FROM scheduling.appointment_patient WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query('UPDATE grooming.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
+      await db.query(`UPDATE clinical.record_share SET revoked_at=now(),revoked_by=$4
+        WHERE tenant_id=$1 AND patient_id IN ($2,$3) AND revoked_at IS NULL`, [...ids, actor]);
       for (const table of patientLinks) {
         await db.query(`UPDATE ${table} SET patient_id=$3 WHERE (tenant_id,patient_id)=($1,$2)`, ids);
       }
@@ -301,6 +303,8 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
       WHERE (tenant_id,client_id,id)=($1,$2,$3) FOR UPDATE`, [tenant, source.id, patientId]);
     if (found(patient, 'Patient').deceased) throw new ConflictException('A deceased patient cannot be transferred.');
     await db.query("UPDATE registry.patient SET client_id=$3,status='transferred' WHERE (tenant_id,id)=($1,$2)", [tenant, patient.id, target.id]);
+    await db.query(`UPDATE clinical.record_share SET revoked_at=now(),revoked_by=$3
+      WHERE (tenant_id,patient_id)=($1,$2) AND revoked_at IS NULL`, [tenant, patient.id, actor]);
     await db.query(`UPDATE clinical.sms_threads SET patient_id=NULL,updated_at=clock_timestamp()
       WHERE (tenant_id,patient_id)=($1,$2)`, [tenant, patient.id]);
     await db.query("UPDATE clinical.visit_surveys SET status='revoked' WHERE (tenant_id,patient_id)=($1,$2) AND status='sent'",

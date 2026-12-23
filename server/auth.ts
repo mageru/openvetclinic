@@ -1,6 +1,7 @@
 import {
   Body,
   CanActivate,
+  ConflictException,
   Controller,
   createParamDecorator,
   ExecutionContext,
@@ -25,6 +26,7 @@ import { Subject } from 'rxjs';
 import { z } from 'zod';
 import { resolvePermissions, type Permission, type PermissionGrant, type Role } from '../shared/rbac.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
+import { buildOtpAuthUri, generateRecoveryCodes, generateTotpSecret, matchingTotpStep, normalizeRecoveryCode } from './totp.js';
 import { parse } from './validation.js';
 
 const scrypt = promisify(scryptCallback);
@@ -40,6 +42,8 @@ const idleMessage = 'Your session timed out due to inactivity. Sign in again.';
 const PUBLIC_KEY = 'ovc:public';
 const PERMISSIONS_KEY = 'ovc:permissions';
 const ANY_PERMISSION_KEY = 'ovc:any-permission';
+const ENROLLMENT_KEY = 'ovc:enrollment';
+const AllowMfaEnrollment = () => SetMetadata(ENROLLMENT_KEY, true);
 
 export interface AuthUser {
   id: string;
@@ -50,6 +54,8 @@ export interface AuthUser {
   role: Role;
   themePreference: 'light' | 'dark';
   permissions: readonly Permission[];
+  mfa_enabled: boolean;
+  mfa_required: boolean;
 }
 
 export interface SessionRevocation {
@@ -150,7 +156,8 @@ export class AuthGuard implements CanActivate {
 
     const tokenHash = hashToken(token);
     const { user, expires_at } = await checkSession(tokenHash,
-      req.get('x-ovc-passive') !== '1' && !req.get('accept')?.includes('text/event-stream'));
+      req.get('x-ovc-passive') !== '1' && !req.get('accept')?.includes('text/event-stream'),
+      this.reflector.getAllAndOverride<boolean>(ENROLLMENT_KEY, targets));
     const expectedStaff = req.get('x-ovc-expected-staff');
     if (expectedStaff && expectedStaff !== user.id) throw new UnauthorizedException('The active staff account changed. Sign in again.');
     req.user = user;
@@ -186,12 +193,13 @@ export function loadPermissionGrants(db: PoolClient, staffId: string) {
     WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 ORDER BY permission`, [...scope, staffId]).then(result => result.rows);
 }
 
-export async function checkSession(tokenHash: string, touch: boolean) {
+export async function checkSession(tokenHash: string, touch: boolean, allowEnrollment = false) {
   const result = await transaction(async db => {
     const { rows: [row] } = await db.query<Omit<AuthUser, 'permissions'> & {
       expires_at: Date; absolute_active: boolean; active: boolean; idle_expired: boolean; revoked_at: Date | null;
     }>(`
       SELECT st.id, st.tenant_id, st.location_id, st.name, st.email, st.role, st.theme_preference AS "themePreference",
+        st.mfa_enabled, st.mfa_required,
         se.expires_at, se.expires_at > now() AS absolute_active, st.active, se.revoked_at,
         se.idle_expired OR (se.revoked_at IS NULL AND
           se.last_activity_at <= clock_timestamp() - interval '${SESSION_IDLE_TIMEOUT_SECONDS} seconds') AS idle_expired
@@ -220,6 +228,9 @@ export async function checkSession(tokenHash: string, touch: boolean) {
     if (result.revoked) sessionRevocations.next({ tokenHash });
     throw new UnauthorizedException(idleMessage);
   }
+  if (!allowEnrollment && result.user.mfa_required && !result.user.mfa_enabled) {
+    throw new ForbiddenException('Set up two-factor authentication before accessing the workspace.');
+  }
   return result;
 }
 
@@ -227,6 +238,73 @@ const sessionInfo = (expires_at: Date) => ({ expires_at, idle_timeout_seconds: S
 const tokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const completeTokenSchema = z.object({ token: tokenSchema, password: z.string().min(8).max(200) });
 const invalidToken = () => new UnauthorizedException('This link is invalid, expired, or already used.');
+const invalidMfaCode = () => new UnauthorizedException('The code is invalid, expired, already used, or temporarily blocked.');
+const invalidMfaChallenge = () => new UnauthorizedException('This verification could not be completed. If the challenge expired, sign in again.');
+const sixDigitCode = z.string().trim().regex(/^\d{6}$/);
+const mfaPassword = z.string().min(1).max(200);
+const identityFields = 'id, tenant_id, location_id, name, email, role, theme_preference AS "themePreference", mfa_enabled, mfa_required';
+type MfaStaff = Omit<AuthUser, 'permissions'> & {
+  active: boolean; password_hash: string; mfa_secret: string | null; mfa_pending_secret: string | null;
+  mfa_last_step: string | null; retry_blocked: boolean;
+};
+
+async function lockMfaStaff(db: PoolClient, staffId: string) {
+  return (await db.query<MfaStaff>(`SELECT ${identityFields}, active, password_hash, mfa_secret, mfa_pending_secret,
+    mfa_last_step, COALESCE(mfa_retry_at > clock_timestamp(),false) AS retry_blocked
+    FROM identity.staff WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`, [...scope, staffId])).rows[0];
+}
+
+async function activeMfaStaff(db: PoolClient, staffId: string) {
+  const staff = await lockMfaStaff(db, staffId);
+  if (!staff?.active) throw new UnauthorizedException('Sign in to continue.');
+  return staff;
+}
+
+export async function invalidateMfaChallenges(db: PoolClient, staffId: string) {
+  await db.query('DELETE FROM identity.staff_mfa_challenge WHERE (tenant_id,location_id,staff_id)=($1,$2,$3)', [...scope, staffId]);
+}
+
+export async function clearStaffMfa(db: PoolClient, staffId: string) {
+  await invalidateMfaChallenges(db, staffId);
+  await db.query('DELETE FROM identity.staff_mfa_recovery_code WHERE (tenant_id,location_id,staff_id)=($1,$2,$3)', [...scope, staffId]);
+  await db.query(`UPDATE identity.staff SET mfa_enabled=false, mfa_secret=NULL, mfa_pending_secret=NULL, mfa_enrolled_at=NULL,
+    mfa_last_step=NULL, mfa_failed_attempts=0, mfa_retry_at=NULL WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, staffId]);
+}
+
+async function replaceRecoveryCodes(db: PoolClient, staffId: string) {
+  const codes = generateRecoveryCodes();
+  await db.query('DELETE FROM identity.staff_mfa_recovery_code WHERE (tenant_id,location_id,staff_id)=($1,$2,$3)', [...scope, staffId]);
+  await db.query(`INSERT INTO identity.staff_mfa_recovery_code (tenant_id,location_id,staff_id,code_hash)
+    SELECT $1,$2,$3,unnest($4::text[])`, [...scope, staffId, codes.map(code => hashToken(normalizeRecoveryCode(code)!))]);
+  return codes;
+}
+
+async function failedMfa(db: PoolClient, staff: MfaStaff) {
+  if (!staff.retry_blocked) {
+    await db.query(`UPDATE identity.staff SET
+      mfa_failed_attempts=CASE WHEN mfa_failed_attempts >= 4 THEN 0 ELSE mfa_failed_attempts+1 END,
+      mfa_retry_at=CASE WHEN mfa_failed_attempts >= 4 THEN clock_timestamp()+interval '5 minutes' ELSE NULL END
+      WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, staff.id]);
+  }
+  await audit(db, staff.id, 'auth.mfa_failed', staff.id, { subjectType: 'staff', outcome: 'failure' });
+}
+
+function unusedTotpStep(staff: MfaStaff, code: string) {
+  const step = staff.mfa_secret && !staff.retry_blocked ? matchingTotpStep(staff.mfa_secret, code) : null;
+  return step !== null && (staff.mfa_last_step === null || step > Number(staff.mfa_last_step)) ? step : null;
+}
+
+async function createSession(db: PoolClient, staff: MfaStaff, tokenHash: string) {
+  const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
+    INSERT INTO identity.session (token_hash, tenant_id, location_id, staff_id, expires_at)
+    VALUES ($1, $2, $3, $4, now() + ($5 || ' seconds')::interval)
+    RETURNING expires_at
+  `, [tokenHash, ...scope, staff.id, String(SESSION_TTL_SECONDS)]);
+  await audit(db, staff.id, 'auth.login', staff.id);
+  const { id, tenant_id, location_id, name, email, role, themePreference, mfa_enabled, mfa_required } = staff;
+  return { user: { id, tenant_id, location_id, name, email, role, themePreference, mfa_enabled, mfa_required,
+    permissions: resolvePermissions(role, await loadPermissionGrants(db, id)) }, session: sessionInfo(expires_at) };
+}
 
 export async function invalidateStaffTokens(db: PoolClient, staffId: string) {
   await db.query(`UPDATE identity.staff_token SET used_at=now()
@@ -277,10 +355,7 @@ export class AuthController {
     const token = randomBytes(32).toString('base64url');
     const tokenHash = hashToken(token);
     const result = await transaction(async (db) => {
-      const { rows: [current] } = await db.query<AuthUser & { active: boolean; password_hash: string }>(
-        'SELECT id, tenant_id, location_id, name, email, role, theme_preference AS "themePreference", active, password_hash FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
-        [tenant, staff.location_id, staff.id],
-      );
+      const current = await lockMfaStaff(db, staff.id);
       if (!current || !current.active || current.password_hash !== staff.password_hash ||
           current.email.toLowerCase() !== email.toLowerCase()) {
         await audit(db, null, 'auth.login_failed', staff.id, {
@@ -288,22 +363,151 @@ export class AuthController {
         });
         return null;
       }
-      const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
-        INSERT INTO identity.session (token_hash, tenant_id, location_id, staff_id, expires_at)
-        VALUES ($1, $2, $3, $4, now() + ($5 || ' seconds')::interval)
-        RETURNING expires_at
-      `, [tokenHash, tenant, staff.location_id, staff.id, String(SESSION_TTL_SECONDS)]);
-      await audit(db, staff.id, 'auth.login', staff.id);
-      const { active, password_hash, ...identity } = current;
-      return { user: { ...identity, permissions: resolvePermissions(current.role, await loadPermissionGrants(db, staff.id)) },
-        session: sessionInfo(expires_at) };
+      if (current.mfa_enabled) {
+        await db.query(`DELETE FROM identity.staff_mfa_challenge WHERE (tenant_id,location_id,staff_id)=($1,$2,$3)
+          AND (expires_at <= now() OR used_at IS NOT NULL)`, [...scope, staff.id]);
+        const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
+          INSERT INTO identity.staff_mfa_challenge (tenant_id,location_id,staff_id,token_hash,expires_at)
+          VALUES ($1,$2,$3,$4,now()+interval '5 minutes') RETURNING expires_at`, [...scope, staff.id, tokenHash]);
+        await audit(db, staff.id, 'auth.mfa_challenge', staff.id, { subjectType: 'staff' });
+        return { mfa_required: true, challenge_token: token, expires_at };
+      }
+      return createSession(db, current, tokenHash);
     });
 
     if (!result) throw new UnauthorizedException('Invalid email or password.');
+    res.setHeader('Cache-Control', 'no-store');
+    if ('session' in result) setSessionCookie(req, res, token);
+    return result;
+  }
+
+  @Public()
+  @Post('mfa/verify')
+  @HttpCode(200)
+  async verifyMfa(@Body() raw: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const { challenge_token, code } = parse(z.object({ challenge_token: tokenSchema, code: z.string().trim().min(1).max(32) }), raw);
+    const challengeHash = hashToken(challenge_token);
+    const token = randomBytes(32).toString('base64url');
+    const result = await transaction(async db => {
+      const { rows: [target] } = await db.query<{ staff_id: string }>(`SELECT staff_id FROM identity.staff_mfa_challenge
+        WHERE (tenant_id,location_id,token_hash)=($1,$2,$3)`, [...scope, challengeHash]);
+      if (!target) return null;
+      const staff = await lockMfaStaff(db, target.staff_id);
+      if (!staff?.active || !staff.mfa_enabled) return null;
+      const challenge = await db.query(`SELECT 1 FROM identity.staff_mfa_challenge
+        WHERE (tenant_id,location_id,token_hash,staff_id)=($1,$2,$3,$4)
+          AND used_at IS NULL AND expires_at > clock_timestamp() FOR UPDATE`, [...scope, challengeHash, staff.id]);
+      if (!challenge.rowCount) return null;
+      const step = unusedTotpStep(staff, code);
+      const recovery = staff.retry_blocked ? null : normalizeRecoveryCode(code);
+      const usedRecovery = !!(recovery && (await db.query(`UPDATE identity.staff_mfa_recovery_code SET used_at=now()
+        WHERE (tenant_id,location_id,staff_id,code_hash)=($1,$2,$3,$4) AND used_at IS NULL`,
+      [...scope, staff.id, hashToken(recovery)])).rowCount);
+      if (step === null && !usedRecovery) {
+        await failedMfa(db, staff);
+        return null;
+      }
+      await db.query(`UPDATE identity.staff SET mfa_last_step=COALESCE($4,mfa_last_step), mfa_failed_attempts=0, mfa_retry_at=NULL
+        WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, staff.id, step]);
+      await db.query('UPDATE identity.staff_mfa_challenge SET used_at=now() WHERE token_hash=$1', [challengeHash]);
+      await audit(db, staff.id, usedRecovery ? 'auth.mfa_recovery_used' : 'auth.mfa_verified', staff.id, { subjectType: 'staff' });
+      return createSession(db, staff, hashToken(token));
+    });
+    if (!result) throw invalidMfaChallenge();
+    res.setHeader('Cache-Control', 'no-store');
     setSessionCookie(req, res, token);
     return result;
   }
 
+  @AllowMfaEnrollment()
+  @Get('mfa/status')
+  async mfaStatus(@CurrentUser() user: AuthUser) {
+    return (await pool.query(`SELECT mfa_enabled AS enabled, mfa_required AS required, mfa_enrolled_at AS enrolled_at,
+      (SELECT count(*)::int FROM identity.staff_mfa_recovery_code r
+        WHERE (r.tenant_id,r.location_id,r.staff_id)=(s.tenant_id,s.location_id,s.id) AND r.used_at IS NULL) AS recovery_codes_remaining
+      FROM identity.staff s WHERE (s.tenant_id,s.location_id,s.id)=($1,$2,$3)`, [...scope, user.id])).rows[0];
+  }
+
+  @AllowMfaEnrollment()
+  @Post('mfa/enroll/start')
+  @HttpCode(200)
+  async startMfa(@CurrentUser() user: AuthUser, @Res({ passthrough: true }) res: Response) {
+    const secret = generateTotpSecret();
+    const account = await transaction(async db => {
+      const staff = await activeMfaStaff(db, user.id);
+      if (staff.mfa_enabled) throw new ConflictException('Two-factor authentication is already enabled.');
+      await db.query('UPDATE identity.staff SET mfa_pending_secret=$4 WHERE (tenant_id,location_id,id)=($1,$2,$3)', [...scope, user.id, secret]);
+      return staff.email;
+    });
+    const issuer = 'OpenVetClinic';
+    res.setHeader('Cache-Control', 'no-store');
+    return { secret, otpauth_uri: buildOtpAuthUri({ issuer, account, secret }), issuer, account };
+  }
+
+  @AllowMfaEnrollment()
+  @Post('mfa/enroll/confirm')
+  @HttpCode(200)
+  async confirmMfa(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest, @Body() raw: unknown, @Res({ passthrough: true }) res: Response) {
+    const { code } = parse(z.object({ code: sixDigitCode }), raw);
+    const recovery_codes = await transaction(async db => {
+      const staff = await activeMfaStaff(db, user.id);
+      if (staff.mfa_enabled || !staff.mfa_pending_secret) throw new ConflictException('Start two-factor setup first.');
+      const step = staff.retry_blocked ? null : matchingTotpStep(staff.mfa_pending_secret, code);
+      if (step === null) {
+        await failedMfa(db, staff);
+        return null;
+      }
+      await db.query(`UPDATE identity.staff SET mfa_enabled=true, mfa_secret=mfa_pending_secret, mfa_pending_secret=NULL,
+        mfa_enrolled_at=now(), mfa_last_step=$4, mfa_failed_attempts=0, mfa_retry_at=NULL
+        WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, user.id, step]);
+      await db.query(`UPDATE identity.session SET revoked_at=now()
+        WHERE (tenant_id,location_id,staff_id)=($1,$2,$3) AND token_hash<>$4 AND revoked_at IS NULL`, [...scope, user.id, req.sessionTokenHash]);
+      const codes = await replaceRecoveryCodes(db, user.id);
+      await audit(db, user.id, 'auth.mfa_enrolled', user.id, { subjectType: 'staff' });
+      return codes;
+    });
+    if (!recovery_codes) throw invalidMfaCode();
+    sessionRevocations.next({ staffId: user.id, keepTokenHash: req.sessionTokenHash });
+    res.setHeader('Cache-Control', 'no-store');
+    return { enabled: true, recovery_codes };
+  }
+
+  @Post('mfa/recovery-codes/regenerate')
+  @HttpCode(200)
+  async regenerateMfaCodes(@CurrentUser() user: AuthUser, @Body() raw: unknown, @Res({ passthrough: true }) res: Response) {
+    const { password } = parse(z.object({ password: mfaPassword }), raw);
+    return transaction(async db => {
+      const staff = await activeMfaStaff(db, user.id);
+      if (!staff.mfa_enabled) throw new ConflictException('Two-factor authentication is not enabled.');
+      if (!(await verifyPassword(password, staff.password_hash))) throw new UnauthorizedException('Password is incorrect.');
+      const recovery_codes = await replaceRecoveryCodes(db, user.id);
+      await audit(db, user.id, 'auth.mfa_recovery_codes_regenerated', user.id, { subjectType: 'staff' });
+      res.setHeader('Cache-Control', 'no-store');
+      return { recovery_codes };
+    });
+  }
+
+  @Post('mfa/disable')
+  @HttpCode(200)
+  async disableMfa(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
+    const { password, code } = parse(z.object({ password: mfaPassword, code: sixDigitCode }), raw);
+    const disabled = await transaction(async db => {
+      const staff = await activeMfaStaff(db, user.id);
+      if (staff.mfa_required) throw new ForbiddenException('Two-factor authentication is required for this account.');
+      if (!staff.mfa_enabled) throw new ConflictException('Two-factor authentication is not enabled.');
+      if (!(await verifyPassword(password, staff.password_hash)) || unusedTotpStep(staff, code) === null) {
+        await failedMfa(db, staff);
+        return false;
+      }
+      await clearStaffMfa(db, user.id);
+      await audit(db, user.id, 'auth.mfa_disabled', user.id, { subjectType: 'staff' });
+      return true;
+    });
+    if (!disabled) throw invalidMfaCode();
+    return { enabled: false };
+  }
+
+  @AllowMfaEnrollment()
   @Post('logout')
   @HttpCode(200)
   async logout(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
@@ -318,6 +522,7 @@ export class AuthController {
     return { ok: true };
   }
 
+  @AllowMfaEnrollment()
   @Get('me')
   me(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest) {
     return { user, session: sessionInfo(new Date(req.sessionExpiresAt!)) };
@@ -388,6 +593,7 @@ export class AuthController {
       await db.query('UPDATE identity.staff SET password_hash=$4, active=true WHERE tenant_id=$1 AND location_id=$2 AND id=$3',
         [...scope, target.id, passwordHash]);
       await invalidateStaffTokens(db, target.id);
+      await invalidateMfaChallenges(db, target.id);
       await db.query(`UPDATE identity.session SET revoked_at=now()
         WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 AND revoked_at IS NULL`, [...scope, target.id]);
       await audit(db, target.id, link.purpose === 'invite' ? 'staff.invite_accepted' : 'auth.password_reset', target.id,
@@ -424,6 +630,7 @@ export class AuthController {
         [...scope, user.id, nextHash],
       );
       await invalidateStaffTokens(db, user.id);
+      await invalidateMfaChallenges(db, user.id);
       await db.query(
         'UPDATE identity.session SET revoked_at=now() WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3 AND revoked_at IS NULL AND token_hash <> $4',
         [...scope, user.id, req.sessionTokenHash ?? ''],

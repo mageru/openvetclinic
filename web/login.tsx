@@ -23,21 +23,35 @@ export function LoginScreen({ branding, notice, onLogin }: {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [challenge, setChallenge] = useState<string>();
+  const [code, setCode] = useState('');
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    await signIn(email, password);
+    if (!challenge) { await signIn(email, password); return; }
+    setBusy(true);
+    setError('');
+    try {
+      onLogin(await api<StaffSession>('auth/mfa/verify', 'POST', { challenge_token: challenge, code }));
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function signIn(nextEmail: string, nextPassword: string) {
     setError('');
     setBusy(true);
     try {
-      const session = await api<StaffSession>('auth/login', 'POST', {
+      const session = await api<StaffSession | { mfa_required: true; challenge_token: string }>('auth/login', 'POST', {
         email: nextEmail,
         password: nextPassword,
       });
-      onLogin(session);
+      if ('challenge_token' in session) {
+        setPassword('');
+        setChallenge(session.challenge_token);
+      } else onLogin(session);
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -46,7 +60,7 @@ export function LoginScreen({ branding, notice, onLogin }: {
   }
 
   return <div className="login-shell">
-    <div className="login-layout">
+    <div className={challenge ? 'login-verification' : 'login-layout'}>
       <section className="panel login-card">
         <div className="login-brand">
           <img className="login-logo" src={branding?.logo_data_url ?? '/clinic.svg'} alt="" />
@@ -55,6 +69,15 @@ export function LoginScreen({ branding, notice, onLogin }: {
             <small>{branding?.tagline ?? 'PRACTICE WORKSPACE'}</small>
           </div>
         </div>
+        {challenge ? <form onSubmit={submit} className="login-form">
+          <h2>Two-factor verification</h2>
+          <p className="muted">Enter a 6-digit authenticator code or one of your one-time recovery codes.</p>
+          <label>Authenticator or recovery code<input autoFocus autoComplete="one-time-code" spellCheck={false} required
+            value={code} onChange={e => setCode(e.target.value)} disabled={busy} maxLength={32} /></label>
+          <Alert error={error} />
+          <button className="btn primary login-submit" disabled={busy}>{busy ? 'Verifying…' : 'Verify and sign in'}</button>
+          <button className="btn" type="button" disabled={busy} onClick={() => { setChallenge(undefined); setCode(''); setError(''); }}>Back to sign in</button>
+        </form> : <>
         <p className="login-intro">Sign in with your clinic staff account{branding?.location_name ? ` for ${branding.location_name}` : ''}.</p>
         <form onSubmit={submit} className="login-form">
           <label>Email
@@ -71,11 +94,12 @@ export function LoginScreen({ branding, notice, onLogin }: {
             <Icon name="lock" size={17} /> {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        </>}
         <a className="btn link-btn" href="#portal">Client portal</a>
         <a className="btn link-btn" href="#book">Book an appointment online</a>
       </section>
 
-      <section className="panel demo-accounts" aria-label="Demo clinic accounts">
+      {!challenge && <section className="panel demo-accounts" aria-label="Demo clinic accounts">
         <div className="eyebrow">DEMO CLINIC QUICK SIGN-IN</div>
         <h2>Explore clinic roles</h2>
         <p className="muted">Choose any seeded staff account (password: <code>demo1234</code>) to preview role permissions.</p>
@@ -92,7 +116,7 @@ export function LoginScreen({ branding, notice, onLogin }: {
             </button>
           ))}
         </div>
-      </section>
+      </section>}
     </div>
   </div>;
 }

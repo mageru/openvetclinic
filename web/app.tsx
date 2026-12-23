@@ -5,6 +5,7 @@ import { canViewReport, reportKinds } from '../shared/reporting.js';
 import { ApiError, ApiNetworkError, api, applyBranding, can, clinicSettingsApi, errorText, formatDay, setStaffLocale } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, ClinicSettingsResponse, Patient, Permission, ThemePreference } from './api.js';
 import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
+import { MfaDialog, MfaSettings } from './mfa.js';
 import { AuditScreen } from './audit.js';
 import { BackupsScreen } from './backups.js';
 import { ComplianceScreen } from './compliance.js';
@@ -100,6 +101,7 @@ function App() {
   const [booking, setBooking] = useState<{ patient?: Patient }>();
   const [passwordModal, setPasswordModal] = useState(false);
   const [sessionsModal, setSessionsModal] = useState(false);
+  const [mfaModal, setMfaModal] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [palettePatients, setPalettePatients] = useState(false);
   const [workspaceDialog, setWorkspaceDialog] = useState<'park' | 'tray' | 'shortcuts'>();
@@ -116,8 +118,9 @@ function App() {
   const [clinicError, setClinicError] = useState('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'degraded' | 'reconnecting'>('connecting');
   const [offline, setOffline] = useState(() => !navigator.onLine);
+  const needsMfa = !!user?.mfa_required && !user.mfa_enabled;
   const refresh = () => setRevision(v => v + 1);
-  const sync = useOfflineWorkspace(user, offline || publicPage || page === 'token', refresh);
+  const sync = useOfflineWorkspace(needsMfa ? null : user, offline || publicPage || page === 'token', refresh);
   const scope = user && staffScope(user);
   const localSignOut = useRef(signedOutLocally());
   const staffId = user?.id;
@@ -125,14 +128,14 @@ function App() {
   const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page === 'chart' ? 'clients' : page;
   const scheduleDay = day || clinic?.today;
   const visibleDay = page === 'schedule' ? scheduleDay : clinic?.today;
-  const appointmentPath = user && can(user, 'appointments.read')
+  const appointmentPath = user && !needsMfa && can(user, 'appointments.read')
     ? (page === 'board' ? 'board' : visibleDay && ['overview', 'schedule'].includes(page)
       ? appointmentQuery(visibleDay, page === 'schedule' ? scheduleView : 'list') : undefined)
     : undefined;
-  const needsClinicSettings = !!user && (can(user, 'appointments.read') || can(user, 'schedules.read') || can(user, 'branding.manage')) &&
+  const needsClinicSettings = !!user && !needsMfa && (can(user, 'appointments.read') || can(user, 'schedules.read') || can(user, 'branding.manage')) &&
     (['schedule', 'overview'].includes(page) || Boolean(booking));
   const canReadBoard = user && can(user, 'appointments.read');
-  const workspaceReady = !!user && page !== 'token' && !publicPage;
+  const workspaceReady = !!user && !needsMfa && page !== 'token' && !publicPage;
   const ownTheme = user && themeOverride?.staffId === user.id ? themeOverride : undefined;
   const theme = workspaceReady ? ownTheme?.value ?? user?.themePreference ?? 'light' : 'light';
 
@@ -200,6 +203,7 @@ function App() {
       setBooking(undefined);
       setPasswordModal(false);
       setSessionsModal(false);
+      setMfaModal(false);
       setClinic(undefined);
       setAppointments(undefined);
     };
@@ -310,7 +314,7 @@ function App() {
   }, [publicPage, page === 'token']);
 
   useEffect(() => {
-    if (!workspaceReady || !user) return;
+    if ((!workspaceReady && !needsMfa) || !user || publicPage || page === 'token') return;
     let current = true;
     const refreshAuth = (passive: boolean) => api<StaffSession>('auth/me', 'GET', undefined, { passive })
       .then(session => {
@@ -319,7 +323,7 @@ function App() {
         rememberStaffSession(session, passive);
         if (staffScope(me) !== scope) {
           setClinic(undefined); setAppointments(undefined); setClinicSettings(undefined);
-          setBooking(undefined); setPasswordModal(false); setSessionsModal(false);
+          setBooking(undefined); setPasswordModal(false); setSessionsModal(false); setMfaModal(false);
         }
         setUser(previous => previous && JSON.stringify(previous) !== JSON.stringify(me) ? me : previous);
         if (offline) { setOffline(false); refresh(); }
@@ -329,10 +333,10 @@ function App() {
         }
       });
     const reconnect = () => { void refreshAuth(false); };
-    const interval = window.setInterval(() => { if (navigator.onLine) void refreshAuth(!offline); }, 15000);
+    const interval = window.setInterval(() => { if (navigator.onLine && !needsMfa) void refreshAuth(!offline); }, 15000);
     let lastActivity = 0;
     const recordActivity = (event: Event) => {
-      if (offline || !event.isTrusted || Date.now() - lastActivity < 1000) return;
+      if (needsMfa || offline || !event.isTrusted || Date.now() - lastActivity < 1000) return;
       lastActivity = Date.now();
       void refreshAuth(false);
     };
@@ -346,7 +350,7 @@ function App() {
       window.removeEventListener('keydown', recordActivity);
       window.removeEventListener('online', reconnect);
     };
-  }, [scope, workspaceReady, page, offline]);
+  }, [scope, workspaceReady, needsMfa, page, offline]);
 
   useEffect(() => {
     if (!canReadBoard || !workspaceReady || offline) return;
@@ -378,7 +382,7 @@ function App() {
   }, [page, user?.id]);
 
   useEffect(() => {
-    if (!scope || publicPage) { setClinic(undefined); setAppointments(undefined); return; }
+    if (!scope || publicPage || needsMfa) { setClinic(undefined); setAppointments(undefined); return; }
     if (offline) {
       const cached = readOfflineSnapshot<Clinic>(scope, 'clinic');
       setClinic(cached);
@@ -396,7 +400,7 @@ function App() {
       setClinicError(errorText(e));
     });
     return () => { current = false; };
-  }, [scope, staffId, publicPage, revision, offline]);
+  }, [scope, staffId, publicPage, needsMfa, revision, offline]);
 
   useEffect(() => {
     if (!user) { setClinicSettings(undefined); setSettingsError(''); return; }
@@ -442,6 +446,7 @@ function App() {
     setBooking(undefined);
     setPasswordModal(false);
     setSessionsModal(false);
+    setMfaModal(false);
     setClinic(undefined);
     setAppointments(undefined);
     try {
@@ -477,6 +482,24 @@ function App() {
         setUser(session.user); setOffline(false); setSignInMessage(''); refresh();
       }} />;
   }
+
+  const refreshSecurity = () => {
+    setMfaModal(false);
+    api<StaffSession>('auth/me').then(session => {
+      if (!localSignOut.current) { rememberStaffSession(session); setUser(session.user); refresh(); }
+    }).catch(e => setError(errorText(e)));
+  };
+
+  if (needsMfa) return <div className="login-shell">
+    <section className="panel login-card">
+      <div className="eyebrow">ACCOUNT SECURITY</div>
+      <h1>Two-factor authentication required</h1>
+      <p role="status">Your clinic requires an authenticator. Set it up before entering the workspace.</p>
+      <Alert error={error} />
+      {offline ? <p>Reconnect to finish setting up two-factor authentication.</p> : <MfaSettings onChanged={refreshSecurity} />}
+      <button type="button" className="btn" onClick={() => void signOut()}>Sign out</button>
+    </section>
+  </div>;
 
   const allowedReports = reportKinds.filter(kind => canViewReport(user.permissions, kind));
   const reportKind = id === undefined ? allowedReports[0] : allowedReports.find(kind => kind === id);
@@ -655,6 +678,9 @@ function App() {
         <button type="button" className="sidebar-btn" disabled={offline} onClick={() => setSessionsModal(true)}>
           <Icon name="clock" size={15} /> Sessions
         </button>
+        <button type="button" className="sidebar-btn" disabled={offline} onClick={() => setMfaModal(true)}>
+          <Icon name="shield" size={15} /> Two-factor authentication
+        </button>
         <button type="button" className="sidebar-btn" onClick={() => void signOut()}>
           <Icon name="logout" size={15} /> Sign out
         </button>
@@ -681,6 +707,7 @@ function App() {
             page={page} detailId={id} pageTitle={pageTitle} navigate={navigateWorkspace} />
           <RoleBadge role={user.role} />
           <button type="button" className="btn compact topbar-password" disabled={offline} onClick={() => setSessionsModal(true)}>Sessions</button>
+          <button type="button" className="btn compact topbar-password" disabled={offline} onClick={() => setMfaModal(true)}>Two-factor authentication</button>
           <button type="button" className="btn compact topbar-password" disabled={offline} onClick={() => setPasswordModal(true)}>
             <Icon name="lock" size={15} /> Password
           </button>
@@ -791,6 +818,7 @@ function App() {
           user={user} settings={clinicSettings} settingsError={settingsError} patient={booking.patient} offline={offline} onClose={() => setBooking(undefined)}
           onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}
         {passwordModal && <PasswordDialog offline={offline} onClose={() => setPasswordModal(false)} />}
+        {mfaModal && !offline && <MfaDialog onClose={refreshSecurity} onChanged={refreshSecurity} />}
         {sessionsModal && <SessionsDialog offline={offline} onClose={() => setSessionsModal(false)} />}
         {!offline && palette}
         {workspaceDialog === 'park' && <ParkTaskDialog label={getTaskLabel()} onClose={() => setWorkspaceDialog(undefined)} onPark={parkTask} />}

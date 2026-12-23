@@ -273,26 +273,127 @@ export function TaskWorkspace({ appointmentId, standalone, today, user, onChange
   </div>;
 }
 
-export function ExportRecord({ patientId, patient, onClose }: { patientId: string; patient: string; onClose: () => void }) {
+type SharedFile = { id: string; title: string; file_name: string };
+type RecordShare = { id: string; recipient_email: string; recipient_name: string; created_at: string; expires_at: string;
+  status: 'pending' | 'sent' | 'unconfirmed' | 'link_only'; revoked_at: string | null; access_count: number };
+type ShareResult = RecordShare & { share_url: string; email_sent: boolean };
+const shareStatuses = { pending: 'Sending', sent: 'Email sent', unconfirmed: 'Email unconfirmed', link_only: 'Link only' };
+
+export function ExportRecord({ patientId, patient, ownerId, canReadOwner, onClose, onShare }: {
+  patientId: string; patient: string; ownerId: string; canReadOwner: boolean; onClose: () => void; onShare: () => void;
+}) {
+  const [mode, setMode] = useState<'download' | 'share'>('download');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  return <Dialog title="Export clinical record" hint={'Download shareable clinical history for ' + patient + '.'}
+  const [attachments, setAttachments] = useState<SharedFile[]>();
+  const [shares, setShares] = useState<RecordShare[]>();
+  const [owner, setOwner] = useState<{ email: string; name: string }>();
+  const [email, setEmail] = useState('');
+  const [recipientName, setRecipientName] = useState('');
+  const [recipientType, setRecipientType] = useState('owner');
+  const [result, setResult] = useState<ShareResult>();
+  const [copied, setCopied] = useState(false);
+  const root = 'patients/' + patientId + '/record-export/';
+  useEffect(() => {
+    if (mode !== 'share') return;
+    const abort = new AbortController();
+    const options = { signal: abort.signal };
+    Promise.all([
+      api<SharedFile[]>('patients/' + patientId + '/attachments', 'GET', undefined, options),
+      api<RecordShare[]>(root + 'shares', 'GET', undefined, options),
+    ]).then(([files, recent]) => { setAttachments(files); setShares(recent); })
+      .catch(e => { if (!abort.signal.aborted) setError(errorText(e)); });
+    if (canReadOwner) api<{ email: string; name: string }[]>('clients?client=' + ownerId, 'GET', undefined, options)
+      .then(([client]) => setOwner(client)).catch(() => {});
+    return () => abort.abort();
+  }, [mode, patientId, root, ownerId, canReadOwner]);
+
+  async function run(op: () => Promise<void>) {
+    setBusy(true); setError('');
+    try { await op(); } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+
+  return <Dialog title="Export clinical record" hint={'Download or share clinical history for ' + patient + '.'}
     onClose={() => { if (!busy) onClose(); }}>
-    <form onSubmit={async event => {
-      const { format, from, to } = formValues(event);
-      setBusy(true); setError('');
-      const query = new URLSearchParams();
-      if (from) query.set('from', from);
-      if (to) query.set('to', to);
-      try { await download('patients/' + patientId + '/record-export/' + format + '?' + query, 'clinical-record.' + format); onClose(); }
-      catch (e) { setError(errorText(e)); }
-      finally { setBusy(false); }
+    <div className="record-share-dialog">
+    <nav className="chart-sections" aria-label="Export mode">
+      <button type="button" className="btn" aria-pressed={mode === 'download'} disabled={busy}
+        onClick={() => { setMode('download'); setError(''); }}>Download</button>
+      <button type="button" className="btn" aria-pressed={mode === 'share'} disabled={busy}
+        onClick={() => { setMode('share'); setError(''); }}>Share via email</button>
+    </nav>
+    <Alert error={error} />
+    <form onSubmit={event => {
+      const selected = new FormData(event.currentTarget).getAll('attachment_ids');
+      const { format, from, to, message, expires_in_days } = formValues(event);
+      void run(async () => {
+        if (mode === 'download') {
+          const query = new URLSearchParams();
+          if (from) query.set('from', from);
+          if (to) query.set('to', to);
+          await download(root + format + '?' + query, 'clinical-record.' + format); onClose();
+        } else {
+          const shared = await api<ShareResult>(root + 'share', 'POST', {
+            recipient_email: email, recipient_name: recipientName, recipient_type: recipientType, message,
+            from: from || undefined, to: to || undefined, attachment_ids: selected, expires_in_days: Number(expires_in_days),
+          });
+          setResult(shared); setCopied(false); setShares(previous => [shared, ...(previous ?? [])]); onShare();
+        }
+      });
     }}>
-      <p>Leave the dates blank for all available history. The export excludes SOAP and consent drafts, billing, internal tasks, communications and attachment files.</p>
+      <p>Leave the dates blank for all available history. The summary excludes SOAP and consent drafts, billing, internal tasks, communications and attachment files.</p>
       <div className="form-grid"><label>From date<input name="from" type="date" /></label><label>Through date<input name="to" type="date" /></label></div>
-      <label>Format<select name="format"><option value="pdf">PDF</option><option value="json">Structured JSON</option></select></label>
-      <Alert error={error} />
-      <div className="form-actions"><button disabled={busy} className="btn primary">Download record</button></div>
+      {mode === 'download' ? <>
+        <label>Format<select name="format"><option value="pdf">PDF</option><option value="json">Structured JSON</option></select></label>
+        <div className="form-actions"><button disabled={busy} className="btn primary">Download record</button></div>
+      </> : <>
+        <p>Share the summary PDF and only the attachments you select. Anyone with the link can open it until it expires or is revoked.</p>
+        {owner?.email && <button type="button" className="btn compact" onClick={() => {
+          setEmail(owner.email); setRecipientName(owner.name); setRecipientType('owner');
+        }}>Use owner email</button>}
+        <div className="form-grid">
+          <label>Recipient email<input type="email" value={email} onChange={e => setEmail(e.target.value)} maxLength={254} required /></label>
+          <label>Recipient name<input value={recipientName} onChange={e => setRecipientName(e.target.value)} maxLength={160} /></label>
+          <label>Recipient type<select value={recipientType} onChange={e => setRecipientType(e.target.value)}>
+            <option value="owner">Owner</option><option value="clinic">Referring clinic</option><option value="other">Other</option>
+          </select></label>
+          <label>Expires in (days)<input name="expires_in_days" type="number" min={1} max={30} defaultValue={7} required /></label>
+        </div>
+        <label>Note to recipient<textarea name="message" maxLength={2000} rows={3} /></label>
+        <fieldset><legend>Clinical attachments</legend>
+          {attachments ? attachments.length ? attachments.map(file => <label className="checkbox-label" key={file.id}>
+            <input type="checkbox" name="attachment_ids" value={file.id} /> {file.title} ({file.file_name})</label>)
+            : <p>No clinical attachments available.</p> : !error && <p role="status">Loading attachments…</p>}
+        </fieldset>
+        <div className="form-actions"><button disabled={busy || !attachments || !shares} className="btn primary">Share clinical record</button></div>
+      </>}
     </form>
+    {mode === 'share' && <>
+      {result && <section aria-label="Share confirmation">
+        <p role="status">{result.email_sent ? 'Email sent.' : result.status === 'unconfirmed' ?
+          'Email delivery could not be confirmed. Verify with the recipient before sending the link manually.' :
+          'Email is not configured. Copy the link to share it securely.'}</p>
+        <label>Share link<input readOnly value={new URL(result.share_url, window.location.origin).href} onFocus={e => e.target.select()} /></label>
+        <button type="button" className="btn compact" disabled={busy} onClick={() => void run(async () => {
+          await navigator.clipboard.writeText(new URL(result.share_url, window.location.origin).href); setCopied(true);
+        })}>{copied ? 'Copied' : 'Copy share link'}</button>
+      </section>}
+      <h2>Recent shares</h2>
+      {shares?.length ? <ul className="timeline">{shares.map(share => {
+        const expired = Date.parse(share.expires_at) <= Date.now();
+        return <li key={share.id}>
+          <strong>{share.recipient_name || share.recipient_email}</strong>
+          {share.recipient_name && <p>{share.recipient_email}</p>}
+          <p>{share.revoked_at ? 'Revoked' : expired ? 'Expired' : shareStatuses[share.status]} · Expires {new Date(share.expires_at).toLocaleString()} · {share.access_count} views</p>
+          {!share.revoked_at && !expired && <button type="button" className="btn compact" disabled={busy}
+            onClick={() => void run(async () => {
+              const updated = await api<RecordShare>(root + 'shares/' + share.id + '/revoke', 'POST');
+              setShares(previous => previous?.map(row => row.id === share.id ? updated : row));
+              if (result?.id === share.id) setResult(undefined);
+            })}>Revoke</button>}
+        </li>;
+      })}</ul> : shares && <p>No shares yet.</p>}
+    </>}
+    </div>
   </Dialog>;
 }

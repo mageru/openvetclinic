@@ -32,6 +32,8 @@ export interface AuthUser {
   role: Role;
   themePreference: ThemePreference;
   permissions: readonly Permission[];
+  mfa_enabled: boolean;
+  mfa_required: boolean;
 }
 
 export interface SessionInfo {
@@ -73,6 +75,9 @@ export interface StaffMember {
   created_at: string;
   grants: PermissionGrant[];
   active_session_count: number;
+  mfa_enabled: boolean;
+  mfa_required: boolean;
+  mfa_enrolled_at: string | null;
 }
 
 export interface ClinicStaffOption {

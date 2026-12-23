@@ -7,6 +7,7 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   Post,
   Put,
 } from '@nestjs/common';
@@ -26,7 +27,7 @@ import {
 } from '../shared/branding.js';
 import { dateFormats, supportedCurrency, supportedLocale, supportedTimeZone, timeFormats, weightUnits } from '../shared/localization.js';
 import { canManageStaffRole, PERMISSIONS, ROLES, type Role } from '../shared/rbac.js';
-import { activeSessionCondition, CurrentUser, hashPassword, hashToken, invalidateStaffTokens, loadPermissionGrants,
+import { activeSessionCondition, clearStaffMfa, CurrentUser, hashPassword, hashToken, invalidateMfaChallenges, invalidateStaffTokens, loadPermissionGrants,
   Public, RequirePermission, sessionRevocations, type AuthUser } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { found, id, parse, required, text } from './validation.js';
@@ -89,7 +90,7 @@ const brandingSchema = z.object({
   }
 });
 
-const staffFields = 'id, name, email, role, active, created_at';
+const staffFields = 'id, name, email, role, active, created_at, mfa_enabled, mfa_required, mfa_enrolled_at';
 const grantsSchema = z.object({
   grants: z.array(z.object({ permission: z.enum(PERMISSIONS), effect: z.enum(['grant', 'revoke']),
     reason: text(300).default('') })).max(PERMISSIONS.length)
@@ -226,7 +227,7 @@ export class AdminController {
   }
 
   @RequirePermission('staff.read')
-  @Get('staff')
+  @Get(['staff', 'admin/staff'])
   async listStaff() {
     return (await pool.query(`
       SELECT ${staffFields},
@@ -323,6 +324,7 @@ export class AdminController {
       if (target.active !== input.active || target.role !== input.role ||
           target.email.toLowerCase() !== input.email.toLowerCase() || newPassword !== null) {
         await invalidateStaffTokens(db, staffId);
+        await invalidateMfaChallenges(db, staffId);
       }
       if (input.role === 'admin' && target.role !== 'admin') {
         await db.query('DELETE FROM identity.staff_permission_grant WHERE tenant_id=$1 AND location_id=$2 AND staff_id=$3',
@@ -387,6 +389,40 @@ export class AdminController {
       [hashToken(token), ...scope, staffId, purpose, user.id]);
       await audit(db, user.id, purpose === 'invite' ? 'staff.invited' : 'auth.recovery_issued', staffId, { subjectType: 'staff' });
       return { token, purpose, expires_at, path: '#token/' + token };
+    });
+  }
+
+  @RequirePermission('staff.manage')
+  @Post('admin/staff/:staffId/mfa/reset')
+  @HttpCode(200)
+  async resetMfa(@CurrentUser() user: AuthUser, @Param('staffId') rawId: string) {
+    const staffId = parse(id, rawId);
+    const updated = await transaction(async db => {
+      const target = await lockStaff(db, staffId);
+      await requireStaffManager(db, user, target);
+      await clearStaffMfa(db, staffId);
+      await db.query(`UPDATE identity.session SET revoked_at=now()
+        WHERE (tenant_id,location_id,staff_id)=($1,$2,$3) AND revoked_at IS NULL`, [...scope, staffId]);
+      await audit(db, user.id, 'staff.mfa_reset', staffId, { subjectType: 'staff' });
+      return (await db.query(`SELECT ${staffFields} FROM identity.staff
+        WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, staffId])).rows[0];
+    });
+    sessionRevocations.next({ staffId });
+    return updated;
+  }
+
+  @RequirePermission('staff.manage')
+  @Patch('admin/staff/:staffId/mfa/policy')
+  async setMfaPolicy(@CurrentUser() user: AuthUser, @Param('staffId') rawId: string, @Body() raw: unknown) {
+    const staffId = parse(id, rawId);
+    const { mfa_required } = parse(z.object({ mfa_required: z.boolean() }), raw);
+    return transaction(async db => {
+      const target = await lockStaff(db, staffId);
+      await requireStaffManager(db, user, target);
+      const { rows: [updated] } = await db.query(`UPDATE identity.staff SET mfa_required=$4
+        WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING ${staffFields}`, [...scope, staffId, mfa_required]);
+      await audit(db, user.id, 'staff.mfa_policy_updated', staffId, { subjectType: 'staff', metadata: { mfa_required } });
+      return updated;
     });
   }
 

@@ -47,7 +47,20 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
   const [credentials, setCredentials] = useState<StaffCredentials>();
   const [credentialError, setCredentialError] = useState('');
   const [credentialMember, setCredentialMember] = useState<StaffMember>();
+  const [mfaBusy, setMfaBusy] = useState(false);
   const canManage = can(user, 'staff.manage');
+
+  async function changeMfa(member: StaffMember, reset: boolean) {
+    if (reset && !window.confirm('Reset two-factor authentication and sign out all sessions for ' + member.name + '?')) return;
+    setMfaBusy(true); setError('');
+    try {
+      await api('admin/staff/' + member.id + '/mfa/' + (reset ? 'reset' : 'policy'), reset ? 'POST' : 'PATCH',
+        reset ? undefined : { mfa_required: !member.mfa_required });
+      setRevision(v => v + 1);
+      if (member.id === user.id) onSelfUpdated?.();
+    } catch (e) { setError(errorText(e)); }
+    finally { setMfaBusy(false); }
+  }
 
   useEffect(() => {
     let current = true;
@@ -91,7 +104,7 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
         <div className="table-scroll">
           <table>
             <thead>
-              <tr><th>Staff member</th><th>Email</th><th>Role</th><th>Status</th><th>Active sessions</th><th>Credentials &amp; skills</th>{canManage && <th>Actions</th>}</tr>
+              <tr><th>Staff member</th><th>Email</th><th>Role</th><th>Status</th><th>MFA</th><th>Active sessions</th><th>Credentials &amp; skills</th>{canManage && <th>Actions</th>}</tr>
             </thead>
             <tbody>
               {staff.map(member => {
@@ -105,6 +118,8 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
                       <i />{member.active ? 'Active' : 'Inactive'}
                     </span>
                   </td>
+                  <td>{member.mfa_required ? 'Required' : member.mfa_enabled ? 'On' : 'Off'}
+                    {member.mfa_required && <small>{member.mfa_enabled ? 'Enrolled' : 'Not enrolled'}</small>}</td>
                   <td>{member.active_session_count}</td>
                   <td>
                     {credentials && <>
@@ -126,6 +141,10 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
                         onClick={() => setAction({ kind: 'link', member })}>Invite / Reset link</button>
                       <button className="btn compact" disabled={lockedForNonAdmin || !member.active_session_count}
                         onClick={() => setAction({ kind: 'revoke', member })}>Revoke sessions</button>
+                      <button className="btn compact" disabled={lockedForNonAdmin || mfaBusy}
+                        onClick={() => void changeMfa(member, false)}>{member.mfa_required ? 'Make MFA optional' : 'Require MFA'}</button>
+                      <button className="btn compact" disabled={lockedForNonAdmin || mfaBusy}
+                        onClick={() => void changeMfa(member, true)}>Reset MFA</button>
                     </div>
                   </td>}
                 </tr>;
