@@ -45,7 +45,7 @@ const step = (page: string, title: string, instruction: string, tip: string, fal
   ({ page, title, instruction, tip, fallbackPage });
 
 const pagePermissions: Readonly<Record<string, readonly Permission[]>> = {
-  schedule: ['appointments.book'],
+  schedule: ['appointments.read'],
   board: ['appointments.read'],
   clients: ['clients.read'],
   checkout: ['billing.write'],

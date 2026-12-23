@@ -75,6 +75,10 @@ test('onboarding completion and backup recovery evidence', { timeout: 90000 }, a
       assert.deepEqual(data.tours.map(tour => tour.id), [id]);
       assert.ok(data.tours[0].minutes <= 30);
       assert.deepEqual(data.tours[0].steps.map(step => step.page), ['overview', 'schedule', 'board', 'clients', 'checkout']);
+      await call(adminUser.cookie, 'staff/' + reception.user.id + '/grants', 200, 'PUT', {
+        grants: [{ permission: 'appointments.book', effect: 'revoke' }],
+      });
+      assert.deepEqual((await call(reception.cookie, listing)).tours.map(tour => tour.id), [id]);
       assert.equal(data.contextual_help.checkout.recommendedTour, id);
       const update = (index, completed, status = 'in_progress') => ({ status, current_step_index: index, completed_steps: completed });
       await call(vet.cookie, progress, 404, 'PUT', update(0, []));
