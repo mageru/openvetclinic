@@ -1,6 +1,7 @@
-import { can } from './api.js';
+import { can, formatDay, formatTime } from './api.js';
 import type { AuthUser, Client, Clinic, HouseholdMember, HouseholdRole } from './api.js';
 import { ClientAttendance } from './attendance.js';
+import { PortalMessages } from './portal-messages.js';
 
 const roleNames = {
   primary: 'Primary contact',
@@ -100,5 +101,8 @@ export function ClientProfileDetails({ client, clinic, user }: { client: Client;
         {[member.phone, member.email].filter(Boolean).map((value, index) => <span key={index}> · {value}</span>)}</p>)}
     </section>
     {can(user, 'appointments.read') && <ClientAttendance clientId={client.id} clinic={clinic} user={user} />}
+    {can(user, 'clinical.read') && <PortalMessages key={client.id} path={`clients/${client.id}/portal-messages`}
+      pets={client.patients} staff write={can(user, 'clinical.write')}
+      stamp={value => formatDay(value, clinic) + ' · ' + formatTime(value, clinic)} />}
   </div>;
 }

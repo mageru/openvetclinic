@@ -1,9 +1,12 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api, ApiError, errorText, formatDay, labels, money, type ClinicBranding, type PortalSummary } from './api.js';
+import { PortalDocuments } from './attachments.js';
+import { PortalMessages } from './portal-messages.js';
 import { Alert, formValues } from './ui.js';
 
-const tabs = ['Pets', 'Appointments', 'Vaccines', 'Discharge Instructions', 'Prescriptions & Refills', 'Invoices & Receipts'] as const;
+const tabs = ['Pets', 'Appointments', 'Vaccines', 'Discharge Instructions', 'Prescriptions & Refills', 'Invoices & Receipts',
+  'Messages', 'Documents'] as const;
 const displayStatus = (status: string) => status[0].toUpperCase() + status.slice(1).replaceAll('_', ' ');
 
 export function PortalScreen({ token, branding }: { token?: string; branding?: ClinicBranding }) {
@@ -113,6 +116,9 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
     </nav>
     <Alert error={error} />
     {notice && <p className="portal-notice" role="status">{notice}</p>}
+
+    {tab === 'Messages' && <PortalMessages path="portal/messages" pets={data.pets} write stamp={instant} />}
+    {tab === 'Documents' && <PortalDocuments pets={data.pets} stamp={instant} />}
 
     {tab === 'Pets' && <section className="portal-section" aria-label="Pets">
       <h2>Your pets</h2>

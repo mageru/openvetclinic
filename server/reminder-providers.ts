@@ -54,10 +54,16 @@ export function reportEmailProvider(env: NodeJS.ProcessEnv): ReportEmail | undef
   };
 }
 
-export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
+export function reminderProviders(env: NodeJS.ProcessEnv, simulate = true): ReminderProviders {
   const providers: ReminderProviders = {
-    email: async ({ id, kind }) => { console.info('Simulated email delivery:', kind, id); },
-    sms: async ({ id, kind }) => { console.info('Simulated SMS delivery:', kind, id); },
+    email: async ({ id, kind }) => {
+      if (!simulate) throw new DeliveryFailure('Email is not configured');
+      console.info('Simulated email delivery:', kind, id);
+    },
+    sms: async ({ id, kind }) => {
+      if (!simulate) throw new DeliveryFailure('SMS is not configured');
+      console.info('Simulated SMS delivery:', kind, id);
+    },
   };
   const email = configuredEmail(env);
   if (email) {

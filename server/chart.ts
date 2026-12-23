@@ -150,11 +150,12 @@ export class PatientChartController {
           JOIN clinical.lab_order o ON (o.tenant_id,o.location_id,o.id)=(f.tenant_id,f.location_id,f.order_id)
           JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(f.tenant_id,f.location_id,f.staff_id)
           JOIN identity.location l ON (l.tenant_id,l.id)=(f.tenant_id,f.location_id)
-          WHERE o.tenant_id=$1 AND o.location_id=$2 AND o.patient_id=$3
+          WHERE o.tenant_id=$1 AND o.location_id=$2 AND o.patient_id=$3 AND f.communication_id IS NULL
         UNION ALL SELECT e.id,'note',CASE WHEN n.signed_at IS NULL THEN 'SOAP draft' ELSE 'Signed SOAP note' END,
           '',NULL,e.occurred_on,e.appointment_id,NULL,n.updated_at FROM encounters e
           JOIN clinical.note n ON n.tenant_id=$1 AND n.location_id=$2 AND n.visit_id=e.id
-        UNION ALL SELECT c.id,'communication',COALESCE(NULLIF(c.subject,''),replace(c.channel,'_',' ')),c.body,NULL,
+        UNION ALL SELECT c.id,'communication',COALESCE(NULLIF(c.subject,''),replace(c.channel,'_',' ')),
+          CASE WHEN c.delivery_status='failed' THEN concat('Delivery failed · ',c.body) ELSE c.body END,NULL,
           (c.occurred_at AT TIME ZONE l.time_zone)::date,c.appointment_id,NULL,c.occurred_at
           FROM clinical.patient_communications c JOIN identity.location l ON (l.tenant_id,l.id)=(c.tenant_id,c.location_id)
           WHERE (c.tenant_id,c.location_id,c.patient_id)=($1,$2,$3)

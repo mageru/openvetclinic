@@ -175,6 +175,15 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       ) f(form_type,title,responses,summary) WHERE a.id=$1 RETURNING id,title`, [visit.appointment_id]);
 
     await t.test('subject export is audited, non-cacheable and excludes other clients and portal credentials', async () => {
+      const { rows: [otherClient] } = await db.query("SELECT id FROM registry.client WHERE name='Marcus Lee'");
+      const emptyExport = await call(manager, privacy, 201, 'POST', {
+        client_id: otherClient.id, request_type: 'export', regulation: 'gdpr',
+      });
+      assert.deepEqual((await call(admin, privacy + '/' + emptyExport.id + '/export')).portal_messages, []);
+      await call(admin, `clients/${otherClient.id}/portal-messages`, 201, 'POST', { body: 'Other household message' });
+      const message = await call(admin, `clients/${client.id}/portal-messages`, 201, 'POST', {
+        patient_id: visit.patient_id, body: 'Please bring the previous records.',
+      });
       const { rows: [addendum] } = await db.query(`INSERT INTO clinical.note_addendum
         (tenant_id,location_id,visit_id,author_id,author_name,body)
         VALUES ($1,$2,$3,$4,'Attending veterinarian','Signed follow-up') RETURNING id`, [args[0], args[1], args[2], vet.id]);
@@ -202,6 +211,8 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       assert.equal(exported.invoices[0].id, invoice.id);
       assert.equal(exported.payments[0].payer_name, 'Olivia Bennett');
       assert.equal(exported.vaccines[0].patient_id, visit.patient_id);
+      assert.deepEqual(exported.portal_messages.map(({ id, patient_id, sender_type, body }) => [id, patient_id, sender_type, body]),
+        [[message.id, visit.patient_id, 'staff', message.body]]);
       for (const key of ['communications', 'consents']) assert.deepEqual(exported[key], []);
       assert.doesNotMatch(JSON.stringify(exported), /token_hash|Marcus Lee/);
       const completed = (await overview(admin)).privacy_requests.find(r => r.id === record.id);
@@ -210,6 +221,18 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
     });
 
     await t.test('all hold scopes block deletion, release enables anonymization while preserving records', async () => {
+      const { rows: [portalMessage] } = await db.query(`INSERT INTO portal.message
+        (tenant_id,location_id,client_id,patient_id,sender_type,sender_name,body)
+        VALUES ($1,$2,$3,$4,'client',$5,'Please review these records.') RETURNING id`,
+      [client.tenant_id, location, client.id, visit.patient_id, client.name]);
+      const staffMessage = await call(admin, `clients/${client.id}/portal-messages`, 201, 'POST', { body: 'We will review them.' });
+      const pet = await call(admin, `clients/${client.id}/patients`, 201, 'POST', {
+        name: 'Pet without clinic visits', species: 'Dog',
+      });
+      const { rows: [portalAttachment] } = await db.query(`INSERT INTO clinical.attachment
+        (tenant_id,location_id,patient_id,portal_client_id,category,title,file_name,mime_type,size_bytes,content_base64,uploaded_by_name,created_at)
+        VALUES ($1,$2,$3,$4,'pdf','Old record','old.pdf','application/pdf',5,'JVBERi0=',$5,now()-interval '20 years')
+        RETURNING id`, [client.tenant_id, location, pet.id, client.id, client.name]);
       const deletion = await call(manager, privacy, 201, 'POST', { client_id: client.id, request_type: 'deletion',
         regulation: 'ccpa', requester_name: 'Olivia Bennett', requester_email: client.email });
       const action = privacy + '/' + deletion.id + '/execute-deletion';
@@ -230,7 +253,36 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
         assert.equal(released.status, 'released');
       }
       await call(manager, root + 'legal-holds/' + holds[0].id + '/release', 409, 'POST', { release_reason: 'Already released' });
-      const done = await call(admin, action, 200, 'POST');
+      const waitForLock = async (query, count) => {
+        for (let i = 0; i < 100; i++) {
+          const { rowCount } = await adminDb.query(`SELECT 1 FROM pg_stat_activity
+            WHERE datname=$1 AND wait_event_type='Lock' AND query LIKE $2`, [dbName, query]);
+          if (rowCount === count) return;
+          await delay(25);
+        }
+        assert.fail(`Expected ${count} blocked queries matching ${query}`);
+      };
+      await db.query('BEGIN');
+      const pending = [];
+      try {
+        await db.query('SELECT id FROM portal.message WHERE id=$1 FOR UPDATE', [portalMessage.id]);
+        pending.push(request(admin, action, 'POST', {}));
+        await waitForLock('%UPDATE portal.message SET sender_name=%', 1);
+        pending.push(
+          request(portalCookie, 'portal/messages', 'POST', { body: 'Concurrent portal message' }),
+          request(portalCookie, `portal/patients/${pet.id}/attachments`, 'POST', {
+            category: 'pdf', title: 'Concurrent portal upload', file_name: 'record.pdf',
+            mime_type: 'application/pdf', content_base64: Buffer.from('%PDF-1.4\n%%EOF').toString('base64'),
+          }),
+        );
+        await waitForLock('%FROM portal.session s CROSS JOIN LATERAL%', 2);
+      } finally {
+        await db.query('ROLLBACK');
+        await Promise.allSettled(pending);
+      }
+      const [deleted, messageAttempt, uploadAttempt] = await Promise.all(pending);
+      assert.deepEqual([deleted.status, messageAttempt.status, uploadAttempt.status], [200, 401, 401]);
+      const done = await deleted.json();
       assert.equal(done.status, 'partially_fulfilled');
       assert.deepEqual(done.retained_exceptions.map(({ category, count }) => [category, count]),
         [['billing_ledger', 3], ['controlled_drug_logs', 1], ['medical_records', 4]]);
@@ -239,11 +291,19 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       assert.equal(done.requester_name, '');
       const { rows: [redacted] } = await db.query('SELECT * FROM registry.client WHERE id=$1', [client.id]);
       assert.equal(redacted.name, 'Redacted Client');
+      const messages = await call(admin, `clients/${client.id}/portal-messages`);
+      assert.ok(!messages.some(row => row.body === 'Concurrent portal message'));
+      assert.equal(messages.find(row => row.id === portalMessage.id).sender_name, 'Anonymized client');
+      assert.equal(messages.find(row => row.id === staffMessage.id).sender_name, staffMessage.sender_name);
+      const attachments = await call(admin, `patients/${pet.id}/attachments`);
+      assert.ok(!attachments.some(row => row.title === 'Concurrent portal upload'));
+      assert.equal(attachments.find(row => row.id === portalAttachment.id).uploaded_by_name, 'Anonymized client');
       for (const field of ['email', 'phone', 'notes', 'alerts']) assert.equal(redacted[field], '');
       for (const field of ['addresses', 'additional_phones', 'additional_emails']) assert.deepEqual(redacted[field], []);
       for (const field of ['marketing_consent', 'marketing_sms', 'reminder_email']) assert.equal(redacted[field], false);
       assert.equal((await db.query('SELECT id FROM registry.household_member WHERE client_id=$1', [client.id])).rowCount, 0);
       assert.equal((await db.query('SELECT id FROM portal.magic_link WHERE client_id=$1', [client.id])).rowCount, 0);
+      assert.equal((await db.query('SELECT id FROM portal.session WHERE client_id=$1', [client.id])).rowCount, 0);
       const intakeAfter = (await db.query(`SELECT id,status,sent_to,submitted_by_name,responses,summary
         FROM clinical.intake_form_requests WHERE client_id=$1`, [client.id])).rows;
       const savedIntake = title => intakeAfter.find(row => row.id === intakeForms.find(r => r.title === title).id);

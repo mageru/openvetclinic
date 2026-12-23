@@ -7,18 +7,18 @@ import { audit, scope, transaction } from './db.js';
 import { clinicalLinks, labPatient } from './labs.js';
 import { found, id, parse, required, text } from './validation.js';
 
-const input = z.object({
-  appointment_id: id.nullish(), visit_id: id.nullish(), lab_order_id: id.nullish(),
+export const attachmentInput = z.object({
   category: z.enum(Object.keys(attachmentCategories) as (keyof typeof attachmentCategories)[]), title: required(160),
   file_name: required(200).refine(s => !/[\\/\p{Cc}\p{Cs}]/u.test(s), 'Enter a plain file name without slashes or control characters.'),
   mime_type: z.enum(attachmentMimeTypes),
   content_base64: z.string().min(4).max(4 * Math.ceil(attachmentMaxBytes / 3)),
   notes: text(4000).default(''),
 });
-const metadata = `id,patient_id,appointment_id,visit_id,lab_order_id,category,title,file_name,mime_type,
-  size_bytes,notes,uploaded_by,uploaded_by_name,created_at`;
+const input = attachmentInput.extend({ appointment_id: id.nullish(), visit_id: id.nullish(), lab_order_id: id.nullish() });
+export const attachmentMetadata = `id,patient_id,appointment_id,visit_id,lab_order_id,category,title,file_name,mime_type,
+  size_bytes,notes,uploaded_by,uploaded_by_name,portal_client_id IS NOT NULL AS uploaded_by_portal,created_at`;
 
-function decodePayload(data: string, mime: typeof attachmentMimeTypes[number]) {
+export function decodePayload(data: string, mime: typeof attachmentMimeTypes[number]) {
   const bytes = Buffer.from(data, 'base64');
   if (!bytes.length || bytes.length > attachmentMaxBytes || bytes.toString('base64') !== data) {
     throw new BadRequestException('Upload a valid base64 file up to 4 MB.');
@@ -43,7 +43,7 @@ export class AttachmentsController {
     return transaction(async db => {
       await labPatient(db, patientId);
       if (appointmentId) await clinicalLinks(db, patientId, appointmentId);
-      const { rows } = await db.query(`SELECT ${metadata} FROM clinical.attachment
+      const { rows } = await db.query(`SELECT ${attachmentMetadata} FROM clinical.attachment
         WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND ($4::uuid IS NULL OR appointment_id=$4)
         ORDER BY created_at DESC,id`, [...scope, patientId, appointmentId ?? null]);
       await audit(db, user.id, 'clinical.attachments.viewed', patientId);
@@ -67,7 +67,7 @@ export class AttachmentsController {
       const { rows: [row] } = await db.query(`INSERT INTO clinical.attachment
         (tenant_id,location_id,patient_id,appointment_id,visit_id,lab_order_id,category,title,file_name,mime_type,
           size_bytes,content_base64,notes,uploaded_by,uploaded_by_name)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING ${metadata}`,
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING ${attachmentMetadata}`,
       [...scope, patientId, appointmentId, visitId, a.lab_order_id, a.category, a.title, a.file_name, a.mime_type,
         bytes.length, a.content_base64, a.notes, user.id, user.name]);
       await audit(db, user.id, 'clinical.attachment.created', row.id, { subjectType: 'attachment' });
