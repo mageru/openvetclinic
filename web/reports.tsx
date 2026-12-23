@@ -36,7 +36,6 @@ function display(value: ReportValue, column: ReportColumn, currency: string) {
 }
 
 const dashboardCards = [
-  ['Revenue', 'Today’s revenue', 'receipt', 'green', '#reports/financial'],
   ['Appointments', 'Appointments today', 'calendar', 'neutral', '#schedule'],
   ['No-shows', 'No-shows today', 'calendar', 'violet', '#schedule'],
   ['Patients on site', 'Patients on site', 'paw', 'blue', '#board'],
@@ -48,9 +47,9 @@ const dashboardCards = [
 export function DashboardMetrics({ user, revision, today }: { user: AuthUser; revision: number; today: string }) {
   const [report, setReport] = useState<Report>();
   const [error, setError] = useState('');
-  const allowed = canViewReport(user.permissions, 'daily');
-  const financial = canViewReport(user.permissions, 'financial');
   const schedule = can(user, 'appointments.read');
+  const tasks = can(user, 'clinical.tasks');
+  const allowed = canViewReport(user.permissions, 'daily') && (schedule || tasks);
   useEffect(() => {
     if (!allowed) return;
     let active = true;
@@ -58,14 +57,14 @@ export function DashboardMetrics({ user, revision, today }: { user: AuthUser; re
       .then(result => { if (active) { setReport(result); setError(''); } })
       .catch(err => { if (active) { setReport(undefined); setError(errorText(err)); } });
     return () => { active = false; };
-  }, [allowed, financial, schedule, revision, today]);
+  }, [allowed, schedule, tasks, revision, today]);
   if (!allowed) return null;
   const metrics = new Map(report?.sections.flatMap(section => section.rows.map(row =>
     [row.metric, display(row.value, section.columns[1], report.currency)] as const)));
   return <>
     <Alert error={error} />
     <section aria-label="Today's metrics" className="metrics dashboard-metrics">
-      {dashboardCards.filter(([name]) => name === 'Revenue' ? financial : name === 'Overdue tasks' ? can(user, 'clinical.tasks') : schedule)
+      {dashboardCards.filter(([name]) => name === 'Overdue tasks' ? tasks : schedule)
         .map(([name, label, icon, tone, href]) =>
           <a className="panel metric" href={href} key={name}>
             <div><span className={'metric-icon tone-' + tone}><Icon name={icon} /></span><Icon name="arrow" size={16} /></div>

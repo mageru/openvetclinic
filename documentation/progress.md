@@ -176,7 +176,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` and `server/report-metrics.ts` show clinic-local revenue, appointments, no-shows and current on-site patients. The dashboard also shows an overdue task count linking to the staff queue. |
+| RP-1 | Daily clinic dashboard | Partial | `web/reports.tsx` shows clinic-local appointments, no-shows, patients on site, checkout counts and an overdue task count linking to the staff queue on Overview. Today's revenue stays in the daily report for staff with financial report access. |
 | RP-2 | Financial reports and AR aging | Done | `server/report-metrics.ts` reports net invoiced revenue by day, category and provider, average transaction value, discounts, payments by method and current AR aging. |
 | RP-3 | Appointment, client and patient operational metrics | Done | `server/report-metrics.ts` reports provider utilization, booking lead time, no-show rates, new versus returning clients and patients seen in the last 18 months. |
 | RP-4 | Clinical and compliance reporting | Done | `server/report-metrics.ts`, `test/reporting.test.mjs`, `test/ar-accounting-compliance.test.mjs`: latest-vaccine compliance, controlled-drug receipts and witnessed activity with quantities and open discrepancies, reminder response rate, and records unsigned for more than 24 hours. |

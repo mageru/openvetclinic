@@ -208,7 +208,7 @@ See the [Vaccines and recalls guide](docs/wiki/Vaccines-and-Recalls.md) for setu
 
 ## Daily reports
 
-**Overview** shows today's clinic-local metrics: appointments, no-shows, patients on site (including boarding), ready for checkout, checked out, net revenue, and overdue staff tasks. Metrics are shown only to staff with the corresponding permissions.
+**Overview** shows today's clinic-local metrics: appointments, no-shows, patients on site (including boarding), ready for checkout, checked out, and overdue staff tasks. Metrics are shown only to staff with the corresponding permissions. Staff with financial report access can see today's net revenue in **Reports → Daily overview**.
 
 Open **Reports** for **Daily overview**, **Financial** (sales, payments, and receivables), **Operations** (appointments, provider utilization, and client activity), or **Clinical & compliance** (reminder responses, unsigned records, live vaccine compliance for living patients, and controlled-drug movement, quantity, and discrepancy totals). The date-filtered tabs accept inclusive clinic-local date ranges. The on-site count, overdue task count, receivables aging, unsigned-record list, and open controlled-drug discrepancies reflect current state rather than a historical snapshot.
 
