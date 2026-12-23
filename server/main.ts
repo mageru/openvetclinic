@@ -112,7 +112,7 @@ app.use(async (req: Request, res: Response, next: NextFunction) => {
       return;
     }
     const exportsPostcards = req.method === 'GET' && req.path.toLowerCase().replace(/\/$/, '') === '/' + prefix + '/' + recallPostcardRoute;
-    if (exportsPostcards || (!safeMethod && !/^\/api\/v1\/auth\/(login|logout)\/?$/i.test(req.path))) {
+    if (exportsPostcards || (!safeMethod && !/^\/api\/v1\/auth\/(login|logout|mfa\/verify)\/?$/i.test(req.path))) {
       try {
         if (await recoveryHoldActive()) {
           res.status(503).json({ message: 'Recovery hold is active. Reconcile delivery and payments before reopening the clinic.' });

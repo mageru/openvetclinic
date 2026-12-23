@@ -124,9 +124,16 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
     const expired = await challenge();
     await db.query("UPDATE identity.staff_mfa_challenge SET expires_at=now()-interval '1 minute' WHERE token_hash=$1", [hash(expired)]);
     await verify(expired, code(0), 401);
-    const token = await challenge();
     const current = code(0);
-    const totp = await verify(token, current);
+    await db.query("SELECT ops.activate_recovery_fence('MFA sign-in integration test')");
+    let token, totp;
+    try {
+      token = await challenge();
+      totp = await verify(token, current);
+      await mutate('auth/mfa/enroll/start', totp.cookie, {}, 503);
+    } finally {
+      await db.query('UPDATE ops.recovery_fence SET released_at=clock_timestamp()');
+    }
     assert.equal(totp.data.user.mfa_enabled, true);
     await verify(token, current, 401);
     await verify(await challenge(), current, 401);
