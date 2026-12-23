@@ -36,6 +36,12 @@ Open **Clinic settings** in the sidebar with either `branding.manage` or `schedu
 | **Appointment Types** | Set default duration, color, provider role, assisting technician and procedure options, and required room category and equipment. |
 | **Species and breeds** | With `branding.manage`, manage clinic-wide [patient form suggestions](Clients-and-Pets#species-and-breeds). |
 
+## Review portal appointment requests
+
+Open **Refill queue → Portal appointment requests** to review pending [client portal](Client-Portal#request-an-appointment-or-refill) requests and the family's preferred date, time window, and reason. The request does not reserve a slot.
+
+With booking permission, arrange the visit in **Schedule**, then return to the request and choose the matching **Upcoming booking** under the same patient, household, and appointment type. Select **Approve booking** to mark it scheduled. You can also **Decline** and leave an optional note for the client. Booking a visit alone does not close the request.
+
 ## Recurring appointments
 
 In **Book appointment**, enable **Repeat visits**. Choose daily, weekly, every two weeks, or monthly, and enter 2–52 occurrences including the first visit. The first visit must be in the future. Each occurrence uses the selected clinic-local time, patient, visit type, care team, and duration. The app checks hours, closures, and resource and staff availability for every occurrence; if any fails validation, none are booked.

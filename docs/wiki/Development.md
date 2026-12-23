@@ -22,6 +22,7 @@ npm start
 - `032_staff_theme_preference.sql` adds `identity.staff.theme_preference`, restricted to `light` or `dark` and defaulting to `light` for existing and new staff accounts.
 - `033_vendors_purchase_orders.sql` adds vendors and catalog mappings, stock-location reorder rules, purchase orders and lines, and a purchase-order-line link on stock movements.
 - `034_staff_credentials_swaps_timeclock.sql` adds staff credentials and skills, time-off and shift swap requests, and time entries. It also updates the working-shift overlap constraint.
+- `041_client_portal_refills.sql` adds portal authentication and appointment requests, plus prescription refill requests. `test/client-portal-refills.test.mjs` covers session isolation, household-scoped data, both decision queues, and ownership changes.
 - `045_species_and_grooming.sql` seeds tenant species and breed suggestions and adds grooming service and appointment tables. `test/grooming-kennel-species.test.mjs` covers the grooming workflow, kennel matching, and species settings.
 - `npm run build` uses TypeScript and Vite. `npm start` serves the result; rebuild after modifying source. There is no `npm run dev` script.
 - `npm run reminders:work` runs separately from the API and checks for due preventive care recalls about once a minute. Review the [vaccines and recalls guide](Vaccines-and-Recalls) for on-demand processing and test delivery settings.
@@ -99,6 +100,10 @@ After building, run `node --test test/clinic-settings.test.mjs test/schedule-cal
 Apply `database/037_communications_status_intake.sql` with `npm run db:migrate`. The controllers are `server/communications.ts` and `server/intake-forms.ts`; the shared staff dialogs are in `web/communications.tsx`. The public form is API-rendered and uses `public/intake.css`.
 
 After building, run `node --test test/communications-intake.test.mjs` against the disposable PostgreSQL setup above. The suite uses `TEST_PORT + 43` (3044 by default) and unconfigured delivery providers. To manually verify a message with Mailpit, set SMTP on the API process, not just the reminder worker. See [Admin deployment](Admin-Deployment#owner-updates-and-intake-links) for the local signing-key fallback.
+
+### SMS inbox, surveys, and marketing
+
+Apply `database/043_sms_inbox_surveys_marketing.sql` with `npm run db:migrate`. Staff routes are in `server/sms-inbox.ts`, `server/surveys.ts`, and `server/marketing.ts`; the inbound Twilio route is in `server/appointment-messages.ts`. After building, run `node --test test/sms-surveys-marketing.test.mjs` against the disposable PostgreSQL setup above.
 
 ## Wellness plans, insurance, and CSV import
 

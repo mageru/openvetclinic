@@ -160,7 +160,7 @@ When upgrading a demo database with duplicate microchips, the migration clears t
 
 [Download the client portal walkthrough (MP4)](docs/videos/client-portal-walkthrough.mp4?raw=true). The video shows magic-link sign-in, household pets and an upcoming appointment, a signed rabies certificate PDF, invoices and receipts, an appointment request, and a veterinarian approving a prescription refill in the staff queue.
 
-Open **Client portal** from the staff sign-in page. For the local demo without SMTP, enter `olivia@example.test` and open the demo sign-in link. The portal accepts a clinic account’s primary or additional email and household members marked **Primary contact**. Pickup or treatment authorization alone does not grant access. The same email on multiple active households cannot sign in until the clinic resolves the duplicate.
+Open **Client portal** from the staff sign-in page to see household pets, upcoming visits, signed vaccine certificates, invoices and receipts, or to request an appointment or refill. For the local demo without SMTP, enter `olivia@example.test` and open the demo sign-in link. The portal accepts a clinic account’s primary or additional email and household members marked **Primary contact**. Pickup or treatment authorization alone does not grant access. The same email on multiple active households cannot sign in until the clinic resolves the duplicate. See the [client portal guide](docs/wiki/Client-Portal.md) for details and limitations.
 
 For email delivery, configure `REMINDER_SMTP_URL`, `REMINDER_EMAIL_FROM`, and `PORTAL_ORIGIN` (the public HTTPS origin, or loopback HTTP for local testing) on the API. `APPOINTMENT_MESSAGE_ORIGIN` is the fallback. Use `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` on deployed clinics: demo links are for loopback development only.
 
@@ -217,6 +217,10 @@ In **Clients & pets**, open a patient's **Chart → Vaccines & Recalls**. The de
 Under **Reminders & Recalls**, use **Recall rules** to set intervals, notice timing, templates, and channels for catalog items. Recording a vaccination or finalizing checkout with a qualifying catalog charge can create a recall. In **Due recalls & delivery**, review delivery outcomes, process notices on demand, or export pending postcard rows. The standalone reminder worker also processes due email and SMS recalls, using the client's channel opt-ins and SMS block status. Run the API with the same provider settings as the worker if you want on-demand processing to use those providers.
 
 See the [Vaccines and recalls guide](docs/wiki/Vaccines-and-Recalls.md) for setup, delivery stages, and export limits.
+
+## Client outreach
+
+Use **SMS Inbox** to share, assign, and reply to client text threads, and **Surveys** to collect feedback after checkout with a one-time link and an optional Google review prompt. **Marketing** previews and sends email or SMS campaigns segmented by species, open recalls, and visit recency. Marketing consent is separate from reminder consent, and campaigns never send on the basis of a deceased patient. See the [client outreach guide](docs/wiki/Client-Outreach.md).
 
 ## Daily reports
 

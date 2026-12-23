@@ -9,6 +9,8 @@ npm run demo
 
 Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the full walkthrough.
 
+To try the [client portal](Client-Portal), open **Client portal** on the sign-in page. In the local demo without SMTP, use `olivia@example.test` and follow the demo sign-in link.
+
 ## Search the workspace
 
 Select **Search** in the header or press **Ctrl+K** (**Cmd+K** on Mac). Do this from any signed-in workspace screen to find permitted screens, quick actions, clients, pets, and invoices. Type part of a name, phone number, microchip, or an invoice number, or try an action such as **Book appointment**. Available results depend on your [permissions](Roles-and-Permissions#workspace-search).

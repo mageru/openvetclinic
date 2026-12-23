@@ -36,6 +36,44 @@ flowchart LR
 - **Boarding:** The match route uses species and the latest non-null weight in a visit note at the location, then ranks compatible kennels after removing conflicts for the dates. Reservation writes lock the kennel and recheck fit and availability; check-in also checks for active inpatient occupancy. See [Boarding and kennel matching](API#boarding-and-kennel-matching).
 - **Species and breeds:** Migration `045_species_and_grooming.sql` adds `registry.species` and `registry.breed` and seeds defaults for existing and new tenants. Patient species and breed remain text, so editing or deactivating a suggestion does not update charts. See [Species and breeds](API#species-and-breeds).
 
+## Client portal and staff request queues
+
+The same React build serves `#portal` before staff sign-in. The portal uses the household session cookie only on portal routes; staff queue endpoints still use the staff session and staff permissions. The API sends sign-in links directly through SMTP when configured.
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant Portal as Portal API
+    participant DB as PostgreSQL
+    participant Mail as Email
+    actor Staff
+    participant Queues as Staff request APIs
+
+    Client->>Portal: Request sign-in link
+    Portal->>DB: Find one eligible household and store link token hash
+    Portal-->>Client: Generic acknowledgment
+    opt Eligible address and configured delivery
+        Portal->>Mail: Send single-use 30-minute link
+        Mail-->>Client: Sign-in link
+    end
+    Client->>Portal: Continue with link token
+    Portal->>DB: Consume link and create separate portal session
+    Portal-->>Client: Set portal session cookie
+    Client->>Portal: Read household summary or submit request
+    Portal->>DB: Verify session and current contact, then scope to household
+    Portal-->>Client: Return records or pending request
+    Staff->>Queues: Read pending requests with staff session
+    Queues->>DB: Read location queue
+    Staff->>Queues: Record decision with staff permission
+    Queues->>DB: Validate booking or refill eligibility and audit decision
+    Client->>Portal: Refresh household summary
+    Portal-->>Client: Show request status and decision notes
+```
+
+The database prevents duplicate pending refills for the same prescription. Approval locks the prescription and checks the remaining allowance before recording the next refill number. An appointment request does not create a booking; staff link an eligible existing appointment. Client merges relink requests and remove the source client's links and sessions. Ownership transfers cancel pending requests so a new household can submit its own.
+
+See [Client portal API](API#client-portal), [staff request APIs](API#staff-portal-request-queues), and the [database relationships](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-client-portal-and-refill-relationships).
+
 ## Registry and clinical records
 
 - **Registry:** A patient points to its current client. Profiles store contact arrays, consent and preferences, notes and alerts, referral fields, and tags; household contacts live in `registry.household_member`. PostgreSQL enforces uniqueness for nonempty microchips regardless of lifecycle status; use the review records to investigate disputed values from a legacy database.
@@ -79,6 +117,62 @@ flowchart LR
 ```
 
 The API sends owner updates and intake invitations directly, rechecking the current owner, deceased status, contact and channel consent before sending. Send attempts record a communication outcome; they do not enqueue reminder jobs. The public intake endpoint verifies an expiring HMAC-SHA256 token and locks the active request on submission so it can be used only once. A submitted form is readable in the chart before check-in; the timeline links to the visit only after attachment. See [API](API#patient-communications-and-owner-status-updates) and [deployment configuration](Admin-Deployment#owner-updates-and-intake-links).
+
+## Client outreach
+
+The API handles the SMS inbox, post-visit surveys, and campaigns directly through the same SMTP and Twilio adapters as the reminder worker. The [outreach data model](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-client-outreach-relationships) records threads and messages, survey responses, and campaign outcomes separately from reminder jobs.
+
+```mermaid
+sequenceDiagram
+    participant Owner
+    participant Twilio
+    participant API
+    participant DB as PostgreSQL
+    participant Staff
+    Owner->>Twilio: Text the clinic number
+    Twilio->>API: Signed inbound webhook
+    API->>DB: Deduplicate, link thread, and store message
+    opt STOP or START
+        API->>DB: Update phone block and apply STOP consent changes
+    end
+    API-->>Twilio: Acknowledge
+    Staff->>API: Open thread and submit reply
+    API->>DB: Check phone ownership, linked consent, and eligibility
+    API->>Twilio: Send eligible reply
+    API->>DB: Record reply and send outcome
+```
+
+```mermaid
+sequenceDiagram
+    participant Staff
+    participant API
+    participant DB as PostgreSQL
+    participant Provider as SMTP or Twilio
+    participant Owner
+    alt Post-visit survey
+        Staff->>API: Create survey for a checked-out appointment
+        API->>DB: Check eligibility and store expiring survey
+        API-->>Staff: Return signed link to share
+        opt Email or SMS invitation
+            API->>Provider: Send link using appointment consent
+        end
+        Owner->>API: Open signed link and submit feedback
+        API->>DB: Lock active survey and record one response
+        API-->>Owner: Thank-you page with review link if eligible
+    else Campaign
+        Staff->>API: Preview audience, save draft, and send or resume
+        loop Each recipient without a recorded outcome
+            API->>DB: Recheck patient, consent, and contact
+            opt Eligible recipient
+                API->>Provider: Send marketing message
+            end
+            API->>DB: Commit recipient outcome
+        end
+        API-->>Staff: Return campaign outcome totals
+    end
+```
+
+Marketing email unsubscribe does not affect appointment email.
 
 ## Wellness, insurance, and registry import
 

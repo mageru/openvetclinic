@@ -8,6 +8,8 @@
 **User guide**
 
 - [Signing in](Signing-In)
+- [Client portal](Client-Portal)
+- [Client outreach](Client-Outreach)
 - [Clients & pets](Clients-and-Pets)
 - [Species and breeds](Clients-and-Pets#species-and-breeds)
 - [CSV clinic import](Clients-and-Pets#csv-clinic-import)
