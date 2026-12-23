@@ -36,6 +36,7 @@ import { MarketingController, marketingUnsubscribePath } from './marketing.js';
 import { PaymentsController } from './payments.js';
 import { PortalAppointmentsController } from './portal-appointments.js';
 import { PortalController } from './portal.js';
+import { OnlineBookingController } from './online-booking.js';
 import { RefillsController } from './refills.js';
 import { PrescriptionsController } from './prescriptions.js';
 import { PublicApiController } from './public-api.js';
@@ -67,7 +68,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
     CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
     SpeciesController, GroomingController, ComplianceController,
-    PortalController, PortalAppointmentsController, RefillsController,
+    PortalController, PortalAppointmentsController, RefillsController, OnlineBookingController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
     IntegrationsController, PublicApiController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

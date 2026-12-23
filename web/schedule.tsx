@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
-import { api, ApiError, can, errorText, formatDay, formatTime, labels, seriesApi } from './api.js';
+import { api, ApiError, can, errorText, formatDay, formatTime, labels, money, seriesApi } from './api.js';
 import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, AuthUser, BookingInput, Client, Clinic, ClinicSettingsResponse, Patient, ProcedureInput, RescheduleInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
 import { AttendanceWorkspace } from './attendance.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
@@ -34,6 +34,11 @@ function AppointmentDetails({ appointment: a, clinic }: { appointment: Appointme
     a.pick_up_at && 'Pick-up ' + formatTime(a.pick_up_at, clinic),
   ].filter(Boolean).join(' · ');
   return <>
+    {(a.patients?.length ?? 0) > 1 && <small><span className="badge">Multi-pet</span> {a.patients?.map(pet => pet.name).join(', ')}</small>}
+    {(a.is_telemedicine || a.video_link) && <span className="badge">Video visit</span>}
+    {a.video_link && <a href={a.video_link} target="_blank" rel="noreferrer">Join video visit</a>}
+    {a.booked_online && <span className="badge">Booked online</span>}
+    {a.deposit_required_cents > 0 && <small>Deposit required: {money(a.deposit_required_cents, clinic.currency)}</small>}
     {a.series_id && <span className="badge" title={a.occurrence_index ? 'Occurrence ' + a.occurrence_index : undefined}>Series</span>}
     {window && <small>{window}</small>}
     {a.fasting_hours != null && <small>Fasting: {a.fasting_hours} hours</small>}
@@ -67,6 +72,43 @@ function resourcePayload(form: FormData): AppointmentResourceInput {
     duration_minutes: duration ? Number(duration) : undefined,
     ...(form.has('room_id') ? { room_id: String(form.get('room_id')) || null, equipment_ids: form.getAll('equipment_ids').map(String) } : {}),
   };
+}
+
+function visitPayload(form: FormData): Pick<BookingInput, 'additional_patient_ids' | 'video_link'> {
+  return {
+    ...(form.has('visit_pets_loaded') ? { additional_patient_ids: form.getAll('additional_patient_ids').map(String) } : {}),
+    ...(form.has('video_link') ? { video_link: String(form.get('video_link')) } : {}),
+  };
+}
+
+function VisitPets({ clientId, patientId, appointment }: { clientId: string; patientId: string; appointment?: Appointment }) {
+  const [pets, setPets] = useState<Patient[]>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Client[]>('clients?client=' + encodeURIComponent(clientId), 'GET', undefined, { signal: controller.signal })
+      .then(clients => setPets(clients[0]?.patients ?? []))
+      .catch(error => { if (!controller.signal.aborted) setError(errorText(error)); });
+    return () => controller.abort();
+  }, [clientId]);
+  const booked = new Set(appointment?.patients?.slice(1).map(pet => pet.id));
+  const options = pets?.filter(pet => pet.id !== patientId && (!pet.deceased || booked.has(pet.id))) ?? [];
+  return <fieldset className="workflow-fields"><legend>Additional pets</legend>
+    {pets && <input type="hidden" name="visit_pets_loaded" value="yes" />}
+    {options.map(pet => <label key={pet.id} className="workflow-checkbox">
+      <input type="checkbox" value={pet.id} name="additional_patient_ids" defaultChecked={booked.has(pet.id)} />
+      {pet.name} · {pet.species}{pet.deceased ? ' (deceased; remove to reschedule)' : ''}
+    </label>)}
+    {error ? <Alert error={error} /> : !pets ? <p className="muted">Loading pets…</p>
+      : !options.length && <p className="muted">No other pets for this client.</p>}
+  </fieldset>;
+}
+
+function VideoLinkField({ link }: { link?: string | null }) {
+  return <label>Video link (optional)<input name="video_link" type="url" maxLength={2048}
+    defaultValue={link ?? ''} placeholder="https://…" />
+    <small>Leave blank to make a video link for this visit.</small>
+  </label>;
 }
 
 function AppointmentResourceFields({ type, settings, settingsError, appointment }: {
@@ -717,7 +759,8 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   }
 
   async function move(event: FormEvent<HTMLFormElement>) {
-    const resources = resourcePayload(new FormData(event.currentTarget));
+    const form = new FormData(event.currentTarget);
+    const resources = resourcePayload(form);
     const data = formValues(event);
     if (!reschedule) return;
     setBusy(true); setError('');
@@ -731,6 +774,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         version: reschedule.version,
         ...(isRescheduleProcedure ? procedurePayload(data) : {}),
         ...resources,
+        ...visitPayload(form),
       };
       await api('appointments/' + a.id, 'PATCH', input);
       setReschedule(undefined); setNeedsOverride(false); onRescheduled?.(data.date); onChange();
@@ -853,6 +897,8 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
           </label>
         )}
       </div>
+      <VisitPets clientId={reschedule.client_id} patientId={reschedule.patient_id} appointment={reschedule} />
+      {reschedule.is_telemedicine && <VideoLinkField link={reschedule.video_link} />}
       <AppointmentResourceFields type={rescheduleType} settings={settings} settingsError={settingsError} appointment={reschedule} />
       {isRescheduleProcedure && <ProcedureFields appointment={reschedule} />}
       {needsOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
@@ -915,7 +961,8 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
   }, [selectedDate]);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
-    const resources = resourcePayload(new FormData(e.currentTarget));
+    const form = new FormData(e.currentTarget);
+    const resources = resourcePayload(form);
     const data = formValues(e);
     setBusy(true); setError('');
     try {
@@ -930,6 +977,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
         override_reason: data.override_reason || undefined,
         ...(selectedType?.is_procedure ? procedurePayload(data) : {}),
         ...resources,
+        ...visitPayload(form),
       };
       if (recurring) await seriesApi.create({ ...booking, frequency, occurrences: Number(occurrences) });
       else await api('appointments', 'POST', booking);
@@ -952,6 +1000,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
         <label>Patient<select required value={patientId} onChange={e => setPatientId(e.target.value)}>
           <option value="">Select a patient</option>{clients.find(c => c.id === clientId)?.patients.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label></div>
       </>}
+      {clientId && patientId && <VisitPets key={`pets-${clientId}-${patientId}`} clientId={clientId} patientId={patientId} />}
       <div className="form-grid">
         <label>Visit type<select name="type_id" required value={typeId} onChange={e => {
           setTypeId(e.target.value);
@@ -989,7 +1038,8 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
         <label>Start time ({clinic.time_zone.split('/').at(-1)?.replaceAll('_', ' ')})<input name="time" type="time" required /></label>
       </div>
       <ClinicDayBanner settings={settings} day={selectedDate} />
-      <AppointmentResourceFields key={typeId} type={selectedType} settings={settings} settingsError={settingsError} />
+      <AppointmentResourceFields key={`resources-${typeId}`} type={selectedType} settings={settings} settingsError={settingsError} />
+      {selectedType?.is_telemedicine && <VideoLinkField key={`video-${typeId}`} />}
       <fieldset className="workflow-fields">
         <legend>Repeat visits</legend>
         <label className="workflow-checkbox"><input type="checkbox" checked={recurring} onChange={e => setRecurring(e.target.checked)} /> Recurring series</label>
@@ -1001,7 +1051,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
           <label>Occurrences<input type="number" value={occurrences} onChange={e => setOccurrences(e.target.value)} min={2} max={52} required /></label>
         </div>}
       </fieldset>
-      {selectedType?.is_procedure && <ProcedureFields key={selectedType.id} />}
+      {selectedType?.is_procedure && <ProcedureFields key={`procedure-${selectedType.id}`} />}
       <label>Reason for visit<textarea name="reason" rows={3} required maxLength={500} /></label>
       {needsOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>

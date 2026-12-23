@@ -71,6 +71,7 @@ export function LoginScreen({ branding, notice, onLogin }: {
           </button>
         </form>
         <a className="btn link-btn" href="#portal">Client portal</a>
+        <a className="btn link-btn" href="#book">Book an appointment online</a>
       </section>
 
       <section className="panel demo-accounts" aria-label="Demo clinic accounts">

@@ -11,6 +11,7 @@ import { audit, pool, scope, tenant, transaction } from './db.js';
 import { certificatePdf } from './pdf.js';
 import { approvedRefills, lockRefillPrescription, refillCounts } from './refills.js';
 import { clinicalEmailProvider } from './reminder-providers.js';
+import { appointmentPatients } from './scheduling.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const cookieName = 'ovc_portal_session';
@@ -49,13 +50,13 @@ function readPortalToken(req: Request) {
   return token && tokenPattern.test(token) ? token : undefined;
 }
 
-function setPortalCookie(req: Request, res: Response, token: string) {
+function setPortalCookie(req: Request, res: Response, token: string, path: string) {
   const secure = req.secure || req.get('x-forwarded-proto') === 'https';
-  res.cookie(cookieName, token, { httpOnly: true, sameSite: 'lax', secure, path: '/api/v1/portal',
+  res.cookie(cookieName, token, { httpOnly: true, sameSite: 'lax', secure, path,
     maxAge: token ? sessionSeconds * 1000 : 0 });
 }
 
-function devLinks(req: Request, hasEmail: boolean) {
+export function devLinks(req: Request, hasEmail: boolean) {
   if (process.env.NODE_ENV === 'production' || process.env.PORTAL_DEV_LINKS === 'false') return false;
   return ['localhost', '127.0.0.1', '[::1]'].includes(req.hostname) &&
     ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') &&
@@ -63,7 +64,7 @@ function devLinks(req: Request, hasEmail: boolean) {
     (process.env.PORTAL_DEV_LINKS === 'true' || !hasEmail);
 }
 
-async function requirePortalSession(db: PoolClient, req: Request, touch = false) {
+export async function requirePortalSession(db: PoolClient, req: Request, touch = false) {
   const token = readPortalToken(req);
   if (!token) throw new UnauthorizedException('Sign in to the client portal to continue.');
   const { rows: [session] } = await db.query<PortalSession>(`
@@ -144,7 +145,8 @@ export class PortalController {
       await audit(db, null, 'portal.session.started', current.client_id, { subjectType: 'client' });
       return current;
     });
-    setPortalCookie(req, res, sessionToken);
+    setPortalCookie(req, res, sessionToken, '/api/v1/portal');
+    setPortalCookie(req, res, sessionToken, '/api/v1/online-booking');
     return session;
   }
 
@@ -159,16 +161,18 @@ export class PortalController {
     const token = readPortalToken(req);
     if (token) await pool.query(`UPDATE portal.session SET revoked_at=clock_timestamp()
       WHERE (tenant_id,location_id,token_hash)=($1,$2,$3) AND revoked_at IS NULL`, [...scope, hashToken(token)]);
-    setPortalCookie(req, res, '');
+    setPortalCookie(req, res, '', '/api/v1/portal');
+    setPortalCookie(req, res, '', '/api/v1/online-booking');
     return { ok: true };
   }
 
   @Get('summary')
-  async summary(@Req() req: Request) {
+  async summary(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const branding = await loadBranding();
     return transaction(async db => {
       await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const session = await requirePortalSession(db, req);
+      setPortalCookie(req, res, readPortalToken(req)!, '/api/v1/online-booking');
       const args = [...scope, session.client_id];
       const { rows: [client] } = await db.query(`SELECT id,name FROM registry.client WHERE (tenant_id,id)=($1,$2)`,
         [tenant, session.client_id]);
@@ -181,11 +185,11 @@ export class PortalController {
       const { rows: appointment_types } = await db.query(`SELECT id,name FROM scheduling.appointment_type
         WHERE tenant_id=$1 AND active ORDER BY name,id`, [tenant]);
       const { rows: appointments } = await db.query(`SELECT a.id,a.patient_id,p.name AS patient,t.name AS appointment_type,
-          a.starts_at,a.ends_at,a.reason,a.status
+          a.starts_at,a.ends_at,a.reason,a.status,a.video_link,t.is_telemedicine,${appointmentPatients} AS patients
         FROM scheduling.appointment a JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
         JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(a.tenant_id,a.type_id)
         WHERE (a.tenant_id,a.location_id,a.client_id)=($1,$2,$3) AND p.client_id=$3
-          AND a.status NOT IN ('cancelled','checked_out','no_show') AND a.starts_at>=now()
+          AND a.status NOT IN ('cancelled','checked_out','no_show') AND a.ends_at>=now()
         ORDER BY a.starts_at,a.id`, args);
       const { rows: vaccinations } = await db.query(`SELECT v.id,v.patient_id,p.name AS patient,v.vaccine_name,v.antigen,
           v.administered_on::text,v.due_on::text,CASE WHEN ${shareableCertificate} THEN v.signed_at END AS signed_at

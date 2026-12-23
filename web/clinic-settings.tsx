@@ -10,6 +10,8 @@ const emptyResource: ClinicResourceInput = { name: '', kind: 'room', category: '
 const emptyType: ClinicAppointmentType = {
   id: '', name: '', duration_minutes: 30, color: '#286348', provider_role: 'veterinarian',
   requires_technician: false, is_procedure: false, required_room_category: null, required_equipment_ids: [], active: true,
+  is_telemedicine: false, online_bookable: false, online_allow_new_clients: true, online_provider_ids: [],
+  online_lead_time_hours: 2, online_max_days_ahead: 30, online_deposit_cents: 0,
 };
 
 export const categoryName = (category: string) => category.charAt(0).toUpperCase() + category.slice(1);
@@ -178,13 +180,15 @@ function ResourceSettings({ resources, onUpdate }: { resources: ClinicResource[]
   </section>;
 }
 
-function TypeForm({ row, resources, editing, busy, onSave, onCancel }: {
-  row: ClinicAppointmentType; resources: ClinicResource[]; editing?: boolean; busy: boolean;
+function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
+  row: ClinicAppointmentType; resources: ClinicResource[]; staff: ClinicSettingsResponse['online_staff']; editing?: boolean; busy: boolean;
   onSave: (type: ClinicAppointmentType) => void; onCancel?: () => void;
 }) {
   const roomCategories = [...new Set([...categories, ...resources.filter(r => r.kind === 'room').map(r => r.category),
     ...(row.required_room_category ? [row.required_room_category] : [])])];
   const equipment = resources.filter(r => r.kind === 'equipment' && (r.active || row.required_equipment_ids.includes(r.id)));
+  const [role, setRole] = useState(row.provider_role);
+  const [providers, setProviders] = useState(row.online_provider_ids);
   function submit(event: FormEvent<HTMLFormElement>) {
     const ids = new FormData(event.currentTarget).getAll('required_equipment_ids').map(String);
     const fields = formValues(event);
@@ -193,6 +197,10 @@ function TypeForm({ row, resources, editing, busy, onSave, onCancel }: {
       provider_role: fields.provider_role as ClinicAppointmentType['provider_role'], requires_technician: Boolean(fields.requires_technician),
       is_procedure: Boolean(fields.is_procedure), required_room_category: fields.required_room_category || null,
       required_equipment_ids: ids, active: Boolean(fields.active),
+      is_telemedicine: Boolean(fields.is_telemedicine), online_bookable: Boolean(fields.online_bookable),
+      online_allow_new_clients: Boolean(fields.online_allow_new_clients), online_provider_ids: providers,
+      online_lead_time_hours: Number(fields.online_lead_time_hours), online_max_days_ahead: Number(fields.online_max_days_ahead),
+      online_deposit_cents: Number(fields.online_deposit_cents),
     });
   }
   return <form className="clinic-settings-form" onSubmit={submit}>
@@ -201,7 +209,10 @@ function TypeForm({ row, resources, editing, busy, onSave, onCancel }: {
       <label>Name<input name="name" defaultValue={row.name} required maxLength={100} /></label>
       <label>Duration (minutes)<input name="duration_minutes" defaultValue={row.duration_minutes} type="number" min={5} max={480} required /></label>
       <label>Color<input name="color" defaultValue={row.color} type="color" /></label>
-      <label>Allowed provider<select name="provider_role" defaultValue={row.provider_role}>
+      <label>Allowed provider<select name="provider_role" value={role} onChange={event => {
+        setRole(event.target.value === 'technician' ? 'technician' : 'veterinarian');
+        setProviders([]);
+      }}>
         <option value="veterinarian">Doctor (DVM)</option><option value="technician">Technician</option>
       </select></label>
       <label>Required room category<select name="required_room_category" defaultValue={row.required_room_category ?? ''}>
@@ -211,6 +222,7 @@ function TypeForm({ row, resources, editing, busy, onSave, onCancel }: {
     <div className="clinic-checks">
       <label className="workflow-checkbox"><input type="checkbox" name="requires_technician" defaultChecked={row.requires_technician} /> Requires assisting technician</label>
       <label className="workflow-checkbox"><input type="checkbox" name="is_procedure" defaultChecked={row.is_procedure} /> Procedure</label>
+      <label className="workflow-checkbox"><input type="checkbox" name="is_telemedicine" defaultChecked={row.is_telemedicine} /> Video visit</label>
       <label className="workflow-checkbox"><input type="checkbox" name="active" defaultChecked={row.active} /> Active</label>
     </div>
     <fieldset className="workflow-fields"><legend>Required equipment</legend>
@@ -219,6 +231,28 @@ function TypeForm({ row, resources, editing, busy, onSave, onCancel }: {
           defaultChecked={row.required_equipment_ids.includes(item.id)} /> {item.name}{!item.active ? ' (inactive)' : ''}</label>
       )}</div> : <p className="muted">No active equipment configured.</p>}
     </fieldset>
+    <fieldset className="workflow-fields"><legend>Online booking rules</legend>
+      <div className="clinic-checks">
+        <label className="workflow-checkbox"><input type="checkbox" name="online_bookable" defaultChecked={row.online_bookable} /> Show in online booking</label>
+        <label className="workflow-checkbox"><input type="checkbox" name="online_allow_new_clients"
+          defaultChecked={row.online_allow_new_clients} /> Allow new clients</label>
+      </div>
+      <div className="form-grid">
+        <label>Minimum notice (hours)<input name="online_lead_time_hours" type="number" required min={0} max={168}
+          defaultValue={row.online_lead_time_hours} /></label>
+        <label>Days available ahead<input name="online_max_days_ahead" type="number" required min={1} max={180}
+          defaultValue={row.online_max_days_ahead} /></label>
+        <label>Required deposit (cents)<input name="online_deposit_cents" type="number" required min={0} max={2147483647}
+          defaultValue={row.online_deposit_cents} /></label>
+      </div>
+      <strong>Eligible online providers</strong>
+      <p className="muted">Leave all unchecked to allow any active provider in the selected role.</p>
+      <div className="clinic-checks">{staff.filter(person => (person.role === role && person.active) || providers.includes(person.id))
+        .map(person => <label className="workflow-checkbox" key={person.id}>
+          <input type="checkbox" checked={providers.includes(person.id)} onChange={event => setProviders(ids => event.target.checked
+            ? [...ids, person.id] : ids.filter(id => id !== person.id))} />{person.name}{person.active ? '' : ' (inactive)'}
+        </label>)}</div>
+    </fieldset>
     <div className="actions">
       <button className="btn primary" disabled={busy}>{editing ? 'Save appointment type' : 'Add appointment type'}</button>
       {onCancel && <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>}
@@ -226,7 +260,9 @@ function TypeForm({ row, resources, editing, busy, onSave, onCancel }: {
   </form>;
 }
 
-function TypeSettings({ initial, resources }: { initial: ClinicAppointmentType[]; resources: ClinicResource[] }) {
+function TypeSettings({ initial, resources, staff }: {
+  initial: ClinicAppointmentType[]; resources: ClinicResource[]; staff: ClinicSettingsResponse['online_staff'];
+}) {
   const [types, setTypes] = useState(initial);
   const [editing, setEditing] = useState<ClinicAppointmentType>();
   const [newForm, resetNewForm] = useState(0);
@@ -235,10 +271,13 @@ function TypeSettings({ initial, resources }: { initial: ClinicAppointmentType[]
   function submit(input: ClinicAppointmentType) {
     void save(async () => {
       if (editing) {
-        const { id, required_equipment_ids, ...fields } = input;
+        const { id, required_equipment_ids, online_provider_ids, ...fields } = input;
         const unchanged = required_equipment_ids.length === editing.required_equipment_ids.length &&
           required_equipment_ids.every(item => editing.required_equipment_ids.includes(item));
-        const updated = await clinicSettingsApi.updateAppointmentType(id, unchanged ? fields : { ...fields, required_equipment_ids });
+        const providersUnchanged = online_provider_ids.length === editing.online_provider_ids.length &&
+          online_provider_ids.every(id => editing.online_provider_ids.includes(id));
+        const updated = await clinicSettingsApi.updateAppointmentType(id, { ...fields,
+          ...(unchanged ? {} : { required_equipment_ids }), ...(providersUnchanged ? {} : { online_provider_ids }) });
         setTypes(rows => rows.map(type => type.id === id ? updated : type)); setEditing(undefined);
         return 'Appointment type saved.';
       }
@@ -251,7 +290,7 @@ function TypeSettings({ initial, resources }: { initial: ClinicAppointmentType[]
     <div className="panel-head"><div><h2>Appointment Types</h2><p>Set default duration, eligible staff, and required rooms or equipment.</p></div></div>
     <div className="detail-form" ref={editor}>
       {editing && <h3 className="clinic-editor-title">Edit {editing.name}</h3>}
-      <TypeForm key={editing?.id ?? newForm} row={editing ?? emptyType} resources={resources} busy={busy}
+      <TypeForm key={editing?.id ?? newForm} row={editing ?? emptyType} resources={resources} staff={staff} busy={busy}
         editing={Boolean(editing)} onSave={submit} onCancel={editing ? () => setEditing(undefined) : undefined} />
       {feedback}
     </div>
@@ -263,7 +302,8 @@ function TypeSettings({ initial, resources }: { initial: ClinicAppointmentType[]
         <td>{[row.required_room_category && categoryName(row.required_room_category) + ' room',
           row.requires_technician && 'Assisting technician', ...row.required_equipment_ids.map(id => resources.find(r => r.id === id)?.name)]
           .filter(Boolean).join(', ') || 'None'}</td>
-        <td><span className="badge">{row.active ? 'Active' : 'Inactive'}</span></td>
+        <td><span className="badge">{row.active ? 'Active' : 'Inactive'}</span>
+          {row.online_bookable && <span className="badge">Online</span>}{row.is_telemedicine && <span className="badge">Video</span>}</td>
         <td><button className="btn compact" disabled={busy} aria-label={'Edit ' + row.name} onClick={() => {
           setEditing(row);
           editor.current?.scrollIntoView({ block: 'nearest' });
@@ -295,7 +335,7 @@ export function ClinicSettingsScreen({ manageSpecies }: { manageSpecies: boolean
       <HoursSettings initial={settings.hours} />
       <ClosureSettings initial={settings.closures} />
       <ResourceSettings resources={settings.resources} onUpdate={updateResource} />
-      <TypeSettings initial={settings.appointment_types} resources={settings.resources} />
+      <TypeSettings initial={settings.appointment_types} resources={settings.resources} staff={settings.online_staff} />
       {manageSpecies && <SpeciesSettings />}
     </div>}
   </>;

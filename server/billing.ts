@@ -304,7 +304,7 @@ export class EstimateController {
       const { today } = await appointment(db, appointmentId, true);
       const [current] = await estimates(db, appointmentId, today);
       if (current?.version === input.version && current.superseded_by_transfer) {
-        throw new ConflictException('Create a new estimate for the current owner before recording a decision.');
+        throw new ConflictException('Create a new estimate for the current owner and pet before recording a decision.');
       }
       if (current?.version !== input.version || current.status !== 'draft') {
         throw new ConflictException('Only the current, unexpired draft can be approved or declined.');
