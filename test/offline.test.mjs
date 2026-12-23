@@ -20,6 +20,7 @@ test('offline reads and check-ins persist within their staff scope and recover s
     const {
       clearOfflineReads, displayedAppointment, flushOfflineCheckInQueue, listQueuedCheckIns, offlineSession,
       queueOfflineCheckIn, readOfflineSnapshot, rememberStaffSession, saveOfflineSnapshot, sendCheckIn, staffScope,
+      signedOutLocally, signOutOffline, resumeStaffSession,
     } = await vite.ssrLoadModule('/web/offline.ts');
     const user = { id: 'alex', tenant_id: 'tenant', location_id: 'clinic' };
     const scope = staffScope(user);
@@ -44,6 +45,37 @@ test('offline reads and check-ins persist within their staff scope and recover s
         assert.equal(offlineSession(Date.now() + 15_000), undefined);
         assert.equal(sessionStorage.length, 0);
       } finally { delete globalThis.sessionStorage; }
+    });
+
+    await t.test('offline sign-out clears the session, snapshots and only the signed-out staff queue', async () => {
+      for (const key of ['localStorage', 'sessionStorage']) {
+        Object.defineProperty(globalThis, key, { value: new MemoryStorage(), configurable: true });
+      }
+      try {
+        const session = { expires_at: new Date(Date.now() + 60_000).toISOString(), idle_timeout_seconds: 10 };
+        rememberStaffSession({ user, session });
+        saveOfflineSnapshot(scope, 'board', []);
+        queueOfflineCheckIn(localStorage, scope, item('one'));
+        queueOfflineCheckIn(localStorage, otherScope, item('other'));
+        let fail;
+        const flushing = flushOfflineCheckInQueue(localStorage, scope, {
+          send: () => new Promise((_, reject) => { fail = reject; }),
+          active: () => true, confirmed: () => assert.fail('unexpected confirmation'),
+        });
+        signOutOffline(scope);
+        fail(new ApiError('Appointment changed.', 409));
+        await flushing;
+        assert.equal(signedOutLocally(), true);
+        assert.equal(offlineSession(), undefined);
+        assert.equal(readOfflineSnapshot(scope, 'board'), undefined);
+        assert.deepEqual(listQueuedCheckIns(localStorage, scope), []);
+        assert.equal(listQueuedCheckIns(localStorage, otherScope).length, 1);
+        resumeStaffSession();
+        assert.equal(signedOutLocally(), false);
+      } finally {
+        delete globalThis.localStorage;
+        delete globalThis.sessionStorage;
+      }
     });
 
     await t.test('queue deduplicates without overwriting the acknowledged version, and only reads the signed-in staff scope', () => {

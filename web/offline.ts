@@ -13,6 +13,7 @@ type CheckInState =
 
 export const staffScope = (user: AuthUser) => [user.tenant_id, user.location_id, user.id].join(':');
 const sessionKey = 'ovc:offline:session';
+const localSignOutKey = 'ovc:offline:signed-out';
 const snapshotPrefix = (scope: string) => 'ovc:offline:read:' + scope + ':';
 const queuePrefix = (scope: string) => 'ovc:offline:check-in:' + scope + ':';
 export const offlineLogoutKey = (scope: string) => 'ovc:offline:logout:' + scope;
@@ -47,6 +48,27 @@ export function clearOfflineReads(scope?: string) {
     if (owner) {
       for (const key of storageKeys(sessionStorage, snapshotPrefix(owner))) sessionStorage.removeItem(key);
     }
+  } catch { /* Browser storage may be unavailable. */ }
+}
+
+export function signedOutLocally() {
+  try { return sessionStorage.getItem(localSignOutKey) !== null; }
+  catch { return false; }
+}
+
+export function resumeStaffSession() {
+  try { sessionStorage.removeItem(localSignOutKey); }
+  catch { /* Browser storage may be unavailable. */ }
+}
+
+export function signOutOffline(scope?: string) {
+  clearOfflineReads(scope);
+  try { sessionStorage.setItem(localSignOutKey, '1'); }
+  catch { /* Browser storage may be unavailable. */ }
+  if (!scope) return;
+  try {
+    for (const key of storageKeys(localStorage, queuePrefix(scope))) localStorage.removeItem(key);
+    localStorage.setItem(offlineLogoutKey(scope), String(Date.now()));
   } catch { /* Browser storage may be unavailable. */ }
 }
 
@@ -109,7 +131,7 @@ export async function flushOfflineCheckInQueue(storage: Storage, scope: string, 
       options.confirmed(result);
     } catch (e) {
       if (e instanceof ApiError && [400, 403, 404, 409, 422].includes(e.status)) {
-        storage.setItem(key, JSON.stringify({ ...item, error: errorText(e) }));
+        if (options.active() && storage.getItem(key)) storage.setItem(key, JSON.stringify({ ...item, error: errorText(e) }));
       } else throw e;
     }
   }
@@ -205,6 +227,7 @@ export function useOfflineWorkspace(user: AuthUser | null | undefined, offline: 
         try { confirmed(await sendCheckIn(user, request)); return 'confirmed'; }
         catch (e) { if (!(e instanceof ApiNetworkError)) throw e; }
       }
+      if (owner.current !== scope || signedOutLocally()) throw new Error('Sign in to check in a patient.');
       try { queueOfflineCheckIn(localStorage, scope, request); }
       catch { throw new Error('Check-in could not be saved on this device. Try again once connected.'); }
       if (owner.current === scope) reload();

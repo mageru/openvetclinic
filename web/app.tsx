@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ROLE_META } from '../shared/rbac.js';
 import { canViewReport, reportKinds } from '../shared/reporting.js';
@@ -22,7 +22,8 @@ import { LabQueueScreen } from './labs.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { Marketing } from './marketing.js';
 import { clearOfflineReads, displayedAppointment, offlineAccountKey, offlineLogoutKey, offlineSession, OfflineWorkspace, readOfflineSnapshot,
-  registerServiceWorker, rememberStaffSession, saveOfflineSnapshot, staffScope, useOfflineWorkspace, type StaffSession } from './offline.js';
+  registerServiceWorker, rememberStaffSession, resumeStaffSession, saveOfflineSnapshot, signedOutLocally, signOutOffline,
+  staffScope, useOfflineWorkspace, type StaffSession } from './offline.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
@@ -103,6 +104,7 @@ function App() {
   const refresh = () => setRevision(v => v + 1);
   const sync = useOfflineWorkspace(user, offline || publicPage || page === 'token', refresh);
   const scope = user && staffScope(user);
+  const localSignOut = useRef(signedOutLocally());
   const staffId = user?.id;
   const appointmentDetail = ['visit', 'checkout', 'estimate'].includes(page);
   const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page === 'chart' ? 'clients' : page;
@@ -184,7 +186,11 @@ function App() {
   useEffect(() => {
     if (!scope) return;
     const signedOut = (event: StorageEvent) => {
-      if (event.key === offlineLogoutKey(scope) || (event.key === offlineAccountKey && event.newValue !== scope)) {
+      if (event.key === offlineLogoutKey(scope)) {
+        localSignOut.current = true;
+        signOutOffline();
+        window.dispatchEvent(new Event('ovc:session-expired'));
+      } else if (event.key === offlineAccountKey && event.newValue !== scope) {
         window.dispatchEvent(new Event('ovc:session-expired'));
       }
     };
@@ -223,6 +229,7 @@ function App() {
   useEffect(() => {
     if (publicPage) return;
     if (page === 'token') { clearOfflineReads(); setUser(null); return; }
+    if (localSignOut.current) { setUser(null); return; }
     let current = true;
     const restore = () => {
       const cached = offlineSession();
@@ -234,7 +241,7 @@ function App() {
     const authenticate = () => {
       if (!navigator.onLine) { restore(); return; }
       api<StaffSession>('auth/me').then(session => {
-        if (!current) return;
+        if (!current || localSignOut.current) return;
         rememberStaffSession(session); setUser(session.user); setOffline(false);
       }).catch(e => {
         if (!current) return;
@@ -251,7 +258,7 @@ function App() {
     let current = true;
     const refreshAuth = (passive: boolean) => api<StaffSession>('auth/me', 'GET', undefined, { passive })
       .then(session => {
-        if (!current) return;
+        if (!current || localSignOut.current) return;
         const { user: me } = session;
         if (!passive || offline || staffScope(me) !== scope) rememberStaffSession(session);
         if (staffScope(me) !== scope) {
@@ -370,25 +377,22 @@ function App() {
   async function signOut() {
     if (user && !confirmSignOut(user.id)) return;
     setError('');
-    try {
-      await api('auth/logout', 'POST', {});
-    } catch (e) {
-      if (!(e instanceof ApiError && e.status === 401)) {
-        setError('Could not sign out: ' + errorText(e));
-        return;
-      }
-    }
+    localSignOut.current = true;
     if (user) clearUserDrafts(user.id);
-    clearOfflineReads(scope || undefined);
-    if (scope) {
-      try { localStorage.setItem(offlineLogoutKey(scope), String(Date.now())); } catch { /* Storage is optional. */ }
-    }
+    signOutOffline(scope || undefined);
     setUser(null);
     setBooking(undefined);
     setPasswordModal(false);
     setSessionsModal(false);
     setClinic(undefined);
     setAppointments(undefined);
+    try {
+      await api('auth/logout', 'POST', {});
+    } catch (e) {
+      if (localSignOut.current && !(e instanceof ApiError && e.status === 401)) {
+        setSignInMessage('Signed out on this tab. The server did not confirm sign-out.');
+      }
+    }
   }
 
   if (isPortal) return <PortalScreen key={id === 'verify' ? detail : 'portal'}
@@ -405,6 +409,8 @@ function App() {
   if (user === null) {
     return <LoginScreen branding={branding} notice={signInMessage}
       onLogin={session => {
+        localSignOut.current = false;
+        resumeStaffSession();
         rememberStaffSession(session);
         try { localStorage.setItem(offlineAccountKey, staffScope(session.user)); } catch { /* Storage is optional. */ }
         setUser(session.user); setOffline(false); setSignInMessage(''); refresh();
