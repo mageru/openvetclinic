@@ -156,7 +156,7 @@ Apply migration `database/049_online_booking_multipet_telemedicine.sql` with `np
 
 ## Configure public API and webhooks
 
-Apply [`database/048_public_api_webhooks.sql`](../database/048_public_api_webhooks.sql) through `npm run db:migrate` before starting the upgraded API. Configure keys and subscriptions in [Administration → Integrations](https://github.com/mageru/openvetclinic/wiki/Integrations) with a staff account that has `integrations.manage`.
+Apply [`database/048_public_api_webhooks.sql`](../database/048_public_api_webhooks.sql) through `npm run db:migrate` before starting the upgraded API. Configure keys and subscriptions in [Administration → Integrations](https://github.com/openvetclinic/openvetclinic/wiki/Integrations) with a staff account that has `integrations.manage`.
 
 - Serve the public API over HTTPS. Preserve the caller's `Authorization` or `X-API-Key` header through the proxy and redact both from logs. Do not log credential issuance responses.
 - Allow the API process to resolve and reach approved public HTTPS webhook destinations. Redirects are not followed. Keep the loopback-only test override `OVC_WEBHOOK_ALLOW_LOOPBACK` unset in deployment.
@@ -165,7 +165,7 @@ Apply [`database/048_public_api_webhooks.sql`](../database/048_public_api_webhoo
 
 ## Review compliance before go-live
 
-Run `npm run db:migrate` to apply [`database/050_compliance_retention_privacy.sql`](../database/050_compliance_retention_privacy.sql). It creates the compliance schema and seeds a retention policy and checklist for each location. In [Compliance & Privacy](https://github.com/mageru/openvetclinic/wiki/Compliance-and-Privacy), have an Admin or Practice Manager set the clinic’s jurisdiction and retention periods, review the seeded checklist, and record the clinic’s procedures for holds, privacy requests, and incident response. Confirm local legal obligations before using real records.
+Run `npm run db:migrate` to apply [`database/050_compliance_retention_privacy.sql`](../database/050_compliance_retention_privacy.sql). It creates the compliance schema and seeds a retention policy and checklist for each location. In [Compliance & Privacy](https://github.com/openvetclinic/openvetclinic/wiki/Compliance-and-Privacy), have an Admin or Practice Manager set the clinic’s jurisdiction and retention periods, review the seeded checklist, and record the clinic’s procedures for holds, privacy requests, and incident response. Confirm local legal obligations before using real records.
 
 Treat downloaded subject-data JSON and database backups as sensitive. Verify requester identity and authority, deliver exports securely, and account for prior redactions and active holds when restoring backups. The application does not purge records on policy expiry or notify regulators automatically.
 

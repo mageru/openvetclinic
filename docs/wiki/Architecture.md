@@ -34,7 +34,7 @@ flowchart LR
 
 Migration `database/048_public_api_webhooks.sql` adds `integrations.api_key`, `integrations.webhook_subscription`, and `integrations.webhook_delivery`. The API records one delivery per matching subscription and event, then sends outside the domain transaction. Automatic retries use exponential backoff; authorized staff can make failed or scheduled retries due immediately from **Delivery logs**. The separate reminder worker does not send integration webhooks.
 
-See [Integrations](Integrations) for staff setup, [API](API#public-integrations) for routes and signature details, and the [architecture proposal](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-integration-relationships) for the ER diagram.
+See [Integrations](Integrations) for staff setup, [API](API#public-integrations) for routes and signature details, and the [architecture proposal](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/architecture.md#implemented-integration-relationships) for the ER diagram.
 
 ## Compliance and privacy
 
@@ -50,7 +50,7 @@ flowchart LR
     API -->|"Audit changes, export and blocked deletion"| Audit[("Audit events")]
 ```
 
-Active holds block anonymization without closing the request. Without a hold, the API redacts contact data, removes household and portal access, and records retention exceptions rather than deleting required records. Client merges relink holds and requests; patient merges relink holds. See the [ER diagram](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-compliance-relationships) and [request sequence](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-subject-data-request-flow).
+Active holds block anonymization without closing the request. Without a hold, the API redacts contact data, removes household and portal access, and records retention exceptions rather than deleting required records. Client merges relink holds and requests; patient merges relink holds. See the [ER diagram](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/architecture.md#implemented-compliance-relationships) and [request sequence](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/architecture.md#implemented-subject-data-request-flow).
 
 ## Patient services and registry lists
 
@@ -109,7 +109,7 @@ sequenceDiagram
 
 The database prevents duplicate pending refills for the same prescription. Approval locks the prescription and checks the remaining allowance before recording the next refill number. An appointment request does not create a booking; staff link an eligible existing appointment. Client merges relink requests and remove the source client's links and sessions. Ownership transfers cancel pending requests so a new household can submit its own.
 
-See [Client portal API](API#client-portal), [staff request APIs](API#staff-portal-request-queues), and the [database relationships](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-client-portal-and-refill-relationships).
+See [Client portal API](API#client-portal), [staff request APIs](API#staff-portal-request-queues), and the [database relationships](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/architecture.md#implemented-client-portal-and-refill-relationships).
 
 ## Registry and clinical records
 
@@ -157,7 +157,7 @@ The API sends owner updates and intake invitations directly, rechecking the curr
 
 ## Client outreach
 
-The API handles the SMS inbox, post-visit surveys, and campaigns directly through the same SMTP and Twilio adapters as the reminder worker. The [outreach data model](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-client-outreach-relationships) records threads and messages, survey responses, and campaign outcomes separately from reminder jobs.
+The API handles the SMS inbox, post-visit surveys, and campaigns directly through the same SMTP and Twilio adapters as the reminder worker. The [outreach data model](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/architecture.md#implemented-client-outreach-relationships) records threads and messages, survey responses, and campaign outcomes separately from reminder jobs.
 
 ```mermaid
 sequenceDiagram
@@ -333,7 +333,7 @@ See the [staff workflow](Offline-Check-In), [deployment checklist](Admin-Deploym
 
 Clinical item links reference `billing.catalog_item`; providers and recorders reference `identity.staff`. The partial unique index `included_charge_source` limits each source action to one included charge per visit and permits recapture after exclusion. Deleting a tooth entry excludes any included charge sourced from it and reverses that charge's stock usage in the same transaction.
 
-For route groups, see [API](API). The repository's [architecture proposal](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md) and [product requirements](https://github.com/mageru/openvetclinic/blob/main/documentation/requirements.md) describe broader plans, not a list of shipped features.
+For route groups, see [API](API). The repository's [architecture proposal](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/architecture.md) and [product requirements](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/requirements.md) describe broader plans, not a list of shipped features.
 
 ## Reporting
 
