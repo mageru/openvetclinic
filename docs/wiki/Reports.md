@@ -7,13 +7,26 @@ Open **Overview** for today's clinic-local dashboard cards. Open **Reports** in 
 | **Daily overview** | Today's appointments (excluding cancellations and no-shows), no-shows, ready-for-checkout and checked-out counts, plus a live count of unique patients on site, including checked-in boarders. Revenue is posted invoices net of credits, excluding sales tax and voids. Overdue staff tasks are open tasks past their clinic-local due date. |
 | **Financial** | Revenue by day, category and provider; average transaction value (original non-void invoice totals including tax); discounts; payments, deposits and refunds by method; and current accounts receivable aging. Invoice credits appear separately in the category breakdown. |
 | **Operations** | Appointment outcomes, average booking lead time, no-show rate for appointments with a known outcome, provider utilization, new versus returning client households, and living patients seen in the preceding 18 months through the earlier of today and the range end. Utilization includes primary and assisting technician bookings within shifts and on-call blocks, excluding breaks, time off, cancellations and no-shows. |
-| **Clinical & compliance** | Confirmations and cancellations after a sent reminder, counted once per appointment booking across channels, and current visits open for more than 24 hours without a signed note. |
+| **Clinical & compliance** | Live vaccine compliance and controlled-drug activity, confirmations and cancellations after a sent reminder (counted once per appointment booking across channels), and current visits open for more than 24 hours without a signed note. |
 
-Vaccine compliance uses the latest recorded dose per living patient and vaccine through the selected end date (or today, if earlier). Doses without a due date are excluded from the rate. Controlled-drug totals count receipts by receipt date and dispensing and waste by witness date; open discrepancies reflect the latest witnessed count. For the non-daily tabs, pick **From** and **Through**, then select **Apply dates**. Both dates are included, in clinic time; a range can cover up to 366 days. Accounts receivable aging and the unsigned-record list show current state regardless of the selected dates. For stock reports, see [Inventory](Inventory#stock-report).
+For the date-filtered tabs, pick **From** and **Through**, then select **Apply dates**. Both dates are included, in clinic time; a range can cover up to 366 days. Accounts receivable aging, open controlled-drug discrepancies, and the unsigned-record list show current state regardless of the selected dates. Use [Accounts Receivable](Accounts-Receivable) for client-level balances, statements and collections, or [Stock report](Inventory#stock-report) for inventory valuation and movement.
+
+## Clinical and compliance metrics
+
+- **Vaccine compliance:** Counts the latest recorded vaccination per living patient and antigen (or vaccine name if no antigen is recorded), through the earlier of **Through** or today. A due date on or after that cutoff counts as **Up to date**; an earlier one counts as **Overdue**. **No due date** is counted separately and excluded from the rate. The rate is up-to-date records divided by records with a due date; it is unavailable when none have one.
+- **Controlled-drug totals** and **Controlled-drug quantities:** Count receipts by receipt date and witnessed dispensing and waste by witness date. The quantity table groups totals and movement counts by activity, drug and inventory unit. Pending and cancelled movements are excluded; administrations are not tracked separately. **Open discrepancies** counts bottles for which the latest witnessed physical count differed from the recorded balance at that count, regardless of the report dates.
+
+These are operational metrics, not a regulatory filing. For the separate per-bottle inspection CSV, see [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs#record-controlled-drug-activity).
 
 ## Download a CSV
 
 Open a report you can access, apply dates if applicable, then select **Export CSV**. The file includes the report's metrics, units and date range. The Clinical & compliance download can contain patient names and visit details; handle it as clinical data.
+
+## Download an accounting CSV
+
+On **Reports → Financial**, apply an inclusive date range, then select **Export QuickBooks CSV** or **Export Xero CSV**. Both actions require financial report and export permissions. These are on-demand files, not a live sync or a scheduled report attachment.
+
+Both files include invoice lines, credit notes, and void reversals. Invoices stay in their posted period; reversals are dated when the invoice was voided. The QuickBooks Online CSV also includes payments, deposits and refunds. Use `TransactionType` to separate invoice rows from other activity before importing; don't post payments or reversals as sales. Map QuickBooks items and fill Xero's blank account codes and tax types for your organization, then review and reconcile the import. Line rates already reflect discounts before tax; don't apply the QuickBooks discount column a second time.
 
 ## Schedule a daily email
 

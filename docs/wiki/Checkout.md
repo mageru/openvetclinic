@@ -36,6 +36,8 @@ All three actions require billing correction permission and a reason.
 
 ![A checkout receipt with split payments and the invoice ledger](images/checkout-ledger.jpg)
 
+Open [Reports → Accounts Receivable](Accounts-Receivable) to review balances left after checkout or restored by a refund, download or email a client statement, and track collections. Record any later payment on the posted invoice, not in the collections log.
+
 ## Reconcile the day
 
 With reconciliation permission, open **End-of-day reconciliation** from **Price catalog** and choose a business date. Compare invoice payments, client deposits, and refunds by method with external receipts. Expected cash is cash payments plus cash client deposits minus cash refunds, before bank deposits. Enter the cash drawer count and bank deposit total to record the reconciliation.

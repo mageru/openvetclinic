@@ -42,7 +42,7 @@ flowchart LR
     Vendors -->|"Inbound results (planned)"| API
 ```
 
-The API is authoritative for permissions, business rules and durable writes. The proposed worker handles provider calls, PDF generation, reminders, imports and exports; provider outages must not prevent non-dependent work such as charting. The shipped clinical workflows are an exception: the API itself sends requested discharge email, generates consent archives at signing, and builds on-demand clinical record exports. Use the same deployable image with distinct API and worker entry points and a one-off migration command. No separate service is needed for an individual module at launch.
+The API is authoritative for permissions, business rules and durable writes. The proposed worker handles provider calls, PDF generation, reminders, imports and exports; provider outages must not prevent non-dependent work such as charting. Shipped on-demand workflows run in the API: it sends requested discharge and account statement email, generates consent archives and statement PDFs, and builds clinical record and accounting exports. Use the same deployable image with distinct API and worker entry points and a one-off migration command. No separate service is needed for an individual module at launch.
 
 The shipped lab and attachment paths run entirely inside the staff app, API, and PostgreSQL:
 
@@ -75,7 +75,7 @@ flowchart LR
 | Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, consent forms and PDF archives, discharge instructions and delivery, vitals, dental charts, anesthesia records and timed observations, lab orders and review, prescriptions, controlled-drug bottle ledger, vaccines, staff tasks, attachments | Chart, doctor results queue, and clinical action commands, on-demand record export, dose checks, issuance, labels and controlled-drug attestation; structured dental, anesthesia, and vaccination records for missed-charge review; `ClinicalActionRecorded` |
 | Inpatient / `inpatient` | Admissions, cage assignments, recurring orders, and hourly treatment entries | Requires an open checked-in visit; coordinates boarding blocks, draft charges, and board notifications in PostgreSQL transactions |
 | Inventory / `inventory` | Per-location lot balances, expiry, receiving, counts, adjustments, transfers and append-only movements | Lot selection, stock consumption and reversal, and location-scoped stock reports |
-| Billing / `billing` | Catalog and bundle components, price levels, estimates, provider-attributed draft charges and invoice lines, invoices, taxes, payments, credits and refunds | Component price snapshots; estimate, charge, checkout, allocation and reconciliation commands; missed-charge detection and line attribution for financial reporting |
+| Billing / `billing` | Catalog and bundle components, price levels, estimates, provider-attributed draft charges and invoice lines, invoices, taxes, payments, credits, refunds, statements and collections history | Component price snapshots; estimate, charge, checkout, allocation and reconciliation commands; missed-charge detection and line attribution for financial reporting; receivables aging and collections |
 | Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
 | Integrations / `integrations` | Provider adapters, external IDs, inbound receipt/dedupe, import staging | Payment, messaging, lab and accounting adapters; provider events normalized into domain commands |
 | Reporting / `reporting` | Read models and export jobs | Clinic dashboards and authorized reports; no transactional writes |
@@ -379,19 +379,23 @@ Start with reporting views over approved read models; use materialized views for
 
 #### Shipped daily reporting
 
-The following describes the current implementation (RP-1–RP-4, RP-6), not the proposed materialized views and queued exports above. **Overview** and **Reports** use the same clinic-scoped daily metrics. REST report reads and on-demand CSV exports query PostgreSQL directly in a repeatable-read transaction. Live patient counts, overdue tasks, receivables aging, and unsigned records are current-state reads; period-based metrics use clinic-local dates.
+The following describes the current implementation (RP-1–RP-4, RP-6, BL-15), not the proposed materialized views and queued exports above. **Overview** and **Reports** use the same clinic-scoped daily metrics. REST report reads and on-demand CSV exports query PostgreSQL directly in a repeatable-read transaction. Live patient counts, overdue tasks, receivables aging, unsigned records, and open controlled-drug discrepancies are current-state reads; period-based metrics use clinic-local dates.
 
 ```mermaid
 flowchart LR
-    Web["Overview and Reports"] -->|"Read, export or manage own schedule"| API["NestJS reporting API"]
+    Web["Overview and Reports"] -->|"Read, export reports or accounting CSVs, or manage own schedule"| API["NestJS reporting API"]
     API -->|"Permission-filtered JSON or CSV"| Web
-    API -->|"Query metrics and store schedules"| DB[("PostgreSQL")]
+    API -->|"Query metrics and ledger, store schedules and audit exports"| DB[("PostgreSQL")]
     Worker["Reminder worker"] -->|"Claim due schedules, recheck access and query metrics"| DB
     Worker -->|"Send CSV attachment"| SMTP["SMTP"]
     SMTP --> Staff["Staff email"]
 ```
 
 Migration `021_reporting.sql` adds personal subscriptions keyed by clinic location, staff member and report kind, records reminder responses by appointment booking revision, and adds the invoice-line category snapshot. The separate `npm run reminders:work` process claims scheduled reports in clinic time once SMTP is configured. It generates each attachment with the recipient's current permissions, omits patient-level clinical rows, and records the outcome. Clinical report views, CSV downloads, and schedule changes are also audited. See the [wiki reporting API](../docs/wiki/API.md#reporting) and [local report email setup](../docs/wiki/Development.md#local-report-email).
+
+Clinical compliance uses the latest dose per living patient and antigen (or vaccine name) through the earlier of the range end and today. The controlled-drug aggregates read `clinical.controlled_bottle` for receipts and `clinical.controlled_entry` for witnessed dispensing, waste and physical counts; quantities are grouped by activity, drug and unit. The latest witnessed count per bottle determines open discrepancies regardless of the selected period.
+
+Accounting CSVs are generated on demand by `server/accounting-export.ts` via `GET /api/v1/reports/accounting/export`. The endpoint requires both `reports.financial` and `reports.export`; it reads location-scoped billing data and audits `report.exported` with the format and dates. The shared CSV escaping neutralizes formula-like text without changing signed numeric amounts. There is no vendor API connection or scheduled accounting export.
 
 ### State and history
 
@@ -435,6 +439,12 @@ sequenceDiagram
 ```
 
 The `billing.invoice_account` view derives invoice balances from the posted invoice and its ledger. Audited client merges may relink ledger rows to the surviving account without changing their amounts or history. Refunds reverse payment entries; credit notes reduce the adjusted amount due and apply any excess to client credit. A void closes the invoice after any remaining net payment is returned, without removing history. End-of-day reconciliation groups payments, client deposits, and refunds by method and clinic-local business date.
+
+### Implemented receivables, statements and collections
+
+`server/ar.ts` ages positive balances from `billing.invoice_account` into `0-30`, `31-60`, `61-90`, and `91+` day buckets from the original posting date in clinic time. Statement PDFs use the same open invoices, with available credit and net amount due shown separately. The API generates the PDF on request and sends it directly through SMTP for email requests.
+
+Migration `035_ar_collections_statements.sql` adds `billing.collections_flag` (one flag per location and client), `billing.collections_log` (channel, outcome, note, optional follow-up date and actor), and `billing.statement_log` (actor, as-of date, delivery method, email recipient if applicable and net total due). Downloads and SMTP-accepted sends append statement events; the database protects both logs from mutation except client relinking. The audited client merge moves the logs and ledger history to the retained account and preserves either account's collections flag at each location. See the [Accounts Receivable guide](../docs/wiki/Accounts-Receivable.md) and [API reference](../docs/wiki/API.md#accounts-receivable).
 
 ### Proposed wellness flow with processor integration
 
