@@ -209,5 +209,18 @@ test('admin-managed public API keys and signed webhook delivery', { timeout: 30_
     for (const action of ['created', 'test_queued', 'updated', 'secret_rotated', 'delivery_retried', 'deleted']) {
       assert.ok(rows.some(row => row.action === 'integration.webhook.' + action), action);
     }
+
+    const input = { name: 'Concurrent receiver', target_url: hook.target_url, events: ['client.created'] };
+    const { data: deleting } = await call(hooksPath, 201, 'POST', input);
+    const { data: survivor } = await call(hooksPath, 201, 'POST', input);
+    await db.query('BEGIN');
+    try {
+      await db.query('DELETE FROM integrations.webhook_subscription WHERE id=$1', [deleting.id]);
+      await call('public/clients', 201, 'POST', { name: 'Concurrent client' }, bearer(writeKey.key));
+      const { data: queued } = await call(deliveryPath);
+      assert.deepEqual(queued.map(row => row.subscription_id), [survivor.id]);
+    } finally {
+      await db.query('ROLLBACK');
+    }
   });
 });

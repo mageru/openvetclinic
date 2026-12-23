@@ -91,7 +91,8 @@ export async function emitWebhookEvent(eventType: EventType, data: Record<string
     const { rows } = await db.query<{ id: string }>(`INSERT INTO integrations.webhook_delivery
       (tenant_id,location_id,subscription_id,event_id,event_type,payload,max_attempts)
       SELECT $1,$2,id,$3,$4,$5,max_retries+1 FROM integrations.webhook_subscription
-      WHERE (tenant_id,location_id)=($1,$2) AND active AND $4=ANY(events) RETURNING id`,
+      WHERE (tenant_id,location_id)=($1,$2) AND active AND $4=ANY(events)
+      FOR KEY SHARE SKIP LOCKED RETURNING id`,
     [...scope, eventId, eventType, { id: eventId, type: eventType, occurred_at: new Date().toISOString(), data }]);
     if (connection) {
       if (rows.length) await connection.query("SELECT pg_notify('ovc_webhooks', '')");
