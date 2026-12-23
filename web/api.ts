@@ -1,10 +1,25 @@
+import type { BackupRun, BackupStatus, RecoveryDrill } from '../shared/backups.js';
 import type { ClinicBranding } from '../shared/branding.js';
 import type { Charge, PaymentMethod, Price } from '../shared/billing.js';
 import type { Exam, Vitals } from '../shared/clinical.js';
+import type { TeamOnboarding, TourCatalog, TourProgress, TourUpdate } from '../shared/onboarding.js';
 import type { Permission, PermissionGrant, Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
 export type ThemePreference = 'light' | 'dark';
+
+export const backupsApi = {
+  status: (signal?: AbortSignal) => api<BackupStatus>('backups/status', 'GET', undefined, { signal }),
+  run: () => api<BackupRun>('backups/runs', 'POST'),
+  drill: () => api<RecoveryDrill>('backups/drills', 'POST'),
+};
+
+export const onboardingApi = {
+  tours: () => api<TourCatalog>('onboarding/tours'),
+  save: (id: string, progress: TourUpdate) => api<TourProgress>('onboarding/tours/' + encodeURIComponent(id) + '/progress', 'PUT', progress),
+  reset: (id: string) => api<TourProgress>('onboarding/tours/' + encodeURIComponent(id) + '/reset', 'POST'),
+  team: (signal: AbortSignal) => api<TeamOnboarding>('onboarding/team-progress', 'GET', undefined, { signal }),
+};
 
 export interface AuthUser {
   id: string;

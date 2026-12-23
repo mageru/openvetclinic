@@ -7,6 +7,8 @@ import { clinicToday, deceasedReason, exportPostcards, processRecalls, stageSql 
 import { reminderProviders } from './reminder-providers.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
+export const recallPostcardRoute = 'recalls/postcards.csv';
+
 const statuses = ['open', 'completed', 'dismissed', 'suppressed'] as const;
 const guards = ['clinical.read', 'reminders.manage'] as const;
 const writers = ['clinical.write', 'reminders.manage'] as const;
@@ -228,7 +230,7 @@ export class RecallsController {
   }
 
   @RequirePermission('reminders.manage')
-  @Get('recalls/postcards.csv')
+  @Get(recallPostcardRoute)
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="postcards.csv"')
   postcards(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest, @Query('as_of') raw?: string) {

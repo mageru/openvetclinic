@@ -20,7 +20,7 @@ npm ci
 npm run build
 ```
 
-Ship `dist/`, `package.json`, and `package-lock.json`. If migrations will run from the release, also ship `scripts/database.mjs` and `database/` in their original relative locations. On the target, from the release directory:
+Ship `dist/`, `scripts/backup.mjs`, `scripts/restore.mjs`, `scripts/recovery-drill.mjs`, `package.json`, and `package-lock.json`. If migrations will run from the release, also ship `scripts/database.mjs` and `database/` in their original relative locations. On the target, from the release directory:
 
 ```sh
 npm ci --omit=dev
@@ -110,7 +110,39 @@ Ordinary migrations skip provisioning if an active admin already has a password.
 
 ### Backups and upgrades
 
-Take an encrypted PostgreSQL backup before upgrading and keep regular backups. Clinical attachment contents are stored in PostgreSQL with their records, not in the release directory. Test restores in an isolated database and verify sign-in and attachment downloads. Keep the delivery worker stopped on the restored copy so it cannot process copied queues.
+Use two layers: a **daily logical backup** for portable restores and **physical base backups plus continuous WAL archiving** for point-in-time recovery (PITR). A daily dump by itself cannot satisfy the 15-minute recovery-point objective (RPO). Attachment contents are stored in PostgreSQL with their metadata, so both layers recover them together.
+
+**Daily backups and upgrades.** Install PostgreSQL client tools compatible with the server (PostgreSQL 17 for the reference deployment). The local demo can fall back to the Compose PostgreSQL container. Set `DATABASE_URL` through secret storage for a role that can read the entire database, export a snapshot, and insert/update `ops.backup_run`. Run from the release directory. Set `OVC_BACKUP_DIR` to a private encrypted volume outside the release directory; the fallback `backups/` is for local use. Keep verified copies outside the database host and the release system. Use separate, restricted credentials for backup storage. Do not expose artifacts through the web root.
+
+Configure a systemd timer or cron entry under the backup service account. For example, set up the job's protected environment and `PATH` (including Node and PostgreSQL client binaries), then use:
+
+```cron
+15 2 * * * cd /opt/openvetclinic && npm run db:backup -- --kind scheduled_daily --out-dir /var/lib/openvetclinic/backups --retention-days 30
+```
+
+Alert on a nonzero exit, missing daily success, or failed off-host replication. Retention removes only this tool's expired local dump and manifest pairs; set independent retention and expiry rules on off-host storage. Before an upgrade, run `npm run db:backup -- --kind pre_upgrade`, verify that the dump and its matching manifest reached the backup store, and rehearse the upgrade against a restored copy. The manifest records the snapshot time, WAL LSN, server version, attachment counts/bytes, and dump size and SHA-256 for verification.
+
+**Point-in-time recovery.** On self-managed PostgreSQL, configure `wal_level = replica`, `archive_mode = on`, and `archive_command` to durably archive `%p` under its WAL segment name `%f` in encrypted off-host storage. The command must return zero only when the segment is stored intact (or an identical segment is already stored). Set e.g. `archive_timeout = '300s'` to bound how long a lightly used server can hold WAL before archiving. Schedule regular physical base backups with `pg_basebackup` or the hosting provider's equivalent and retain the complete WAL chain for every retained recovery point. Monitor archiver failures and age of the latest recoverable point, not just the time of the last dump; size the archive and alert before the 15-minute objective can be missed.
+
+To rehearse a PITR or recover an incident, restore an eligible base backup to a private PostgreSQL instance with no route to production providers. Set `restore_command` to fetch the requested WAL segment into `%p`, set `recovery_target_time` to the chosen timestamp with an explicit UTC offset, create `recovery.signal`, and start PostgreSQL. Confirm that replay reached the intended point before promoting. Before attaching any API or worker, apply release migrations if needed, then run `SELECT ops.activate_recovery_fence('PITR recovery; external reconciliation pending');` in the recovered application database. Managed databases should use their provider's equivalent isolated restore and follow the same fencing and verification steps.
+
+**Logical restores and timed drills.** Set `OVC_RECOVERY_TARGET_URL` to a private scratch PostgreSQL cluster with a role able to create/drop databases and install the repository's trusted extensions. Use a separate cluster and credentials in deployments; the demo uses a new database name on its Compose cluster. Do not attach delivery workers, public ingress, or live processors to the drill target. Example:
+
+```sh
+npm run db:restore -- /var/lib/openvetclinic/backups/EXAMPLE.dump --target-database ovc_restore_demo
+npm run db:recovery-drill
+```
+
+Restore verifies the paired manifest and refuses an existing target unless `--force` is supplied. Do not use `--force` during drills; take the application and workers offline before any intentional replacement. The timed drill creates and removes an isolated database, checks the restored charts, audit log, invoices/payments and attachment contents against the dump snapshot, and tests the recovery hold. It reports seconds from the snapshot to a simulated outage (RPO), elapsed milliseconds from that outage through restore and verification (RTO, target four hours), and rows missing or older than the outage across the checked tables. These measurements cover the logical drill only; rehearse actual WAL replay and promotion separately. Use realistic data sizes and your production restore location before treating the objectives as met.
+
+Clinic admins can see outcomes under **Backups & Recovery**; staff with `compliance.manage` can start a backup or drill from there. The API uses the same storage and scratch configuration as the CLI. Run long drills from the CLI if the reverse proxy times out synchronous requests. CLI jobs and admin requests share a database lock; both write run history and admin requests also emit audit events.
+
+**Before reopening access:**
+
+1. Keep public ingress, worker processes, and live delivery and payment connections disabled. Verify the intended recovery point, schema version, staff sign-in and restored row counts. Confirm an authorized operator can download and inspect sampled attachment files.
+2. Check recent and signed chart entries, audit history, invoice totals and individual payments/refunds against external records. Record actual data loss, elapsed time, integrity results and the operator decision. Do not reopen on unexplained mismatches.
+3. Review provider logs for reminders and receipts already sent; reconcile appointment messages, recall notices, waitlist offers and other scheduled deliveries. The fence suppresses copied in-flight, previously attempted, or already-due appointment reminders and blocks automatic delivery while active. Unattempted reminders scheduled after the hold began remain queued; review these before releasing the hold and never requeue blindly. Reconcile external terminal receipts and processor references before recording charges or payments again.
+4. After reconciliation and sign-off, have the database operator release the hold with `UPDATE ops.recovery_fence SET released_at=clock_timestamp() WHERE singleton AND released_at IS NULL;`. Enable access and delivery deliberately while monitoring for duplicates. Never release the fence on an abandoned drill copy.
 
 For a registry-only cutover from CSV, use the [client and pet CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md). Rehearse a dry run on a restored copy, verify a pre-import backup, and pause registry writes before applying the import.
 

@@ -735,6 +735,30 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 :root[data-theme="dark"] .lab-trend path[fill="#8e5108"] { fill: var(--warn-fg); }
 :root[data-theme="dark"] dialog::backdrop { background: #070c0acf; }
 
+.onboarding-panel, .onboarding-card {
+  position: fixed; right: 16px; bottom: 16px; z-index: 40;
+  width: min(440px, calc(100vw - 32px)); max-height: min(72dvh, 680px); overflow: auto;
+  display: grid; gap: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface, white); box-shadow: 0 12px 30px #192b2340; text-align: left;
+}
+.onboarding-panel { bottom: auto; top: 64px; z-index: 41; }
+.onboarding-panel :is(h2, h3, p, ul), .onboarding-card :is(h2, p) { margin-block: 0; }
+.onboarding-heading, .onboarding-tours > li { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.onboarding-tours { display: grid; gap: 10px; padding: 0; list-style: none; }
+.onboarding-tours > li { padding: 8px 0; border-top: 1px solid var(--line); }
+.onboarding-tours .badge { margin: 4px 4px 0 0; }
+.onboarding-card progress { width: 100%; accent-color: var(--green); }
+
+.backups-screen { display: grid; gap: 14px; }
+.backups-screen > .muted { margin: 0; }
+.recovery-objectives { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 14px; }
+.recovery-metric { padding: 16px; min-width: 0; }
+.recovery-metric h2 { margin: 0 0 10px; }
+.recovery-metric p { margin: 0 0 8px; }
+.recovery-actions, .recovery-checks { display: flex; flex-wrap: wrap; gap: 6px; }
+.recovery-table { overflow-x: auto; }
+.recovery-table td { vertical-align: top; }
+
 @media (max-width: 1100px) {
   .shell { grid-template-columns: 195px minmax(0, 1fr); }
   .brand { padding: 0; gap: 7px; }

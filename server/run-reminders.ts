@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { recoveryHoldActive } from './backups.js';
 import { pool } from './db.js';
 import { processRecalls } from './recall-delivery.js';
 import { reminderProviders, reportEmailProvider } from './reminder-providers.js';
@@ -14,6 +15,16 @@ process.once('SIGINT', () => { running = false; });
 console.info('Appointment reminder worker started');
 try {
   while (running) {
+    try {
+      if (await recoveryHoldActive()) {
+        await delay(1000);
+        continue;
+      }
+    } catch {
+      console.error('Reminder worker could not check the recovery hold.');
+      await delay(1000);
+      continue;
+    }
     if (Date.now() >= nextRecallCheck) {
       nextRecallCheck = Date.now() + 60000;
       try {

@@ -12,6 +12,7 @@ import { messagePath } from './appointment-message-links.js';
 import { AppointmentMessagesController } from './appointment-messages.js';
 import { AuditController } from './audit.js';
 import { AuthController, AuthGuard } from './auth.js';
+import { BackupsController, recoveryHoldActive } from './backups.js';
 import { BoardingController } from './boarding.js';
 import { CatalogController, EstimateController, ReconciliationController } from './billing.js';
 import { PatientChartController } from './chart.js';
@@ -25,6 +26,7 @@ import { ControlledDrugsController } from './controlled-drugs.js';
 import { DentalAnesthesiaController } from './dental-anesthesia.js';
 import { GroomingController } from './grooming.js';
 import { ComplianceController } from './compliance.js';
+import { OnboardingController } from './onboarding.js';
 import { InventoryController } from './inventory.js';
 import { IntegrationsController } from './integrations.js';
 import { InsuranceClaimsController, InsurancePoliciesController } from './insurance.js';
@@ -40,7 +42,7 @@ import { OnlineBookingController } from './online-booking.js';
 import { RefillsController } from './refills.js';
 import { PrescriptionsController } from './prescriptions.js';
 import { PublicApiController } from './public-api.js';
-import { RecallRulesController, RecallsController } from './recalls.js';
+import { recallPostcardRoute, RecallRulesController, RecallsController } from './recalls.js';
 import { RegistryController } from './registry.js';
 import { ReminderSettingsController } from './reminder-settings.js';
 import { ReportsController } from './reports.js';
@@ -67,7 +69,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
     CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
-    SpeciesController, GroomingController, ComplianceController,
+    SpeciesController, GroomingController, ComplianceController, OnboardingController, BackupsController,
     PortalController, PortalAppointmentsController, RefillsController, OnlineBookingController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
     IntegrationsController, PublicApiController],
@@ -80,7 +82,7 @@ app.useBodyParser('json', { limit: '6mb' });
 app.useBodyParser('urlencoded', { limit: '128kb', extended: false });
 const prefix = 'api/v1';
 app.setGlobalPrefix(prefix);
-app.use((req: Request, res: Response, next: NextFunction) => {
+app.use(async (req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   if (req.path.toLowerCase().startsWith('/api/')) {
     res.setHeader('Cache-Control', 'no-store');
@@ -100,6 +102,15 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       res.status(415).json({ message: 'Use a same-origin JSON request.' });
       return;
     }
+    const exportsPostcards = req.method === 'GET' && req.path.toLowerCase().replace(/\/$/, '') === '/' + prefix + '/' + recallPostcardRoute;
+    if (exportsPostcards || (!safeMethod && !/^\/api\/v1\/auth\/(login|logout)\/?$/i.test(req.path))) {
+      try {
+        if (await recoveryHoldActive()) {
+          res.status(503).json({ message: 'Recovery hold is active. Reconcile delivery and payments before reopening the clinic.' });
+          return;
+        }
+      } catch (error) { next(error); return; }
+    }
   }
   next();
 });
@@ -108,4 +119,4 @@ SwaggerModule.setup('api/docs', app, () => SwaggerModule.createDocument(app,
   new DocumentBuilder().setTitle('OpenVetClinic API').setVersion('1').build()));
 await listenForBoardChanges();
 await app.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1');
-setInterval(() => void processDueWebhookDeliveries().catch(reportDeliveryError), 1_000).unref();
+setInterval(() => void recoveryHoldActive().then(held => held ? 0 : processDueWebhookDeliveries()).catch(reportDeliveryError), 1_000).unref();

@@ -11,6 +11,9 @@
     "reminders:work": "node dist/server/run-reminders.js",
     "db:migrate": "node scripts/database.mjs",
     "db:seed": "node scripts/database.mjs --seed",
+    "db:backup": "node scripts/backup.mjs",
+    "db:restore": "node scripts/restore.mjs",
+    "db:recovery-drill": "node scripts/recovery-drill.mjs",
     "demo": "docker compose up -d --wait && npm run db:migrate && npm run db:seed && npm run build && npm start",
     "test": "node --test test/*.test.mjs",
     "benchmark": "node scripts/benchmark.mjs"
