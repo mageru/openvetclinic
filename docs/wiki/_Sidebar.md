@@ -21,6 +21,7 @@
 - [Checkout](Checkout)
 - [Inventory](Inventory)
 - [Reports](Reports)
+- [Accounts Receivable](Accounts-Receivable)
 - [Team & roles](Team-and-Roles)
 - [Branding](Branding)
 - [Account](Account)

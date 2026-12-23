@@ -9,6 +9,7 @@ import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermis
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
 import { validateLineProvider } from './dental-anesthesia.js';
+import { listIntakeForms } from './intake-forms.js';
 import { missedCharges } from './missed-charges.js';
 import { availableCredit, clientAccountSettings, paymentList, recordPayments } from './payments.js';
 import { createInvoiceRecalls } from './recalls.js';
@@ -135,7 +136,9 @@ export class VisitsController {
         JOIN identity.location l ON (l.tenant_id,l.id)=(prior.tenant_id,prior.location_id)
         WHERE current_visit.tenant_id=$1 AND current_visit.location_id=$2 AND current_visit.id=$3 AND n.weight_kg IS NOT NULL
         ORDER BY COALESCE(n.weight_recorded_at,prior_slot.starts_at) DESC,prior_slot.id DESC LIMIT 1`, [...scope, visit.id])).rows[0] ?? null;
-      return { note: current ?? null, ...(addenda.length && { addenda }), ...(previousWeight && { previous_weight: previousWeight }) };
+      const intake_forms = await listIntakeForms(db, { appointmentId }, true);
+      return { note: current ?? null, ...(intake_forms.length && { intake_forms }),
+        ...(addenda.length && { addenda }), ...(previousWeight && { previous_weight: previousWeight }) };
     });
   }
 

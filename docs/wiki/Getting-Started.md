@@ -38,4 +38,6 @@ The seed clinic uses America/Chicago time and USD. **Overview** shows today's ap
 
 To try the overnight theme, select **Dark mode** at the bottom of the sidebar, or choose **Switch to dark mode** in the palette. See [Account](Account#appearance) for how the preference is saved.
 
+After leaving part of a fictional invoice unpaid in [Checkout](Checkout), open [Reports → Accounts Receivable](Accounts-Receivable) to see its balance in **0–30 days** and download a statement PDF. To try the accounting exports as the demo Admin, open **Reports → Financial**, apply a range that includes the invoice date, and choose **Export QuickBooks CSV** or **Export Xero CSV**.
+
 Press Ctrl+C in the terminal to stop the app and run `docker compose stop` to stop PostgreSQL without deleting the demo data. See [Development](Development) for separate setup and test commands.

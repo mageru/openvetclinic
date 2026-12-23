@@ -154,6 +154,14 @@ export class PatientChartController {
         UNION ALL SELECT e.id,'note',CASE WHEN n.signed_at IS NULL THEN 'SOAP draft' ELSE 'Signed SOAP note' END,
           '',NULL,e.occurred_on,e.appointment_id,NULL,n.updated_at FROM encounters e
           JOIN clinical.note n ON n.tenant_id=$1 AND n.location_id=$2 AND n.visit_id=e.id
+        UNION ALL SELECT c.id,'communication',COALESCE(NULLIF(c.subject,''),replace(c.channel,'_',' ')),c.body,NULL,
+          (c.occurred_at AT TIME ZONE l.time_zone)::date,c.appointment_id,NULL,c.occurred_at
+          FROM clinical.patient_communications c JOIN identity.location l ON (l.tenant_id,l.id)=(c.tenant_id,c.location_id)
+          WHERE (c.tenant_id,c.location_id,c.patient_id)=($1,$2,$3)
+        UNION ALL SELECT f.id,'note',f.title,f.summary,NULL,
+          (f.submitted_at AT TIME ZONE l.time_zone)::date,CASE WHEN f.visit_id IS NOT NULL THEN f.appointment_id END,NULL,f.submitted_at
+          FROM clinical.intake_form_requests f JOIN identity.location l ON (l.tenant_id,l.id)=(f.tenant_id,f.location_id)
+          WHERE (f.tenant_id,f.location_id,f.patient_id)=($1,$2,$3) AND f.status='submitted'
         ${billing ? `UNION ALL SELECT i.id,'invoice','Invoice #' || i.invoice_number,'',NULL,
           (i.posted_at AT TIME ZONE l.time_zone)::date,e.appointment_id,NULL,i.posted_at FROM encounters e
           JOIN billing.invoice i ON i.tenant_id=$1 AND i.location_id=$2 AND i.visit_id=e.id

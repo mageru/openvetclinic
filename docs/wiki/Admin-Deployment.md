@@ -117,11 +117,11 @@ Set `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM` together. Use `smtps://smtp.ex
 | Set SMTP on | What it sends |
 | --- | --- |
 | Worker | Queued appointment reminders and confirmations, preventive care recalls, and scheduled CSV reports. |
-| API | Staff-initiated discharge instructions and sympathy cards, plus recalls triggered manually in the app. |
+| API | Staff-initiated discharge instructions, sympathy cards, and [account statement PDFs](Accounts-Receivable#download-or-email-a-statement), plus recalls triggered manually in the app. |
 
 Set the public HTTPS `APPOINTMENT_MESSAGE_ORIGIN` and the same secret `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes on both services for appointment manage and unsubscribe links. Discharge email uses the origin alone to include a private 30-day link. Optionally set `APPOINTMENT_CLINIC_PHONE` and `APPOINTMENT_CLINIC_EMAIL` on both services for public contact details.
 
-With neither SMTP setting, appointment and recall email is simulated, scheduled reports are not processed, and the API cannot send discharge or sympathy email. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, initialization fails: the worker cannot start and API actions that initialize the provider fail when called.
+With neither SMTP setting, appointment and recall email is simulated, scheduled reports are not processed, and the API cannot send discharge, sympathy, or account statement email. Statement PDFs can still be downloaded. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, initialization fails: the worker cannot start and API actions that initialize the provider fail when called.
 
 **Sent** means SMTP accepted the message, not that it reached the inbox. The appointment worker retries explicit temporary SMTP rejections (4xx) up to four total attempts. It marks ambiguous outcomes as failed for staff follow-up rather than resending automatically. Check the appointment's **Messages** history and use the provider's logs for bounces and rejections.
 

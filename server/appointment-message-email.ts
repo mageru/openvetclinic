@@ -12,9 +12,12 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
     : kind === 'confirmation' ? 'Appointment confirmation'
     : kind === 'pre_op' ? 'Pre-op instructions'
     : kind === 'fasting' ? 'Fasting reminder'
-    : kind === 'waitlist' ? 'Earlier appointment offer' : 'Appointment reminder';
+    : kind === 'waitlist' ? 'Earlier appointment offer'
+    : kind === 'status_update' ? 'Patient status update'
+    : kind === 'intake_invite' ? 'Pre-visit intake form' : 'Appointment reminder';
+  const action = kind === 'intake_invite' ? 'Open intake form' : 'Manage your appointment';
   const brand = escapeHtml(clinic);
-  const text = [clinic, subject, body, manage && 'Manage your appointment: ' + manage,
+  const text = [clinic, subject, body, manage && action + ': ' + manage,
     contacts.length && 'Need help? Contact ' + clinic + ': ' + contacts.map(({ label }) => label).join(' · '),
     unsubscribe && 'Unsubscribe from appointment emails: ' + unsubscribe].filter(Boolean).join('\n\n');
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -35,7 +38,7 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
             <p style="margin:0;color:#344a3e;font-size:16px;line-height:1.55;overflow-wrap:anywhere">${escapeHtml(body).replace(/\r?\n/g, '<br>')}</p>
             ${manage ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin-top:22px"><tr>
               <td bgcolor="${main}" style="background:${main};border-radius:8px;border:1px solid #687972;mso-padding-alt:14px 18px">
-                <a href="${escapeHtml(manage)}" target="_blank" rel="noopener noreferrer" style="display:block;padding:14px 18px;color:${onMain};font-family:${font};font-size:16px;line-height:20px;font-weight:bold;text-align:center;text-decoration:none;mso-padding-alt:0">Manage your appointment</a>
+                <a href="${escapeHtml(manage)}" target="_blank" rel="noopener noreferrer" style="display:block;padding:14px 18px;color:${onMain};font-family:${font};font-size:16px;line-height:20px;font-weight:bold;text-align:center;text-decoration:none;mso-padding-alt:0">${action}</a>
               </td></tr></table>` : ''}
           </td></tr>
           <tr><td style="padding:16px 12px;color:#4e6157;font-family:${font};font-size:14px;line-height:1.55;overflow-wrap:anywhere">

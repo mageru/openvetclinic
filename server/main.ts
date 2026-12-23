@@ -19,12 +19,14 @@ import { ClientDischargeController, ClinicalDocumentsController, DocumentTemplat
 import { ClinicalExportController } from './clinical-export.js';
 import { ClinicalTasksController } from './clinical-tasks.js';
 import { ClinicImportController } from './clinic-import.js';
+import { CommunicationsController } from './communications.js';
 import { ControlledDrugsController } from './controlled-drugs.js';
 import { DentalAnesthesiaController } from './dental-anesthesia.js';
 import { InventoryController } from './inventory.js';
 import { InsuranceClaimsController, InsurancePoliciesController } from './insurance.js';
 import { PurchasingController } from './purchasing.js';
 import { InpatientController } from './inpatient.js';
+import { IntakeFormsController, intakePath } from './intake-forms.js';
 import { LabsController } from './labs.js';
 import { PaymentsController } from './payments.js';
 import { PrescriptionsController } from './prescriptions.js';
@@ -49,7 +51,8 @@ import { WellnessEnrollmentsController, WellnessPlansController } from './wellne
     VaccinesController, RecallRulesController, RecallsController, InventoryController, PurchasingController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
-    StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicImportController,
+    StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, CommunicationsController, IntakeFormsController,
+    ClinicImportController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
@@ -57,7 +60,7 @@ class AppModule {}
 
 const app = await NestFactory.create<NestExpressApplication>(AppModule);
 app.useBodyParser('json', { limit: '6mb' });
-app.useBodyParser('urlencoded', { limit: '16kb', extended: false });
+app.useBodyParser('urlencoded', { limit: '128kb', extended: false });
 const prefix = 'api/v1';
 app.setGlobalPrefix(prefix);
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -69,9 +72,10 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     const publicPath = req.path.startsWith(messagePath + '/') ? req.path.slice(messagePath.length + 1) : '';
     const provider = /^twilio\/(?:inbound|status\/[A-Za-z0-9-]+)$/.test(publicPath);
     const messageForm = /^(?:manage|unsubscribe)\/[A-Za-z0-9_.-]+$/.test(publicPath);
+    const intakeForm = req.path.startsWith(intakePath + '/') && /^[A-Za-z0-9_.-]+$/.test(req.path.slice(intakePath.length + 1));
     const accepted = provider || (messageForm && !crossSite)
       ? req.is('application/x-www-form-urlencoded')
-      : !publicPath && !crossSite && req.is('application/json');
+      : !publicPath && !crossSite && (req.is('application/json') || (intakeForm && req.is('application/x-www-form-urlencoded')));
     if (!safeMethod && !accepted) {
       res.status(415).json({ message: 'Use a same-origin JSON request.' });
       return;

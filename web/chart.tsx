@@ -3,6 +3,7 @@ import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
 import { kgToLb } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
+import { CommunicationLog, SubmittedIntake } from './communications.js';
 import { ExportRecord } from './clinical-tools.js';
 import { useNavigationWarning } from './drafts.js';
 import { PatientLabs, RecentLabOrders, type LabOrder } from './labs.js';
@@ -13,7 +14,7 @@ import { Alert, Dialog, Icon, PatientBanner, formValues, type WeightReading } fr
 import { VaccinesAndRecalls } from './vaccines.js';
 
 const timelineLabels = {
-  visit: 'Visit', note: 'SOAP note', ...entryKinds, invoice: 'Invoice', recall: 'Preventive care recall', attachment: 'Attachment',
+  visit: 'Visit', note: 'Clinical note', ...entryKinds, invoice: 'Invoice', recall: 'Preventive care recall', attachment: 'Attachment',
 } as const;
 type TimelineKind = keyof typeof timelineLabels;
 type TimelineEntry = {
@@ -31,11 +32,11 @@ type Chart = {
   recent_labs: LabOrder[];
   insurance_policies: { id: string; insurer: string; policy_number: string }[];
 };
-type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'labs' | 'attachments' | 'weights' | 'reminders' | 'identity';
+type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'labs' | 'attachments' | 'weights' | 'reminders' | 'communications' | 'identity';
 const sections: Record<ChartSection, string> = {
   summary: 'Summary', timeline: 'Timeline', prescriptions: 'Prescriptions', vaccines: 'Vaccines & Recalls',
   labs: 'Labs', attachments: 'Attachments',
-  weights: 'Weight history', reminders: 'Reminders', identity: 'Demographics',
+  weights: 'Weight history', reminders: 'Reminders', communications: 'Communications & intake', identity: 'Demographics',
 };
 const categories = [
   ['allergy', 'Allergies'], ['problem', 'Active problems'], ['medication', 'Current medications'], ['alert', 'Safety alerts'],
@@ -152,7 +153,7 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
             {row.detail && <p>{row.detail}</p>}
             <div className="chart-entry-actions">
               {row.appointment_id && <a href={`#${row.kind === 'invoice' ? 'checkout' : 'visit'}/${row.appointment_id}`}
-                className="btn compact">{row.kind === 'invoice' ? 'Open invoice' : row.kind === 'note' ? 'Open SOAP note' : 'Open visit'}</a>}
+                className="btn compact">{row.kind === 'invoice' ? 'Open invoice' : 'Open visit'}</a>}
               {row.kind === 'image' && <button className="btn compact" onClick={() => void openImage(row)}>View image</button>}
               {row.kind === 'attachment' && <button className="btn compact" onClick={() => setSection('attachments')}>View attachments</button>}
               {canWrite && !row.resolved_at && safetyKinds.some(kind => kind === row.kind) &&
@@ -170,6 +171,10 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
       {section === 'vaccines' && <VaccinesAndRecalls id={id} user={user} today={clinic.today} vaccinations={chart.vaccinations}
         recalls={chart.recalls} onChange={() => setRevision(value => value + 1)} />}
       {section === 'reminders' && <section className="panel chart-card"><h2>Due reminders</h2><Reminders rows={chart.reminders} instant={instant} /></section>}
+      {section === 'communications' && <div className="billing-stack">
+        <CommunicationLog key={id} patientId={id} visits={chart.visits} clinic={clinic} user={user} />
+        <SubmittedIntake patientId={id} clinic={clinic} />
+      </div>}
       {section === 'identity' && <section className="panel chart-card"><h2>Demographics and identifiers</h2>
         <dl className="chart-demographics">{([
           ['Birth date', chart.patient.birth_date && formatDay(chart.patient.birth_date)],

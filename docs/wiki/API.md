@@ -12,11 +12,29 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 | --- | --- |
 | `GET /reports/:kind` | Returns JSON with the report kind, clinic date, time zone, currency, range and table sections. Requires access to that report; the daily sections are permission-filtered. |
 | `GET /reports/:kind/export` | Downloads a `text/csv` attachment for the same report and range. Requires report access and `reports.export`. A clinical download can include patient-level rows. |
+| `GET /reports/accounting/export?format=quickbooks&from=YYYY-MM-DD&to=YYYY-MM-DD` | Downloads an accounting CSV (200). Required `format`: `quickbooks` or `xero`; requires both `reports.financial` and `reports.export`. |
 | `GET /reports/schedules` | Lists the signed-in staff member's own schedules, with `kind`, `send_at`, `next_on` and `last_status`. Requires `reports.export`. |
 | `PUT /reports/schedules/:kind` | Creates or updates the caller's schedule with JSON `{"send_at":"08:00"}` (24-hour clinic-local time). Returns the saved schedule. Requires report access and `reports.export`. |
 | `DELETE /reports/schedules/:kind` | Removes the caller's own schedule and returns `{"removed":true}`. Requires sign-in; staff can remove their schedule even after losing report or export access. |
 
-Both report reads accept optional `from` and `to` query parameters in `YYYY-MM-DD`. Bounds are inclusive in clinic time, default to today if neither is supplied, and use a single day if only one bound is supplied. Ranges over 366 days or with reversed bounds return 400. `daily` accepts only a single day and omits the live on-site and overdue-task counts for dates other than today. Financial receivables aging and clinical unsigned records still report current state. Schedule writes do not take a date range; see [Reports](Reports#schedule-a-daily-email) for which day is emailed.
+Report reads and exports accept optional `from` and `to` query parameters in `YYYY-MM-DD`. Bounds are inclusive in clinic time and default to today if neither is supplied; either bound alone selects that day. Invalid dates, reversed bounds, or ranges over 366 days return 400. `daily` accepts only a single day and omits the live on-site and overdue-task counts for dates other than today. Financial receivables aging, clinical unsigned records and open controlled-drug discrepancies show current state. The clinical report includes **Vaccine compliance**, **Controlled-drug totals** and **Controlled-drug quantities**; see [Clinical and compliance metrics](Reports#clinical-and-compliance-metrics) for definitions. Schedule writes do not take a date range; see [Reports](Reports#schedule-a-daily-email) for which day is emailed.
+
+The accounting attachment is named `accounting-<format>-<from>-<to>.csv`. CSV text cells escape embedded quotes by doubling them and prefix formula-like text with an apostrophe; numeric cells preserve signed amounts. Successful downloads record `report.exported` with `kind: "accounting"`, `format`, `from`, and `to`. See [Accounting CSVs](Reports#download-an-accounting-csv) for the file contents and import caveats.
+
+## Accounts Receivable
+
+| Route | Permission | Request and response |
+| --- | --- | --- |
+| `GET /ar/aging` | Either `billing.read` or `reports.financial` | Optional `bucket` (`0-30`, `31-60`, `61-90`, `91+`) and `collections_only` (`true` or `false`); returns 200 JSON. |
+| `GET /ar/clients/:clientId/statement.pdf` | Either `billing.read` or `reports.financial` | Downloads `account-statement-YYYY-MM-DD.pdf` (200). |
+| `POST /ar/clients/:clientId/statement/email` | `billing.write` | No body fields. Sends the PDF to the stored primary client email; returns `{"sent":true}` (201) on SMTP acceptance. Invalid or missing address returns 400; unconfigured or failed SMTP returns 503. |
+| `GET /ar/clients/:clientId/collections` | `billing.read` | Returns the latest-first follow-up log (200). |
+| `POST /ar/clients/:clientId/collections` | `billing.write` | Send `channel` (`phone`, `email`, `letter`, or `note`), `outcome` (up to 120 characters), `note` (up to 2,000), and optional nullable `next_follow_up_on` (`YYYY-MM-DD`). Returns the new entry (201). |
+| `PATCH /ar/clients/:clientId/collections-flag` | `billing.write` | Send `{"collections_flag":true}` or `{"collections_flag":false}`; returns the resulting flag (200). |
+
+Aging returns `as_of_date`, `currency`, `buckets_minor`, `total_due_minor`, and `clients`. The bucket totals are strings in minor units, ordered youngest to oldest. Filters apply to the client list only. Each client includes contact details, its full aging totals, `open_invoices`, `open_invoice_count`, `available_credit_minor`, `collections_flag`, `last_statement_on`, and `next_follow_up_on`. Each open invoice includes its posting date (`posted_on`), `balance_due_minor`, and zero-based `bucket`.
+
+Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, and `recorded_at`. Statement downloads, accepted emails, new follow-ups, and actual flag changes respectively record `ar.statement_generated`, `ar.statement_emailed`, `ar.follow_up_logged`, and `ar.collections_flag_updated`.
 
 ## Other route groups
 
@@ -172,7 +190,7 @@ For Accounting staff without a patient-registry permission, the list matches pri
 
 Patient writes accept `status` (`active`, `inactive`, `deceased`, `transferred`), `deceased_on` (date or null), and `deceased_cause` (string). The legacy `deceased` boolean remains synchronized with `status`. Entering deceased status cancels future booked or confirmed visits and suppresses pending appointment messages and open recalls. Booking/rescheduling and new boarding reservations for a deceased patient return 409.
 
-For merges and transfers, `target_id` must identify a different record and `reason` must be nonblank and at most 500 characters. Patient merges return 409 if owners, deceased flags, or two nonempty microchips conflict, or if conflicting stays or overlaps prevent relinking. A client merge moves invoices and ledger history to the surviving account and returns 409 if the combined data exceeds profile limits. Transfers of deceased patients also return 409.
+For merges and transfers, `target_id` must identify a different record and `reason` must be nonblank and at most 500 characters. Patient merges return 409 if owners, deceased flags, or two nonempty microchips conflict, or if conflicting stays or overlaps prevent relinking. A client merge moves invoices, ledger history, statement history, and collections follow-ups to the surviving account and retains collections flags. It returns 409 if the combined data exceeds profile limits. Transfers of deceased patients also return 409.
 
 ## Billing requests
 
