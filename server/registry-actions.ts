@@ -114,7 +114,7 @@ async function detachFromSharedAppointments(db: PoolClient, patientId: string, a
       ))
       WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)`, key);
     await suppressReminders(db, appointment.id, 'Primary pet changed', appointment.location_id);
-    await queueReminders(db, appointment.id, appointment.location_id);
+    await queueReminders(db, appointment.id, appointment.location_id, { includeConfirmation: false, includeProcedure: false });
     await db.query(`UPDATE clinical.intake_form_requests SET appointment_id=NULL,
       status=CASE WHEN status='sent' THEN 'revoked' ELSE status END
       WHERE (tenant_id,location_id,appointment_id,patient_id)=($1,$2,$3,$4)`, [...key, patientId]);

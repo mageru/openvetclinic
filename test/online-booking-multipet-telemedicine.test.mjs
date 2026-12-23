@@ -312,6 +312,11 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       await submission.json();
 
       await db.query('UPDATE registry.client SET reminder_email=true WHERE id=$1', [household.id]);
+      await db.query(`INSERT INTO scheduling.reminder_rule (tenant_id,location_id,type_id,email,sms,lead_minutes,template,
+        confirmation_email,pre_op_email,fasting_email)
+        SELECT tenant_id,location_id,type_id,true,false,1440,'Test',true,true,true FROM scheduling.appointment WHERE id=$1
+        ON CONFLICT (tenant_id,location_id,type_id) DO UPDATE
+        SET email=true,confirmation_email=true,pre_op_email=true,fasting_email=true`, [sharedPrimary.id]);
       await staff(`clients/${household.id}/patients/${dying.id}`, 200, { name: 'Pine', species: 'Dog', deceased: true }, 'PUT');
       for (const booking of [sharedPrimary, sharedAdditional]) {
         const updated = await staff('appointments/' + booking.id);
@@ -333,11 +338,10 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
         WHERE appointment_id=$1 AND channel='email' AND booking_version=$2`, [sharedPrimary.id, sharedPrimary.version]);
       assert.deepEqual(Object.fromEntries(jobs.map(job => [job.kind, job.status])),
         { confirmation: 'sent', fasting: 'suppressed', pre_op: 'suppressed' });
-      const { rows: freshJobs } = await db.query(`SELECT r.status FROM scheduling.reminder r
+      const { rows: freshJobs } = await db.query(`SELECT r.kind,r.channel,r.status FROM scheduling.reminder r
         JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
-        WHERE a.id=$1 AND r.kind='reminder' AND r.channel='email'
-          AND r.booking_version=a.version AND r.message_revision=a.message_revision`, [sharedPrimary.id]);
-      assert.deepEqual(freshJobs, [{ status: 'queued' }]);
+        WHERE a.id=$1 AND r.booking_version=a.version AND r.message_revision=a.message_revision`, [sharedPrimary.id]);
+      assert.deepEqual(freshJobs, [{ kind: 'reminder', channel: 'email', status: 'queued' }]);
       assert.equal((await staff(path + '/charges')).approved, null);
       assert.equal((await staff(path + '/estimates'))[0].superseded_by_transfer, true);
       assert.deepEqual(await staff('intake-forms?appointmentId=' + sharedPrimary.id), []);
