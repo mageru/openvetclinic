@@ -14,7 +14,7 @@ Start with a **modular monolith on PostgreSQL**. Run a web API and a separate wo
 | Background work | Graphile Worker in PostgreSQL; transactional outbox for cross-module events and provider dispatch | No Redis or broker to operate at MVP scale; use separate API/worker connection pools and cap worker concurrency |
 | Status updates | Server-sent events (SSE), signaled by PostgreSQL LISTEN/NOTIFY | Board traffic is server-to-client; WebSockets add two-way session handling without a current need |
 | Search | PostgreSQL exact/prefix indexes, `pg_trgm`, and full-text search where appropriate | No external search cluster or indexing pipeline at one clinic's scale |
-| Files | Private S3-compatible object storage; PostgreSQL stores metadata and links | Keeps photos, PDFs and exports out of database backups and query paths |
+| Files | Proposed production design: private S3-compatible object storage with metadata and links in PostgreSQL. The demo stores clinical attachment content in PostgreSQL. | Object storage keeps photos, PDFs and exports out of database backups and query paths |
 | Identity | Staff OIDC, clinic-managed permissions; separate passwordless client sessions in v1 | Delegate staff credential security to an identity provider without coupling clinic permissions to IdP groups |
 
 ## 2. System context and containers
@@ -22,7 +22,7 @@ Start with a **modular monolith on PostgreSQL**. Run a web API and a separate wo
 ```mermaid
 flowchart LR
     Staff["Clinic staff and tablet users"] --> StaffWeb["Staff PWA"]
-    Board["Wall display (v1)"] --> StaffWeb
+    Board["Staff wall display (#wall)"] --> StaffWeb
     Owners["Pet owners"] --> Portal["Mobile portal and booking (v1)"]
     StaffWeb -->|"HTTPS REST / SSE"| API["NestJS API"]
     Portal -->|"HTTPS REST"| API
@@ -32,15 +32,26 @@ flowchart LR
     API --> Objects[("Private object storage")]
     Worker --> Objects
     Worker --> Comms["SMS / email providers"]
-    Worker --> Vendors["Lab and accounting vendors (v1)"]
+    Worker --> Vendors["Lab and accounting vendors (planned)"]
     StaffWeb -->|"Hosted fields / terminal"| Pay["Payment processor"]
     Portal -->|"Hosted checkout (v1)"| Pay
     Pay -->|"Signed webhook"| API
     Comms -->|"Delivery / inbound webhook"| API
-    Vendors -->|"Inbound results (v1)"| API
+    Vendors -->|"Inbound results (planned)"| API
 ```
 
 The API is authoritative for permissions, business rules and durable writes. The worker handles provider calls, PDF generation, reminders, imports and exports; provider outages must not prevent non-dependent work such as charting. Use the same deployable image with distinct API and worker entry points and a one-off migration command. No separate service is needed for an individual module at launch.
+
+The shipped lab and attachment paths run entirely inside the staff app, API, and PostgreSQL:
+
+```mermaid
+flowchart LR
+    Chart["Patient chart: orders, results, SVG trends"] <-->|"REST"| Labs["Labs API"]
+    Queue["Doctor queue: review and follow-up"] <-->|"REST"| Labs
+    Files["Visit or chart: select file or capture photo"] <-->|"JSON upload / binary read"| Attachments["Attachments API"]
+    Labs <--> DB[("PostgreSQL clinical schema")]
+    Attachments <--> DB
+```
 
 ### Request paths
 
@@ -56,10 +67,10 @@ The API is authoritative for permissions, business rules and durable writes. The
 | Module / schema | Owns | Exposes to other modules |
 |---|---|---|
 | Identity and clinic admin / `identity` | Clinic and location settings, staff profiles and credentials, role grants, room/resource catalog | Actor and scope resolution, authorization checks, settings |
-| Clients and patients / `registry` | Contacts, consent, household relationships, patient identity, ownership and lifecycle | Patient summary, contact eligibility, search; `PatientDeceased` |
+| Clients and patients / `registry` | Expanded profiles, household roles, patient identity and lifecycle, duplicate merges, ownership and sympathy card history | Patient summary, contact and tag search; transactional booking and message updates on transfer or death |
 | Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
-| Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, vitals, orders, prescriptions, vaccines, tasks, attachments | Chart and clinical action commands; `ClinicalActionRecorded` |
-| Inpatient / `inpatient` | Admissions, cages and treatment schedules (v1) | Admission and execution commands; reuses clinical action and board contracts |
+| Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, vitals, lab orders and review, prescriptions, vaccines, tasks, attachments | Chart, doctor results queue, and clinical action commands; `ClinicalActionRecorded` |
+| Inpatient / `inpatient` | Admissions, cage assignments, recurring orders, and hourly treatment entries | Requires an open checked-in visit; coordinates boarding blocks, draft charges, and board notifications in PostgreSQL transactions |
 | Inventory / `inventory` | Per-location lot balances, expiry, receiving, counts, adjustments, transfers and append-only movements; controlled drug register (planned) | Lot selection, stock consumption and reversal, and location-scoped stock reports |
 | Billing / `billing` | Catalog and bundle components, price levels, estimates, invoices, taxes, payments, credits and refunds | Component price snapshots; estimate, charge, checkout, allocation and reconciliation commands |
 | Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
@@ -77,6 +88,8 @@ flowchart LR
     API --> Reporting["Reporting queries"]
     Inpatient --> Clinical
     Inpatient --> Schedule
+    Inpatient --> Boarding["Boarding / kennel blocks"]
+    Inpatient -->|"Completed catalog-linked treatment"| Billing
     Clinical --> Charge["Visit action coordinator"]
     API --> Stock["Inventory lots and movement ledger"]
     Clinical -->|Tracked vaccination uses selected lot| Stock
@@ -94,9 +107,21 @@ flowchart LR
     Worker --> Reporting
 ```
 
+The diagram above is the target module layout. In the implemented registry workflows, the API coordinates merges, ownership transfers, and bereavement directly in PostgreSQL rather than publishing a worker event to perform those writes:
+
+```mermaid
+flowchart LR
+    API["Registry API"] --> Registry["Registry transaction"]
+    Registry --> Audit["Audit and registry history"]
+    Registry -->|Relink or cancel bookings| Schedule["Appointments and boarding"]
+    Registry -->|Suppress or requeue eligible jobs| Messages["Appointment messages and recalls"]
+    Messages --> Worker["Reminder worker"]
+    API -->|Optional staff-initiated sympathy card| SMTP["SMTP provider"]
+```
+
 - Modules own their writes. Call typed in-process commands for synchronous work, passing a shared transaction context when consistency is required. Do not write another module's tables directly; chart composition and reporting can use explicitly published read contracts.
 - Keep an infrastructure outbox alongside authoritative writes. Commit event ID, tenant scope, schema version, aggregate ID and minimal payload in the same transaction. A worker dispatcher enqueues handlers, tracks delivery and retries with backoff; handlers deduplicate by event ID and use provider idempotency keys where supported. Persist failed jobs for review and replay; delivery is at least once, not exactly once.
-- After a board revision changes, notify with an opaque scope/revision signal, not chart data. SSE clients fetch an authorized snapshot on connection, revision gaps and reconnect; periodic refresh recovers from dropped signals. A dedicated listener connection avoids transaction pool issues. A wall display gets a restricted, minimal view (PS-1, PS-7, UX-22).
+- The shipped inpatient commands use the same PostgreSQL `LISTEN/NOTIFY` board feed as appointment changes. `GET /board/events` sends a `board` event with connection health, not patient data. The read-only `#wall` view fetches `GET /board` and `GET /inpatient/wall` when events arrive and on a 15-second timer, so the display refreshes even without SSE. These routes all require a staff session with `appointments.read`; the ward endpoint omits client, financial and detailed clinical fields (PS-1, PS-7, UX-22).
 - Publish scoped, versioned API endpoints and signed outbound webhooks in v1 (AD-5). Use pagination, rate limits, idempotency keys for retriable commands and explicit error/conflict responses. External contracts do not expose storage schemas.
 
 ### Integration boundary
@@ -105,7 +130,7 @@ flowchart LR
 |---|---|
 | Payments | Send the local attempt ID, amount and currency. Map the external ID back to the attempt; permissions, invoices and allocations remain in Billing. |
 | Communications | Send the minimum contact and message content needed. Store provider delivery IDs and inbound events; keep patient linkage and consent in the clinic system. |
-| Labs and imaging | Link results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. Keep DICOM storage/viewing in PACS (LB-3). |
+| Labs and imaging | Planned: link imported results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. The demo records orders and results manually. Keep DICOM storage/viewing in PACS (LB-3). |
 | Accounting and import | Send summarized sales, tax and payment mappings to accounting, not medical records. Stage imported PIMS data for validation, duplicate review and reconciliation before applying it (AD-3, BL-15). |
 
 Keep each adapter behind a typed interface. Develop against a simulator or a provider sandbox; contract-test payloads, retries and callbacks before enabling a provider in the pilot.
@@ -117,14 +142,82 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Owner | Entities and key relationships |
 |---|---|
 | Identity | `tenant` 1:N `location` 1:N `room`/`resource`; `staff` attaches to tenant and location via membership and permission grants; credentials attach to staff |
-| Registry | `client` 1:N contact/consent; household member and ownership history model client-to-`patient` relationships; a patient retains identity across transfers |
+| Registry | `registry.client` stores primary and additional contact details, consent/preferences, notes, alerts, referral information, and tags. `registry.household_member` links named contacts and their roles to a client. `registry.patient.client_id` identifies the current owner; a patient retains identity across transfers. |
 | Scheduling | `shift` references staff/location; `appointment` belongs to a location and client, joins to one or more patients, type, provider and resource reservations; transitions timestamped |
-| Clinical | `visit` references patient and location. The demo stores one versioned SOAP note per visit in `clinical.note` (including vitals and structured exam findings), zero or more `clinical.note_addendum` rows linked to that note, and one `clinical.soap_template` per tenant/location/appointment type. The broader model includes orders and attachments; vaccine administration can reference a stock lot. |
-| Inpatient | `hospitalization` references a visit and cage resource; 1:N `treatment_sheet_item`, linked to a clinical action once performed |
+| Clinical | `visit` references patient and location. The demo stores one versioned SOAP note per visit in `clinical.note` (including vitals and structured exam findings), zero or more `clinical.note_addendum` rows linked to that note, and one `clinical.soap_template` per tenant/location/appointment type. Structured lab orders, analyte results, follow-ups, and attachments use the tables below. Vaccine administration can reference a stock lot. |
+| Inpatient | `inpatient.admission` links an open appointment and patient to a kennel, a live kennel block, the care team, and optional estimate revision and deposit. Each admission has recurring `treatment_order` rows and per-slot `treatment_entry` records. |
 | Inventory | `inventory.lot` identifies a catalog product's lot number and optional expiry. `inventory.movement` records signed dispense-unit deltas per stock location, with actor, reason and optional count, transfer, charge or vaccination reference. `clinical.vaccination.stock_lot_id` records the administered lot; `inventory.vaccination_charge` links each already-consumed dose to at most one charge. |
 | Billing | `billing.catalog_item` stores barcode, track-stock flag, purchase unit, conversion, cost and markup. `billing.bundle_component` links bundles to quantities of products or services. Estimates and charges snapshot prices; `billing.invoice_line.charge_component` distinguishes lines expanded from the same charge. Payment allocations support splits, credits and deposits; refunds reference the original payment. |
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
+
+### Implemented registry relationships
+
+Migration `029_client_households_merge_transfers_bereavement.sql` adds these relationships. Appointments, reservations and admissions reference the patient and responsible client independently; previous visits and bills can still reference the former owner after the patient's current owner changes.
+
+```mermaid
+erDiagram
+    CLIENT ||--o{ HOUSEHOLD_MEMBER : lists
+    CLIENT ||--o{ PATIENT : "currently owns"
+    CLIENT ||--o{ APPOINTMENT : "booking client"
+    PATIENT ||--o{ APPOINTMENT : attends
+    CLIENT ||--o{ BOARDING_RESERVATION : "reservation client"
+    PATIENT ||--o{ BOARDING_RESERVATION : boards
+    CLIENT ||--o{ INPATIENT_ADMISSION : "admission client"
+    PATIENT ||--o{ INPATIENT_ADMISSION : admitted
+    PATIENT ||--o{ OWNERSHIP_EVENT : has
+    PATIENT ||--o{ SYMPATHY_CARD : has
+    AUDIT_EVENT ||--o{ OWNERSHIP_EVENT : records
+    AUDIT_EVENT ||--o{ SYMPATHY_CARD : records
+    AUDIT_EVENT ||--o{ RECORD_MERGE : records
+```
+
+- `registry.ownership_event` stores from/to owner IDs and name snapshots, the reason, and an audit reference. Transfer moves booked or confirmed appointments and reserved boarding stays with a check-in date of today or later. It cancels eligibility of old estimate approvals on moved appointments without removing those approvals from history. Prior visits, billing, and other stays keep their previous owner.
+- `registry.record_merge` is append-only. It stores the source ID and snapshot, destination ID, record kind, and audit reference. Merges take locks on both records and relink dependents before removing the source in one transaction. Patient merge requires a common owner and agreement on deceased status and any nonempty microchips on both records. Deferrable constraints let related visit, lab and clinical rows be relinked together. Guards on posted records permit only a source-to-target ID relink backed by the merge history, not edits to the posted content.
+- `registry.patient.status` is `active`, `inactive`, `deceased`, or `transferred`; the legacy `deceased` flag must agree, and `deceased_on` and `deceased_cause` are only recorded for deceased patients. `registry.sympathy_card` stores the method (`logged` or `email`), message and audit reference.
+
+### Shipped inpatient relationships
+
+```mermaid
+erDiagram
+    PATIENT ||--o{ ADMISSION : is_admitted
+    APPOINTMENT ||--o{ ADMISSION : anchors
+    KENNEL ||--o{ ADMISSION : houses
+    KENNEL_BLOCK |o--o| ADMISSION : reserves
+    ESTIMATE_REVISION |o--o{ ADMISSION : links
+    DEPOSIT |o--o{ ADMISSION : links
+    ADMISSION ||--o{ TREATMENT_ORDER : schedules
+    ADMISSION ||--o{ TREATMENT_ENTRY : charts
+    TREATMENT_ORDER ||--o{ TREATMENT_ENTRY : has
+    CATALOG_ITEM |o--o{ TREATMENT_ORDER : prices
+    TREATMENT_ENTRY |o--o| CHARGE : records
+```
+
+Migration `027_inpatient_flowsheet.sql` scopes these links by tenant and location where applicable. Partial unique indexes allow only one active admission per patient and kennel at a location. An entry is unique by order and scheduled timestamp within that scope. Unrecorded slots are derived from the order's local hours; they are not pre-inserted into the database.
+
+### Shipped lab and attachment schema
+
+[`028_labs_and_attachments.sql`](../database/028_labs_and_attachments.sql) adds four clinical tables. Each has a composite primary key of `(tenant_id, location_id, id)`. This diagram shows their patient, visit, appointment, and order links; staff attribution is described below.
+
+```mermaid
+erDiagram
+    PATIENT ||--o{ LAB_ORDER : has
+    APPOINTMENT o|--o{ LAB_ORDER : contextualizes
+    VISIT o|--o{ LAB_ORDER : contextualizes
+    LAB_ORDER ||--o{ LAB_RESULT : contains
+    LAB_ORDER ||--o{ LAB_FOLLOWUP : records
+    PATIENT ||--o{ ATTACHMENT : has
+    APPOINTMENT o|--o{ ATTACHMENT : contextualizes
+    VISIT o|--o{ ATTACHMENT : contextualizes
+    LAB_ORDER o|--o{ ATTACHMENT : supports
+```
+
+| Table | Contents and access paths |
+|---|---|
+| `clinical.lab_order` | Destination/provider, panel, accession, specimen, status, and optional appointment/visit links. Stores ordering staff, assigned doctor, reviewer, review notes, and the latest client follow-up. Indexed by patient and by assigned doctor/status. |
+| `clinical.lab_result` | Analyte code/name, numeric and/or text value, unit, reference limits/text, flag, observation time, and recording staff. The order foreign key includes the patient ID. Indexed by order and by patient/analyte/time for trends. |
+| `clinical.lab_followup` | One row per contact log entry, indexed by order, with staff, channel, summary, and timestamp. |
+| `clinical.attachment` | Base64 bytes, MIME type, decoded size, label/category, and uploader attribution. May link to a same-patient lab order; indexed by patient and, when linked, by appointment. |
 
 ### Scope, types and integrity
 
@@ -146,6 +239,7 @@ Start with reporting views over approved read models; use materialized views for
 | Record | Transition and concurrency rule |
 |---|---|
 | Appointment | A command moves the appointment through explicit status transitions (AP-5). Keep the current state for board reads and append transitions with actor/time and any required reason. Check-in and room changes update the board revision in the same transaction. |
+| Inpatient admission | A checked-in appointment can be admitted to an available, compatible kennel. Admission creates a kennel block through the expected discharge date, inclusive. Discharge removes the block and retains the historical admission and treatment records. Cancellation and final invoice posting return a conflict while an admission is active. |
 | Clinical note | Draft writes check the expected version; an acknowledged write advances it, and a repeated write ID can reconcile a lost response. Signing freezes the note with the signer's identity, name and time. Corrections append independently attributed and timestamped addenda. Database triggers require a signed parent and prevent changes or deletions of signed notes and addenda. |
 | Inventory | Sum immutable movement rows for a lot at a stock location; no mutable balance row. Convert purchase quantities to dispense units on receipt. Counts append the difference; adjustments append a signed delta; transfers append paired deltas with a common ID. Reject negative resulting balances and reverse charge usage with compensating entries. |
 | Estimate and invoice | Preserve the client-approved estimate version for checkout variance. Finalization freezes prices, tax and discounts; corrections post a reversal or credit note against the original. |
@@ -208,7 +302,11 @@ sequenceDiagram
 
 Migrations `024_inventory.sql` and `025_vaccination_charge.sql` add the stock ledger and the links to billing and vaccinations. `server/inventory.ts` exposes location stock, movements, clinical lot lookup, and the stock report. The report reads a repeatable snapshot of movements using the stock location's local calendar date. It derives opening and closing balances, values closing stock and negative counts/adjustments at current catalog purchase cost per dispense unit, computes turnover as net use divided by average opening and closing units, and flags positive-balance lots expired or due within 30 days of the closing date.
 
-For surgery, approval and deposit precede admission; inpatient execution uses the same action API. A lab result attaches to the original order and enters the clinician's review queue (LB-1–LB-2), not a new billable action. For deceased patients, cancel applicable scheduled messages and suppress automated delivery even if a job was already queued (PT-4, CM-8, UX-32).
+For surgery, approval and deposit can precede admission. The shipped admission can reference an estimate revision and a client deposit, but neither is required or applied as part of admission. Inpatient completion uses the treatment entry ID as `billing.charge.source_action` and stores the charge ID on the entry. Marking a catalog-linked slot done commits the entry, draft charge and any applicable stock movement together. Re-saving that slot reuses the charge; scheduled and skipped slots are not charged.
+
+The demo's lab workflow is separate from the visit action coordinator: staff manually record in-house or reference orders, then enter analytes on the original order. Neither operation creates a charge. Results enter the assigned doctor's review queue (LB-1–LB-2); client follow-up is logged after review, not dispatched by an integration.
+
+When staff first set a patient's status to deceased, the registry transaction cancels future booked or confirmed visits, suppresses pending appointment messages and queued recall deliveries, and resolves open recalls as suppressed (PT-4, CM-8, UX-32). Staff can optionally record or email a sympathy card to the current owner's opted-in primary email from the API.
 
 ## 6. Staff UX, offline behavior and access
 
@@ -224,6 +322,10 @@ Show cache age and pending check-ins. Replay check-ins with appointment/version 
 
 The shipped SOAP API checks `clinical.read` for reads, `clinical.write` for draft saves, both `clinical.write` and `clinical.sign` for signing and addenda, and `clinical.templates.manage` for template writes. The default Admin role can manage templates; Admins and veterinarians can sign, and technicians can draft.
 
+Inpatient census and flowsheets require `clinical.read`; admission, discharge and treatment writes require `clinical.write`. A new auto-charge additionally requires `charges.write`, and recording a new deposit on admission requires `billing.write`. Listing existing deposits in the admit dialog requires `billing.read` in addition to `clinical.write`.
+
+The shipped lab and attachment API uses `clinical.read` for reads and `clinical.write` for order creation, progress, result entry, client follow-up, attachment uploads, and deletion. Lab sign-off requires `clinical.sign` and an Admin or Veterinarian role. It locks the order and compares the submitted result IDs with those currently recorded before marking it reviewed. Follow-up appends a history row and updates the order's latest-contact fields in the same transaction. See the [API reference](../docs/wiki/API.md#lab-orders-and-results).
+
 Keep staff and portal sessions separate, with same-origin API routing and CSRF protection for session-backed mutations. Audit permission grants and retire sessions when staff access is revoked. The worker acts as a service identity and carries the initiating actor in event metadata for traceability.
 
 ### When the app cannot complete a request
@@ -238,7 +340,7 @@ Keep staff and portal sessions separate, with same-origin API routing and CSRF p
 
 ## 7. Privacy, audit and recovery
 
-- **Transport and storage:** TLS everywhere, encryption at rest for PostgreSQL, object storage and backups; separate least-privilege runtime, worker, reporting and migration credentials. Keep secrets in deployment secret storage. Authorize attachments by record, issue short-lived upload/download URLs, validate type/size, quarantine uploads pending scan and audit access.
+- **Transport and storage:** TLS everywhere, encryption at rest for PostgreSQL, object storage and backups; separate least-privilege runtime, worker, reporting and migration credentials. Keep secrets in deployment secret storage. In the demo, attachment reads and writes are scoped to the patient and audited. Uploads validate base64, declared MIME type against the file signature, and a 4 MB decoded file limit (6 MB JSON body limit). Downloads use the authenticated API, not signed object URLs. For production, use short-lived object URLs and quarantine uploads pending scan.
 - **Audit and immutability (AD-4, MR-5, NF-12):** Record clinical/financial/permission writes and medical record views with actor ID, scope and correlation ID. Record writes with their domain transaction and do not serve an audited view if its audit write fails. Database permissions and write guards prohibit runtime updates/deletes to signed note revisions, posted invoice snapshots and controlled drug movements; future changes are addenda or compensating events.
 - **Tamper evidence:** Append audit records in per-tenant sequence using a serialized chain head, hashing a canonical representation and prior digest with a standard library. Restrict the writer to append and periodically export chain checkpoints to separately controlled immutable storage. Verify continuity periodically and after restores. A hash chain detects tampering against a trusted checkpoint; it does not make events immune to privileged database changes.
 - **Retention (NF-6, NF-7):** Make retention policy configurable by jurisdiction, including state medical-record minimums and at least two years for controlled drug logs. Support legal holds and scoped subject export, and delete/anonymize eligible data without altering signed records or audit history. Keep unnecessary personal data out of audit payloads and handle deletions across exports, attachments and restored backups.
@@ -270,7 +372,7 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | Phase | Architectural scope |
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, waitlist, roster enhancements and time off, inpatient sheets and TV board, purchase orders and vendor catalogs, controlled drugs, missed-charge flags, lab results, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
+| **v1 / P1** | Online booking/portal/forms, waitlist, roster enhancements and time off, inpatient sheets and TV board, purchase orders and vendor catalogs, controlled drugs, missed-charge flags, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
 | **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, dental/anesthesia, AI drafts, boarding, telemedicine, insurance, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
 
 ### MVP build order

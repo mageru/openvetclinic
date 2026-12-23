@@ -7,15 +7,39 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 | Area | Routes |
 | --- | --- |
 | Session | `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, `POST /auth/password` |
-| Registry | `GET /clients?q=...`, `POST /clients`, `PUT /clients/:clientId`, `POST /clients/:clientId/patients`, `PUT /clients/:clientId/patients/:patientId` |
+| Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) |
 | Clinic and scheduling | `GET /clinic`, `GET /appointments?date=YYYY-MM-DD`, `POST /appointments`, `GET /appointments/:appointmentId`, `PATCH /appointments/:appointmentId`, `POST /appointments/:appointmentId/status` |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
-| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda) |
+| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
+| Inpatient and TV board | See [Inpatient admissions, treatments, and wall view](#inpatient-admissions-treatments-and-wall-view) |
 | Checkout | `GET /appointments/:appointmentId/checkout`, `POST /appointments/:appointmentId/checkout` |
 | Inventory and billing stock | See [Inventory, catalog, and stock usage](#inventory-catalog-and-stock-usage) |
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
+
+## Clients, households, and patient lifecycle
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /clients?q=…&tag=…` | `clients.read` | Both filters are optional. `q` searches client and household contacts, patient name or microchip, and tags; `tag` is an exact lowercase match after normalization. Returns up to 100 clients with profile fields, `household` and `patients` arrays, and client `version`. |
+| `POST /clients`, `PUT /clients/:clientId` | `clients.write` | Create or update the profile described below. PUT requires the current `version`; a stale version returns 409. Both return the saved client and profile. |
+| `POST /clients/:clientId/patients`, `PUT /clients/:clientId/patients/:patientId` | `clients.write` | Create or update demographics (including required `name` and `species`) and lifecycle fields. Returns the saved patient. |
+| `POST /clients/:clientId/merge` | `clients.write` **and** `billing.override` | The path identifies the source client. Send `target_id` (the client to keep) and `reason`; returns `source_id` and `target_id`. |
+| `POST /clients/:clientId/patients/:patientId/merge` | `clients.write` | The path identifies the source patient. Send `target_id` (the patient to keep) and `reason`; returns `source_id` and `target_id`. Both patients must belong to the path client. |
+| `POST /clients/:clientId/patients/:patientId/transfer` | `clients.write` | Send `target_id` (new client ID) and `reason`. Returns `id` (unchanged patient ID), `client_id` (new owner), and `status: "transferred"`. |
+| `GET /clients/:clientId/patients/:patientId/history` | `clients.write` | Use the current client ID. Returns `ownership` entries (`id`, `from_client_name`, `to_client_name`, `reason`, `occurred_at`) and `sympathy_cards` entries (`id`, `method`, `message`, `occurred_at`), newest first. |
+| `POST /clients/:clientId/patients/:patientId/sympathy-cards` | `clients.write` | Send `method` (`logged` or `email`) and a nonblank `message` of up to 1,500 characters. Returns `id`, `method`, and `message`. Requires a deceased patient; email also requires an opted-in primary email and SMTP on the API. Unconfigured or unconfirmed delivery returns 503. |
+
+Client writes require `name` and accept primary `phone` and `email`. The optional profile fields are `additional_phones`, `additional_emails`, `addresses`, and `tags` (arrays of strings); `preferred_contact` (`none`, `phone`, `email`, `sms`, `mail`); `marketing_consent` (boolean); and `notes`, `alerts`, `referral_source`, `referring_clinic`, and `referring_vet` (strings). Tags are lowercased and deduplicated. Opt-ins `reminder_email` and `reminder_sms` and the appointment channel preference `appointment_contact` (`any`, `email`, `sms`) are independent of those profile settings.
+
+For Accounting staff without a patient-registry permission, the list only searches and returns primary billing contacts with empty `patients` arrays; it omits profiles and ignores the tag filter. Kennel staff receive patient demographics without insurance fields.
+
+`household` is an optional array of objects with `name`, optional `phone` and `email`, and a nonempty `roles` array containing `primary`, `authorized_treatment`, and/or `authorized_pickup`. Including the array replaces the household; use `[]` to clear it or omit it to keep it.
+
+Patient writes accept `status` (`active`, `inactive`, `deceased`, `transferred`), `deceased_on` (date or null), and `deceased_cause` (string). The legacy `deceased` boolean remains synchronized with `status`. Entering deceased status cancels future booked or confirmed visits and suppresses pending appointment messages and open recalls. Booking/rescheduling and new boarding reservations for a deceased patient return 409.
+
+For merges and transfers, `target_id` must identify a different record and `reason` must be nonblank and at most 500 characters. Patient merges return 409 if owners, deceased flags, or two nonempty microchips conflict, or if conflicting stays or overlaps prevent relinking. Client merges return 409 if the combined data exceeds profile limits. Transfers of deceased patients also return 409.
 
 ## SOAP notes, templates, and addenda
 
@@ -30,6 +54,61 @@ These routes require an existing visit (check the patient in first). The appoint
 | `POST /appointments/:appointmentId/visit/addenda` | `clinical.write` and `clinical.sign` | Appends nonempty `body` to a signed note. Returns `id`, `author_id`, `author_name`, `body`, and `signed_at`. No edit or delete route is available. |
 
 Signing requires SOAP text or an exam exception. Stale note versions, edits to signed notes, and addenda on unsigned notes return 409. The browser sends a `draft_write_id` for note writes and an `id` for addendum submissions so it can retry without recording the same write twice. Both routes accept `expected_author_id` to reject submissions if the signed-in account has changed.
+
+## Inpatient admissions, treatments, and wall view
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /inpatient/admissions?status=admitted` | `clinical.read` | Lists the current census (default); use `status=all` to include discharged patients. |
+| `GET /inpatient/admission-options?expected_discharge_on=YYYY-MM-DD` | `clinical.write` | Lists eligible checked-in appointments and kennels available through the requested date (defaults to clinic-local today). |
+| `GET /inpatient/admission-options/:appointmentId` | `clinical.write` | Lists visit estimate revisions (excluding those predating an ownership transfer) and, with `billing.read`, the appointment client's existing deposits. |
+| `POST /inpatient/admissions` | `clinical.write`; also `billing.write` for a new deposit | Send `patient_id`, `appointment_id`, `kennel_id`, `ward`, `reason`, `attending_vet_id` and `expected_discharge_on`. Optional: `assigned_tech_id`, `estimate_version`, and either `deposit_id` or a new `deposit` with `amount_minor`, `method` and optional `note`. Creates the admission and kennel block together. |
+| `GET /inpatient/admissions/:admissionId/flowsheet?date=YYYY-MM-DD` | `clinical.read` | Returns `admission`, `orders`, and hourly `entries` for the clinic-local date, including status, overdue flag, and any charge ID. |
+| `POST /inpatient/admissions/:admissionId/orders` | `clinical.write` | Creates a recurring order with `category`, `title`, and distinct `scheduled_hours` (0–23). Supports optional `instructions`, `catalog_item_id`, and `quantity`. A catalog-linked order requires a valid standard price. |
+| `POST /inpatient/admissions/:admissionId/orders/:orderId/stop` | `clinical.write` | Stops the order and removes pending slots from the grid without deleting recorded entries or charges. |
+| `POST /inpatient/admissions/:admissionId/entries` | `clinical.write`; also `charges.write` for a new auto-charge | Send `order_id`, `scheduled_for` (use the timestamp returned by the flowsheet), `status` (`done` or `skipped`), and optional `notes` or `vitals` (vitals orders only). The slot must have started. Re-saving a charged slot does not duplicate its charge. |
+| `POST /inpatient/admissions/:admissionId/discharge` | `clinical.write` | Accepts optional `discharge_notes`; discharges the patient and releases the kennel block. |
+| `GET /inpatient/wall` | `appointments.read` | Returns current inpatient summaries for the TV view, including patient, ward, kennel, team, and overdue count. It omits client, financial, and detailed treatment fields. |
+
+The TV view fetches both `GET /board` and `GET /inpatient/wall` after `board` events from `GET /board/events` and on a 15-second timer. All three endpoints require `appointments.read`.
+
+An admission conflict, editing a discharged admission, or marking an already charged slot skipped can return 409. Admission also returns 409 if the appointment belongs to a former owner or the selected estimate revision predates the transfer. Attempting to cancel a visit through `POST /appointments/:appointmentId/status` or post its final invoice through `POST /appointments/:appointmentId/checkout` while it has an active admission also returns 409. Discharge first.
+
+The boarding status route (`POST /boarding/reservations/:reservationId/status`, `boarding.manage`) rejects check-in if the patient or kennel has an active admission. `DELETE /boarding/blocks/:blockId` (`boarding.manage`) cannot remove a block linked to an admission; discharge releases it.
+
+## Lab orders and results
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /labs/doctors` | `clinical.read` | Lists active veterinarians and admins eligible for assignment at the clinic location. |
+| `GET /patients/:patientId/labs` | `clinical.read` | Returns `orders` with analyte results, plus numeric `trends` grouped by analyte code and unit. |
+| `POST /patients/:patientId/labs/orders` | `clinical.write` | Creates an `ordered` order. Requires `assigned_doctor_id`, `destination_type` (`in_house` or `reference`), `provider_name`, `panel_code` and `panel_name`. Optional fields include `appointment_id`, `visit_id`, `accession_number`, `specimen` and `notes`. |
+| `PATCH /patients/:patientId/labs/orders/:orderId/status` | `clinical.write` | Accepts `status`: `ordered` can move to `collected`, `in_progress` or `cancelled`; `collected` can move to `in_progress` or `cancelled`; `in_progress` can only move to `cancelled` through this route. Other transitions return 409. |
+| `POST /patients/:patientId/labs/orders/:orderId/results` | `clinical.write` | Appends 1–100 analytes as an array or `{ "results": [...] }` and sets the order to `resulted`. Reviewed or cancelled orders reject new batches with 409. |
+| `GET /labs/queue` | `clinical.read` | Accepts `scope=mine\|all` (default `mine`), `status=pending_review\|needs_followup\|all` (default `pending_review`) and `abnormal_only=true\|false` (default `false`). Only resulted and reviewed orders are eligible; `needs_followup` selects reviewed orders with no client follow-up logged. |
+| `POST /labs/orders/:orderId/review` | `clinical.sign` and Admin or Veterinarian role | Sets a resulted order to `reviewed`. Send optional `notes` and all `expected_result_ids` that were reviewed. A changed result set or wrong state returns 409. |
+| `POST /labs/orders/:orderId/client-followup` | `clinical.write` | Records contact on a reviewed order. Send `channel` (`phone`, `sms`, `email`, `in_person`, or `portal`) and a nonempty `summary`. Each entry is retained; the order shows the latest. Does not send a message. |
+
+Each analyte requires `analyte_code`, `analyte_name`, and a numeric or text value (`value_numeric` or `value_text`). Optional fields include `unit`, `ref_low`, `ref_high`, `ref_text`, and `observed_at` (ISO timestamp with offset; defaults to recording time). An explicit non-normal `flag` is preserved: `low`, `high`, `critical_low`, `critical_high`, or `abnormal`. If omitted or set to `normal`, the server computes `low`, `high`, or `normal` from the numeric value and limits.
+
+## Clinical attachments
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /patients/:patientId/attachments` | `clinical.read` | Lists metadata, not content. Filter by `?appointment_id=<id>` for a visit's attachments. |
+| `POST /patients/:patientId/attachments` | `clinical.write` | Uploads a file. Send `title`, `category`, `file_name`, `mime_type` and `content_base64` (without a data URL prefix). Optional: `notes`, `appointment_id`, `visit_id`, `lab_order_id`. Linked records must belong to the patient in the clinic scope. |
+| `GET /patients/:patientId/attachments/:attachmentId/content` | `clinical.read` | Returns decoded file bytes with the validated MIME type and an inline filename. |
+| `DELETE /patients/:patientId/attachments/:attachmentId` | `clinical.write` | Deletes the attachment and records an audit event. |
+
+Categories are `photo`, `pdf`, `lab_report`, `radiograph`, `consent` and `other`. Uploads are limited to **4 MB decoded** (4,194,304 bytes). The API validates base64 and checks the file signature against the declared MIME type: `image/jpeg`, `image/png`, `image/webp`, or `application/pdf`. The server-wide JSON request body limit is **6 MB** (`6mb` in Express), which allows for base64 overhead.
+
+## Chart and record export
+
+| Method and path | Permission | Lab or attachment data |
+| --- | --- | --- |
+| `GET /patients/:patientId/chart` | `clinical.read` | Includes up to three `recent_labs`, prioritizing returned results. |
+| `GET /patients/:patientId/chart/timeline` | `clinical.read` | Includes attachment entries; filter with `?kind=attachment`. Use the content route for file bytes. |
+| `GET /patients/:patientId/record-export/:format` | `clinical.read` and `clinical.export` | PDF or JSON includes structured lab orders and analytes. Optional inclusive `from` and `to` dates filter results by clinic-local observation date; orders with no results use the order date. |
 
 ## Inventory, catalog, and stock usage
 
@@ -55,4 +134,4 @@ Send `kind`, `location_id`, a nonempty `reason`, and an integer `quantity` for e
 - `adjust`: add `lot_id`. Quantity is a nonzero signed change in dispense units.
 - `transfer`: add `lot_id` and `destination_id`. Quantity is positive dispense units; both locations must belong to the clinic and use the same currency.
 
-Stock conflicts, including insufficient stock and an inconsistent expiry on a previously received lot, return 409. Checkout's 50-line input limit counts charges and manual lines before bundle expansion. Checkout then expands bundle snapshots into invoice lines without another stock deduction. See [Inventory](Inventory) for the lot selection rules and report formulas.
+Stock conflicts, including insufficient stock and an inconsistent expiry on a previously received lot, return 409. Checkout limits custom lines to 50; draft charges do not count toward that limit. Checkout then expands bundle snapshots into invoice lines without another stock deduction. See [Inventory](Inventory) for the lot selection rules and report formulas.

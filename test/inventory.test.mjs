@@ -132,7 +132,7 @@ test('per-location stock, lot traceability, bundle checkout and inventory report
     assert.equal(converted.price.components.length, 2);
     assert.equal((await stock())[0].on_hand, 1);
     const receipt = await request(path + '/checkout', 201, 'POST', { version: visit.version, method: 'cash', acknowledge_unsigned: true,
-      charge_ids: [converted.id], estimate_version: 1 });
+      charge_ids: [converted.id], estimate_version: 1, acknowledge_missed_charges: true });
     assert.equal(receipt.lines.length, 2);
     assert.equal(receipt.lines.find(row => row.description === product.description).quantity, 4);
     assert.equal((await stock())[0].on_hand, 1);

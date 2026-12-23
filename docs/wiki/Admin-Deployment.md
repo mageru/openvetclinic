@@ -1,0 +1,153 @@
+# Admin deployment and configuration
+
+This guide is for operators running OpenVetClinic outside the local demo. Use fictional data for evaluation, and validate access controls, backups, and delivery before connecting clinic systems.
+
+## Overview and runtime architecture
+
+- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`.
+- **Worker:** Run `npm run reminders:work` separately for appointment messages, preventive care recalls, and scheduled report email. The worker has no HTTP listener.
+- **Database:** Both processes use PostgreSQL. PostgreSQL 17 is the repository's reference version.
+- **Ingress:** Put a TLS-terminating reverse proxy in front of the web and API listener.
+
+`compose.yaml` and `npm run demo` are demo-only. Compose starts PostgreSQL and Mailpit, not the web or worker processes. The demo command also migrates, seeds fictional data and shared demo accounts, builds, and starts the web server. Keep the demo on a trusted local machine.
+
+## Package the application
+
+From the repository root on the build machine:
+
+```sh
+npm ci
+npm run build
+```
+
+Ship `dist/`, `package.json`, and `package-lock.json`. If migrations will run from the release, also ship `scripts/database.mjs` and `database/` in their original relative locations. On the target, from the release directory:
+
+```sh
+npm ci --omit=dev
+```
+
+No Dockerfile is bundled. If you build your own image, it needs the same release files and production dependencies.
+
+## Deploy behind a reverse proxy
+
+Configure the database and run migrations before starting the services. For a new non-demo database, also complete the clinic and admin bootstrap below.
+
+Run the following commands from the release directory as separate supervised services (for example, with systemd). Configure restarts and collect stdout and stderr for both services.
+
+```sh
+# Web and API service
+npm start
+
+# Reminder worker service
+npm run reminders:work
+```
+
+Inject each service's environment explicitly through your supervisor or secret manager. The application does not auto-load a `.env` file.
+
+Configure the proxy to:
+
+- Terminate HTTPS and keep Node bound privately. Use its default loopback binding when the proxy is on the same host; otherwise restrict access to the private upstream.
+- Overwrite client-supplied `X-Forwarded-Proto` with `https` on HTTPS requests. The application uses it to set the session cookie's `Secure` attribute.
+- Preserve streaming at `/api/v1/board/events`: disable response buffering and use a read timeout longer than the stream's 15-second periodic events.
+- Allow 6 MB JSON request bodies for uploads. The app accepts attachments up to 4 MB before base64 encoding.
+- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, and `/api/v1/client-discharge/:token`.
+
+## Configuration reference
+
+| Variable | Process | Default | Requirements |
+| --- | --- | --- | --- |
+| `DATABASE_URL` | API, worker, migration runner | `postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic` | Set explicitly for external PostgreSQL. Percent-encode special characters in URI credentials. |
+| `HOST` | API | `127.0.0.1` | HTTP bind address; keep it private. |
+| `PORT` | API | `3000` | HTTP listen port; match it in the proxy upstream. |
+| `SESSION_IDLE_TIMEOUT_SECONDS` | API | `1800` | Integer from 1 to 86400 seconds; invalid values fall back to 1800. The absolute session lifetime is fixed at 24 hours. |
+| `OVC_ADMIN_EMAIL` | Migration runner | Unset | Required with `OVC_ADMIN_PASSWORD` for provisioning or reset. Valid email up to 254 characters; trimmed and lowercased. |
+| `OVC_ADMIN_PASSWORD` | Migration runner | Unset | Required with `OVC_ADMIN_EMAIL`; 8–200 characters. Inject as a secret. |
+| `OVC_ADMIN_NAME` | Migration runner | `Clinic Admin` | Optional display name; trimmed and capped at 100 characters. |
+| `REMINDER_SMTP_URL` | API, worker | Unset | Set with `REMINDER_EMAIL_FROM` for live email. Use `smtp://` or `smtps://`. |
+| `REMINDER_EMAIL_FROM` | API, worker | Unset | Set with `REMINDER_SMTP_URL`. Use an address authorized by the SMTP provider. |
+| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Required for signed appointment links, private discharge links, and Twilio appointment status callbacks. |
+| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Same private random value of at least 32 bytes on both services for signed appointment links. Not needed for discharge links or Twilio callbacks. |
+| `APPOINTMENT_CLINIC_PHONE` | API, worker | Unset | Optional public contact number for appointment emails and pages. After removing spaces, dots, parentheses, and hyphens, it must be 7–15 digits with an optional leading `+`; otherwise it is omitted. |
+| `APPOINTMENT_CLINIC_EMAIL` | API, worker | Unset | Optional public contact email for appointment emails and pages. Invalid addresses are omitted. This is not the sender setting. |
+| `TWILIO_ACCOUNT_SID` | API, worker | Unset | Required with the other Twilio variables for live SMS. Must be `AC` followed by 32 hexadecimal digits. |
+| `TWILIO_AUTH_TOKEN` | API, worker | Unset | Required with the other Twilio variables. Secret used to send SMS and verify callbacks. |
+| `TWILIO_FROM_NUMBER` | API, worker | Unset | Required with the other Twilio variables. International sender number: `+` followed by 8–15 digits, starting with a nonzero digit. |
+
+## Configure external PostgreSQL
+
+1. **Provision a PostgreSQL 17 database.** Allow private connections from the API, worker, and migration runner. The first migration needs `pg_trgm` and `btree_gist`: let the migration role install them or ask a database administrator to install them first. The migration role also needs permission to create and modify the application schemas and objects.
+2. **Set `DATABASE_URL` on each process.** For example, `postgresql://ovc_app:PASSWORD@db.example.com:5432/openvetclinic?sslmode=verify-full&sslrootcert=/etc/openvetclinic/db-ca.pem` verifies TLS using a provider CA. Use a hostname matching the certificate, make the CA file readable where the URL is used, and inject real credentials through secret storage.
+3. **Budget connections.** The API and worker each use a Node PostgreSQL pool. Each API also holds a dedicated connection for `LISTEN ovc_board`. Use a direct or session-mode endpoint for the API; transaction pooling cannot preserve its listener session.
+4. **Apply migrations.** Run `npm run db:migrate` from the release directory with the migration runner's `DATABASE_URL`. The runner takes an advisory lock and applies numbered SQL files in filename order in a transaction, tracking them in `public.schema_migration`. Do not run `npm run db:seed` on a non-demo database.
+
+### Bootstrap a new non-demo clinic
+
+Migrations create the schema but no clinic. After migrating a fresh database, open it with a PostgreSQL client such as `psql` with permission to insert into the identity tables. Replace the example names, IANA time zone, and currency code below, but keep the IDs: the application uses them for its single-clinic scope. Do not run this on an existing clinic database.
+
+```sql
+BEGIN;
+
+INSERT INTO identity.tenant (id, name)
+VALUES ('00000000-0000-4000-8000-000000000001', 'Example Veterinary Clinic');
+
+INSERT INTO identity.location (tenant_id, id, name, time_zone, currency)
+VALUES (
+  '00000000-0000-4000-8000-000000000001',
+  '00000000-0000-4000-8000-000000000002',
+  'Main Clinic',
+  'America/Chicago',
+  'USD'
+);
+
+COMMIT;
+```
+
+Set `OVC_ADMIN_EMAIL` and `OVC_ADMIN_PASSWORD` (optionally `OVC_ADMIN_NAME`) in the migration runner's environment. Rerun `npm run db:migrate` to provision the first admin. Start the API and verify sign-in, then remove the bootstrap credentials from the runner's environment. The API and worker do not need them.
+
+Ordinary migrations skip provisioning if an active admin already has a password. For deliberate account recovery, set the provisioning variables for the intended account and run `npm run db:migrate -- --reset-admin`. Updating an existing matching account revokes its sessions and invalidates outstanding staff tokens.
+
+### Backups and upgrades
+
+Take an encrypted PostgreSQL backup before upgrading and keep regular backups. Clinical attachment contents are stored in PostgreSQL with their records, not in the release directory. Test restores in an isolated database and verify sign-in and attachment downloads. Keep the delivery worker stopped on the restored copy so it cannot process copied queues.
+
+## Configure email (SMTP)
+
+Set `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM` together. Use `smtps://smtp.example.com:465` for implicit TLS or `smtp://smtp.example.com:587` for STARTTLS. Ports 465 and 587 are the respective defaults. With `smtp://`, STARTTLS is required except for `localhost` and `127.0.0.1`. If authentication is required, percent-encode the username and password in the SMTP URI and store the URI as a secret.
+
+| Set SMTP on | What it sends |
+| --- | --- |
+| Worker | Queued appointment reminders and confirmations, preventive care recalls, and scheduled CSV reports. |
+| API | Staff-initiated discharge instructions and sympathy cards, plus recalls triggered manually in the app. |
+
+Set the public HTTPS `APPOINTMENT_MESSAGE_ORIGIN` and the same secret `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes on both services for appointment manage and unsubscribe links. Discharge email uses the origin alone to include a private 30-day link. Optionally set `APPOINTMENT_CLINIC_PHONE` and `APPOINTMENT_CLINIC_EMAIL` on both services for public contact details.
+
+With neither SMTP setting, appointment and recall email is simulated, scheduled reports are not processed, and the API cannot send discharge or sympathy email. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, initialization fails: the worker cannot start and API actions that initialize the provider fail when called.
+
+**Sent** means SMTP accepted the message, not that it reached the inbox. The appointment worker retries explicit temporary SMTP rejections (4xx) up to four total attempts. It marks ambiguous outcomes as failed for staff follow-up rather than resending automatically. Check the appointment's **Messages** history and use the provider's logs for bounces and rejections.
+
+### Verify locally with Mailpit
+
+Start the demo with fictional data. In a separate shell, run the worker against the same demo database:
+
+```sh
+REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=reminders@example.test npm run reminders:work
+```
+
+In **Reminders & Recalls → Appointment reminders**, check that email is enabled for the appointment type. Use a fictional client with a primary email address and appointment email opt-in. Book a future appointment inside the configured lead time (24 clinic-local hours by default), then check **Messages** on the schedule and the [Mailpit inbox](http://localhost:8025). To verify a staff-initiated email, start the demo API with the same SMTP settings and test the action separately.
+
+### Optional Twilio SMS
+
+Set all three `TWILIO_*` variables on the API and worker for live SMS; if all are unset, SMS is simulated. Configure the Twilio number to POST incoming messages to `<origin>/api/v1/appointment-messages/twilio/inbound`. With the public origin set, the worker supplies the appointment status callback URL. Preserve the exact public URL and form parameters so the API can verify Twilio's signature. Verify sender registration, client consent, and opt-out handling before connecting a live number.
+
+## Set up monitoring
+
+There is no built-in `/health` route, readiness endpoint, or infrastructure metrics exporter. The API uses default Nest logging; the worker and PostgreSQL listener use console logging. Collect both processes' output and avoid logging credentials, session cookies, or client data.
+
+| Check | How to monitor it |
+| --- | --- |
+| Web liveness | Probe `GET /` through the proxy. A successful response checks the listener and static frontend, not database or worker health. |
+| Database-backed readiness | Use a dedicated, minimally privileged staff account and a maintained session for authenticated `GET /api/v1/auth/me` or `GET /api/v1/board` (requires `appointments.read`). Expect HTTP 200. Distinguish expired monitoring sessions from database failures. |
+| Live board | Authenticated `GET /api/v1/board/events` requires `appointments.read`. Its `board` events report `live` when the PostgreSQL listener is connected and `degraded` when it is disconnected, while the session and stream are usable. HTTP may still respond while the listener reconnects. |
+| Services and proxy | Alert on API and worker exits or repeated restarts, proxy 5xx rates, and request latency. A healthy web probe says nothing about whether the worker is processing jobs. |
+| PostgreSQL | Monitor active connections, storage, backup age and failures, and restore-test results. |
+| Delivery | Alert on worker errors and stale or failed deliveries. Review appointment message, recall, and scheduled report status; monitor SMTP bounces and rejections with your provider. |

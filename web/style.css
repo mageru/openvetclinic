@@ -361,6 +361,21 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .signed-note textarea[readonly] { resize: none; }
 .invoice-fields { border: 0; margin: 0; padding: 0; min-width: 0; }
 .billing-stack { display: grid; gap: 16px; min-width: 0; }
+.clinical-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; }
+.clinical-fields, .anesthesia-form { border: 0; padding: 0; margin: 0; min-width: 0; }
+.clinical-subpanel, .dental-quadrant { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.dental-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(340px, 48%)), 1fr)); gap: 10px; }
+.dental-quadrant h3 { font-size: 14px; margin-bottom: 8px; }
+.dental-teeth { display: flex; gap: 6px; flex-wrap: wrap; }
+.dental-teeth .tooth { min-width: 44px; padding: 6px 8px; font-variant-numeric: tabular-nums; position: relative; }
+.dental-teeth .tooth[aria-pressed="true"], .selected-tooth-entry { background: var(--soft); }
+.dental-teeth .tooth[aria-pressed="true"] { border-color: var(--green); }
+.tooth-badge { background: var(--accent); color: var(--forest); border-radius: 10px; min-width: 15px; line-height: 15px; font-size: 10px; }
+.tooth-procedure { background: var(--green); color: var(--on-primary); }
+.anesthesia-drug { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 10px; align-items: end; }
+.anesthesia-drug button { justify-self: start; }
+.missed-charge-row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
+.missed-charge-row select { max-width: min(100%, 380px); }
 .billing-fields, .estimate-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); align-items: end; }
 .estimate-fields { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .billing-inline, .billing-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

@@ -270,7 +270,7 @@ export interface Receipt {
   credit_notes: { id: string; amount_minor: string; tax_minor: string; credit_minor: string; reason: string; recorded_at: string }[];
   lines: { position: number; description: string; quantity: number; unit_price_minor: string; total_minor: string;
     amount_minor: string; fee_minor: string; discount_minor: string; tax_minor: string;
-    price_snapshot: Price | null; override_reason: string | null }[];
+    price_snapshot: Price | null; override_reason: string | null; provider_id?: string | null; provider_name?: string | null }[];
 }
 export interface PaymentEntry {
   id: string; method: PaymentMethod; amount_minor: string; payer_name: string | null; processor_ref: string | null; recorded_at: string;

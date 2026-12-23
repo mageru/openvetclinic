@@ -7,6 +7,8 @@ import { parseWeight, weightError } from '../shared/weight.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
+import { validateLineProvider } from './dental-anesthesia.js';
+import { missedCharges } from './missed-charges.js';
 import { availableCredit, clientAccountSettings, paymentList, recordPayments } from './payments.js';
 import { createInvoiceRecalls } from './recalls.js';
 import { recordTransition } from './scheduling.js';
@@ -50,16 +52,17 @@ const checkout = z.object({
   charge_ids: z.array(id).default([]),
   estimate_version: version.nullable().default(null),
   acknowledge_variance: z.boolean().default(false),
+  acknowledge_missed_charges: z.boolean().default(false),
   lines: z.array(z.object({
     description: required(160), quantity: z.number().int().min(1).max(999),
     unit_price_minor: z.number().int().min(0).max(10000000),
-    override_reason: noRawCardData(required(160)),
+    override_reason: noRawCardData(required(160)), provider_id: id.nullish(),
   })).max(50).default([]),
 }).refine(value => !value.method || !value.payments, { message: 'Use either a payment method or split payments, not both.' });
 
 async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
-  return found((await db.query<{ id: string; client_id: string; patient_id: string; type_id: string; type_name: string; visit_date: string; status: string; version: number; currency: string; today: string }>(`
-    SELECT v.id, a.client_id, a.patient_id, a.type_id, t.name AS type_name, a.status, a.version, l.currency,
+  return found((await db.query<{ id: string; client_id: string; patient_id: string; type_id: string; type_name: string; visit_date: string; status: string; version: number; currency: string; today: string; provider_id: string | null }>(`
+    SELECT v.id, a.client_id, a.patient_id, a.type_id, t.name AS type_name, a.status, a.version, l.currency,a.provider_id,
       (a.starts_at AT TIME ZONE l.time_zone)::date::text AS visit_date,
       (now() AT TIME ZONE l.time_zone)::date::text AS today FROM clinical.visit v
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
@@ -85,8 +88,9 @@ async function receipt(db: PoolClient, visitId: string) {
           FROM billing.credit_note WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x),'[]') AS credit_notes,
       (SELECT json_agg(x ORDER BY x.position) FROM
         (SELECT position,description,quantity,unit_price_minor::text,amount_minor::text AS total_minor,
-          amount_minor::text,fee_minor::text,discount_minor::text,tax_minor::text,price_snapshot,override_reason
-          FROM billing.invoice_line WHERE tenant_id=i.tenant_id AND location_id=i.location_id AND invoice_id=i.id) x) AS lines
+          amount_minor::text,fee_minor::text,discount_minor::text,tax_minor::text,price_snapshot,override_reason,l.provider_id,s.name AS provider_name
+          FROM billing.invoice_line l LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(l.tenant_id,l.location_id,l.provider_id)
+          WHERE (l.tenant_id,l.location_id,l.invoice_id)=(i.tenant_id,i.location_id,i.id)) x) AS lines
     FROM billing.invoice_account i LEFT JOIN LATERAL (
       SELECT method,amount_minor,recorded_at FROM billing.payment WHERE (tenant_id,location_id,invoice_id)=(i.tenant_id,i.location_id,i.id)
       ORDER BY recorded_at,id LIMIT 1
@@ -238,6 +242,7 @@ export class VisitsController {
       const needsEstimateVersion = !currentReceipt && user.permissions.includes('billing.write') &&
         !user.permissions.includes('estimate.read');
       const result = { receipt: currentReceipt, note_signed: await signedNote(db, visit.id),
+        missed_charges: currentReceipt ? [] : await missedCharges(db, appointmentId),
         ...(needsEstimateVersion ? { estimate_version: (await currentEstimate(db, appointmentId, visit.today))?.version ?? null } : {}) };
       if (include !== 'account') return result;
       const settings = await clientAccountSettings(db, visit.client_id);
@@ -266,6 +271,11 @@ export class VisitsController {
       if (!input.acknowledge_unsigned && !await signedNote(db, visit.id)) {
         throw new ConflictException('The SOAP note is unsigned. Confirm checkout without a signed note or return to Visit notes.');
       }
+      const missing = await missedCharges(db, appointmentId);
+      if (missing.length && !input.acknowledge_missed_charges) {
+        throw new ConflictException('Add the missed charges or acknowledge them before checkout.');
+      }
+      for (const provider of new Set(input.lines.map(line => line.provider_id))) await validateLineProvider(db, provider);
       const { tax_exempt } = await clientAccountSettings(db, visit.client_id, true);
       const approved = await currentEstimate(db, appointmentId, visit.today);
       const draft = await charges(db, appointmentId);
@@ -288,6 +298,7 @@ export class VisitsController {
           return parts.map((part, index) => {
             const quantity = row.quantity * part.quantity;
             return { id: row.id, component: index, price: part.price, quantity, description: part.price.description,
+              provider_id: row.provider_id,
               unit_price_minor: part.price.unit_price_minor, override_reason: part.price.override_reason ?? null,
               ...amount(part.price, quantity, { taxExempt: tax_exempt }) };
           });
@@ -308,16 +319,18 @@ export class VisitsController {
       for (const [index, line] of posted.entries()) {
         await db.query(`INSERT INTO billing.invoice_line
           (tenant_id,location_id,invoice_id,position,description,quantity,unit_price_minor,charge_id,price_snapshot,
-            override_reason,fee_minor,discount_minor,tax_minor,report_category,charge_component)
+            override_reason,fee_minor,discount_minor,tax_minor,report_category,charge_component,provider_id)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14,(
             SELECT i.category FROM billing.charge c JOIN billing.catalog_item i
               ON (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.item_id)
             WHERE (c.tenant_id,c.location_id,c.id)=($1,$2,$8)
-          )),$15)`, [...scope, invoice.id, index + 1, line.description,
+          )),$15,$16)`, [...scope, invoice.id, index + 1, line.description,
           line.quantity, line.unit_price_minor, line.id, line.price, line.override_reason, line.fee_minor, line.discount_minor,
-          line.tax_minor, line.price?.category, line.component]);
+          line.tax_minor, line.price?.category, line.component, line.provider_id ?? visit.provider_id]);
       }
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
+      if (missing.length) await audit(db, user.id, 'invoice.missed_charges_acknowledged', invoice.id,
+        { metadata: { source_actions: missing.map(row => row.source_action) } });
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
       await recordPayments(db, user.id, invoice.id, visit.client_id, total, payments);
       await createInvoiceRecalls(db, user.id, visit, appointmentId,
