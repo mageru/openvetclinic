@@ -1,6 +1,6 @@
 import type { ClinicBranding } from '../shared/branding.js';
 import type { PaymentMethod, Price } from '../shared/billing.js';
-import type { Vitals } from '../shared/clinical.js';
+import type { Exam, Vitals } from '../shared/clinical.js';
 import type { Permission, PermissionGrant, Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
@@ -223,6 +223,9 @@ export interface Note {
   version: number; subjective: string; objective: string; assessment: string; plan: string;
   weight_kg: string | null; signed_at: string | null; updated_at?: string;
   vitals?: Vitals;
+  exam?: Exam | null;
+  signer_name?: string | null;
+  draft_write_id?: string | null;
 }
 export interface Receipt {
   invoice_id: string; client_id: string; tax_exempt: boolean; balance_due_minor: string;
@@ -274,21 +277,47 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
+export interface Vaccination {
+  id: string; vaccine_name: string; antigen: string; lot_number: string; expiration_date: string | null;
+  administered_on: string; due_on: string | null; signed_at: string | null; signed_by_name: string | null;
+}
+export const recallStages = {
+  upcoming: 'Upcoming', first_notice: 'First notice', second_notice: 'Second notice', overdue: 'Overdue',
+} as const;
+export interface Recall {
+  id: string; title: string; patient: string; client: string; due_on: string; stage: keyof typeof recallStages;
+  status: 'open' | 'completed' | 'dismissed' | 'suppressed'; status_reason: string;
+  deliveries: { id: string; stage: Exclude<keyof typeof recallStages, 'upcoming'>; channel: string; status: string; detail: string }[];
+}
+export interface RecallCatalogItem { id: string; code: string; description: string; active: boolean; track_stock: boolean }
+export interface RecallRule {
+  id: string; catalog_item_id: string; catalog_code: string; catalog_name: string; name: string; interval_months: number;
+  email: boolean; sms: boolean; postcard: boolean; first_notice_days: number; second_notice_days: number;
+  overdue_notice_days: number; template: string; active: boolean;
+}
+
 export function can(user: AuthUser | undefined, permission: Permission): boolean {
   return user ? user.permissions.includes(permission) : true;
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false } = {}): Promise<T> {
+export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false, signal }: {
+  passive?: boolean; signal?: AbortSignal;
+} = {}): Promise<T> {
   const payload = body !== undefined ? body : (!['GET', 'HEAD', 'OPTIONS'].includes(method) ? {} : undefined);
   const response = await fetch('/api/v1/' + path, {
     method,
     credentials: 'same-origin',
+    signal,
     headers: {
       ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(passive ? { 'X-OVC-Passive': '1' } : {}),
     },
     ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
   });
+  return jsonResponse<T>(response);
+}
+
+async function jsonResponse<T>(response: Response): Promise<T> {
   const result = await response.json();
   if (!response.ok) {
     const error = new ApiError(result.message ?? 'The operation could not be completed.', response.status);
@@ -298,6 +327,17 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, { pas
     throw error;
   }
   return result;
+}
+
+export async function download(path: string, filename: string) {
+  const response = await fetch('/api/v1/' + path, { credentials: 'same-origin' });
+  if (!response.ok) await jsonResponse(response);
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function hexToRgb(hex: string): [number, number, number] {

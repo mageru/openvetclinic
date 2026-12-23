@@ -36,8 +36,8 @@ export function reportEmailProvider(env: NodeJS.ProcessEnv): ReportEmail | undef
 
 export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
   const providers: ReminderProviders = {
-    email: async ({ id }) => { console.info('Simulated email appointment reminder:', id); },
-    sms: async ({ id }) => { console.info('Simulated SMS appointment reminder:', id); },
+    email: async ({ id, kind }) => { console.info('Simulated email delivery:', kind, id); },
+    sms: async ({ id, kind }) => { console.info('Simulated SMS delivery:', kind, id); },
   };
   const email = configuredEmail(env);
   if (email) {
@@ -68,9 +68,9 @@ export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
       throw new Error('Set a valid TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER.');
     }
     const origin = publicMessageOrigin(env);
-    providers.sms = async ({ id, to, body, manage }) => {
+    providers.sms = async ({ id, to, body, kind, manage }) => {
       const form = new URLSearchParams({ From: from, To: to, Body: body + (manage ? '\nManage: ' + manage : '') + '\nReply STOP to opt out.' });
-      if (origin) form.set('StatusCallback', origin + messagePath + '/twilio/status/' + id);
+      if (origin && kind !== 'recall') form.set('StatusCallback', origin + messagePath + '/twilio/status/' + id);
       const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${account}/Messages.json`, {
         method: 'POST',
         headers: { authorization: 'Basic ' + Buffer.from(account + ':' + token).toString('base64') },

@@ -212,7 +212,7 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
             setEmail(e.target.value);
           }} required={emailOptIn} /></label>
         </div>
-        <fieldset className="reminder-options"><legend>Appointment messages</legend>
+        <fieldset className="reminder-options"><legend>Appointment and preventive care messages</legend>
           <p className="muted">Enable only channels the client has agreed to use. SMS numbers must include the country code (e.g. +13125550100).</p>
           <label><input type="checkbox" checked={emailOptIn} onChange={e => setEmailEdit(e.target.checked)} /> Email confirmations and reminders</label>
           <label><input type="checkbox" checked={smsOptIn} onChange={e => setSmsEdit(e.target.checked)} /> SMS confirmations and reminders</label>
@@ -242,7 +242,7 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
         {patient && <label className="billing-check"><input name="remove_photo" type="checkbox" /> Remove existing photo</label>}
         <label>Patient alerts<textarea name="alerts" rows={2} maxLength={500} defaultValue={patient?.alerts} /></label>
         {patient && <fieldset className="reminder-options"><legend>Patient status</legend>
-          <label><input name="deceased" type="checkbox" defaultChecked={patient.deceased} /> Patient is deceased (suppress appointment reminders)</label>
+          <label><input name="deceased" type="checkbox" defaultChecked={patient.deceased} /> Patient is deceased (suppress reminders and recalls)</label>
         </fieldset>}
       </>}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose}>Cancel</button>

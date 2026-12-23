@@ -11,7 +11,7 @@ This Overview screenshot predates the reporting update. For the current dashboar
 - **Clinic Overview & Live Status Board** — At-a-glance daily metrics and a real-time patient board (`Expected` → `Checked in` → `In care` → `Ready to pay` → `Checked out`) backed by PostgreSQL `LISTEN/NOTIFY` and Server-Sent Events (SSE), with drag-and-drop and keyboard lane moves, clinical alerts, and conflict handling.
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
 - **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
-- **Clinical Visit Notes (SOAP)** — Versioned SOAP charting (Subjective, Objective, Assessment, Plan) with patient weight (`kg`), draft saving, and clinician signing that locks finalized notes.
+- **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
 - **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, taxes, and frozen price snapshots; versioned treatment estimates with in-clinic client approval and variance review; visit checkout, receipts, and immutable end-of-day payment reconciliation.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
@@ -31,9 +31,9 @@ Filter visits by doctors or technicians, switch between list and provider-column
 ![Daily appointment schedule view](docs/screenshots/schedule.png)
 
 ### Visit Notes (SOAP)
-Record patient weight and structured SOAP notes, save versioned drafts, and sign to lock the clinical record.
+Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a template or quick text, then review the exam defaults before signing. See the [visit-notes guide](docs/wiki/Visit-Notes.md) for draft recovery and signed addenda.
 
-![SOAP visit notes editor for a patient encounter](docs/screenshots/visit-notes.png)
+![Autosaved SOAP draft with a visit-type template, body-system exam, and quick text](docs/screenshots/visit-notes.png)
 
 ### Checkout & Billing
 Record completed catalog work with frozen fee snapshots, compare against approved treatment estimates, and issue receipts.
@@ -69,7 +69,7 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 
 1. Open **Clients & pets**, add or find a client, and add or update their pet.
 2. Use **Book** on the pet or **Book appointment** on the schedule. Choose an unoccupied clinic-local time.
-3. On the **Status board**, check the patient in, open **Visit notes**, and save or sign a SOAP note.
+3. On the **Status board**, check the patient in and open **Visit notes**. Insert the visit-type template, review the exam checklist, and let the draft autosave or sign it. On the signed note, use **Add addendum** to record a correction.
 4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
 5. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and record a payment already received. The receipt shows the frozen amounts and adjustments.
 6. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
@@ -126,7 +126,7 @@ The integration tests use temporary PostgreSQL databases and start isolated APIs
 
 Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
 
-Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, offline workflows, note addenda, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 
