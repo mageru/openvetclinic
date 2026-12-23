@@ -95,6 +95,27 @@ test('one-step visit actions and clinical alert overrides', { timeout: 45000 }, 
     const rx = { drug: 'Baytril', ingredients: 'enrofloxacin', strength: '20', strength_unit: 'mg/tablet',
       dose: '20', dose_unit: 'mg', route: 'By mouth', frequency: 'Every 24 hours', weight_kg: '4',
       duration_days: 3, quantity: '3', quantity_unit: 'tablets', refills: 0 };
+    await t.test('one-step treatment claims a converted estimate charge and its original stock movement', async () => {
+      const visitPath = path(dog);
+      const treatment = { kind: 'treatment', catalog_item_id: product };
+      await request(visitPath + '/estimates', 201, 'POST', { version: 0, expires_on: today, level: 'standard',
+        lines: [{ item_id: product, optional: false, low_quantity: 1, high_quantity: 1 }] });
+      await request(visitPath + '/estimates/decision', 201, 'POST', { version: 1, status: 'approved', signer: 'Test',
+        signature: 'Test', selected_optional: [], authorized: true });
+      const [converted] = await request(visitPath + '/charges/convert', 201, 'POST', {
+        version: 1, lines: [{ item_id: product, quantity: 1 }],
+      });
+      const { rows: [move] } = await db.query('SELECT id FROM inventory.movement WHERE charge_id=$1', [converted.id]);
+      const onHand = (await stock()).on_hand;
+      await submit(dog, { ...treatment, quantity: 2 }, 409);
+      const linked = await submit(dog, treatment);
+      assert.equal(linked.charge_id, converted.id);
+      assert.deepEqual(linked.stock_summary.map(entry => entry.id), [move.id]);
+      assert.equal((await stock()).on_hand, onHand);
+      const { rows } = await db.query('SELECT source_action FROM billing.charge WHERE appointment_id=$1 AND item_id=$2 AND estimate_version IS NOT NULL',
+        [dog.id, product]);
+      assert.deepEqual(rows, [{ source_action: 'visit_action:' + linked.id }]);
+    });
     const prescribe = (row, values, status, cookie) => submit(row, { kind: 'prescription', prescription: { ...rx, ...values } }, status, cookie);
     await t.test('fix events require write permission and a recent alert for the same patient and code', async () => {
       const event = { alert_code: 'dose_below_minimum', patient_id: dog.patient_id, source: 'prescription', outcome: 'fixed' };

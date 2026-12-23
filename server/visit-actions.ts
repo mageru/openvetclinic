@@ -2,6 +2,7 @@ import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Po
 import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import type { Price } from '../shared/billing.js';
 import { amountText } from '../shared/medication.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { insertCharge, pricing } from './billing.js';
@@ -19,6 +20,20 @@ const action = z.discriminatedUnion('kind', [
     vaccination: vaccination.omit({ appointment_id: true, catalog_item_id: true, administered_on: true }) }),
   common.extend({ kind: z.literal('prescription'), prescription }),
 ]);
+
+async function claimEstimateCharge(db: PoolClient, appointmentId: string, item: string, quantity: number, source: string) {
+  const { rows: [existing] } = await db.query<{ id: string; price: Price; quantity: number }>(`SELECT id,price,quantity
+    FROM billing.charge WHERE (tenant_id,location_id,appointment_id,item_id)=($1,$2,$3,$4)
+      AND excluded_at IS NULL AND estimate_version IS NOT NULL AND source_action IS NULL FOR UPDATE`,
+  [...scope, appointmentId, item]);
+  if (!existing) return;
+  if (existing.quantity !== quantity) {
+    throw new ConflictException(`The converted estimate already charges ${existing.quantity} units. Match that quantity or reconcile the draft charge first.`);
+  }
+  await db.query('UPDATE billing.charge SET source_action=$4 WHERE (tenant_id,location_id,id)=($1,$2,$3)',
+    [...scope, existing.id, source]);
+  return existing;
+}
 
 async function noteTarget(db: PoolClient, user: AuthUser, visitId: string, vaccine: boolean) {
   const { rows: [note] } = await db.query<{ signed_at: string | null; objective: string; plan: string }>(`SELECT signed_at,objective,plan
@@ -115,12 +130,13 @@ export class VisitActionsController {
       }
       if (item) {
         await lockStock(db);
-        const price = await pricing(db, item, 'standard', visit.today);
-        const charge = await insertCharge(db, appointmentId, item, input.quantity, price, null,
-          'visit_action:' + actionId, user.id, visit.today, visit.provider_id, vaccinationId);
+        const source = 'visit_action:' + actionId;
+        const existing = input.kind === 'treatment' ? await claimEstimateCharge(db, appointmentId, item, input.quantity, source) : undefined;
+        const charge = existing ?? await insertCharge(db, appointmentId, item, input.quantity,
+          await pricing(db, item, 'standard', visit.today), null, source, user.id, visit.today, visit.provider_id, vaccinationId);
         chargeId = charge.id;
-        await audit(db, user.id, 'charge.completed', charge.id);
-        if (input.kind === 'treatment') note = `Treatment: ${price.description} × ${input.quantity}.`;
+        if (!existing) await audit(db, user.id, 'charge.completed', charge.id);
+        if (input.kind === 'treatment') note = `Treatment: ${charge.price.description} × ${input.quantity}.`;
       }
       await appendNote(db, user, visit.id, target, note);
       const { rows: stock } = await db.query(`SELECT m.id,m.quantity,l.item_id,l.lot_number
