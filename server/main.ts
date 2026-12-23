@@ -42,7 +42,7 @@ import { OnlineBookingController } from './online-booking.js';
 import { RefillsController } from './refills.js';
 import { PrescriptionsController } from './prescriptions.js';
 import { PublicApiController } from './public-api.js';
-import { RecallRulesController, RecallsController } from './recalls.js';
+import { recallPostcardRoute, RecallRulesController, RecallsController } from './recalls.js';
 import { RegistryController } from './registry.js';
 import { ReminderSettingsController } from './reminder-settings.js';
 import { ReportsController } from './reports.js';
@@ -102,7 +102,8 @@ app.use(async (req: Request, res: Response, next: NextFunction) => {
       res.status(415).json({ message: 'Use a same-origin JSON request.' });
       return;
     }
-    if (!safeMethod && !/^\/api\/v1\/auth\/(login|logout)\/?$/i.test(req.path)) {
+    const exportsPostcards = req.method === 'GET' && req.path.toLowerCase().replace(/\/$/, '') === '/' + prefix + '/' + recallPostcardRoute;
+    if (exportsPostcards || (!safeMethod && !/^\/api\/v1\/auth\/(login|logout)\/?$/i.test(req.path))) {
       try {
         if (await recoveryHoldActive()) {
           res.status(503).json({ message: 'Recovery hold is active. Reconcile delivery and payments before reopening the clinic.' });

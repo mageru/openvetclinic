@@ -209,8 +209,11 @@ test('onboarding completion and backup recovery evidence', { timeout: 90000 }, a
       assert.equal((await call(adminUser.cookie, 'backups/status')).recovery_hold, true);
       await call(adminUser.cookie, 'backups/runs', 503, 'POST');
       await call(reception.cookie, 'onboarding/tours/receptionist-front-desk/reset', 503, 'POST');
+      await call(adminUser.cookie, 'recalls/postcards.csv', 503);
+      await call(adminUser.cookie, 'RECALLS/POSTCARDS.CSV/', 503);
       await db.query('UPDATE ops.recovery_fence SET released_at=clock_timestamp()');
       assert.equal((await call(adminUser.cookie, 'backups/status')).recovery_hold, false);
+      assert.equal((await request(adminUser.cookie, 'recalls/postcards.csv')).status, 200);
     });
 
     await t.test('an idle recovery connection can be disconnected without an uncaught error', async () => {
