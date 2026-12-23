@@ -953,9 +953,9 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   </>;
 }
 
-export function Booking({ clinic, day, patient, user, settings, settingsError, onClose, onSaved }: {
+export function Booking({ clinic, day, patient, user, settings, settingsError, offline, onClose, onSaved }: {
   clinic: Clinic; day: string; patient?: Patient; user: AuthUser; settings?: ClinicSettingsResponse; settingsError?: string;
-  onClose: () => void; onSaved: (date: string) => void;
+  offline: boolean; onClose: () => void; onSaved: (date: string) => void;
 }) {
   const [clients, setClients] = useState<Client[]>([]);
   const [clientId, setClientId] = useState(patient?.client_id ?? '');
@@ -998,6 +998,8 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
   }, [selectedDate]);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (offline) return;
     const form = new FormData(e.currentTarget);
     const resources = resourcePayload(form);
     const data = formValues(e);
@@ -1092,7 +1094,8 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
       <label>Reason for visit<textarea name="reason" rows={3} required maxLength={500} /></label>
       {needsOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="btn primary" disabled={busy || !patientId}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
+        <button className="btn primary" disabled={offline || busy || !patientId}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
+      {offline && <p role="status">Reconnect to book this appointment.</p>}
     </form>
   </Dialog>;
 }

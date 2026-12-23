@@ -200,7 +200,6 @@ function App() {
 
   useEffect(() => {
     if (!offline || !workspaceReady) return;
-    setBooking(undefined); setPasswordModal(false); setSessionsModal(false);
     const expire = () => window.dispatchEvent(new CustomEvent('ovc:session-expired', {
       detail: 'Offline access expired. Reconnect and sign in to continue.',
     }));
@@ -632,12 +631,12 @@ function App() {
           )}
           {!nav.some(([key]) => key === page) && !((appointmentDetail || page === 'chart') && id) && !['reconciliation', 'wall'].includes(page) &&
             <p>Page not found. <a href="#overview">Back to overview</a></p>}
-          {!offline && booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today}
-            user={user} settings={clinicSettings} settingsError={settingsError} patient={booking.patient} onClose={() => setBooking(undefined)}
-            onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}
         </>)}
-        {!offline && passwordModal && <PasswordDialog onClose={() => setPasswordModal(false)} />}
-        {!offline && sessionsModal && <SessionsDialog onClose={() => setSessionsModal(false)} />}
+        {clinic && booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today}
+          user={user} settings={clinicSettings} settingsError={settingsError} patient={booking.patient} offline={offline} onClose={() => setBooking(undefined)}
+          onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}
+        {passwordModal && <PasswordDialog offline={offline} onClose={() => setPasswordModal(false)} />}
+        {sessionsModal && <SessionsDialog offline={offline} onClose={() => setSessionsModal(false)} />}
         {!offline && palette}
       </main>
     </div>
