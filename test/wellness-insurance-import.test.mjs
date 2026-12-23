@@ -177,6 +177,18 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.match(await pdfText(), /Policy number: CORRECT-415/);
     });
 
+    await t.test('chart demographics use current insurance policies instead of legacy text', async () => {
+      const patient = 'patients/' + cat.patient_id;
+      await db.query("UPDATE registry.patient SET insurer='Legacy Insurer',insurance_policy='LEGACY-1' WHERE id=$1", [cat.patient_id]);
+      const policies = await request(patient + '/insurance-policies');
+      const policy = policies.data.find(row => row.policy_number === 'PET-101');
+      assert.ok(policy);
+      const chart = async () => (await request(patient + '/chart')).data.insurance_policies;
+      assert.deepEqual(await chart(), [{ id: policy.id, insurer: policy.insurer, policy_number: 'PET-101' }]);
+      await request(patient + '/insurance-policies/' + policy.id, 'PUT', { ...policy, policy_number: 'FELINE-101' });
+      assert.deepEqual(await chart(), [{ id: policy.id, insurer: policy.insurer, policy_number: 'FELINE-101' }]);
+    });
+
     await t.test('CSV mapping, rejected and duplicate rows, dry run, atomic apply, and safe rerun', async () => {
       const clients = '\uFEFFLegacy ID,Full Name,Email\r\nC-9,"Ada ""AJ"", Jones",ada@example.test\r\n';
       const patients = 'source_id,client_source_id,name,species,birth_date,microchip\nP-9,C-9,Luna,Cat,2020-01-02,CSV-CHIP-9';

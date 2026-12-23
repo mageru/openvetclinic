@@ -29,6 +29,7 @@ type Chart = {
   vaccinations: Vaccination[];
   recalls: Recall[];
   recent_labs: LabOrder[];
+  insurance_policies: { id: string; insurer: string; policy_number: string }[];
 };
 type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'labs' | 'attachments' | 'weights' | 'reminders' | 'identity';
 const sections: Record<ChartSection, string> = {
@@ -174,8 +175,13 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
           ['Birth date', chart.patient.birth_date && formatDay(chart.patient.birth_date)],
           ['Estimated age at entry', chart.patient.estimated_age_months === null ? null : `${chart.patient.estimated_age_months} months`],
           ['Color / markings', chart.patient.markings], ['Microchip', chart.patient.microchip], ['Rabies tag', chart.patient.rabies_tag],
-          ['Insurer', chart.patient.insurer], ['Insurance policy', chart.patient.insurance_policy],
-        ] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not recorded'}</dd></div>)}</dl></section>}
+          ...(chart.insurance_policies.length ? [] : [
+            ['Insurer', chart.patient.insurer], ['Insurance policy', chart.patient.insurance_policy],
+          ]),
+        ] as const).map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value || 'Not recorded'}</dd></div>)}
+        {chart.insurance_policies.length > 0 && <div><dt>Insurance policies</dt>
+          {chart.insurance_policies.map(policy => <dd key={policy.id}>{policy.insurer} · {policy.policy_number}</dd>)}
+        </div>}</dl></section>}
       {editor && <EntryEditor initial={editor} chart={chart} clinic={clinic} user={user} path={path}
         onClose={() => setEditor(undefined)} onSave={kind => {
           setEditor(undefined); setRevision(value => value + 1); drill(kind);

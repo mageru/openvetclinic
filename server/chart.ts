@@ -82,9 +82,12 @@ export class PatientChartController {
       const vaccinations = await listVaccinations(db, patientId);
       const recalls = await listRecalls(db, { patient_id: patientId, status: 'open' });
       const recent_labs = await recentLabOrders(db, patientId);
+      const { rows: insurance_policies } = await db.query<{ id: string; insurer: string; policy_number: string }>(`
+        SELECT id,insurer,policy_number FROM billing.insurance_policy
+        WHERE (tenant_id,location_id,patient_id)=($1,$2,$3) ORDER BY insurer,policy_number,id`, args);
       await audit(db, user.id, 'chart.viewed', patientId);
       const { photo_data_url: _photo, ...demographics } = patient;
-      return { patient: demographics, visits, reminders, entries: summary, weights: history, vaccinations, recalls, recent_labs };
+      return { patient: demographics, visits, reminders, entries: summary, weights: history, vaccinations, recalls, recent_labs, insurance_policies };
     });
   }
 
