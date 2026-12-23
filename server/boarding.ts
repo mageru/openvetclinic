@@ -260,11 +260,12 @@ export class BoardingController {
       const k = found(kennel, 'Kennel');
       if (!k.active) throw new BadRequestException(`Kennel ${k.code} is inactive.`);
 
-      const { rows: [patient] } = await db.query<{ id: string; client_id: string; species: string }>(
-        'SELECT id, client_id, species FROM registry.patient WHERE tenant_id=$1 AND id=$2',
+      const { rows: [patient] } = await db.query<{ id: string; client_id: string; species: string; deceased: boolean }>(
+        'SELECT id, client_id, species, deceased FROM registry.patient WHERE tenant_id=$1 AND id=$2 FOR SHARE',
         [scope[0], input.patient_id],
       );
       const p = found(patient, 'Patient');
+      if (p.deceased) throw new ConflictException('Cannot reserve boarding for a deceased patient.');
       checkSpeciesCompatible(k.code, k.species_allowed, p.species);
 
       if (input.assigned_staff_id) {

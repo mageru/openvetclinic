@@ -2,7 +2,7 @@ import type { PoolClient } from 'pg';
 import { defaultConfirmation, defaultReminder } from '../shared/reminders.js';
 import { scope } from './db.js';
 
-export async function queueReminders(db: PoolClient, appointmentId: string) {
+export async function queueReminders(db: PoolClient, appointmentId: string, locationId = scope[1]) {
   await db.query(`
     INSERT INTO scheduling.reminder (tenant_id, location_id, appointment_id, appointment_start,
       booking_version, message_revision, channel, kind, scheduled_at, next_attempt_at, template)
@@ -32,7 +32,7 @@ export async function queueReminders(db: PoolClient, appointmentId: string) {
     ) channels(channel, eligible)
     WHERE (a.tenant_id, a.location_id, a.id) = ($1, $2, $3)
       AND a.status IN ('booked', 'confirmed') AND a.starts_at > now() AND NOT p.deceased AND eligible
-    ON CONFLICT DO NOTHING`, [...scope, appointmentId, defaultReminder.lead_minutes, defaultReminder.template,
+    ON CONFLICT DO NOTHING`, [scope[0], locationId, appointmentId, defaultReminder.lead_minutes, defaultReminder.template,
     defaultConfirmation.confirmation_template]);
 }
 

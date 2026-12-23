@@ -1,0 +1,211 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+test('client profiles, audited merges, ownership transfers and bereavement', { timeout: 30000 }, async t => {
+  const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
+  const dbName = 'ovc_registry_' + randomUUID().replaceAll('-', '');
+  const admin = new pg.Client({ connectionString: url.href });
+  await admin.connect();
+  let db;
+  let server;
+  try {
+    await admin.query('CREATE DATABASE ' + dbName);
+    url.pathname = '/' + dbName;
+    const port = String(Number(process.env.TEST_PORT ?? '3001') + 13);
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
+      REMINDER_SMTP_URL: '', REMINDER_EMAIL_FROM: '' };
+    execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+    db = new pg.Client({ connectionString: url.href });
+    await db.connect();
+    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let logs = '';
+    server.stdout.on('data', chunk => { logs += chunk; });
+    server.stderr.on('data', chunk => { logs += chunk; });
+    for (let i = 0; !logs.includes('Nest application successfully started') && i < 100 && server.exitCode === null; i++) await delay(50);
+    assert.match(logs, /Nest application successfully started/);
+    const request = (path, cookie, method = 'GET', body) => fetch('http://127.0.0.1:' + port + '/api/v1/' + path, {
+      method, headers: { ...(cookie ? { cookie } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    async function login(name) {
+      const response = await request('auth/login', '', 'POST', { email: name + '@willowcreek.vet', password: 'demo1234' });
+      assert.equal(response.status, 200);
+      return response.headers.get('set-cookie').split(';')[0];
+    }
+    const [writer, kennel] = await Promise.all(['admin', 'sam'].map(login));
+    async function json(path, status = 200, method = 'GET', body, cookie = writer) {
+      const response = await request(path, cookie, method, body);
+      const data = await response.json();
+      assert.equal(response.status, status, path + ': ' + JSON.stringify(data) + (response.status === 500 ? '\n' + logs : ''));
+      return data;
+    }
+    const recipient = await json('clients', 201, 'POST', { name: 'Destination Household' });
+    assert.deepEqual(recipient.household, []);
+    assert.deepEqual(recipient.tags, []);
+    assert.equal(recipient.marketing_consent, false);
+    const source = await json('clients', 201, 'POST', {
+      name: 'Source Household', phone: '+13125550101', email: 'owner@example.test', reminder_email: true,
+      additional_phones: ['(312) 555-0404'], additional_emails: ['alternate@example.test'],
+      addresses: ['531 Main St, Springfield IL'], preferred_contact: 'phone', marketing_consent: true,
+      notes: 'Call first', alerts: 'Payment required at booking', referral_source: 'Clinic referral',
+      referring_clinic: 'Westside Veterinary', referring_vet: 'Dr. Lane', tags: ['VIP', 'Collections', ' vip '],
+      household: [{ name: 'Jordan Household', roles: ['primary', 'authorized_pickup'] },
+        { name: 'Casey Household', email: 'family@example.test', roles: ['authorized_treatment'] }],
+    });
+    const sourcePath = 'clients/' + source.id;
+    const destination = 'clients/' + recipient.id;
+    const clinic = await json('clinic');
+    const futureDay = new Date(Date.parse(clinic.today) + 14 * 86400000).toISOString().slice(0, 10);
+    const booking = { date: futureDay, time: '10:00', provider_id: clinic.doctors[0].id, type_id: 'wellness',
+      reason: 'Registry workflow', override_reason: 'Test scheduling outside published shifts' };
+    const body = (target_id, reason = 'Verified the records with the owner') => ({ target_id, reason });
+
+    await t.test('expanded contacts, household roles, referrals and flags round-trip and are searchable', async () => {
+      assert.deepEqual(source.tags, ['vip', 'collections']);
+      assert.equal(source.household.length, 2);
+      assert.deepEqual(source.household.find(m => m.name.startsWith('Jordan')).roles, ['primary', 'authorized_pickup']);
+      assert.equal(source.preferred_contact, 'phone');
+      assert.equal(source.marketing_consent, true);
+      assert.equal(source.referring_vet, 'Dr. Lane');
+      for (const q of ['555-0404', 'alternate@', 'Jordan Household', 'Collections', 'family@']) {
+        const [row] = await json('clients?q=' + encodeURIComponent(q) + '&tag=VIP');
+        assert.equal(row.id, source.id);
+        assert.deepEqual(row.addresses, source.addresses);
+        assert.equal(row.notes, source.notes);
+        assert.equal(row.alerts, source.alerts);
+        assert.equal(row.referring_clinic, source.referring_clinic);
+      }
+      assert.deepEqual(await json('clients?tag=unknown'), []);
+      await json('clients', 400, 'POST', { name: 'Bad client', additional_emails: ['not-email'] });
+      await json('clients', 400, 'POST', { name: 'Bad household', household: [{ name: 'Nobody', roles: [] }] });
+      await json(sourcePath, 403, 'PUT', source, kennel);
+      const changed = await json(sourcePath, 200, 'PUT', { ...source, marketing_consent: false, household: source.household.slice(0, 1) });
+      assert.equal(changed.marketing_consent, false);
+      assert.equal(changed.household.length, 1);
+      await json(sourcePath, 409, 'PUT', source);
+      const retained = await json(sourcePath, 200, 'PUT', { name: changed.name, phone: changed.phone, email: changed.email, version: changed.version });
+      assert.deepEqual(retained.additional_phones, source.additional_phones);
+    });
+
+    const pet = await json(sourcePath + '/patients', 201, 'POST', { name: 'Merge Patient', species: 'Dog', microchip: 'CL5-300' });
+    const petPath = sourcePath + '/patients/' + pet.id;
+    const survivor = await json(sourcePath + '/patients', 201, 'POST', { name: 'Surviving Patient', species: 'Dog' });
+    const conflicting = await json(sourcePath + '/patients', 201, 'POST', { name: 'Conflicting Patient', species: 'Dog', microchip: 'CL5-400' });
+    const oldVisit = await json('appointments', 201, 'POST', { ...booking, patient_id: pet.id });
+    await json('appointments/' + oldVisit.id + '/status', 200, 'POST',
+      { status: 'checked_in', version: oldVisit.version, acknowledge_future: true });
+    await db.query(`UPDATE scheduling.appointment SET starts_at=now()-interval '2 days', ends_at=now()-interval '2 days'+interval '30 minutes'
+      WHERE id=$1`, [oldVisit.id]);
+    const note = await json('patients/' + pet.id + '/chart/entries', 201, 'POST',
+      { kind: 'alert', title: 'Clinical history', occurred_on: clinic.today, appointment_id: oldVisit.id });
+    const recall = await json('patients/' + pet.id + '/recalls', 201, 'POST', { title: 'Preventive care', due_on: futureDay });
+
+    await t.test('patient merge keeps dependent records and chip and rejects incompatible merges', async () => {
+      await json(petPath + '/merge', 403, 'POST', body(survivor.id), kennel);
+      await json(petPath + '/merge', 400, 'POST', body(pet.id));
+      await json(petPath + '/merge', 404, 'POST', body(randomUUID()));
+      await json(petPath + '/merge', 409, 'POST', body(conflicting.id));
+      await json(petPath + '/merge', 201, 'POST', body(survivor.id));
+      const chart = await json('patients/' + survivor.id + '/chart');
+      assert.equal(chart.patient.microchip, pet.microchip);
+      assert.equal(chart.visits[0].appointment_id, oldVisit.id);
+      assert.equal(chart.entries[0].id, note.id);
+      assert.equal(chart.recalls[0].id, recall.id);
+      await json('patients/' + pet.id + '/chart', 404);
+      await json(petPath + '/merge', 404, 'POST', body(survivor.id));
+    });
+
+    const survivingPath = sourcePath + '/patients/' + survivor.id;
+    const newPath = destination + '/patients/' + survivor.id;
+    const future = await json('appointments', 201, 'POST', { ...booking, patient_id: survivor.id });
+    await t.test('ownership transfer preserves past owners and clinical history, and moves future bookings', async () => {
+      assert.deepEqual(await json(survivingPath + '/history'), { ownership: [], sympathy_cards: [] });
+      await json(survivingPath + '/transfer', 403, 'POST', body(recipient.id), kennel);
+      await json(survivingPath + '/transfer', 400, 'POST', body(source.id));
+      await json(survivingPath + '/transfer', 404, 'POST', body(randomUUID()));
+      const result = await json(survivingPath + '/transfer', 201, 'POST', body(recipient.id));
+      assert.deepEqual(result, { id: survivor.id, client_id: recipient.id, status: 'transferred' });
+      assert.equal((await json('appointments/' + oldVisit.id)).client_id, source.id);
+      assert.equal((await json('appointments/' + future.id)).client_id, recipient.id);
+      assert.equal((await json('appointments/' + future.id + '/reminders'))[0].status, 'suppressed');
+      assert.equal((await json('patients/' + survivor.id + '/chart')).visits[0].appointment_id, oldVisit.id);
+      await json(survivingPath + '/history', 404);
+      const { ownership } = await json(newPath + '/history');
+      assert.equal(ownership[0].from_client_name, source.name);
+      assert.equal(ownership[0].to_client_name, recipient.name);
+    });
+
+    await t.test('deceased workflow cancels upcoming bookings, suppresses jobs and records sympathy', async () => {
+      const contact = await json(destination, 200, 'PUT', { ...recipient, email: 'destination@example.test', reminder_email: true });
+      const pending = await json('appointments', 201, 'POST', { ...booking, patient_id: survivor.id, time: '11:00' });
+      await db.query(`INSERT INTO scheduling.recall_delivery (tenant_id,location_id,recall_id,stage,channel,status)
+        SELECT tenant_id,location_id,id,'first_notice','email','queued' FROM scheduling.patient_recall WHERE id=$1`, [recall.id]);
+      await json(newPath + '/sympathy-cards', 409, 'POST', { method: 'logged', message: 'With sympathy' });
+      const inactive = await json(newPath, 200, 'PUT', { ...survivor, microchip: pet.microchip, status: 'inactive' });
+      assert.equal(inactive.status, 'inactive');
+      await json(newPath, 400, 'PUT', { ...inactive, status: 'deceased', deceased_on: futureDay });
+      const deceased = await json(newPath, 200, 'PUT',
+        { ...inactive, status: 'deceased', deceased_on: clinic.today, deceased_cause: 'Natural causes' });
+      assert.equal(deceased.deceased, true);
+      assert.equal(deceased.deceased_on, clinic.today);
+      assert.equal(deceased.deceased_cause, 'Natural causes');
+      assert.equal((await json('appointments/' + oldVisit.id)).status, 'checked_in');
+      for (const id of [pending.id, future.id]) {
+        assert.equal((await json('appointments/' + id)).status, 'cancelled');
+        assert.equal((await json('appointments/' + id + '/reminders'))[0].status, 'suppressed');
+      }
+      assert.equal((await db.query('SELECT status FROM scheduling.patient_recall WHERE id=$1', [recall.id])).rows[0].status, 'suppressed');
+      assert.equal((await db.query('SELECT status FROM scheduling.recall_delivery WHERE recall_id=$1', [recall.id])).rows[0].status, 'suppressed');
+      await json('appointments', 409, 'POST', { ...booking, patient_id: survivor.id, time: '11:00' });
+      const card = { method: 'logged', message: 'Mailed a handwritten sympathy card' };
+      await json(newPath + '/sympathy-cards', 403, 'POST', card, kennel);
+      await json(newPath + '/sympathy-cards', 400, 'POST', { ...card, message: ' ' });
+      await json(newPath + '/sympathy-cards', 503, 'POST', { ...card, method: 'email' });
+      await json(newPath + '/sympathy-cards', 201, 'POST', card);
+      assert.equal((await json(newPath + '/history')).sympathy_cards[0].message, card.message);
+      assert.equal(contact.reminder_email, true);
+    });
+
+    await t.test('client merge moves patients, household, past appointments and ledger without inheriting consent', async () => {
+      const { id: depositId } = await json(sourcePath + '/deposits', 201, 'POST', { amount_minor: 1200, method: 'cash' });
+      await json(sourcePath + '/merge', 403, 'POST', body(recipient.id), kennel);
+      await json(sourcePath + '/merge', 400, 'POST', body(source.id));
+      await json(sourcePath + '/merge', 201, 'POST', body(recipient.id));
+      assert.deepEqual(await json('clients?q=Source%20Household'), []);
+      const [merged] = await json('clients?tag=vip');
+      assert.equal(merged.id, recipient.id);
+      assert.equal(merged.household[0].name, 'Casey Household');
+      assert.equal(merged.referring_clinic, source.referring_clinic);
+      assert.ok(merged.additional_emails.includes(source.email));
+      assert.equal(merged.marketing_consent, false);
+      assert.ok(merged.patients.some(p => p.id === conflicting.id));
+      assert.equal((await json('appointments/' + oldVisit.id)).client_id, recipient.id);
+      const account = await json(destination + '/account');
+      assert.equal(account.ledger.find(item => item.kind === 'deposit').id, depositId);
+      await assert.rejects(db.query('UPDATE billing.deposit SET amount_minor=100 WHERE id=$1', [depositId]), /Posted records cannot be changed/);
+      const merges = (await db.query(`SELECT m.kind,m.source_id,m.target_id,m.source_snapshot,a.action,a.reason,a.actor_id
+        FROM registry.record_merge m JOIN audit.event a ON a.id=m.audit_id ORDER BY m.kind`)).rows;
+      assert.deepEqual(merges.map(m => [m.action, m.source_id, m.target_id]), [
+        ['client.merged', source.id, recipient.id], ['patient.merged', pet.id, survivor.id],
+      ]);
+      assert.ok(merges.every(m => m.actor_id && m.reason && m.source_snapshot.id === m.source_id));
+      const actions = (await db.query('SELECT action FROM audit.event WHERE subject_id=$1', [survivor.id])).rows.map(row => row.action);
+      for (const action of ['patient.transferred', 'patient.status.inactive', 'patient.bereavement', 'patient.sympathy_card.logged']) {
+        assert.ok(actions.includes(action), action);
+      }
+    });
+  } finally {
+    if (server?.exitCode === null && server.signalCode === null) {
+      server.kill();
+      await once(server, 'exit');
+    }
+    await db?.end();
+    await admin.query('DROP DATABASE IF EXISTS ' + dbName);
+    await admin.end();
+  }
+});

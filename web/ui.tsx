@@ -110,7 +110,9 @@ export function PatientBanner({ id, name, species, status, revision = 0, onChart
       {p && <>
         <p>{patientAge(p)} · {p.sex} / {p.reproductive_status} · Owner: {p.client}</p>
         <p className="identity-weight">{p.latest_weight ? `${Number(p.latest_weight.weight_kg)} kg · ${formatDay(p.latest_weight.date)}` : 'Weight not recorded'}</p>
-        {p.deceased && <p className="patient-alert">Deceased</p>}
+        {p.deceased ? <p className="patient-alert">Deceased{p.deceased_on && ' · ' + formatDay(p.deceased_on)}
+          {p.deceased_cause && ' · ' + p.deceased_cause}</p>
+          : p.status !== 'active' && <p>{p.status === 'inactive' ? 'Inactive' : 'Transferred'}</p>}
         {p.alerts && <p className="patient-alert">Alert: {p.alerts}</p>}
         {!!p.safety.length && <ul className="safety-chips">{p.safety.map(item => <li key={item.id} className={item.kind === 'allergy' || item.kind === 'alert' ? 'critical' : ''}>
           <b>{entryKinds[item.kind]}:</b> {item.title}</li>)}</ul>}

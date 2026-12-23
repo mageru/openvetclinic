@@ -174,6 +174,19 @@ td small, .table-patient small, .pet-row small { display: block; color: var(--mu
 .pet-row { display: flex; align-items: center; gap: 9px; padding: 5px 0; }
 .pet-row .actions { margin-left: auto; }
 .pet-row strong { font-size: 14px; }
+.registry-filters { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; margin-bottom: 16px; }
+.registry-filters .search { width: min(100%, 420px); margin: 0; }
+.registry-client-profile { display: grid; gap: 8px; padding: 0 14px 12px; overflow-wrap: anywhere; }
+.registry-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+.registry-tags .badge[aria-pressed=true] { outline: 2px solid var(--green); }
+.registry-profile-fields { display: grid; gap: 11px; margin-top: 11px; }
+.registry-profile-fields fieldset, .registry-status { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.registry-profile-fields .form-grid { margin: 0; }
+.registry-profile-fields .btn { justify-self: start; }
+.registry-profile-fields legend, .registry-status legend { font-size: 13px; font-weight: 700; }
+.registry-history { display: grid; gap: 15px; overflow-wrap: anywhere; }
+.registry-history section { display: grid; gap: 8px; }
+.registry-action-hint { margin-bottom: 12px; }
 .muted { color: var(--muted); font-size: 13px; }
 label { display: grid; gap: 5px; color: #314b3d; font-size: 13px; font-weight: 660; }
 input, select, textarea { border: 1px solid #ccd9cf; border-radius: 8px; min-height: 44px; color: #1e3327; background: white; padding: 8px 10px; min-width: 0; }

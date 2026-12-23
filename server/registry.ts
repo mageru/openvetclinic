@@ -4,12 +4,15 @@ import { z } from 'zod';
 import { photoDataUrl } from '../shared/clinical.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import { emailField, getClientProfile, householdField, householdSelect, profileColumns, profileFields, saveClientProfile } from './client-profile.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
-import { suppressPatientRecalls } from './recalls.js';
+import { applyBereavement, mergeRecord, patientHistory, recordSympathyCard, transferPatient } from './registry-actions.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const client = z.object({
-  name: required(100), phone: text(40).default(''), email: z.union([z.email().max(254), z.literal('')]).default(''),
+  ...profileFields.shape,
+  household: householdField.optional(),
+  name: required(100), phone: text(40).default(''), email: emailField.default(''),
   reminder_email: z.boolean().optional(), reminder_sms: z.boolean().optional(),
   appointment_contact: z.enum(['any', 'email', 'sms']).optional(),
 }).superRefine((value, context) => {
@@ -21,6 +24,8 @@ const client = z.object({
 const patient = z.object({
   name: required(100), species: required(50), breed: text(80).default(''), sex: text(30).default('Unknown'),
   birth_date: date.nullish(), microchip: text(50).default(''), alerts: text(500).default(''), deceased: z.boolean().optional(),
+  status: z.enum(['active', 'inactive', 'deceased', 'transferred']).optional(),
+  deceased_on: date.nullish(), deceased_cause: text(500).optional(),
   reproductive_status: z.enum(['Unknown', 'Intact', 'Spayed', 'Neutered']).optional(),
   estimated_age_months: z.number().int().min(0).max(2400).nullish(),
   markings: text(160).optional(), rabies_tag: text(50).optional(),
@@ -28,9 +33,10 @@ const patient = z.object({
   photo_data_url: z.string().max(350000).regex(photoDataUrl).nullish(),
 }).refine(p => !p.birth_date || p.estimated_age_months == null, { message: 'Enter a birth date or an estimated age, not both.' });
 const clientUpdate = client.safeExtend({ version: z.int().min(1) });
+const destination = z.object({ target_id: id, reason: required(500) });
 const clientFields = 'id, name, email, phone, reminder_email, reminder_sms, appointment_contact, version';
 const patientDemographics = `id, client_id, name, species, breed, sex, birth_date::text, microchip, alerts, deceased,
-  reproductive_status, estimated_age_months, estimated_age_on::text, markings, rabies_tag`;
+  status, deceased_on::text, deceased_cause, reproductive_status, estimated_age_months, estimated_age_on::text, markings, rabies_tag`;
 export const patientFields = patientDemographics + ', insurer, insurance_policy';
 
 async function ensureSmsAvailable(db: PoolClient, phone: string) {
@@ -42,11 +48,12 @@ async function ensureSmsAvailable(db: PoolClient, phone: string) {
 export class RegistryController {
   @RequirePermission('clients.read')
   @Get()
-  async list(@CurrentUser() user: AuthUser, @Query('q') raw?: string) {
+  async list(@CurrentUser() user: AuthUser, @Query('q') raw?: string, @Query('tag') rawTag?: string) {
     const query = parse(text(100).default(''), raw);
     const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
     const digits = query.replace(/\D/g, '');
     const phone = /^[\d()+ .-]+$/.test(query) ? digits : '';
+    const tag = parse(text(40).default(''), rawTag).toLowerCase();
     if (user.role === 'accounting' && !patientRegistryPermissions.some(permission => user.permissions.includes(permission))) {
       return (await pool.query(`SELECT id, name, email, phone, '[]'::json AS patients
         FROM registry.client WHERE tenant_id=$1 AND (
@@ -55,20 +62,27 @@ export class RegistryController {
     }
     return (await pool.query(`
       SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms, c.appointment_contact, c.version,
+        ${profileColumns.map(key => 'c.' + key).join(',')}, ${householdSelect('c')},
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
           (SELECT ${user.role === 'kennel' ? patientDemographics : patientFields}
            FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
-      FROM registry.client c WHERE c.tenant_id=$1 AND (
+      FROM registry.client c WHERE c.tenant_id=$1 AND ($4='' OR $4=ANY(c.tags)) AND (
         c.name ILIKE $2 OR c.email ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')
+        OR EXISTS (SELECT FROM unnest(c.additional_emails || c.tags) v WHERE v ILIKE $2)
+        OR ($3 <> '' AND EXISTS (SELECT FROM unnest(c.additional_phones) v
+          WHERE regexp_replace(v,'[^0-9]','','g') LIKE '%' || $3 || '%'))
+        OR EXISTS (SELECT FROM registry.household_member h WHERE (h.tenant_id,h.client_id)=(c.tenant_id,c.id)
+          AND (h.name ILIKE $2 OR h.email ILIKE $2
+            OR ($3 <> '' AND regexp_replace(h.phone,'[^0-9]','','g') LIKE '%' || $3 || '%')))
         OR EXISTS (SELECT FROM registry.patient p WHERE p.tenant_id=c.tenant_id AND p.client_id=c.id
           AND (p.name ILIKE $2 OR p.microchip ILIKE $2)))
-      ORDER BY c.name, c.id LIMIT 100`, [tenant, pattern, phone])).rows;
+      ORDER BY c.name, c.id LIMIT 100`, [tenant, pattern, phone, tag])).rows;
   }
 
   @RequirePermission('clients.write')
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
-    const { name, email, phone, reminder_email, reminder_sms, appointment_contact } = parse(client, raw);
+    const { name, email, phone, reminder_email, reminder_sms, appointment_contact, ...profile } = parse(client, raw);
     return transaction(async (db) => {
       const { rows: [row] } = await db.query(`INSERT INTO registry.client
         (tenant_id,name,email,phone,reminder_email,reminder_sms,reminder_email_changed_at,reminder_sms_changed_at,appointment_contact)
@@ -80,14 +94,15 @@ export class RegistryController {
       if (reminder_email !== undefined) await audit(db, user.id, consentAction('email', reminder_email), row.id);
       if (reminder_sms !== undefined) await audit(db, user.id, consentAction('sms', reminder_sms), row.id);
       if (appointment_contact) await audit(db, user.id, 'client.appointment_contact.' + appointment_contact, row.id);
-      return row;
+      await saveClientProfile(db, user.id, row.id, profile);
+      return { ...row, ...await getClientProfile(db, row.id) };
     });
   }
 
   @RequirePermission('clients.write')
   @Put(':clientId')
   update(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Body() raw: unknown) {
-    const { name, email, phone, reminder_email, reminder_sms, appointment_contact, version } = parse(clientUpdate, raw);
+    const { name, email, phone, reminder_email, reminder_sms, appointment_contact, version, ...profile } = parse(clientUpdate, raw);
     const clientId = parse(id, rawId);
     return transaction(async (db) => {
       const { rows: [current] } = await db.query<{ version: number }>(
@@ -129,8 +144,43 @@ export class RegistryController {
         [tenant, row.id, suppressEmail, suppressSms]);
       }
       await audit(db, user.id, 'client.updated', row.id);
-      return row;
+      await saveClientProfile(db, user.id, row.id, profile);
+      return { ...row, ...await getClientProfile(db, row.id) };
     });
+  }
+
+  @RequirePermission('clients.write')
+  @Post(':clientId/merge')
+  mergeClient(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Body() raw: unknown) {
+    const { target_id, reason } = parse(destination, raw);
+    return mergeRecord(user.id, 'client', parse(id, rawId).toLowerCase(), target_id.toLowerCase(), reason);
+  }
+
+  @RequirePermission('clients.write')
+  @Post(':clientId/patients/:patientId/merge')
+  mergePatient(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Param('patientId') patientId: string, @Body() raw: unknown) {
+    const { target_id, reason } = parse(destination, raw);
+    return mergeRecord(user.id, 'patient', parse(id, patientId).toLowerCase(), target_id.toLowerCase(), reason, parse(id, rawId).toLowerCase());
+  }
+
+  @RequirePermission('clients.write')
+  @Post(':clientId/patients/:patientId/transfer')
+  transfer(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Param('patientId') patientId: string, @Body() raw: unknown) {
+    const { target_id, reason } = parse(destination, raw);
+    return transferPatient(user.id, parse(id, rawId).toLowerCase(), parse(id, patientId), target_id.toLowerCase(), reason);
+  }
+
+  @RequirePermission('clients.write')
+  @Get(':clientId/patients/:patientId/history')
+  history(@Param('clientId') rawId: string, @Param('patientId') patientId: string) {
+    return transaction(db => patientHistory(db, parse(id, rawId), parse(id, patientId)));
+  }
+
+  @RequirePermission('clients.write')
+  @Post(':clientId/patients/:patientId/sympathy-cards')
+  sympathyCard(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Param('patientId') patientId: string, @Body() raw: unknown) {
+    const { method, message } = parse(z.object({ method: z.enum(['logged', 'email']), message: required(1500) }), raw);
+    return recordSympathyCard(user.id, parse(id, rawId), parse(id, patientId), method, message);
   }
 
   @RequirePermission('clients.write')
@@ -147,43 +197,57 @@ export class RegistryController {
 
   private writePatient(actorId: string, rawId: string, raw: unknown, patientId?: string) {
     const p = parse(patient, raw);
-    const values = [tenant, parse(id, rawId), p.name, p.species, p.breed, p.sex, p.birth_date, p.microchip, p.alerts, p.deceased,
-      p.reproductive_status, p.estimated_age_months, p.markings, p.rabies_tag, p.insurer, p.insurance_policy, p.photo_data_url];
+    const ownerId = parse(id, rawId);
     return transaction(async (db) => {
       const { rows: [location] } = await db.query<{ today: string }>(
         'SELECT (now() AT TIME ZONE time_zone)::date::text AS today FROM identity.location WHERE tenant_id=$1 AND id=$2', scope,
       );
       const { today } = found(location, 'Clinic location');
       if (p.birth_date && p.birth_date > today) throw new BadRequestException('Birth date must not be in the future.');
+      if (p.deceased_on && p.deceased_on > today) throw new BadRequestException('Date of death must not be in the future.');
+      const current = patientId ? found((await db.query<{ status: string; deceased_on: string | null; deceased_cause: string }>(`
+        SELECT status,deceased_on::text,deceased_cause FROM registry.patient WHERE (tenant_id,client_id,id)=($1,$2,$3) FOR UPDATE`,
+      [tenant, ownerId, patientId])).rows[0], 'Patient') : undefined;
+      const status = p.deceased === true ? 'deceased' : p.status ??
+        (p.deceased === false && current?.status === 'deceased' ? 'active' : current?.status ?? 'active');
+      if (status !== 'deceased' && (p.deceased_on || p.deceased_cause)) {
+        throw new BadRequestException('Record a date and cause of death only for a deceased patient.');
+      }
+      const deathDate = status === 'deceased' ? (p.deceased_on ?? current?.deceased_on ?? today) : null;
+      const deathCause = status === 'deceased' ? (p.deceased_cause ?? current?.deceased_cause ?? '') : '';
+      if (deathDate && p.birth_date && deathDate < p.birth_date) throw new BadRequestException('Date of death must not precede the birth date.');
+      const values = [tenant, ownerId, p.name, p.species, p.breed, p.sex, p.birth_date, p.microchip, p.alerts, status,
+        p.reproductive_status, p.estimated_age_months, p.markings, p.rabies_tag, p.insurer, p.insurance_policy, p.photo_data_url,
+        deathDate, deathCause, today];
       const { rows: [result] } = patientId
         ? await db.query(`UPDATE registry.patient SET name=$3,species=$4,breed=$5,sex=$6,birth_date=$7::date,microchip=$8,alerts=$9,
-              deceased=COALESCE($10,deceased),reproductive_status=COALESCE($11,reproductive_status),
-              estimated_age_months=CASE WHEN $7 IS NOT NULL OR $18 THEN $12::integer ELSE estimated_age_months END,
-              estimated_age_on=CASE WHEN $7 IS NOT NULL OR ($18 AND $12 IS NULL) THEN NULL
-                WHEN $18 AND $12 IS DISTINCT FROM estimated_age_months THEN $21::date ELSE estimated_age_on END,
+              status=$10,deceased=($10='deceased'),deceased_on=$18,deceased_cause=$19,
+              reproductive_status=COALESCE($11,reproductive_status),
+              estimated_age_months=CASE WHEN $7 IS NOT NULL OR $21 THEN $12::integer ELSE estimated_age_months END,
+              estimated_age_on=CASE WHEN $7 IS NOT NULL OR ($21 AND $12 IS NULL) THEN NULL
+                WHEN $21 AND $12 IS DISTINCT FROM estimated_age_months THEN $20::date ELSE estimated_age_on END,
               markings=COALESCE($13,markings),rabies_tag=COALESCE($14,rabies_tag),insurer=COALESCE($15,insurer),
-              insurance_policy=COALESCE($16,insurance_policy),photo_data_url=CASE WHEN $19 THEN $17 ELSE photo_data_url END
-            WHERE tenant_id=$1 AND client_id=$2 AND id=$20 RETURNING ${patientFields}`,
-          [...values, p.estimated_age_months !== undefined, p.photo_data_url !== undefined, patientId, today])
+              insurance_policy=COALESCE($16,insurance_policy),photo_data_url=CASE WHEN $22 THEN $17 ELSE photo_data_url END
+            WHERE tenant_id=$1 AND client_id=$2 AND id=$23 RETURNING ${patientFields}`,
+          [...values, p.estimated_age_months !== undefined, p.photo_data_url !== undefined, patientId])
         : await db.query(`INSERT INTO registry.patient (tenant_id,client_id,name,species,breed,sex,birth_date,microchip,alerts,deceased,
-              reproductive_status,estimated_age_months,estimated_age_on,markings,rabies_tag,insurer,insurance_policy,photo_data_url)
-            SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,COALESCE($10,false),COALESCE($11,'Unknown'),$12::integer,
-              CASE WHEN $12 IS NOT NULL THEN $18::date END,COALESCE($13,''),COALESCE($14,''),COALESCE($15,''),COALESCE($16,''),$17
+              reproductive_status,estimated_age_months,estimated_age_on,markings,rabies_tag,insurer,insurance_policy,photo_data_url,
+              status,deceased_on,deceased_cause)
+            SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,($10='deceased'),COALESCE($11,'Unknown'),$12::integer,
+              CASE WHEN $12 IS NOT NULL THEN $20::date END,COALESCE($13,''),COALESCE($14,''),COALESCE($15,''),COALESCE($16,''),$17,
+              $10,$18,$19
             FROM registry.client WHERE tenant_id=$1 AND id=$2
-            RETURNING ${patientFields}`, [...values, today]);
+            RETURNING ${patientFields}`, values);
       const row = found(result, patientId ? 'Patient' : 'Client');
-      if (row.deceased && patientId) {
-        await db.query(`UPDATE scheduling.reminder r SET status='suppressed', last_error='Patient marked deceased'
-          FROM scheduling.appointment a WHERE (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
-            AND a.tenant_id=$1 AND a.patient_id=$2 AND r.status IN ('queued','sending')`, [tenant, patientId]);
-        await suppressPatientRecalls(db, patientId);
-      }
+      if (row.deceased && current?.status !== 'deceased') await applyBereavement(db, actorId, row.id);
+      if (status !== (current?.status ?? 'active')) await audit(db, actorId, 'patient.status.' + status, row.id);
       await audit(db, actorId, patientId ? 'patient.updated' : 'patient.created', row.id);
       return row;
-    }).catch((error: { constraint?: string }) => {
+    }).catch((error: { constraint?: string; code?: string }) => {
       if (error.constraint === 'unique_patient_microchip') {
         throw new ConflictException('This microchip is already registered to another patient. Verify the number before saving.');
       }
+      if (error.code === '40P01') throw new ConflictException('Patient activity changed during the update. Refresh and try again.');
       throw error;
     });
   }
