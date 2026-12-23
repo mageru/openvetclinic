@@ -295,7 +295,7 @@ function App() {
         {clinic && <>
           {page === 'overview' && <Overview clinic={clinic} user={user} rows={rows} revision={revision} book={() => setBooking({})} onChange={refresh} />}
           {page === 'schedule' && (can(user, 'appointments.read')
-            ? <Schedule clinic={clinic} user={user} rows={rows} day={day || clinic.today} setDay={setDay} book={() => setBooking({})} onChange={refresh} />
+            ? <Schedule clinic={clinic} user={user} rows={rows} day={day || clinic.today} setDay={setDay} book={() => setBooking({})} onChange={refresh} section={id} />
             : <AccessDenied />)}
           {page === 'board' && (can(user, 'appointments.read')
             ? <Board clinic={clinic} user={user} rows={rows} onChange={refresh} connection={connection}
@@ -314,7 +314,7 @@ function App() {
           {page === 'inpatient' && (can(user, 'clinical.read')
             ? <InpatientScreen clinic={clinic} user={user} id={id} revision={revision} onChange={refresh} /> : <AccessDenied />)}
           {page === 'clients' && (can(user, 'clients.read')
-            ? <Registry user={user} book={patient => setBooking({ patient })} />
+            ? <Registry clinic={clinic} user={user} book={patient => setBooking({ patient })} />
             : <AccessDenied />)}
           {page === 'chart' && id && (can(user, 'clinical.read')
             ? <ChartScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}

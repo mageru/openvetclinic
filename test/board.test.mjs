@@ -115,3 +115,35 @@ test('board renders drag handles and keyboard Move controls only for movable car
     await vite.close();
   }
 });
+
+test('schedule and board show series and procedure details without granting read-only staff cancellation access', async () => {
+  const vite = await createServer({
+    configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false },
+  });
+  try {
+    const { AppointmentTable, Board } = await vite.ssrLoadModule('/web/schedule.tsx');
+    const clinic = { today: '2026-12-22', time_zone: 'America/Chicago' };
+    const rows = [{
+      id: 'appointment', client: 'Olivia Bennett', provider: 'Dr. Maya Chen', patient: 'Maple', type: 'Dental',
+      species: 'Dog', starts_at: '2026-12-22T16:00:00Z', status: 'booked', local_date: clinic.today,
+      series_id: 'series', occurrence_index: 2, drop_off_at: '2026-12-22T14:30:00Z',
+      pick_up_at: '2026-12-22T20:00:00Z', fasting_hours: 9, pre_op_instructions: 'Bring medications',
+    }];
+    for (const View of [AppointmentTable, Board]) {
+      const props = { rows, clinic, onChange() {} };
+      const markup = renderToStaticMarkup(createElement(View, props));
+      assert.match(markup, /title="Occurrence 2">Series/);
+      assert.match(markup, /Drop-off 8:30 AM · Pick-up 2:00 PM/);
+      assert.match(markup, /Fasting: 9 hours/);
+      assert.match(markup, /Pre-op: Bring medications/);
+      assert.match(markup, /Cancel remaining series/);
+      const readOnly = renderToStaticMarkup(createElement(View, { ...props, user: { permissions: ['appointments.read'] } }));
+      assert.match(readOnly, /title="Occurrence 2">Series/);
+      assert.doesNotMatch(readOnly, /Cancel remaining series/);
+      const empty = renderToStaticMarkup(createElement(View, { ...props, rows: [] }));
+      assert.doesNotMatch(empty, /Drop-off|Cancel remaining series/);
+    }
+  } finally {
+    await vite.close();
+  }
+});

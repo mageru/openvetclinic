@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
-import { api, ApiError, can, errorText, formatDay, formatTime, labels } from './api.js';
-import type { Appointment, AuthUser, Client, Clinic, Patient, RosterResponse, StaffShift, Status } from './api.js';
+import { api, ApiError, can, errorText, formatDay, formatTime, labels, seriesApi } from './api.js';
+import type { Appointment, AuthUser, BookingInput, Client, Clinic, Patient, ProcedureInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
+import { AttendanceWorkspace } from './attendance.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
 import { ReminderHistory } from './reminders.js';
+import { EmergencyTriage, TriageBoardSummary, Waitlist } from './schedule-operations.js';
 import { Alert, Badge, Dialog, Empty, Icon, PetIcon, RoleBadge, formValues } from './ui.js';
 
 const locationLabel: Partial<Record<Status, string>> = {
@@ -23,6 +25,39 @@ function shiftSummaryFor(shifts: StaffShift[], staffId: string): string {
   return parts.join(' · ');
 }
 
+function AppointmentDetails({ appointment: a, clinic }: { appointment: Appointment; clinic: Clinic }) {
+  const window = [
+    a.drop_off_at && 'Drop-off ' + formatTime(a.drop_off_at, clinic),
+    a.pick_up_at && 'Pick-up ' + formatTime(a.pick_up_at, clinic),
+  ].filter(Boolean).join(' · ');
+  return <>
+    {a.series_id && <span className="badge" title={a.occurrence_index ? 'Occurrence ' + a.occurrence_index : undefined}>Series</span>}
+    {window && <small>{window}</small>}
+    {a.fasting_hours != null && <small>Fasting: {a.fasting_hours} hours</small>}
+    {a.pre_op_instructions && <small className="procedure-summary" title={a.pre_op_instructions}>Pre-op: {a.pre_op_instructions}</small>}
+  </>;
+}
+
+function ProcedureFields({ appointment }: { appointment?: Appointment }) {
+  return <fieldset className="workflow-fields">
+    <legend>Procedure details</legend>
+    <div className="form-grid">
+      <label>Drop-off time<input type="time" name="drop_off_time" defaultValue={appointment?.local_drop_off_time ?? ''} /></label>
+      <label>Pick-up time<input type="time" name="pick_up_time" defaultValue={appointment?.local_pick_up_time ?? ''} /></label>
+      <label>Fasting hours<input type="number" name="fasting_hours" min={1} max={72} defaultValue={appointment?.fasting_hours ?? ''} /></label>
+    </div>
+    <label>Pre-op instructions<textarea name="pre_op_instructions" maxLength={2000} rows={3}
+      defaultValue={appointment?.pre_op_instructions ?? ''} /></label>
+  </fieldset>;
+}
+
+function procedurePayload(data: Record<string, string>): ProcedureInput {
+  return {
+    drop_off_time: data.drop_off_time || null, pick_up_time: data.pick_up_time || null,
+    fasting_hours: data.fasting_hours ? Number(data.fasting_hours) : null, pre_op_instructions: data.pre_op_instructions,
+  };
+}
+
 export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
 }) {
@@ -38,6 +73,7 @@ export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }
         <strong className="type-title"><i className="type-dot" style={{ background: a.type_color || 'var(--green)' }} />{a.type}</strong>
         <small>{a.provider}{a.technician ? ` + ${a.technician} (Tech)` : ''}</small>
         {a.needs_scheduling_review && <small className="review-flag">Needs review: {a.scheduling_review_note || 'Staff shift changed'}</small>}
+        <AppointmentDetails appointment={a} clinic={clinic} />
       </td>
       <td><Badge status={a.status} />
         {can(user, 'appointments.read') && <button className="btn compact link-btn" onClick={() => setReminder(a)}>
@@ -49,21 +85,27 @@ export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }
     timeZone={clinic.time_zone} onClose={() => setReminder(undefined)} />}</>;
 }
 
-export function Schedule({ rows, clinic, user, day, setDay, book, onChange }: {
+const scheduleSections = [
+  ['appointments', 'Appointments'], ['waitlist', 'Waitlist'], ['triage', 'Emergency triage'], ['attendance', 'Attendance & No-shows'],
+] as const;
+
+export function Schedule({ rows, clinic, user, day, setDay, book, onChange, section }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; day: string; setDay: (date: string) => void; book: () => void; onChange: () => void;
+  section?: string;
 }) {
+  const activeSection = scheduleSections.find(([key]) => key === section)?.[0] ?? 'appointments';
   const [view, setView] = useState<'list' | 'columns'>('list');
   const [roleFilter, setRoleFilter] = useState<'all' | 'veterinarian' | 'technician'>('all');
   const [dayShifts, setDayShifts] = useState<StaffShift[]>([]);
 
   useEffect(() => {
-    if (!can(user, 'schedules.read')) return;
+    if (activeSection !== 'appointments' || !can(user, 'schedules.read')) return;
     let active = true;
     api<RosterResponse>(`staff-shifts?start=${day}&end=${day}`).then(res => {
       if (active) setDayShifts(res.shifts);
     }).catch(() => {});
     return () => { active = false; };
-  }, [day, rows.length, user]);
+  }, [activeSection, day, rows.length, user]);
 
   function shift(offset: number) {
     const date = new Date(day);
@@ -91,6 +133,13 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange }: {
         {can(user, 'appointments.book') && <button className="btn primary" onClick={book}><Icon name="plus" /> Book appointment</button>}
       </div></header>
 
+    <nav className="chart-sections" aria-label="Schedule sections">{scheduleSections.map(([key, label]) =>
+      <a key={key} className="btn" href={key === 'appointments' ? '#schedule' : '#schedule/' + key}
+        aria-current={activeSection === key ? 'page' : undefined}>{label}</a>)}</nav>
+    {activeSection === 'waitlist' && <Waitlist clinic={clinic} user={user} onChange={onChange} />}
+    {activeSection === 'triage' && <EmergencyTriage clinic={clinic} user={user} />}
+    {activeSection === 'attendance' && <AttendanceWorkspace clinic={clinic} user={user} />}
+    {activeSection === 'appointments' && <>
     {flaggedCount > 0 && (
       <p className="reconnecting" role="status">
         {flaggedCount} appointment{flaggedCount === 1 ? '' : 's'} on this day need scheduling review due to a staff shift or leave change.
@@ -153,6 +202,7 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange }: {
                       {a.provider_id === member.id && a.technician && <small>Tech: {a.technician}</small>}
                       {a.needs_scheduling_review && <p className="review-flag">Needs review: {a.scheduling_review_note}</p>}
                       <p className="board-status"><Badge status={a.status} /></p>
+                      <AppointmentDetails appointment={a} clinic={clinic} />
                       <AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={setDay} />
                     </article>
                   ))
@@ -163,6 +213,7 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange }: {
         </div>
       )}
     </section>
+    </>}
   </>;
 }
 
@@ -380,6 +431,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
         : 'Track arrivals, visits and checkout across the clinic today.'}</p></div>
       <div className="inpatient-actions"><span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span>
         <a className="btn" href="#wall">Wall TV view</a></div></header>
+    <TriageBoardSummary />
     <p className="sr-only" aria-live="polite">{announcement}</p>
     <Alert error={moveError} />
     {pending && <p role="status">Loading status board…</p>}
@@ -420,6 +472,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
             <p>{a.type} · {formatTime(a.starts_at, clinic)}</p>
             <small>{a.provider}{a.technician ? ` · Tech: ${a.technician}` : ''}</small>
             <p className="board-status"><Badge status={a.status} /></p>
+            <AppointmentDetails appointment={a} clinic={clinic} />
             {locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
             {moving && <small role="status">Moving…</small>}
             <AppointmentActions appointment={a} clinic={clinic} user={user} disabled={moving}
@@ -460,8 +513,10 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [cancel, setCancel] = useState(false);
+  const [cancelSeries, setCancelSeries] = useState(false);
+  const [seriesNotice, setSeriesNotice] = useState('');
   const [early, setEarly] = useState(false);
-  const [reschedule, setReschedule] = useState<Pick<Appointment, 'version' | 'local_date' | 'local_time' | 'provider_id' | 'provider_role' | 'technician_id' | 'requires_technician'>>();
+  const [reschedule, setReschedule] = useState<Appointment>();
   const [needsOverride, setNeedsOverride] = useState(false);
   const canBook = can(user, 'appointments.book');
   const canStatus = can(user, 'appointments.status');
@@ -499,6 +554,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         technician_id: data.technician_id || null,
         override_reason: data.override_reason || undefined,
         version: reschedule.version,
+        ...(reschedule.is_procedure ? procedurePayload(data) : {}),
       });
       setReschedule(undefined); setNeedsOverride(false); onRescheduled?.(data.date); onChange();
     } catch (e) {
@@ -516,15 +572,29 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
 
+  async function cancelRemaining(event: FormEvent<HTMLFormElement>) {
+    const { reason } = formValues(event);
+    if (!a.series_id) return;
+    setBusy(true); setError('');
+    try {
+      const result = await seriesApi.cancel(a.series_id, reason);
+      setCancelSeries(false);
+      setSeriesNotice(result.cancelled_count ? 'Remaining series appointments cancelled.' : 'No remaining appointments to cancel.');
+      onChange();
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+
   function closeDialog(close: () => void) {
     if (!busy) { close(); setError(''); setNeedsOverride(false); }
   }
   const eligibleProviders = reschedule?.provider_role === 'technician' ? clinic.technicians : clinic.doctors;
+  const canCancelSeries = canBook && !!a.series_id && (a.status === 'booked' || a.status === 'confirmed');
 
   const hasAnyAction = (a.has_visit && (canVisit || canVisitTasks)) || canEstimate
     || ((a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling)
     || (!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed'))
     || (!primaryAction && canBook && a.needs_scheduling_review)
+    || canCancelSeries
     || available.length > 0;
   return <>
     <div className="actions appointment-actions">
@@ -537,6 +607,9 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         <button className="btn compact" onClick={() => { setError(''); setNeedsOverride(false); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
       {!primaryAction && canBook && a.needs_scheduling_review &&
         <button className="btn compact soft" disabled={busy} onClick={() => void resolveReview()}>Dismiss review</button>}
+      {canCancelSeries && <button className="btn compact" disabled={isDisabled} onClick={() => {
+        setError(''); setSeriesNotice(''); setCancelSeries(true);
+      }}>Cancel remaining series<span className="sr-only"> for {a.patient}</span></button>}
       {available.length > 0 && (primaryAction
         ? <>
           <button className="btn compact soft" disabled={isDisabled} onClick={() => update(available[0][0])}>{available[0][1]}</button>
@@ -551,7 +624,18 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
           <option value="">Change status</option>{available.map(([status, label]) => <option key={status} value={status}>{label}</option>)}</select>)}
       {!hasAnyAction && <small>—</small>}
     </div>
-    {!cancel && !early && !reschedule && <Alert error={error} />}
+    {!cancel && !early && !reschedule && !cancelSeries && <Alert error={error} />}
+    {seriesNotice && <small role="status">{seriesNotice}</small>}
+    {cancelSeries && <Dialog title="Cancel remaining series?" hint="Only future booked or confirmed visits in this series will be cancelled."
+      onClose={() => closeDialog(() => setCancelSeries(false))}>
+      <form onSubmit={cancelRemaining}>
+        <label>Cancellation reason (optional)<textarea name="reason" maxLength={500} rows={2} /></label>
+        <Alert error={error} /><div className="dialog-actions">
+          <button className="btn" type="button" disabled={busy} onClick={() => closeDialog(() => setCancelSeries(false))}>Keep series</button>
+          <button className="btn primary" disabled={busy}>Cancel remaining series</button>
+        </div>
+      </form>
+    </Dialog>}
     {early && <Dialog title={'Check in ' + a.patient + ' early?'}
       hint={'This appointment is scheduled for ' + formatDay(a.local_date) + '. Confirm only if the patient is here now.'}
       onClose={() => closeDialog(() => setEarly(false))}>
@@ -583,6 +667,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
           </label>
         )}
       </div>
+      {reschedule.is_procedure && <ProcedureFields appointment={reschedule} />}
       {needsOverride && (
         <label>Shift override reason (audited)
           <input name="override_reason" maxLength={300} placeholder="Explain why booking outside scheduled shift" />
@@ -617,6 +702,9 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState(patient?.name ?? '');
+  const [recurring, setRecurring] = useState(false);
+  const [frequency, setFrequency] = useState<SeriesFrequency>('weekly');
+  const [occurrences, setOccurrences] = useState('4');
 
   const selectedType = clinic.types.find(t => t.id === typeId);
   const isTechLead = selectedType?.provider_role === 'technician';
@@ -644,7 +732,7 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
     const data = formValues(e);
     setBusy(true); setError('');
     try {
-      await api('appointments', 'POST', {
+      const booking: BookingInput = {
         patient_id: patientId,
         provider_id: providerId,
         technician_id: !isTechLead && technicianId ? technicianId : null,
@@ -653,7 +741,10 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
         time: data.time,
         reason: data.reason,
         override_reason: data.override_reason || undefined,
-      });
+        ...(selectedType?.is_procedure ? procedurePayload(data) : {}),
+      };
+      if (recurring) await seriesApi.create({ ...booking, frequency, occurrences: Number(occurrences) });
+      else await api('appointments', 'POST', booking);
       onSaved(data.date);
     } catch (e) {
       const msg = errorText(e);
@@ -705,6 +796,18 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
         <label>Date<input name="date" type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)} required /></label>
         <label>Start time ({clinic.time_zone.split('/').at(-1)?.replaceAll('_', ' ')})<input name="time" type="time" required /></label>
       </div>
+      <fieldset className="workflow-fields">
+        <legend>Repeat visits</legend>
+        <label className="workflow-checkbox"><input type="checkbox" checked={recurring} onChange={e => setRecurring(e.target.checked)} /> Recurring series</label>
+        {recurring && <div className="form-grid">
+          <label>Frequency<select value={frequency} onChange={e => setFrequency(e.target.value as SeriesFrequency)}>
+            <option value="daily">Daily</option><option value="weekly">Weekly</option>
+            <option value="biweekly">Every two weeks</option><option value="monthly">Monthly</option>
+          </select></label>
+          <label>Occurrences<input type="number" value={occurrences} onChange={e => setOccurrences(e.target.value)} min={2} max={52} required /></label>
+        </div>}
+      </fieldset>
+      {selectedType?.is_procedure && <ProcedureFields key={selectedType.id} />}
       <label>Reason for visit<textarea name="reason" rows={3} required maxLength={500} /></label>
       {needsOverride && (
         <label>Shift override reason (audited)
@@ -712,7 +815,7 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
         </label>
       )}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="btn primary" disabled={busy || !patientId}>{busy ? 'Booking…' : 'Book appointment'}</button></div>
+        <button className="btn primary" disabled={busy || !patientId}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
     </form>
   </Dialog>;
 }

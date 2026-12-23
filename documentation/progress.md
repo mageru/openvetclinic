@@ -52,14 +52,14 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | AP-3 | Provider booking with one or more pets | Partial | `server/scheduling.ts`, `web/schedule.tsx`: one patient and linked owner per booking; no multi-pet booking. |
 | AP-4 | Reschedule/resize and enforce availability | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds shift checks and audited overrides to form rescheduling; resize, rooms, equipment and closures remain. |
 | AP-5 | Full appointment status lifecycle | Done | `server/scheduling.ts`, `server/visits.ts`, `web/schedule.tsx`, `test/workflow.test.mjs`: statuses, transition checks, cancellation reason and checkout. |
-| AP-6 | Recurring appointments | Missing | `server/scheduling.ts` books one slot per request; no recurrence model. |
-| AP-7 | Waitlist and earlier-slot SMS offers | Missing | No waitlist in `server/scheduling.ts`; the worker sends booked-visit reminders only. |
-| AP-8 | Procedure drop-off, pickup and pre-op messages | Missing | `server/scheduling.ts` has one start/end window and no procedure-specific workflow. |
+| AP-6 | Recurring appointments | Done | `web/schedule.tsx`, `server/scheduling.ts`, `test/scheduling-workflows.test.mjs`: book recurring visits atomically and cancel remaining future bookings. |
+| AP-7 | Waitlist and earlier-slot SMS offers | Done | `web/schedule-operations.tsx`, `server/waitlist-offers.ts`, `test/scheduling-workflows.test.mjs`: send consent-aware SMS/email offers manually or after a cancellation; staff can record acceptance or decline. |
+| AP-8 | Procedure drop-off, pickup and pre-op messages | Done | `web/schedule.tsx`, `web/reminders.tsx`, `server/reminders.ts`, `test/scheduling-workflows.test.mjs`: procedure windows and automatic pre-op and fasting messages using configurable templates. |
 | AP-9 | Rule-driven online client booking | Missing | Booking is staff-only in `server/scheduling.ts` and `web/app.tsx`. |
 | AP-10 | Automated confirmation/reminder and scoped action links | Done | `server/reminders.ts`, `server/appointment-messages.ts`, `test/workflow.test.mjs`: queues configurable confirmations and reminders; signed client actions expire and are invalidated after rescheduling or cancellation. |
-| AP-11 | Walk-in emergency triage queue | Missing | `web/schedule.tsx` has appointment statuses, not a priority triage queue. |
+| AP-11 | Walk-in emergency triage queue | Done | `web/schedule-operations.tsx`, `server/triage.ts`, `test/scheduling-workflows.test.mjs`: walk-in registration, priority queue, re-triage, and treatment outcomes. |
 | AP-12 | Telemedicine appointment and video link | Missing | No video link model or telemedicine workflow in `server/scheduling.ts`. |
-| AP-13 | Client no-show/late-cancel tracking and fee | Partial | `server/scheduling.ts` records no-show and cancellation; no client history, late-window rule or fee. |
+| AP-13 | Client no-show/late-cancel tracking and fee | Done | `web/attendance.tsx`, `web/client-profile.tsx`, `server/attendance.ts`, `test/scheduling-workflows.test.mjs`: configurable late window, client history, optional fee assessments, and waivers. |
 
 ### 4.4 Staff scheduling
 

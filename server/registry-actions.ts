@@ -12,12 +12,14 @@ import { found } from './validation.js';
 const clientLinks = [
   'registry.patient', 'boarding.reservation', 'inpatient.admission',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note',
+  'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
 ];
 const patientLinks = [
   'scheduling.appointment', 'boarding.reservation', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
   'inpatient.admission', 'clinical.lab_order', 'clinical.lab_result', 'clinical.attachment',
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
   'registry.ownership_event', 'registry.sympathy_card',
+  'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
 ];
 type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string;
   phone: string; email: string; additional_phones: string[]; additional_emails: string[]; addresses: string[];

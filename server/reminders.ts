@@ -1,5 +1,5 @@
 import type { PoolClient } from 'pg';
-import { defaultConfirmation, defaultReminder } from '../shared/reminders.js';
+import { defaultConfirmation, defaultProcedureReminders, defaultReminder } from '../shared/reminders.js';
 import { scope } from './db.js';
 
 export async function queueReminders(db: PoolClient, appointmentId: string, locationId = scope[1]) {
@@ -12,6 +12,7 @@ export async function queueReminders(db: PoolClient, appointmentId: string, loca
     JOIN identity.location l ON (l.tenant_id, l.id) = (a.tenant_id, a.location_id)
     JOIN registry.client c ON (c.tenant_id, c.id) = (a.tenant_id, a.client_id)
     JOIN registry.patient p ON (p.tenant_id, p.id) = (a.tenant_id, a.patient_id)
+    JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(a.tenant_id,a.type_id)
     LEFT JOIN scheduling.reminder_rule r ON (r.tenant_id, r.location_id, r.type_id) = (a.tenant_id, a.location_id, a.type_id)
     CROSS JOIN LATERAL (VALUES
       ('confirmation', COALESCE(r.confirmation_email,false), COALESCE(r.confirmation_sms,false),
@@ -20,7 +21,15 @@ export async function queueReminders(db: PoolClient, appointmentId: string, loca
       ('reminder', COALESCE(r.email,true), COALESCE(r.sms,true),
         GREATEST(now(), LEAST(a.starts_at - interval '1 second',
       ((a.starts_at AT TIME ZONE l.time_zone) - make_interval(mins => COALESCE(r.lead_minutes, $4)))
-        AT TIME ZONE l.time_zone)), COALESCE(r.template,$5))
+        AT TIME ZONE l.time_zone)), COALESCE(r.template,$5)),
+      ('pre_op', t.is_procedure AND COALESCE(r.pre_op_email,false), t.is_procedure AND COALESCE(r.pre_op_sms,false),
+        GREATEST(now(), COALESCE(a.drop_off_at,a.starts_at)-make_interval(mins => COALESCE(r.pre_op_lead_minutes,1440))),
+        COALESCE(NULLIF(r.pre_op_template,''),$7)),
+      ('fasting', t.is_procedure AND a.fasting_hours IS NOT NULL AND COALESCE(r.fasting_email,false),
+        t.is_procedure AND a.fasting_hours IS NOT NULL AND COALESCE(r.fasting_sms,false),
+        GREATEST(now(), COALESCE(a.drop_off_at,a.starts_at) -
+          make_interval(mins => GREATEST(COALESCE(r.fasting_lead_minutes,720),a.fasting_hours*60+1))),
+        COALESCE(NULLIF(r.fasting_template,''),$8))
     ) messages(kind, email_enabled, sms_enabled, send_at, template)
     CROSS JOIN LATERAL (SELECT
       email_enabled AND c.reminder_email AND c.email <> '' AS email_ok,
@@ -32,8 +41,10 @@ export async function queueReminders(db: PoolClient, appointmentId: string, loca
     ) channels(channel, eligible)
     WHERE (a.tenant_id, a.location_id, a.id) = ($1, $2, $3)
       AND a.status IN ('booked', 'confirmed') AND a.starts_at > now() AND NOT p.deceased AND eligible
+      AND (kind NOT IN ('pre_op','fasting') OR COALESCE(a.drop_off_at,a.starts_at)>now())
+      AND (kind<>'fasting' OR COALESCE(a.drop_off_at,a.starts_at)-make_interval(hours => a.fasting_hours)>now())
     ON CONFLICT DO NOTHING`, [scope[0], locationId, appointmentId, defaultReminder.lead_minutes, defaultReminder.template,
-    defaultConfirmation.confirmation_template]);
+    defaultConfirmation.confirmation_template, defaultProcedureReminders.pre_op_template, defaultProcedureReminders.fasting_template]);
 }
 
 export async function suppressReminders(db: PoolClient, appointmentId: string, reason: string) {
