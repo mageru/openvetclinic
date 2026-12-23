@@ -7,6 +7,7 @@ Use **Inventory** to check stock by lot and location, or **Reports → Stock rep
 - In **Price catalog**, add or edit a **product** and enable **Track inventory**. Enter its **Dispense unit** (for example, dose), optional barcode and purchase unit (for example, box), and the number of dispense units in each purchase unit. A box of ten doses adds ten doses when received. Barcodes must be unique within the catalog location.
 - Enter **Cost per purchase unit** and, optionally, **Standard markup %**. When no standard fee is effective, the standard unit price is purchase cost divided by units per purchase, plus the markup, rounded to the currency's minor unit. An effective standard fee takes precedence; other fee levels still use scheduled fees.
 - Choose **bundle** and use **Add component** to add distinct active products or services and their quantities. Bundles cannot contain other bundles. Saved estimates and completed charges snapshot component quantities and prices rather than repricing from the current catalog. The estimate shows a bundle line priced from its components; **Completed work** lists the components under the charge, and checkout expands them into individual invoice lines. A component quantity is multiplied by the number of bundles.
+- A bundle with no components and an effective fee at the selected level still works as a single line.
 
 ## Receive and reconcile stock
 

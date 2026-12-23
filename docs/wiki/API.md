@@ -55,4 +55,4 @@ Send `kind`, `location_id`, a nonempty `reason`, and an integer `quantity` for e
 - `adjust`: add `lot_id`. Quantity is a nonzero signed change in dispense units.
 - `transfer`: add `lot_id` and `destination_id`. Quantity is positive dispense units; both locations must belong to the clinic and use the same currency.
 
-Stock conflicts, including insufficient stock and an inconsistent expiry on a previously received lot, return 409. Checkout expands bundle snapshots into invoice lines without another stock deduction. See [Inventory](Inventory) for the lot selection rules and report formulas.
+Stock conflicts, including insufficient stock and an inconsistent expiry on a previously received lot, return 409. Checkout's 50-line input limit counts charges and manual lines before bundle expansion. Checkout then expands bundle snapshots into invoice lines without another stock deduction. See [Inventory](Inventory) for the lot selection rules and report formulas.
