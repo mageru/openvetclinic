@@ -1,12 +1,16 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, GoneException, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, ServiceUnavailableException } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import type { Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { catalogKinds, dispenseUnitsByKind, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
-import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
+import { amount, catalogKinds, dispenseUnitsByKind, estimateLineCharged, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
+import { appointmentMessageLinks, estimateLinkPath, validMessageToken } from './appointment-message-links.js';
+import { auditPermissionDenied, CurrentUser, Public, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
 import { billingProviders, validateLineProvider } from './dental-anesthesia.js';
 import { consumeChargeStock, lockStock, reverseChargeStock } from './inventory.js';
 import { missedCharges } from './missed-charges.js';
+import { escapeHtml } from './message-presentation.js';
 import { date, found, id, noRawCardData, parse, required, version } from './validation.js';
 
 const level = z.enum(feeLevels);
@@ -39,10 +43,11 @@ const revision = z.object({
   { message: 'High quantities must be at least the low quantities.' })
   .refine(n => new Set(n.lines.map(row => row.item_id)).size === n.lines.length,
     { message: 'Use each catalog item only once per estimate.' });
-const decision = z.object({
-  version, status: z.enum(['approved', 'declined']), signer: required(120), signature: required(120),
+const decisionInput = z.object({
+  status: z.enum(['approved', 'declined']), signer: required(120), signature: required(120),
   selected_optional: z.array(id).max(50), authorized: z.literal(true),
 });
+const decision = decisionInput.extend({ version });
 const charge = z.object({
   item_id: id, quantity, level, source_action: id.transform(value => value.toLowerCase()).optional(), provider_id: id.nullish(),
   override: z.object({ unit_price_minor: minor, reason: noRawCardData(required(160)) }).optional(),
@@ -53,15 +58,18 @@ const conversion = z.object({
 }).refine(n => new Set(n.lines.map(line => line.item_id)).size === n.lines.length,
   { message: 'Use each converted line only once.' });
 
-async function appointment(db: PoolClient, appointmentId: string, lock = false) {
-  const row = found((await db.query<{ status: string; today: string; currency: string; has_visit: boolean; tax_exempt: boolean; provider_id: string | null }>(`
-    SELECT a.status,a.provider_id, (now() AT TIME ZONE l.time_zone)::date::text AS today, l.currency,c.tax_exempt,
+async function appointment(db: PoolClient, appointmentId: string, lock = false, allowClosed = false) {
+  const row = found((await db.query<{ status: string; today: string; currency: string; has_visit: boolean; tax_exempt: boolean;
+    provider_id: string | null; patient: string; clinic: string }>(`
+    SELECT a.status,a.provider_id, (now() AT TIME ZONE l.time_zone)::date::text AS today, l.currency,c.tax_exempt,p.name AS patient,t.name AS clinic,
       EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
     FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
     JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
+    JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
+    JOIN identity.tenant t ON t.id=a.tenant_id
     WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3` + (lock ? ' FOR UPDATE OF a' : ''),
   [...scope, appointmentId])).rows[0], 'Appointment');
-  if (lock && ['checked_out', 'cancelled', 'no_show'].includes(row.status)) {
+  if (lock && !allowClosed && ['checked_out', 'cancelled', 'no_show'].includes(row.status)) {
     throw new ConflictException('This appointment is closed.');
   }
   return row;
@@ -227,7 +235,7 @@ async function estimates(db: PoolClient, appointmentId: string, today: string) {
     SELECT e.version,e.currency,e.expires_on::text,e.lines,e.tax_exempt,
       COALESCE(d.status,CASE WHEN e.expires_on < $4 THEN 'expired' ELSE 'draft' END) AS status,
       e.version <= a.transferred_estimate_version AS superseded_by_transfer,
-      d.signer,d.decided_at,d.selected_optional
+      d.signer,d.decided_at,d.selected_optional,d.source AS decision_source
     FROM billing.estimate_revision e LEFT JOIN billing.estimate_decision d USING (tenant_id,location_id,appointment_id,version)
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(e.tenant_id,e.location_id,e.appointment_id)
     WHERE e.tenant_id=$1 AND e.location_id=$2 AND e.appointment_id=$3 ORDER BY e.version DESC`,
@@ -239,24 +247,119 @@ export async function currentEstimate(db: PoolClient, appointmentId: string, tod
   return current?.status === 'approved' && !current.superseded_by_transfer && current.expires_on >= today ? current : null;
 }
 
+async function decideEstimate(db: PoolClient, appointmentId: string, current: Estimate,
+  input: z.infer<typeof decisionInput>, actor: string | null) {
+  if (input.selected_optional.some(itemId => !current.lines.some(row => row.optional && row.item_id === itemId))
+    || (input.status === 'approved' && !current.lines.some(row => !row.optional || input.selected_optional.includes(row.item_id)))) {
+    throw new BadRequestException('Select valid optional items and approve at least one line.');
+  }
+  const source = actor ? 'clinic' : 'remote';
+  await db.query(`INSERT INTO billing.estimate_decision
+    (tenant_id,location_id,appointment_id,version,status,signer,signature,selected_optional,recorded_by,source)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [...scope, appointmentId, current.version, input.status, input.signer,
+    input.signature, input.status === 'approved' ? [...new Set(input.selected_optional)] : [], actor, source]);
+  await audit(db, actor, 'estimate.' + input.status, appointmentId, { metadata: { version: current.version, source } });
+}
+
+function hashLink(token: string) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+async function remoteEstimate(db: PoolClient, token: string, lock = false) {
+  if (!validMessageToken(token, 'estimate', null)) throw new NotFoundException('Estimate link is invalid or expired.');
+  const tokenHash = hashLink(token);
+  const { rows: [link] } = await db.query<{ appointment_id: string; version: number; expires_at: Date }>(`
+    SELECT appointment_id,version,expires_at FROM billing.estimate_link
+    WHERE (tenant_id,location_id,token_hash)=($1,$2,$3) AND expires_at>clock_timestamp() AND used_at IS NULL`, [...scope, tokenHash]);
+  if (!link) throw new GoneException('Estimate link is no longer available.');
+  const { today, patient, clinic, status } = await appointment(db, link.appointment_id, lock, true);
+  const [estimate] = await estimates(db, link.appointment_id, today);
+  if (!estimate || estimate.version !== link.version || estimate.status !== 'draft' || estimate.superseded_by_transfer ||
+    link.expires_at.getTime() <= Date.now() || ['checked_out', 'cancelled', 'no_show'].includes(status)) {
+    throw new GoneException('Estimate link is no longer available.');
+  }
+  return { ...link, estimate, patient, clinic, tokenHash };
+}
+
+function estimatePage(res: Response, body: string) {
+  res.set({ 'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'self'" })
+    .type('html').send(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Treatment estimate</title><style>body{background:#f6f7f3;color:#192b23;font:1rem/1.55 system-ui;margin:2rem auto;max-width:52rem;padding:0 1rem}
+    main{background:white;padding:clamp(1rem,5vw,2rem);border-radius:1rem}table{width:100%;border-collapse:collapse}
+    th,td{text-align:left;vertical-align:top;border-bottom:1px solid #ddd;padding:.5rem}label{display:block;margin:.5rem 0}
+    input:not([type=checkbox]),button{font:inherit;padding:.4rem}button{cursor:pointer}</style><main>${body}</main></html>`);
+}
+
+@Controller('client-estimates')
+export class ClientEstimateController {
+  @Public()
+  @Get(':token')
+  async show(@Param('token') token: string, @Res() res: Response) {
+    const { patient, clinic, estimate, expires_at } = await transaction(async db => {
+      await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      return remoteEstimate(db, token);
+    });
+    const money = (value: number) => new Intl.NumberFormat('en', { style: 'currency', currency: estimate.currency }).format(value / 100);
+    const options = { taxExempt: estimate.tax_exempt };
+    const lineAmount = (price: Price, qty: number) => {
+      const value = amount(price, qty, options);
+      return `${money(value.total_minor)}<br><small>Tax: ${money(value.tax_minor)} · Discount: ${money(value.discount_minor)}</small>`;
+    };
+    const total = (lines: Estimate['lines']) => range(lines, estimate.tax_exempt).map(money).join(' – ');
+    return estimatePage(res, `<header>${escapeHtml(clinic)}</header><h1>Treatment estimate for ${escapeHtml(patient)}</h1>
+      <p>Version ${estimate.version} · Estimate expires ${estimate.expires_on} · Link valid until ${escapeHtml(expires_at.toISOString())}</p>
+      <form method="post" action="${estimateLinkPath}/${token}/decision">
+      <table><thead><tr><th scope="col">Item</th><th scope="col">Quantity</th><th scope="col">Low</th><th scope="col">High</th></tr></thead>
+      <tbody>${estimate.lines.map(row => `<tr><td>${escapeHtml(row.price.description)}${row.optional ?
+        `<label><input type="checkbox" name="optional" value="${row.item_id}"> Include optional item</label>` : ''}
+        </td><td>${row.low_quantity} – ${row.high_quantity}</td><td>${lineAmount(row.price, row.low_quantity)}</td>
+        <td>${lineAmount(row.price, row.high_quantity)}</td></tr>`).join('')}</tbody></table>
+      <p>Required items: <strong>${total(estimate.lines.filter(row => !row.optional))}</strong><br>
+      Total including all optional items: <strong>${total(estimate.lines)}</strong></p>
+      <label>Authorized signer <input name="signer" required maxlength="120" autocomplete="name"></label>
+      <label>Typed signature <input name="signature" required maxlength="120"></label>
+      <label><input type="checkbox" name="authorized" value="true" required> I am authorized to make this decision and intend my typed name to be my signature.</label>
+      <button name="status" value="approved">Approve estimate</button> <button name="status" value="declined">Decline estimate</button>
+      </form>`);
+  }
+
+  @Public()
+  @Post(':token/decision')
+  async decide(@Param('token') token: string, @Body() raw: unknown, @Res() res: Response) {
+    const form = parse(z.record(z.string(), z.unknown()), raw);
+    const optional = form.optional === undefined ? [] : Array.isArray(form.optional) ? form.optional : [form.optional];
+    const input = parse(decisionInput, { ...form, authorized: form.authorized === 'true' || form.authorized === true,
+      selected_optional: form.selected_optional ?? optional });
+    await transaction(async db => {
+      const { appointment_id, estimate, tokenHash } = await remoteEstimate(db, token, true);
+      const { rowCount } = await db.query(`UPDATE billing.estimate_link SET used_at=clock_timestamp()
+        WHERE (tenant_id,location_id,token_hash)=($1,$2,$3) AND used_at IS NULL AND expires_at>clock_timestamp()`, [...scope, tokenHash]);
+      if (!rowCount) throw new GoneException('Estimate link is no longer available.');
+      await decideEstimate(db, appointment_id, estimate, input, null);
+    });
+    return estimatePage(res, `<h1>Estimate ${input.status}</h1><p>Your decision has been recorded. You can close this page.</p>`);
+  }
+}
+
 export async function charges(db: PoolClient, appointmentId: string) {
   return (await db.query<Charge>(`
-    SELECT c.id,c.item_id,c.quantity,c.price,c.estimate_version,c.provider_id,s.name AS provider_name FROM billing.charge c
+    SELECT c.id,c.item_id,c.quantity,c.price,c.estimate_version,c.estimate_bundle_id,c.provider_id,s.name AS provider_name FROM billing.charge c
     LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(c.tenant_id,c.location_id,c.provider_id)
     WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3) AND c.excluded_at IS NULL ORDER BY c.id`, [...scope, appointmentId])).rows;
 }
 
 export async function insertCharge(db: PoolClient, appointmentId: string, itemId: string, qty: number, price: Price,
   estimateVersion: number | null, source: string | null, actor: string, today: string, providerId: string | null,
-  vaccinationId?: string | null) {
+  vaccinationId?: string | null, estimateBundleId?: string) {
   if (price.components?.some(part => part.quantity * qty > 999)) {
     throw new BadRequestException('Each expanded bundle line can contain at most 999 units.');
   }
   const row = (await db.query<Charge>(`
-    INSERT INTO billing.charge (tenant_id,location_id,appointment_id,item_id,quantity,price,estimate_version,source_action,provider_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    INSERT INTO billing.charge (tenant_id,location_id,appointment_id,item_id,quantity,price,estimate_version,source_action,provider_id,estimate_bundle_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
     RETURNING id,item_id,quantity,price,estimate_version,provider_id`,
-  [...scope, appointmentId, itemId, qty, price, estimateVersion, source?.toLowerCase() ?? null, providerId])).rows[0];
+  [...scope, appointmentId, itemId, qty, price, estimateVersion, source?.toLowerCase() ?? null, providerId, estimateBundleId ?? null])).rows[0];
   if (price.components?.length) {
     for (const part of price.components) await consumeChargeStock(db, appointmentId, part.item_id, part.quantity * qty, today, actor, row.id, vaccinationId);
   } else await consumeChargeStock(db, appointmentId, itemId, qty, today, actor, row.id, vaccinationId);
@@ -322,16 +425,32 @@ export class EstimateController {
       if (current?.version !== input.version || current.status !== 'draft') {
         throw new ConflictException('Only the current, unexpired draft can be approved or declined.');
       }
-      if (input.selected_optional.some(itemId => !current.lines.some(row => row.optional && row.item_id === itemId))
-        || (input.status === 'approved' && !current.lines.some(row => !row.optional || input.selected_optional.includes(row.item_id)))) {
-        throw new BadRequestException('Select valid optional items and approve at least one line.');
-      }
-      await db.query(`INSERT INTO billing.estimate_decision
-        (tenant_id,location_id,appointment_id,version,status,signer,signature,selected_optional,recorded_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [...scope, appointmentId, input.version, input.status, input.signer,
-        input.signature, input.status === 'approved' ? [...new Set(input.selected_optional)] : [], user.id]);
-      await audit(db, user.id, 'estimate.' + input.status, appointmentId);
+      await decideEstimate(db, appointmentId, current, input, user.id);
       return (await estimates(db, appointmentId, today))[0];
+    });
+  }
+
+  @RequirePermission('estimate.write', 'estimate.decide')
+  @Post('estimates/share')
+  share(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
+    const appointmentId = parse(id, rawId);
+    const input = parse(z.object({ version }), raw);
+    const link = appointmentMessageLinks();
+    if (!link) throw new ServiceUnavailableException('Remote estimate sharing is not configured for this clinic.');
+    return transaction(async db => {
+      const { today } = await appointment(db, appointmentId, true);
+      const [current] = await estimates(db, appointmentId, today);
+      if (current?.version !== input.version || current.status !== 'draft' || current.superseded_by_transfer) {
+        throw new ConflictException('Share only the current, unexpired draft.');
+      }
+      const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
+        SELECT date_trunc('second',LEAST(now()+interval '7 days',(($3::date+1)::timestamp AT TIME ZONE time_zone))) AS expires_at
+        FROM identity.location WHERE (tenant_id,id)=($1,$2)`, [...scope, current.expires_on]);
+      const url = link('estimate', randomUUID(), expires_at.getTime(), null);
+      await db.query(`INSERT INTO billing.estimate_link (tenant_id,location_id,appointment_id,version,token_hash,expires_at,created_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)`, [...scope, appointmentId, current.version, hashLink(url.slice(url.lastIndexOf('/') + 1)), expires_at, user.id]);
+      await audit(db, user.id, 'estimate.shared', appointmentId, { metadata: { version: current.version } });
+      return { url, expires_at };
     });
   }
 
@@ -428,13 +547,30 @@ export class EstimateController {
       const approved = await currentEstimate(db, appointmentId, today);
       if (!approved || approved.version !== input.version) throw new ConflictException('Only the current approved estimate can be converted.');
       const included = estimateLines(approved);
-      const existing = new Set((await charges(db, appointmentId)).map(row => row.item_id));
+      const existing = await charges(db, appointmentId);
+      await lockStock(db);
       for (const line of input.lines) {
         const estimate = included.find(row => row.item_id === line.item_id);
         if (!estimate) throw new BadRequestException('Convert only approved lines.');
-        if (existing.has(line.item_id)) continue;
-        const row = await insertCharge(db, appointmentId, line.item_id, line.quantity, estimate.price, approved.version, null, user.id, today, provider_id);
-        await audit(db, user.id, 'charge.estimate_converted', row.id);
+        const parts = estimate.price.components;
+        if (parts?.length) {
+          const remaining = existing.filter(row => row.estimate_version === approved.version && row.estimate_bundle_id === line.item_id);
+          if (remaining.some(row => row.quantity !== line.quantity * (parts.find(part => part.item_id === row.item_id)?.quantity ?? 0))) {
+            throw new ConflictException('Exclude the remaining bundle components before recording a different quantity.');
+          }
+          if (estimateLineCharged(estimate, approved.version, existing)) continue;
+          for (const part of parts) {
+            const qty = part.quantity * line.quantity;
+            if (qty > 999) throw new BadRequestException('Each expanded bundle line can contain at most 999 units.');
+            if (remaining.some(row => row.item_id === part.item_id)) continue;
+            const row = await insertCharge(db, appointmentId, part.item_id, qty, part.price, approved.version, null,
+              user.id, today, provider_id, undefined, line.item_id);
+            await audit(db, user.id, 'charge.estimate_converted', row.id);
+          }
+        } else if (!estimateLineCharged(estimate, approved.version, existing)) {
+          const row = await insertCharge(db, appointmentId, line.item_id, line.quantity, estimate.price, approved.version, null, user.id, today, provider_id);
+          await audit(db, user.id, 'charge.estimate_converted', row.id);
+        }
       }
       return charges(db, appointmentId);
     });

@@ -5,8 +5,10 @@ import { Alert, Dialog, Empty, formValues } from './ui.js';
 type Template = { kind: string; title: string; body: string };
 type Document = { id: string; title: string; body: string; created_at: string };
 type Consent = Document & { signer_name: string | null; signer_capacity: string | null; signed_at: string | null };
-type Discharge = Document & { recipient: string | null; delivery_status: 'sent' | 'pending' | 'unconfirmed' | null; sent_at: string | null };
-type Documents = { consent: Consent[]; discharge: Discharge[]; email: string };
+type DeliveryStatus = 'sent' | 'pending' | 'unconfirmed' | null;
+type Discharge = Document & { recipient: string | null; delivery_status: DeliveryStatus; sent_at: string | null;
+  sms_recipient: string | null; sms_delivery_status: DeliveryStatus; sms_sent_at: string | null };
+type Documents = { consent: Consent[]; discharge: Discharge[]; email: string; phone: string; sms_available: boolean };
 const kinds: Record<string, string> = { surgery: 'Surgery', anesthesia: 'Anesthesia', euthanasia: 'Euthanasia', discharge: 'Home care' };
 
 export function DocumentTemplatesScreen() {
@@ -61,6 +63,7 @@ export function VisitDocuments({ appointmentId, patient, kind, clinic, user }: {
   const [draft, setDraft] = useState<Template>();
   const [signing, setSigning] = useState<Consent>();
   const [emailing, setEmailing] = useState<Discharge>();
+  const [texting, setTexting] = useState<Discharge>();
   const [revision, refresh] = useState(0);
   const [error, setError] = useState('');
   const [dialogError, setDialogError] = useState('');
@@ -95,7 +98,7 @@ export function VisitDocuments({ appointmentId, patient, kind, clinic, user }: {
       <div className="panel-head"><div>
         <h2>{kind === 'consent' ? 'Consent forms' : 'Discharge instructions'}</h2>
         <p>{kind === 'consent' ? 'Prepare an in-clinic form, collect the client’s signature and archive the signed PDF.'
-          : 'Write patient-specific home care instructions, then email the saved copy to the client.'}</p>
+          : 'Save patient-specific home care instructions to the client portal, or send a copy by email or SMS.'}</p>
       </div></div>
       <Alert error={error} />
       {message && <p className="success" role="status">{message}</p>}
@@ -138,6 +141,12 @@ export function VisitDocuments({ appointmentId, patient, kind, clinic, user }: {
       {instruction.recipient ? <p>{instruction.recipient}{instruction.sent_at && ' · ' + instant(instruction.sent_at)}</p> :
         canWrite && (rows.email ? <button className="btn primary" onClick={() => { setDialogError(''); setEmailing(instruction); }}>
           Email to client</button> : <p className="muted">Add an email to the client profile before sending.</p>)}
+      <p className="muted">SMS {instruction.sms_delivery_status ?? 'not sent'}
+        {instruction.sms_recipient && ' · ' + instruction.sms_recipient}
+        {instruction.sms_sent_at && ' · ' + instant(instruction.sms_sent_at)}</p>
+      {canWrite && !instruction.sms_delivery_status && (rows.sms_available ?
+        <button className="btn" onClick={() => { setDialogError(''); setTexting(instruction); }}>Send SMS</button> :
+        <p className="muted">SMS requires a phone number with country code that has not opted out.</p>)}
     </section>)}
     {signing && <Dialog title="Sign consent form" hint={'Review the exact form with the owner or authorized representative for ' + patient + '.'}
       onClose={() => { if (!busy) setSigning(undefined); }}>
@@ -168,6 +177,17 @@ export function VisitDocuments({ appointmentId, patient, kind, clinic, user }: {
           setEmailing(undefined); setMessage('Discharge instructions emailed.');
         } finally { refresh(n => n + 1); }
       }, true)}>Send email</button></div>
+    </Dialog>}
+    {texting && rows && <Dialog title="Text discharge instructions" hint={'Confirm the recipient for ' + patient + '.'}
+      onClose={() => { if (!busy) setTexting(undefined); }}>
+      <p><strong>To:</strong> {rows.phone}</p><p><strong>Instructions:</strong> {texting.title}</p>
+      <Alert error={dialogError} />
+      <div className="form-actions"><button className="btn primary" disabled={busy || !!dialogError} onClick={() => void act(async () => {
+        try {
+          await api(path + '/discharge/' + texting.id + '/sms', 'POST', { recipient: rows.phone });
+          setTexting(undefined); setMessage('Discharge SMS accepted by the provider.');
+        } finally { refresh(n => n + 1); }
+      }, true)}>Send SMS</button></div>
     </Dialog>}
   </div>;
 }

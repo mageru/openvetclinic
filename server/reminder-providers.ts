@@ -82,13 +82,18 @@ export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
     };
   }
 
+  providers.sms = clinicalSmsProvider(env) ?? providers.sms;
+  return providers;
+}
+
+export function clinicalSmsProvider(env: NodeJS.ProcessEnv): ReminderProviders['sms'] | undefined {
   const { TWILIO_ACCOUNT_SID: account, TWILIO_AUTH_TOKEN: token, TWILIO_FROM_NUMBER: from } = env;
   if (account || token || from) {
     if (!account || !token || !from || !/^AC[0-9a-fA-F]{32}$/.test(account) || !/^[+][1-9][0-9]{7,14}$/.test(from)) {
       throw new Error('Set a valid TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN and TWILIO_FROM_NUMBER.');
     }
     const origin = publicMessageOrigin(env);
-    providers.sms = async ({ id, to, body, kind, manage }) => {
+    return async ({ id, to, body, kind, manage }) => {
       const form = new URLSearchParams({ From: from, To: to,
         Body: body + (manage ? (kind === 'intake_invite' ? '\nIntake form: ' :
           kind === 'visit_survey' ? '\nSurvey: ' : '\nManage: ') + manage : '') + '\nReply STOP to opt out.' });
@@ -111,5 +116,4 @@ export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
       return result.sid;
     };
   }
-  return providers;
 }

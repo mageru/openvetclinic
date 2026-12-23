@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { amount, catalogKinds, defaultDispenseUnit, dispenseUnitsByKind, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type MissedCharge, type Price } from '../shared/billing.js';
+import { amount, catalogKinds, defaultDispenseUnit, dispenseUnitsByKind, estimateLineCharged, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type MissedCharge, type Price } from '../shared/billing.js';
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic, type Reconciliation } from './api.js';
@@ -437,6 +437,8 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const latest = history[0];
+  const [shared, setShared] = useState<{ version: number; url: string; expires_at: string }>();
+  const [copied, setCopied] = useState(false);
   const show = history.find(row => row.version === selected) ?? latest;
   const closed = !appointment || ['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
   const ready = !closed && can(user, 'estimate.write');
@@ -479,6 +481,14 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
       setHistory(rows => [next, ...rows.filter(row => row.version !== next.version)]);
       setSelected(next.version);
       if (!endpoint) updateDraft();
+      setShared(undefined);
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  async function share(version: number) {
+    setError(''); setBusy(true); setCopied(false);
+    try {
+      const link = await api<{ url: string; expires_at: string }>(path + '/estimates/share', 'POST', { version });
+      setShared({ ...link, version });
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   function recordDecision(form: HTMLFormElement | null, version: number, status: 'approved' | 'declined') {
@@ -533,11 +543,22 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
     </section>}
     {show && !editable && <section className="panel detail-panel">
       <div className="panel-head"><div><h2>Version {show.version} · {show.status}</h2>
-        <p>Expires {show.expires_on}{show.signer && ' · ' + show.signer + ' · ' + new Date(show.decided_at!).toLocaleString()}</p>
+        <p>Expires {show.expires_on}{show.signer && ' · ' + show.signer + ' · ' + new Date(show.decided_at!).toLocaleString()}
+          {show.decision_source === 'remote' && ' · Decided remotely'}</p>
         {show.superseded_by_transfer && <p>The owner or primary pet changed. Create a new estimate for this appointment.</p>}</div>
         {history.length > 1 && <label>Revision<select value={show.version} onChange={e => setSelected(Number(e.target.value))}>
           {history.map(row => <option key={row.version} value={row.version}>Version {row.version} · {row.status}</option>)}</select></label>}</div>
       <EstimateTable estimate={show} />
+      {ready && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' && !show.superseded_by_transfer &&
+        <div className="detail-form billing-stack">
+          <button className="btn" disabled={busy} onClick={() => void share(show.version)}>Share remote approval link</button>
+          {shared?.version === show.version && <>
+            <label>Remote approval link<input value={shared.url} readOnly onFocus={e => e.currentTarget.select()} /></label>
+            <p className="muted">Share only with the authorized client. Expires {new Date(shared.expires_at).toLocaleString()}.</p>
+            <button className="btn" onClick={() => void navigator.clipboard.writeText(shared.url).then(() => setCopied(true))
+              .catch(() => setError('Select and copy the link manually.'))}>{copied ? 'Copied' : 'Copy link'}</button>
+          </>}
+        </div>}
       {!closed && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' && !show.superseded_by_transfer &&
         <form key={show.version} className="detail-form billing-stack" onSubmit={e => e.preventDefault()}>
           <h3>Record the client’s decision</h3>
@@ -605,7 +626,7 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, tax
     try { await api(path + endpoint, method, body); onChange(); done?.(); }
     catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
-  const unrecorded = approved ? estimateLines(approved).filter(row => !charges.some(charge => charge.item_id === row.item_id)) : [];
+  const unrecorded = approved ? estimateLines(approved).filter(row => !estimateLineCharged(row, approved.version, charges)) : [];
   return <section className="panel detail-panel">
     <div className="panel-head"><div><h2>Completed work</h2><p>Catalog fees are saved as a snapshot when a charge is recorded.</p></div>
       {can(user, 'estimate.read') && <a className="btn" href={'#estimate/' + appointment.id}>Treatment estimate</a>}</div>

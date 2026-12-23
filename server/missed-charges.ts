@@ -1,12 +1,13 @@
 import type { PoolClient } from 'pg';
-import type { MissedCharge, Price } from '../shared/billing.js';
+import { convertedBundles, type Charge, type EstimateLine, type MissedCharge } from '../shared/billing.js';
 import { scope } from './db.js';
 
 export async function missedCharges(db: PoolClient, appointmentId: string) {
-  const { rows: [{ charted, active }] } = await db.query<{
+  const { rows: [{ charted, active, revisions }] } = await db.query<{
     charted: MissedCharge[];
-    active: { source_action: string | null; item_id: string; quantity: number; price: Price;
-      category: string; code: string; description: string; vaccinations: string[] }[];
+    active: (Charge & { source_action: string | null;
+      category: string; code: string; description: string; vaccinations: string[] })[];
+    revisions: { version: number; lines: EstimateLine[] }[];
   }>(`
     WITH charted AS (
       SELECT t.id AS source_action, 'dental' AS kind,
@@ -24,20 +25,33 @@ export async function missedCharges(db: PoolClient, appointmentId: string) {
       SELECT v.id,'vaccination',v.vaccine_name,v.catalog_item_id,v.administered_by FROM clinical.vaccination v
       WHERE (v.tenant_id,v.location_id,v.appointment_id)=($1,$2,$3)
     ), active AS (
-      SELECT c.id,c.source_action,c.item_id,c.quantity,c.price,i.category,i.code,i.description,
+      SELECT c.id,c.source_action,c.item_id,c.quantity,c.price,c.estimate_version,c.estimate_bundle_id,i.category,i.code,i.description,
         ARRAY(SELECT v.vaccination_id FROM inventory.vaccination_charge v
           WHERE (v.tenant_id,v.location_id,v.charge_id)=(c.tenant_id,c.location_id,c.id)) AS vaccinations
       FROM billing.charge c JOIN billing.catalog_item i ON (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.item_id)
       WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3) AND c.excluded_at IS NULL
     )
     SELECT COALESCE((SELECT json_agg(charted ORDER BY kind,description,source_action) FROM charted),'[]') AS charted,
-      COALESCE((SELECT json_agg(active ORDER BY id) FROM active),'[]') AS active`, [...scope, appointmentId]);
+      COALESCE((SELECT json_agg(active ORDER BY id) FROM active),'[]') AS active,
+      COALESCE((SELECT json_agg(e ORDER BY e.version DESC) FROM (
+        SELECT version,lines FROM billing.estimate_revision
+        WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3)
+          AND version IN (SELECT estimate_version FROM active WHERE estimate_bundle_id IS NOT NULL)
+      ) e),'[]') AS revisions`, [...scope, appointmentId]);
   const available = active.map(charge => ({
     ...charge,
     components: (charge.price.components ?? []).map(part => ({
       item: part.item_id, category: part.price.category, perBundle: part.quantity, remaining: part.quantity * charge.quantity,
     })),
   }));
+  const bundles = revisions.flatMap(({ version, lines }) => convertedBundles(version, lines, available));
+  function takeBundle(item: string) {
+    const bundle = bundles.find(row => row.item_id === item &&
+      row.parts.every(({ charge, perBundle }) => (charge?.quantity ?? 0) >= perBundle));
+    if (!bundle) return false;
+    for (const { charge, perBundle } of bundle.parts) if (charge) charge.quantity -= perBundle;
+    return true;
+  }
   function take(charge: typeof available[number], item?: string | null) {
     if (item && item !== charge.item_id) {
       const part = charge.components.find(component => component.item === item && component.remaining > 0);
@@ -55,7 +69,7 @@ export async function missedCharges(db: PoolClient, appointmentId: string) {
   const unlinked = unmatched.filter(treatment => treatment.kind !== 'vaccination' || !available.some(charge =>
     charge.vaccinations.includes(treatment.source_action) && take(charge, treatment.catalog_item_id)));
   const needsFallback = unlinked.filter(treatment => !treatment.catalog_item_id ||
-    !available.some(charge => take(charge, treatment.catalog_item_id)));
+    !(available.some(charge => take(charge, treatment.catalog_item_id)) || takeBundle(treatment.catalog_item_id)));
   return needsFallback.filter(treatment => !available.some(charge => {
     if (treatment.kind === 'anesthesia') {
       if ([charge.category, charge.price.category].some(category => category?.toLowerCase() === 'anesthesia') && take(charge)) return true;

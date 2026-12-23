@@ -218,6 +218,7 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
       const { rows: [client] } = await db.query('SELECT * FROM registry.client WHERE id=$1', [fig.client_id]);
       await json('clients/' + fig.client_id, 200, 'PUT', {
         name: client.name, email: client.email, phone: '+13125550102', reminder_email: true, reminder_sms: false, version: client.version,
+        addresses: ['12 Oak St, Chicago', 'Alternate address'],
       });
       const due = day(today, 28);
       const process = as_of => json('recalls/process', 201, 'POST', { as_of });
@@ -265,8 +266,9 @@ test('vaccinations, signed certificates and preventive care recalls', { timeout:
       assert.equal(csv.status, 200);
       assert.match(csv.headers.get('content-type'), /^text\/csv/);
       const contents = await csv.text();
+      assert.match(contents, /"Mailing address"\r\n/);
       assert.match(contents, /"Marcus Lee","'\+13125550102","marcus@example\.test","Fig","Cat","Rabies booster \(1 year\)"/);
-      assert.match(contents, /"first_notice","Willow Creek Veterinary"\r\n/);
+      assert.match(contents, /"first_notice","Willow Creek Veterinary","12 Oak St, Chicago"\r\n/);
       assert.equal((await (await request('recalls/postcards.csv', adminCookie)).text()).trim().split('\r\n').length, 1);
       assert.equal((await findRecall()).deliveries.find(row => row.channel === 'postcard').status, 'exported');
       const disposable = await json('patients/' + clover.id + '/recalls', 201, 'POST', { title: 'Follow-up', due_on: today }, tech);

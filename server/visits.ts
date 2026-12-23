@@ -1,7 +1,7 @@
 import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { variance } from '../shared/billing.js';
+import { convertedBundles, estimateLines, variance } from '../shared/billing.js';
 import { examStatuses, examSystems, hasExamExceptions, vitalsFields, type NoteAddendum, type SoapText, type VitalKey } from '../shared/clinical.js';
 import { parseWeight, weightError } from '../shared/weight.js';
 import { checkoutParts, wellnessAmount, wellnessRedemptions } from '../shared/wellness.js';
@@ -362,8 +362,12 @@ export class VisitsController {
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
       await emitWebhookEvent('invoice.created', { id: invoice.id, visit_id: visit.id }, db);
       await recordPayments(db, user.id, invoice.id, visit.client_id, total, payments);
-      await createInvoiceRecalls(db, user.id, visit, appointmentId,
-        draft.flatMap(line => [line.item_id, ...(line.price.components?.map(part => part.item_id) ?? [])]));
+      const completedBundles = approved ? convertedBundles(approved.version, estimateLines(approved), draft)
+        .filter(bundle => bundle.parts.every(({ charge, perBundle }) => (charge?.quantity ?? 0) >= perBundle)) : [];
+      await createInvoiceRecalls(db, user.id, visit, appointmentId, [
+        ...draft.flatMap(line => [line.item_id, ...(line.price.components?.map(part => part.item_id) ?? [])]),
+        ...completedBundles.map(bundle => bundle.item_id),
+      ]);
       await db.query("UPDATE scheduling.appointment SET status='checked_out',status_at=now(),version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id=$3",
         [...scope, appointmentId]);
       await audit(db, user.id, total > 0 ? 'invoice.posted' : 'invoice.closed_no_payment', invoice.id);

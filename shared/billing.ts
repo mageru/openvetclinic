@@ -72,11 +72,13 @@ export interface Estimate {
   status: 'draft' | 'approved' | 'declined' | 'expired';
   superseded_by_transfer: boolean;
   signer: string | null; decided_at: string | null; selected_optional: string[] | null;
+  decision_source: 'clinic' | 'remote' | null;
 }
 
 export interface Charge {
   id: string; item_id: string; quantity: number; price: Price; estimate_version: number | null;
   provider_id?: string | null; provider_name?: string | null;
+  estimate_bundle_id?: string | null;
 }
 
 export interface MissedCharge {
@@ -86,6 +88,24 @@ export interface MissedCharge {
 
 export function estimateLines(estimate: Estimate) {
   return estimate.lines.filter(line => !line.optional || estimate.selected_optional?.includes(line.item_id));
+}
+
+export function estimateLineCharged(line: EstimateLine, version: number, charges: Charge[]) {
+  return charges.some(row => row.item_id === line.item_id && !row.estimate_bundle_id) ||
+    !!line.price.components?.length && line.price.components.every(part => charges.some(row =>
+      row.estimate_version === version && row.estimate_bundle_id === line.item_id && row.item_id === part.item_id));
+}
+
+export function convertedBundles<T extends Pick<Charge, 'item_id' | 'quantity' | 'estimate_version' | 'estimate_bundle_id'>>(
+  version: number, lines: EstimateLine[], charges: T[],
+) {
+  return lines.flatMap(line => {
+    const parts = line.price.components?.map(part => ({
+      perBundle: part.quantity,
+      charge: charges.find(row => row.estimate_version === version && row.estimate_bundle_id === line.item_id && row.item_id === part.item_id),
+    }));
+    return parts?.length ? [{ item_id: line.item_id, parts }] : [];
+  });
 }
 
 export function range(lines: EstimateLine[], taxExempt?: boolean) {
@@ -100,9 +120,16 @@ export function variance(estimate: Estimate, charges: Charge[], customLines: { q
   const included = estimateLines(estimate);
   const [low, high] = range(included, estimate.tax_exempt);
   const actual = charges.reduce((sum, row) => sum + amount(row.price, row.quantity, { taxExempt }).total_minor, customTotal);
-  const items = [...new Set([...included.map(row => row.item_id), ...charges.map(row => row.item_id)])].map(id => {
-    const quoted = included.find(row => row.item_id === id);
-    const rows = charges.filter(row => row.item_id === id);
+  const expanded = new Set(charges.flatMap(row => row.estimate_bundle_id ? [row.estimate_bundle_id] : []));
+  const quotedLines = included.flatMap<EstimateLine & { bundle: string | null }>(row => expanded.has(row.item_id) && row.price.components?.length
+    ? row.price.components.map(part => ({ ...part, bundle: row.item_id, low_quantity: row.low_quantity * part.quantity,
+      high_quantity: row.high_quantity * part.quantity, optional: row.optional }))
+    : [{ ...row, bundle: null }]);
+  const key = (item: string, bundle?: string | null) => bundle ? bundle + ':' + item : item;
+  const items = [...new Set([...quotedLines.map(row => key(row.item_id,row.bundle)),
+    ...charges.map(row => key(row.item_id,row.estimate_bundle_id))])].map(id => {
+    const quoted = quotedLines.find(row => key(row.item_id,row.bundle) === id);
+    const rows = charges.filter(row => key(row.item_id,row.estimate_bundle_id) === id);
     const quantity = rows.reduce((sum, row) => sum + row.quantity, 0);
     const lineAmount = rows.reduce((sum, row) => sum + amount(row.price, row.quantity, { taxExempt }).total_minor, 0);
     const [lineLow, lineHigh] = range(quoted ? [quoted] : [], estimate.tax_exempt);

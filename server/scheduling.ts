@@ -87,6 +87,20 @@ const change = z.object({
 const appointmentTaxColumn = ({ permissions }: AuthUser) =>
   permissions.includes('billing.read') || permissions.includes('estimate.read') ? 'c.tax_exempt,' : '';
 
+const onSiteStatuses = "('checked_in','in_room','with_doctor','ready_for_checkout')";
+const displayLocation = `COALESCE(a.physical_location,CASE a.status
+  WHEN 'checked_in' THEN 'Lobby' WHEN 'ready_for_checkout' THEN 'Front desk'
+  WHEN 'in_room' THEN COALESCE(room.name,'Exam room') WHEN 'with_doctor' THEN COALESCE(room.name,'Exam room') END)`;
+const boardLocations = `
+  SELECT * FROM (VALUES ('Lobby','lobby'),('Front desk','lobby'),('Exam room','exam'),
+    ('Treatment','treatment'),('Surgery','treatment'),('Recovery','treatment')) AS basics(name,area)
+  UNION ALL
+  SELECT name,CASE WHEN lower(category)='exam' THEN 'exam' ELSE 'treatment' END FROM scheduling.resource
+    WHERE (tenant_id,location_id)=($1,$2) AND active AND kind='room'
+  UNION ALL
+  SELECT 'Kennel ' || code || ' · ' || name,'boarding' FROM boarding.kennel
+    WHERE (tenant_id,location_id)=($1,$2) AND active`;
+
 export const appointmentPatients = `(SELECT json_agg(json_build_object('id',p.id,'name',p.name,'species',p.species,'breed',p.breed)
   ORDER BY (p.id=a.patient_id) DESC,p.name,p.id)
   FROM scheduling.appointment_patient ap
@@ -111,6 +125,7 @@ const appointments = (user: AuthUser) => `
     tech.id AS technician_id, tech.name AS technician,
     t.id AS type_id, t.name AS type, t.color AS type_color, t.requires_technician, t.is_procedure,
     a.room_id, room.name AS room_name, room.category AS room_category,
+    ${displayLocation} AS physical_location,a.location_updated_at,
     COALESCE((SELECT json_agg(json_build_object('id',r.id,'name',r.name,'category',r.category) ORDER BY r.name,r.id)
       FROM scheduling.appointment_resource ar
       JOIN scheduling.resource r ON (r.tenant_id,r.location_id,r.id)=(ar.tenant_id,ar.location_id,ar.resource_id)
@@ -613,6 +628,86 @@ export class SchedulingController {
           AND (a.status_at AT TIME ZONE l.time_zone)::date = (now() AT TIME ZONE l.time_zone)::date)
       )
       ORDER BY a.starts_at, a.id`, scope)).rows;
+  }
+
+  @RequirePermission('appointments.read')
+  @Get('board/on-site')
+  async onSite() {
+    return (await pool.query(`
+      WITH locations AS (${boardLocations}), options AS (
+        SELECT DISTINCT ON (name) name,area FROM locations ORDER BY name,area
+      ), on_site AS (
+        SELECT a.id,p.id AS patient_id,p.name AS patient,'appointment' AS kind,a.status::text,a.status_at,
+          a.id AS appointment_id,${displayLocation} AS physical_location,
+          s.name AS provider,tech.name AS technician,a.location_updated_at,
+          CASE WHEN a.physical_location IS NOT NULL OR a.status IN ('in_room','with_doctor') THEN 1 ELSE 2 END AS location_priority,
+          GREATEST(CASE WHEN a.physical_location IS NOT NULL OR a.status IN ('in_room','with_doctor') THEN a.location_updated_at END,
+            CASE WHEN a.status IN ('in_room','with_doctor') THEN a.status_at END) AS location_observed_at
+        FROM scheduling.appointment a
+        JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(a.tenant_id,a.type_id)
+        JOIN scheduling.appointment_patient ap
+          ON (ap.tenant_id,ap.location_id,ap.appointment_id)=(a.tenant_id,a.location_id,a.id)
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(ap.tenant_id,ap.patient_id) AND p.client_id=a.client_id
+        LEFT JOIN scheduling.resource room ON (room.tenant_id,room.location_id,room.id)=(a.tenant_id,a.location_id,a.room_id)
+        LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(a.tenant_id,a.location_id,a.provider_id)
+        LEFT JOIN identity.staff tech ON (tech.tenant_id,tech.location_id,tech.id)=(a.tenant_id,a.location_id,a.technician_id)
+        WHERE (a.tenant_id,a.location_id)=($1,$2) AND a.status IN ${onSiteStatuses}
+          AND (NOT t.is_telemedicine OR a.physical_location IS NOT NULL)
+        UNION ALL
+        SELECT b.id,p.id,p.name,'boarding',b.status,b.checked_in_at,NULL,
+          'Kennel ' || k.code || ' · ' || k.name,NULL,staff.name,NULL,1,b.checked_in_at
+        FROM boarding.reservation b
+        JOIN boarding.kennel k ON (k.tenant_id,k.location_id,k.id)=(b.tenant_id,b.location_id,b.kennel_id)
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(b.tenant_id,b.patient_id)
+        LEFT JOIN identity.staff staff ON (staff.tenant_id,staff.location_id,staff.id)=(b.tenant_id,b.location_id,b.assigned_staff_id)
+        WHERE (b.tenant_id,b.location_id)=($1,$2) AND b.status='checked_in'
+        UNION ALL
+        SELECT i.id,p.id,p.name,'inpatient',i.status,i.admitted_at,i.appointment_id,
+          i.ward || ' · Kennel ' || k.code,s.name,tech.name,NULL,0,i.admitted_at
+        FROM inpatient.admission i
+        JOIN boarding.kennel k ON (k.tenant_id,k.location_id,k.id)=(i.tenant_id,i.location_id,i.kennel_id)
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(i.tenant_id,i.patient_id)
+        LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(i.tenant_id,i.location_id,i.attending_vet_id)
+        LEFT JOIN identity.staff tech ON (tech.tenant_id,tech.location_id,tech.id)=(i.tenant_id,i.location_id,i.assigned_tech_id)
+        WHERE (i.tenant_id,i.location_id)=($1,$2) AND i.status='admitted'
+      ), unique_patients AS (
+        SELECT DISTINCT ON (patient_id) * FROM on_site ORDER BY patient_id,
+          location_priority,location_observed_at DESC NULLS LAST,status_at DESC,id
+      )
+      SELECT COALESCE((SELECT json_agg(o ORDER BY name) FROM options o),'[]') AS locations,
+        COALESCE((SELECT json_agg(r ORDER BY r.status_at,r.patient,r.id) FROM (
+          SELECT u.id,u.patient_id,u.patient,u.kind,u.status,u.status_at,u.appointment_id,u.physical_location,
+            u.provider,u.technician,u.location_updated_at,
+            CASE WHEN u.kind<>'appointment' THEN 'boarding' ELSE COALESCE(o.area,'exam') END AS area
+          FROM unique_patients u LEFT JOIN options o ON o.name=u.physical_location
+        ) r),'[]') AS patients`, scope)).rows[0];
+  }
+
+  @RequirePermission('appointments.status')
+  @Patch('appointments/:appointmentId/location')
+  moveLocation(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
+    const appointmentId = parse(id, rawId);
+    const { physical_location } = parse(z.object({ physical_location: required(300).nullable() }), raw);
+    return transaction(async db => {
+      const args = [...scope, appointmentId];
+      const current = found((await db.query<{ on_site: boolean; physical_location: string | null; location_updated_at: Date | null }>(`
+        SELECT status IN ${onSiteStatuses} AS on_site,physical_location,location_updated_at
+        FROM scheduling.appointment WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`, args)).rows[0], 'Appointment');
+      if (!current.on_site) throw new ConflictException('Check the patient in before assigning a physical location.');
+      if (physical_location !== null && !(await db.query(`
+        SELECT 1 FROM (${boardLocations}) options WHERE name=$3`, [...scope, physical_location])).rowCount) {
+        throw new BadRequestException('Choose an active clinic location.');
+      }
+      if (physical_location === current.physical_location) return { id: appointmentId,
+        physical_location: current.physical_location, location_updated_at: current.location_updated_at };
+      const { rows: [updated] } = await db.query(`
+        UPDATE scheduling.appointment SET physical_location=$4,location_updated_at=clock_timestamp()
+        WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING id,physical_location,location_updated_at`, [...args, physical_location]);
+      await audit(db, user.id, 'appointment.location_changed', appointmentId,
+        { metadata: { from: current.physical_location, to: physical_location } });
+      await publishBoardChange(db);
+      return updated;
+    });
   }
 
   @RequirePermission('appointments.book')

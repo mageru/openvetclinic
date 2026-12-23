@@ -227,9 +227,21 @@ export class PortalController {
         FROM portal.appointment_request r JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.patient_id)
         JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(r.tenant_id,r.appointment_type)
         WHERE (r.tenant_id,r.location_id,r.client_id)=($1,$2,$3) AND p.client_id=$3 ORDER BY r.created_at DESC,r.id`, args);
+      const { rows: discharge_instructions } = await db.query(`
+        SELECT d.id,p.id AS patient_id,p.name AS patient_name,d.title,d.body,d.created_at,
+          (a.starts_at AT TIME ZONE l.time_zone)::date::text AS visit_date
+        FROM clinical.discharge_instruction d
+        JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(d.tenant_id,d.location_id,d.visit_id)
+        JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(v.tenant_id,v.patient_id)
+        JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
+        WHERE (d.tenant_id,d.location_id,a.client_id)=($1,$2,$3) AND p.client_id=$3 AND p.status='active'
+          AND NOT p.deceased AND NOT EXISTS (
+            SELECT 1 FROM registry.record_merge m WHERE (m.tenant_id,m.kind,m.source_id)=(p.tenant_id,'patient',p.id))
+        ORDER BY d.created_at DESC,d.id`, args);
       const balance_due_minor = invoices.reduce((sum, i) => sum + BigInt(i.balance_due_minor), 0n).toString();
       return { session, client, branding, ...clinic, pets, appointment_types, appointments, vaccinations,
-        invoices, receipts, balance_due_minor, prescriptions, refill_requests, appointment_requests };
+        invoices, receipts, balance_due_minor, prescriptions, refill_requests, appointment_requests, discharge_instructions };
     });
   }
 

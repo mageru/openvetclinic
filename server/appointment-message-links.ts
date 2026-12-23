@@ -1,7 +1,8 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 export const messagePath = '/api/v1/appointment-messages';
-type Purpose = 'manage' | 'unsubscribe';
+export const estimateLinkPath = '/api/v1/client-estimates';
+type Purpose = 'manage' | 'unsubscribe' | 'estimate';
 const uuid = '[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}';
 const tokenPattern = new RegExp('^(' + uuid + ')\\.([0-9]{10})\\.([A-Za-z0-9_-]{43})$');
 
@@ -32,7 +33,8 @@ export function appointmentMessageLinks(env = process.env) {
   if (!origin || !key) return;
   return (purpose: Purpose, id: string, expires: number, consentRevision: string | null) => {
     const payload = id + '.' + Math.floor(expires / 1000);
-    return origin + messagePath + '/' + purpose + '/' + payload + '.' + signature(key, purpose, payload, consentRevision);
+    const path = purpose === 'estimate' ? estimateLinkPath : messagePath + '/' + purpose;
+    return origin + path + '/' + payload + '.' + signature(key, purpose, payload, consentRevision);
   };
 }
 

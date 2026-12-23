@@ -22,11 +22,19 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
     const origin = 'http://127.0.0.1:' + port;
     const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
       REMINDER_SMTP_URL: 'smtp://127.0.0.1:1025', REMINDER_EMAIL_FROM: 'care@example.test',
-      APPOINTMENT_MESSAGE_ORIGIN: origin };
+      APPOINTMENT_MESSAGE_ORIGIN: origin, TWILIO_ACCOUNT_SID: 'AC' + 'a'.repeat(32),
+      TWILIO_AUTH_TOKEN: 'test-token', TWILIO_FROM_NUMBER: '+13125550120' };
     execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
     db = new pg.Client({ connectionString: url.href });
     await db.connect();
-    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const stub = `const fetchOriginal = globalThis.fetch;
+      globalThis.fetch = (url, options) => {
+        if (!String(url).startsWith('https://api.twilio.com/')) return fetchOriginal(url, options);
+        console.log('Test SMS:', options.body.get('Body'));
+        return Promise.resolve(Response.json({ sid: 'SM' + 'a'.repeat(32) }));
+      };`;
+    server = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(stub), 'dist/server/main.js'],
+      { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let logs = '';
     server.stdout.on('data', chunk => { logs += chunk; });
     server.stderr.on('data', chunk => { logs += chunk; });
@@ -105,6 +113,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       const { data: { discharge: [saved] } } = await request(docs, tech);
       assert.equal(saved.recipient, recipient);
       assert.equal(saved.delivery_status, 'sent');
+      assert.equal(saved.sms_delivery_status, null);
       assert.ok(saved.sent_at);
       const mailpit = 'http://127.0.0.1:8025/api/v1/';
       const { messages } = await (await fetch(mailpit + 'search?query=' + encodeURIComponent('to:' + recipient))).json();
@@ -117,6 +126,22 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       assert.equal(page.res.headers.get('cache-control'), 'no-store');
       await db.query("UPDATE clinical.discharge_delivery SET expires_at=now()-interval '1 second' WHERE instruction_id=$1", [instruction.id]);
       await request('client-discharge/' + token, null, 404);
+
+      const phone = '+13125550198';
+      const sms = docs + '/discharge/' + instruction.id + '/sms';
+      await db.query('UPDATE registry.client SET phone=$2 WHERE id=$1', [visit.client_id, phone]);
+      await request(sms, tech, 409, 'POST', { recipient: '+13125550197' });
+      await db.query('INSERT INTO scheduling.sms_opt_out SELECT tenant_id,phone FROM registry.client WHERE id=$1', [visit.client_id]);
+      await request(sms, tech, 409, 'POST', { recipient: phone });
+      await db.query('DELETE FROM scheduling.sms_opt_out WHERE phone=$1', [phone]);
+      await request(sms, tech, 201, 'POST', { recipient: phone });
+      await request(sms, tech, 409, 'POST', { recipient: phone });
+      const { data: { discharge: [delivered] } } = await request(docs, tech);
+      assert.equal(delivered.delivery_status, 'sent');
+      assert.equal(delivered.sms_delivery_status, 'sent');
+      assert.equal(delivered.sms_recipient, phone);
+      const smsToken = logs.match(/Test SMS: .*client-discharge\/([\w-]{43})/)[1];
+      assert.match((await request('client-discharge/' + smsToken, null)).data, /Give soft food tonight/);
     });
 
     await t.test('staff assign and complete clinic-local tasks; internal notes stay off exports', async () => {

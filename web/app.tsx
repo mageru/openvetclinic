@@ -722,7 +722,7 @@ function App() {
                 unavailable={offline && appointments?.path !== appointmentPath && !!error} />
             : <AccessDenied />)}
           {page === 'board' && (can(user, 'appointments.read')
-            ? <Board clinic={clinic} user={user} rows={rows} onChange={refresh} connection={connection}
+            ? <Board clinic={clinic} user={user} rows={rows} onChange={refresh} connection={connection} revision={revision}
                 pending={appointments?.path !== appointmentPath && !error} showSnapshot={appointments?.path === appointmentPath} />
             : <AccessDenied />)}
           {page === 'tasks' && (can(user, 'clinical.tasks')

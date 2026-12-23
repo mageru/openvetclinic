@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { api, ApiError, errorText, formatDay, labels, money, type ClinicBranding, type PortalSummary } from './api.js';
 import { Alert, formValues } from './ui.js';
 
-const tabs = ['Pets', 'Appointments', 'Vaccines', 'Prescriptions & Refills', 'Invoices & Receipts'] as const;
+const tabs = ['Pets', 'Appointments', 'Vaccines', 'Discharge Instructions', 'Prescriptions & Refills', 'Invoices & Receipts'] as const;
 const displayStatus = (status: string) => status[0].toUpperCase() + status.slice(1).replaceAll('_', ' ');
 
 export function PortalScreen({ token, branding }: { token?: string; branding?: ClinicBranding }) {
@@ -157,6 +157,15 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
         {row.review_notes && <p>Clinic note: {row.review_notes}</p>}
         {row.status === 'pending' && <button className="btn" disabled={busy}
           onClick={() => void change('appointment-requests/' + row.id + '/cancel', 'Appointment request cancelled.')}>Cancel request</button>}
+      </article>)}</div>
+    </section>}
+
+    {tab === 'Discharge Instructions' && <section className="portal-section" aria-label="Discharge instructions">
+      <h2>Discharge instructions</h2>
+      {!data.discharge_instructions.length && <p className="muted">No discharge instructions on file.</p>}
+      <div className="portal-grid">{data.discharge_instructions.map(row => <article className="panel portal-card" key={row.id}>
+        <h3>{row.title}</h3><p>{row.patient_name} · Visit on {formatDay(row.visit_date)}</p>
+        <p className="clinical-body">{row.body}</p>
       </article>)}</div>
     </section>}
 

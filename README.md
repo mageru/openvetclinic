@@ -197,6 +197,8 @@ Use a fictional client, opt in to appointment messaging, and book a future appoi
 
 For appointment action and email unsubscribe links, set `APPOINTMENT_MESSAGE_ORIGIN` (the exact public HTTPS origin, or `http://127.0.0.1:3000` for a local demo) and the same random `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes in both the API and worker environments before startup. For example, in a local shell export the origin and `APPOINTMENT_MESSAGE_KEY="$(openssl rand -hex 32)"`, run `npm run demo`, then start the worker from a shell with the same two settings. Keep the key private and keep message URLs out of request logs. Opening a link does not change anything until the client submits the form. Booking links expire at the appointment start and stop working after cancellation or rescheduling.
 
+Remote estimate approvals use the same origin and key on the API. Staff can share a link for the current draft with the authorized client. It expires after at most seven days, no later than the end of the estimate’s expiry day in clinic time, and stops working when the estimate is revised or decided.
+
 Pre-visit intake links use the same origin and key. A loopback development or test server without a configured key uses a temporary key; restarting it invalidates those links. Share intake links only with the intended recipient. Each link can submit once or be revoked by staff. Owner status updates and intake invitations use the reminder delivery providers and client channel consent; an unconfigured provider simulates delivery for the demo.
 
 Set `APPOINTMENT_CLINIC_PHONE` and/or `APPOINTMENT_CLINIC_EMAIL` in both environments to show clickable public clinic contact details on appointment pages and in emails. Use the clinic front desk’s public contact information, not a staff sign-in address.
@@ -219,7 +221,7 @@ Discharge email is sent from the API using the same SMTP configuration as remind
 REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=care@example.test APPOINTMENT_MESSAGE_ORIGIN=http://127.0.0.1:3000 npm start
 ```
 
-Without SMTP, staff can save instructions but cannot email them. Without `APPOINTMENT_MESSAGE_ORIGIN`, the email still contains the instructions but omits the link. The optional link is valid for 30 days, needs no sign-in, and grants access to that set of instructions only; keep it out of logs and share it only with the intended recipient. Discharge links do not require `APPOINTMENT_MESSAGE_KEY`. Each saved copy allows one delivery attempt; if delivery cannot be confirmed, check with the client before saving a fresh copy to send.
+Without SMTP, staff can save instructions but cannot email them. Without `APPOINTMENT_MESSAGE_ORIGIN`, the email still contains the instructions but omits the link. Discharge SMS requires that origin, Twilio configured on the API, and a client phone number in international format that has not opted out. The links are valid for 30 days, need no sign-in, and grant access to that set of instructions only; keep them out of logs and share them only with the intended recipient. Discharge links do not require `APPOINTMENT_MESSAGE_KEY`. Each saved copy allows one delivery attempt per channel; if delivery cannot be confirmed, check with the client before saving a fresh copy to send. The visit household can also read saved instructions in the portal without an email or SMS attempt.
 
 ### Lab orders, review, and attachments
 
