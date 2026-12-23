@@ -11,6 +11,7 @@
 - [Schedule](Schedule)
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
+- [Labs and attachments](Labs-and-Attachments)
 - [Checkout](Checkout)
 - [Inventory](Inventory)
 - [Team & roles](Team-and-Roles)
