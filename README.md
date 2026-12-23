@@ -179,6 +179,7 @@ Staff record completed work directly; prescriptions, order fulfillment, and exte
 | Document | Purpose |
 |---|---|
 | [GitHub Wiki](https://github.com/mageru/openvetclinic/wiki) · [Source pages](docs/wiki/Home.md) | Current user and developer guides |
+| [Admin deployment and configuration](documentation/admin-deployment.md) | Packaging, deployment, PostgreSQL, email, and monitoring |
 | [Product requirements](documentation/requirements.md) | Draft product requirements and release priorities |
 | [Requirements progress](documentation/progress.md) | Implementation status against each requirement |
 | [Architecture proposal](documentation/architecture.md) | System boundaries, data model, deployment, and trade-offs |
