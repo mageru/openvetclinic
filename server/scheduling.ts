@@ -640,7 +640,7 @@ export class SchedulingController {
           a.id AS appointment_id,${displayLocation} AS physical_location,
           s.name AS provider,tech.name AS technician,a.location_updated_at,
           CASE WHEN a.physical_location IS NOT NULL OR a.status IN ('in_room','with_doctor') THEN 1 ELSE 2 END AS location_priority,
-          GREATEST(CASE WHEN a.physical_location IS NOT NULL THEN a.location_updated_at END,
+          GREATEST(CASE WHEN a.physical_location IS NOT NULL OR a.status IN ('in_room','with_doctor') THEN a.location_updated_at END,
             CASE WHEN a.status IN ('in_room','with_doctor') THEN a.status_at END) AS location_observed_at
         FROM scheduling.appointment a
         JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(a.tenant_id,a.type_id)
