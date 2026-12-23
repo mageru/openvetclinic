@@ -37,13 +37,18 @@ export function InsurancePoliciesDialog({ patient, user, close, changed }: {
       <Alert error={error} />
       {policies?.length === 0 && <p>No policies recorded.</p>}
       {policies === undefined && !error && <p role="status">Loading policies…</p>}
-      {policies?.map(policy => <div key={policy.id} className="billing-inline">
-        <div><strong>{policy.insurer} · {policy.policy_number}</strong>
-          {policy.holder && <p>Policyholder: {policy.holder}</p>}
-          <p className="muted">Coverage: {policy.starts_on ? formatDay(policy.starts_on) : 'No start date recorded'} to{' '}
-            {policy.ends_on ? formatDay(policy.ends_on) : 'no end date recorded'}</p></div>
-        {can(user, 'billing.write') && <button type="button" className="btn compact" disabled={busy} onClick={() => setEditor(policy)}>Edit policy</button>}
-      </div>)}
+      {policies?.map(policy => <section key={policy.id} className="billing-record">
+        <header className="billing-record-head"><h3>{policy.insurer} · {policy.policy_number}</h3>
+          {can(user, 'billing.write') && <button type="button" className="btn compact" disabled={busy}
+            onClick={() => setEditor(policy)}>Edit policy</button>}
+        </header>
+        <dl className="billing-facts">
+          {policy.holder && <div><dt>Policyholder</dt><dd>{policy.holder}</dd></div>}
+          {policy.starts_on && <div><dt>Coverage starts</dt><dd>{formatDay(policy.starts_on)}</dd></div>}
+          {policy.ends_on && <div><dt>Coverage ends</dt><dd>{formatDay(policy.ends_on)}</dd></div>}
+        </dl>
+        {!policy.starts_on && !policy.ends_on && <p className="muted">Coverage dates not recorded</p>}
+      </section>)}
       {policies && can(user, 'billing.write') && editor === undefined &&
         <div><button type="button" className="btn primary" onClick={() => setEditor(null)}>Add policy</button></div>}
       {editor !== undefined && <form key={editor?.id ?? 'new'} onSubmit={save}>
@@ -91,22 +96,27 @@ export function InvoiceInsurance({ invoice, patient, user, voided }: { invoice: 
     finally { setBusy(false); }
   }
   const available = data?.policies.filter(policy => !data.claims.some(claim => claim.policy_id === policy.id)) ?? [];
-  return <section className="detail-form billing-stack">
-    <div className="billing-inline"><div><h3>Pet insurance claims</h3>
+  return <section className="detail-form billing-stack invoice-claims">
+    <div className="billing-record-head"><div><h3>Pet insurance claims</h3>
       <p className="muted">Track external claims for this invoice. Claim status does not record payment on the invoice.</p></div>
       <button type="button" className="btn compact" onClick={() => setShowPolicies(true)}>Pet insurance policies</button></div>
     <Alert error={error} />
-    {data?.claims.length === 0 && <p>No claims recorded.</p>}
-    {data?.claims.map(claim => <div key={claim.id} className="variance-review">
-      <div className="billing-inline"><strong>{claim.insurer} · {claim.policy_number}</strong>
-        <span className="note-state">{statusLabel(claim.status)}</span>
-        {exportClaim && <a className="btn compact" href={'/api/v1/' + path + '/' + claim.id + '/form.pdf'}>Download claim form</a>}
-        {write && <button type="button" className="btn compact" disabled={busy} onClick={() => setEditor(claim)}>Update claim</button>}
-      </div>
-      {claim.claim_reference && <p>Claim reference: {claim.claim_reference}</p>}
-      {claim.notes && <p>{claim.notes}</p>}
-    </div>)}
-    {data && write && !voided && !data.voided && available.length > 0 && <form className="billing-inline" onSubmit={event => void save(event)}>
+    {data?.claims.length === 0 && <p className="muted">No claims recorded.</p>}
+    {data?.claims.map(claim => <section key={claim.id} className="billing-record">
+      <header className="billing-record-head">
+        <div className="billing-inline"><h3>{claim.insurer} · {claim.policy_number}</h3>
+          <span className="note-state">{statusLabel(claim.status)}</span></div>
+        <div className="actions">
+          {exportClaim && <a className="btn compact" href={'/api/v1/' + path + '/' + claim.id + '/form.pdf'}>Download claim form</a>}
+          {write && <button type="button" className="btn compact" disabled={busy} onClick={() => setEditor(claim)}>Update claim</button>}
+        </div>
+      </header>
+      {(claim.claim_reference || claim.notes) && <dl className="billing-facts">
+        {claim.claim_reference && <div><dt>Claim reference</dt><dd>{claim.claim_reference}</dd></div>}
+        {claim.notes && <div><dt>Notes</dt><dd className="clinical-body">{claim.notes}</dd></div>}
+      </dl>}
+    </section>)}
+    {data && write && !voided && !data.voided && available.length > 0 && <form className="billing-inline invoice-claim-create" onSubmit={event => void save(event)}>
       <label>Policy for this visit<select name="policy_id" required defaultValue="">
         <option value="" disabled>Select a policy</option>{available.map(policy => <option key={policy.id} value={policy.id}>{policy.insurer} · {policy.policy_number}</option>)}
       </select></label>

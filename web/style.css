@@ -247,6 +247,7 @@ td small, .table-patient small, .pet-row small { display: block; color: var(--mu
 .client-pets { border-top: 1px solid var(--line); padding: 13px 14px 7px; }
 .pet-row { display: flex; align-items: center; gap: 9px; padding: 5px 0; }
 .pet-row .actions { margin-left: auto; }
+.pet-row .action-select { width: 76px; }
 .pet-row strong { font-size: 14px; }
 .registry-filters { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; margin-bottom: 16px; }
 .registry-filters .search { width: min(100%, 420px); margin: 0; }
@@ -379,6 +380,28 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .billing-fields, .estimate-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); align-items: end; }
 .estimate-fields { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .billing-inline, .billing-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.billing-record { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 9px; }
+.billing-record-head, .import-form-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.billing-record-head h3 { overflow-wrap: anywhere; }
+.billing-record-section { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.billing-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr)); gap: 8px 14px; margin: 0; font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.billing-facts dt { color: var(--muted); font-size: 12px; font-weight: 660; }
+.billing-facts dd { margin: 3px 0 0; }
+.billing-facts-wide { grid-column: 1 / -1; }
+.benefit-balances { grid-template-columns: 1fr; }
+.benefit-balances > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.benefit-balances dt { font-size: inherit; color: inherit; }
+.benefit-balances dd { margin: 0; color: var(--muted); }
+.billing-record-table :is(th, td) { padding: 8px 10px; border-color: var(--line); overflow-wrap: anywhere; }
+.invoice-claims { border-top: 1px solid var(--line); }
+.invoice-claim-create { align-items: end; }
+.import-source { display: grid; gap: 6px; max-width: 480px; }
+.import-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; }
+.import-columns input[type=file] { width: 100%; font-size: 13px; }
+.import-columns input::file-selector-button { margin-right: 10px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px; background: var(--soft); color: var(--green); font: inherit; font-weight: 650; cursor: pointer; }
+.import-form-actions { border-top: 1px solid var(--line); padding-top: 12px; }
+.import-results + .import-results { border-top: 1px solid var(--line); }
+.detail-panel .import-results .panel-head { flex-wrap: wrap; border-bottom: 0; padding-block: 13px; }
 .billing-check input { width: auto; min-height: 0; }
 .price-source { display: block; margin-top: 3px; color: var(--muted); }
 .variance-review { background: var(--soft); border-radius: 9px; padding: 14px; margin-top: 16px; display: grid; gap: 8px; }

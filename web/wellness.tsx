@@ -136,16 +136,36 @@ export function WellnessEnrollmentDialog({ patient, owner, clinic, user, close }
       {data?.length === 0 && <p>No wellness plan enrollments.</p>}
       {data?.map(row => {
         const net = row.transactions.reduce((sum, entry) => sum + (entry.kind === 'payment' ? entry.amount_minor : -entry.amount_minor), 0);
-        return <section key={row.id} className="variance-review billing-stack">
-          <div className="billing-inline"><h3>{row.plan.name}</h3><span className="note-state">{row.status}</span></div>
-          <p>Starts {formatDay(row.starts_on)} · Expires {formatDay(row.ends_on)} · Owner consent: {row.consent_name}</p>
+        return <section key={row.id} className="billing-record">
+          <header className="billing-record-head"><h3>{row.plan.name}</h3>
+            <span className={row.status === 'active' ? 'badge badge-confirmed' : 'badge'}>{row.status === 'active' ? 'Active' : row.status === 'expired' ? 'Expired' : 'Cancelled'}</span></header>
+          <dl className="billing-facts">
+            <div><dt>Starts</dt><dd>{formatDay(row.starts_on)}</dd></div>
+            <div><dt>Expires</dt><dd>{formatDay(row.ends_on)}</dd></div>
+            <div><dt>Owner consent</dt><dd>{row.consent_name}</dd></div>
+            {row.cancellation_reason && <div className="billing-facts-wide"><dt>Cancellation reason</dt><dd>{row.cancellation_reason}</dd></div>}
+          </dl>
           {row.client_id !== owner.id && <p className="muted">Previous owner’s enrollment; benefits do not transfer.</p>}
-          {row.cancellation_reason && <p>Cancellation: {row.cancellation_reason}</p>}
-          <ul>{row.services.map(service => <li key={service.item_id}>{service.description}: {service.remaining} of {service.quantity} remaining</li>)}</ul>
-          <p>Plan price {money(row.plan.price_minor, clinic.currency)} · Net plan payments {money(net, clinic.currency)}</p>
-          {row.transactions.length > 0 && <ul>{row.transactions.map(entry => <li key={entry.id}>
-            {entry.kind === 'payment' ? 'Payment' : 'Refund'} · {money(entry.amount_minor, clinic.currency)} · {methods[entry.method as keyof typeof methods]} · {entry.reference}
-          </li>)}</ul>}
+          <div className="billing-record-section">
+            <h3>Included services</h3>
+            <dl className="billing-facts benefit-balances">{row.services.map(service => <div key={service.item_id}>
+              <dt>{service.description}</dt><dd>{service.remaining} of {service.quantity} remaining</dd>
+            </div>)}</dl>
+          </div>
+          <div className="billing-record-section">
+            <h3>Plan payments</h3>
+            <dl className="billing-facts">
+              <div><dt>Plan price</dt><dd>{money(row.plan.price_minor, clinic.currency)}</dd></div>
+              <div><dt>Net plan payments</dt><dd>{money(net, clinic.currency)}</dd></div>
+            </dl>
+            {row.transactions.length > 0 && <div className="table-scroll"><table className="billing-record-table" aria-label="Plan payment history">
+              <thead><tr><th scope="col">Transaction</th><th scope="col">Amount</th><th scope="col">Reference</th></tr></thead>
+              <tbody>{row.transactions.map(entry => <tr key={entry.id}>
+                <td><strong>{entry.kind === 'payment' ? 'Payment' : 'Refund'}</strong><small>{methods[entry.method as keyof typeof methods]}</small></td>
+                <td>{money(entry.amount_minor, clinic.currency)}</td><td>{entry.reference}</td>
+              </tr>)}</tbody>
+            </table></div>}
+          </div>
           {write && <div className="billing-inline">
             {row.status !== 'cancelled' && net < row.plan.price_minor && <button type="button" className="btn compact" disabled={busy}
               onClick={() => setEditor({ enrollment: row, action: 'payment' })}>Record plan payment</button>}
@@ -174,7 +194,11 @@ export function WellnessEnrollmentDialog({ patient, owner, clinic, user, close }
               <option value="">Choose a plan</option>{eligible.map(plan => <option key={plan.id} value={plan.id}>{plan.name} · {money(plan.price_minor, clinic.currency)}</option>)}
             </select></label>
             {selected && <>
-              <p>{selected.term_days} days · Renewal: {selected.renewal_terms} · Cancellation: {selected.cancellation_terms}</p>
+              <dl className="billing-facts">
+                <div><dt>Term</dt><dd>{selected.term_days} days</dd></div>
+                <div className="billing-facts-wide"><dt>Renewal</dt><dd>{selected.renewal_terms}</dd></div>
+                <div className="billing-facts-wide"><dt>Cancellation</dt><dd>{selected.cancellation_terms}</dd></div>
+              </dl>
               <label>Consenting owner name<input name="consent_name" defaultValue={owner.name} maxLength={100} required /></label>
               <label className="billing-check"><input type="checkbox" name="owner_consented" required /> Owner agreed to the plan and its terms.</label>
               <div><button className="btn primary">Enroll patient</button></div>

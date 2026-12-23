@@ -341,7 +341,9 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         </div>}
         {wellness && <div className="variance-review">
           <h3>Wellness benefits · {wellness.name}</h3>
-          <ul>{wellness.services.map(service => <li key={service.item_id}>{service.description}: {service.remaining} of {service.quantity} remaining</li>)}</ul>
+          <dl className="billing-facts benefit-balances">{wellness.services.map(service => <div key={service.item_id}>
+            <dt>{service.description}</dt><dd>{service.remaining} of {service.quantity} remaining</dd>
+          </div>)}</dl>
           {eligible.length ? <>
             <label className="billing-check"><input type="checkbox" checked={applyWellness}
               onChange={e => setAcceptedWellness(e.target.checked ? wellnessKey : '')} /> Apply wellness benefits · {money(savings, clinic.currency)} savings</label>

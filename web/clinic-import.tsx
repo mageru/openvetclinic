@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { importFields, type ImportFile, type ImportMapping, type ImportReport, type ImportRow } from '../shared/clinic-import.js';
 import { api, errorText } from './api.js';
-import { Alert } from './ui.js';
+import { Alert, Icon } from './ui.js';
 
 const files = [['clients', 'Clients'], ['patients', 'Pets']] as const;
 
@@ -13,6 +13,7 @@ export function ClinicImportScreen() {
   const [applied, setApplied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [expanded, setExpanded] = useState<ImportFile>();
   const clear = () => { setReport(undefined); setApplied(false); setError(''); };
   const load = async (kind: ImportFile, file: File | undefined) => {
     clear();
@@ -36,23 +37,34 @@ export function ClinicImportScreen() {
     } catch (cause) { setError(errorText(cause)); }
     finally { setBusy(false); }
   }
-  return <div className="billing-stack">
-    <section className="panel">
+  return <div className="billing-stack clinic-import">
+    <section className="panel detail-panel">
       <div className="panel-head"><div><h2>CSV clinic import</h2>
         <p>Preview client and pet records, resolve problems, then import them together without updating existing records.</p></div></div>
-      <form onSubmit={preview}>
-        <fieldset disabled={busy} className="invoice-fields">
-          <label>Source name<input required maxLength={80} value={input.source} placeholder="e.g. Legacy clinic export"
-            onChange={event => { clear(); setInput({ ...input, source: event.target.value }); }} /></label>
-          <p className="muted">Reuse the same source name and IDs when rerunning a file. Each pet references its owner's client source ID.</p>
-          {files.map(([kind, label]) => <div key={kind}>
-            <label>{label} CSV<input type="file" accept=".csv,text/csv" onChange={event => void load(kind, event.target.files?.[0])} /></label>
-            <details>
-              <summary>{label} column mapping</summary>
-              <p className="muted">Required: {importFields[kind].required.join(', ')}. Optional: {importFields[kind].optional.join(', ')}.
-                Enter the CSV header for any field with a different column name.</p>
-              <div className="form-grid">
-                {[...importFields[kind].required, ...importFields[kind].optional].map(field => <label key={field}>{field.replaceAll('_', ' ')}
+      <form className="detail-form" onSubmit={preview}>
+        <fieldset disabled={busy} className="invoice-fields billing-stack">
+          <div className="import-source">
+            <label htmlFor="import-source">Source name</label>
+            <input id="import-source" required maxLength={80} value={input.source} placeholder="e.g. Legacy clinic export"
+              aria-describedby="import-source-help"
+              onChange={event => { clear(); setInput({ ...input, source: event.target.value }); }} />
+            <p className="muted" id="import-source-help">Reuse the same source name and IDs on each run. Pets reference an owner's client source ID.</p>
+          </div>
+          <div className="import-columns">{files.map(([kind, label]) => <div key={kind} className="billing-record">
+            <div className="billing-record-head">
+              <label htmlFor={'import-file-' + kind}>{label} CSV</label>
+              <button className="btn compact" type="button" aria-expanded={expanded === kind} aria-controls={'import-map-' + kind}
+                onClick={() => setExpanded(expanded === kind ? undefined : kind)}>{expanded === kind ? 'Hide' : 'Map'} {label.toLowerCase()} columns</button>
+            </div>
+            <input id={'import-file-' + kind} type="file" accept=".csv,text/csv" onChange={event => void load(kind, event.target.files?.[0])} />
+          </div>)}</div>
+          {files.map(([kind, label]) => <section key={kind} id={'import-map-' + kind} hidden={expanded !== kind} aria-labelledby={'import-map-title-' + kind}>
+            {expanded === kind && <div className="billing-record">
+              <h3 id={'import-map-title-' + kind}>{label} column mapping</h3>
+              <p className="muted">Enter the CSV header for fields with a different column name. A blank mapping uses the default header shown.</p>
+              <div className="billing-fields">
+                {[...importFields[kind].required, ...importFields[kind].optional].map(field => <label key={field}>
+                  {field.replaceAll('_', ' ')}{(importFields[kind].required as readonly string[]).includes(field) ? ' (required)' : ''}
                   <input placeholder={field} maxLength={120} value={input.mapping[kind]?.[field] ?? ''}
                     onChange={event => {
                       clear();
@@ -63,15 +75,17 @@ export function ClinicImportScreen() {
                     }} />
                 </label>)}
               </div>
-            </details>
-          </div>)}
-          <p className="muted">UTF-8 CSV, up to 1,000 data rows per file. Use YYYY-MM-DD for birth dates. Extra columns are ignored.</p>
-          <div><button className="btn primary" disabled={!input.clients && !input.patients}>Preview import</button></div>
+            </div>}
+          </section>)}
+          <div className="import-form-actions">
+            <p className="muted">UTF-8 CSV · Up to 1,000 rows per file · Birth dates: YYYY-MM-DD</p>
+            <button className="btn primary" disabled={!input.clients && !input.patients}><Icon name="file" size={16} /> Preview import</button>
+          </div>
         </fieldset>
+        <Alert error={error} />
       </form>
-      {error && <Alert error={error} />}
     </section>
-    {report && <section className="panel">
+    {report && <section className="panel detail-panel">
       <div className="panel-head"><div><h2>{applied ? 'Import result' : 'Dry-run preview'}</h2>
         <p role="status">{applied ? `Created ${report.created.clients} clients and ${report.created.patients} pets.`
           : report.can_apply ? 'No records written. Review the counts before applying.' : 'No records written. Resolve the duplicate or rejected rows and preview again.'}</p>
@@ -84,15 +98,21 @@ export function ClinicImportScreen() {
 }
 
 function ImportRows({ label, rows, applied }: { label: string; rows: ImportRow[]; applied: boolean }) {
-  const count = (status: ImportRow['status']) => rows.filter(row => row.status === status).length;
   if (!rows.length) return null;
-  return <div>
-    <h3>{label} ({rows.length})</h3>
-    <p className="muted">{count('ready')} {applied ? 'imported' : 'ready'} · {count('duplicate')} duplicate · {count('rejected')} rejected · {count('already imported')} already imported</p>
-    <div className="table-scroll"><table>
-      <thead><tr><th>Line</th><th>Source ID</th><th>Name</th><th>Status</th><th>Details</th></tr></thead>
+  const statusLabels = { ready: applied ? 'Imported' : 'Ready', duplicate: 'Duplicate', rejected: 'Rejected', 'already imported': 'Already imported' };
+  const tones = { ready: ' badge-confirmed', duplicate: ' badge-checked_in', rejected: ' badge-cancelled', 'already imported': '' };
+  return <section className="import-results">
+    <header className="panel-head">
+      <h3>{label} <span className="muted">({rows.length})</span></h3>
+      <div className="billing-inline">{(['ready', 'duplicate', 'rejected', 'already imported'] as const).map(status => {
+        const count = rows.filter(row => row.status === status).length;
+        return count > 0 && <span key={status} className={'badge' + tones[status]}>{count} {statusLabels[status].toLowerCase()}</span>;
+      })}</div>
+    </header>
+    <div className="table-scroll"><table aria-label={label + ' import rows'}>
+      <thead><tr><th scope="col">Line</th><th scope="col">Source ID</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Details</th></tr></thead>
       <tbody>{rows.map(row => <tr key={row.line}><td>{row.line}</td><td>{row.source_id}</td><td>{row.name}</td>
-        <td>{applied && row.status === 'ready' ? 'imported' : row.status}</td><td>{row.messages.join(' ')}</td></tr>)}</tbody>
+        <td><span className={'badge' + tones[row.status]}>{statusLabels[row.status]}</span></td><td>{row.messages.join(' ')}</td></tr>)}</tbody>
     </table></div>
-  </div>;
+  </section>;
 }

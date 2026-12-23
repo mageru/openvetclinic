@@ -34,6 +34,7 @@ export function Registry({ book, clinic, user, clientId }: { book: (patient: Pat
   const [revision, setRevision] = useState(0);
   const canWrite = can(user, 'clients.write');
   const canBook = can(user, 'appointments.book');
+  const canViewPatientBilling = can(user, 'billing.read') || can(user, 'billing.write');
   const contactsOnly = user?.role === 'accounting' && !patientRegistryPermissions.some(permission => can(user, permission));
   useEffect(() => {
     let current = true;
@@ -85,20 +86,24 @@ export function Registry({ book, clinic, user, clientId }: { book: (patient: Pat
             {can(user, 'clinical.read') && <a className="btn compact" href={'#chart/' + p.id}>Chart<span className="sr-only"> for {p.name}</span></a>}
             {canWrite && <button className="btn compact" onClick={() => setEditor({ kind: 'patient', owner: client, patient: p })}>Edit<span className="sr-only"> {p.name}</span></button>}
             {canBook && !p.deceased && <button className="btn compact soft" onClick={() => book(p)}>Book<span className="sr-only"> {p.name}</span></button>}
-            {canWrite && <select className="action-select" aria-label={'More actions for ' + p.name} value=""
+            {(canWrite || canViewPatientBilling) && <select className="action-select" aria-label={'More actions for ' + p.name} value=""
               onChange={e => {
                 const kind = e.target.value;
-                if (kind === 'history' || kind === 'transfer' || kind === 'patient-merge') setAction({ kind, owner: client, patient: p });
+                if (kind === 'insurance') setInsurance(p);
+                else if (kind === 'wellness') setWellness({ patient: p, owner: client });
+                else if (kind === 'history' || kind === 'transfer' || kind === 'patient-merge') setAction({ kind, owner: client, patient: p });
               }}>
               <option value="">More…</option>
-              <option value="history">Ownership &amp; bereavement</option>
-              {!p.deceased && <option value="transfer">Transfer ownership</option>}
-              <option value="patient-merge">Merge patient</option>
+              {canWrite && <>
+                <option value="history">Ownership &amp; bereavement</option>
+                {!p.deceased && <option value="transfer">Transfer ownership</option>}
+                <option value="patient-merge">Merge patient</option>
+              </>}
+              {canViewPatientBilling && <>
+                <option value="wellness">Wellness plan</option>
+                <option value="insurance">Pet insurance policies</option>
+              </>}
             </select>}
-            {(can(user, 'billing.read') || can(user, 'billing.write')) && <button type="button" className="btn compact"
-              onClick={() => setInsurance(p)}>Insurance<span className="sr-only"> for {p.name}</span></button>}
-            {(can(user, 'billing.read') || can(user, 'billing.write')) && <button type="button" className="btn compact"
-              onClick={() => setWellness({ patient: p, owner: client })}>Wellness<span className="sr-only"> for {p.name}</span></button>}
           </div>
         </div>)}
         {canWrite && <button className="btn link-btn" onClick={() => setEditor({ kind: 'patient', owner: client })}><Icon name="plus" size={16} /> Add pet<span className="sr-only"> for {client.name}</span></button>}
