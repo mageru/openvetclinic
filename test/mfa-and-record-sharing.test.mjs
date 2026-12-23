@@ -261,22 +261,32 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
 
   await t.test('anonymization scrubs share history and revokes recipient access', async () => {
     const owner = (await mutate('clients', admin, { name: 'Privacy test owner', email: 'owner-' + recipient }, 201)).data;
+    const duplicate = (await mutate('clients', admin, { name: 'Merged owner' }, 201)).data;
+    const newOwner = (await mutate('clients', admin, { name: 'New owner', email: 'new-owner-' + recipient }, 201)).data;
     const pet = (await mutate('clients/' + owner.id + '/patients', admin, { name: 'Privacy test pet', species: 'Dog' }, 201)).data;
     const routes = 'patients/' + pet.id + '/record-export/';
     const share = (await mutate(routes + 'share', admin, { recipient_email: owner.email,
       recipient_name: owner.name, recipient_type: 'owner', message: owner.name }, 201)).data;
     const path = new URL(share.share_url).pathname;
     await request(path);
+    await mutate('clients/' + owner.id + '/patients/' + pet.id + '/transfer', admin,
+      { target_id: newOwner.id, reason: 'Verified ownership transfer' }, 201);
+    await mutate('clients/' + owner.id + '/merge', admin, { target_id: duplicate.id, reason: 'Verified duplicate owner' }, 201);
+    const newShare = (await mutate(routes + 'share', admin, { recipient_email: newOwner.email,
+      recipient_name: newOwner.name, recipient_type: 'owner' }, 201)).data;
     const privacy = 'compliance/privacy-requests';
-    const deletion = (await mutate(privacy, admin, { client_id: owner.id, request_type: 'deletion', regulation: 'gdpr' }, 201)).data;
+    const deletion = (await mutate(privacy, admin, { client_id: duplicate.id, request_type: 'deletion', regulation: 'gdpr' }, 201)).data;
     await mutate(privacy + '/' + deletion.id + '/execute-deletion', admin);
-    const { data: [history] } = await request(routes + 'shares', { cookie: admin });
+    const { data: shares } = await request(routes + 'shares', { cookie: admin });
+    const history = shares.find(row => row.id === share.id);
     assert.equal(history.recipient_name, 'Anonymized');
     assert.equal(history.recipient_email, '');
     assert.equal(history.message, '');
     assert.ok(history.revoked_at);
     await request(path, { status: 404 });
     await request(path + '/summary.pdf', { status: 404 });
+    assert.equal(shares.find(row => row.id === newShare.id).recipient_email, newOwner.email);
+    await request(new URL(newShare.share_url).pathname);
   });
 
   await t.test('patient merge during delivery preserves share status and logs to the survivor', async () => {
@@ -286,6 +296,7 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
       await stopServer();
       await startServer({ REMINDER_SMTP_URL: 'smtp://127.0.0.1:' + smtp.address().port });
       const owner = (await mutate('clients', admin, { name: 'Merge test owner' }, 201)).data;
+      const newOwner = (await mutate('clients', admin, { name: 'Delivery test new owner' }, 201)).data;
       const pets = 'clients/' + owner.id + '/patients';
       const source = (await mutate(pets, admin, { name: 'Duplicate pet', species: 'Dog' }, 201)).data;
       const target = (await mutate(pets, admin, { name: 'Surviving pet', species: 'Dog' }, 201)).data;
@@ -296,6 +307,7 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
         const { rows: [share] } = await db.query('SELECT status FROM clinical.record_share WHERE patient_id=$1', [source.id]);
         assert.equal(share.status, 'pending');
         await mutate(pets + '/' + source.id + '/merge', admin, { target_id: target.id, reason: 'Verified duplicate patient' }, 201);
+        await mutate(pets + '/' + target.id + '/transfer', admin, { target_id: newOwner.id, reason: 'Verified ownership transfer' }, 201);
       } finally {
         socket.end('421 Delivery not accepted\r\n');
       }
@@ -303,9 +315,9 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
       assert.equal(share.status, 'unconfirmed');
       assert.equal(share.patient_id, target.id);
       assert.ok(share.revoked_at);
-      const { rows } = await db.query(`SELECT patient_id,client_id,delivery_status FROM clinical.patient_communications
+      const { rows } = await db.query(`SELECT patient_id,client_id,delivery_status,contact_value FROM clinical.patient_communications
         WHERE patient_id=$1 AND category='record_share'`, [target.id]);
-      assert.deepEqual(rows, [{ patient_id: target.id, client_id: owner.id, delivery_status: 'failed' }]);
+      assert.deepEqual(rows, [{ patient_id: target.id, client_id: owner.id, delivery_status: 'failed', contact_value: recipient }]);
       await request(new URL(share.share_url).pathname, { status: 404 });
     } finally {
       await new Promise(resolve => smtp.close(resolve));

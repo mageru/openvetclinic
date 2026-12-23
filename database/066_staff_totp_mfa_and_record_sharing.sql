@@ -38,6 +38,7 @@ CREATE TABLE clinical.record_share (
   location_id uuid NOT NULL,
   id uuid NOT NULL DEFAULT gen_random_uuid(),
   patient_id uuid NOT NULL,
+  client_id uuid NOT NULL,
   recipient_email text NOT NULL,
   recipient_name text NOT NULL DEFAULT '',
   recipient_type text NOT NULL CHECK (recipient_type IN ('owner','clinic','other')),
@@ -59,11 +60,13 @@ CREATE TABLE clinical.record_share (
   PRIMARY KEY (tenant_id, location_id, id),
   FOREIGN KEY (tenant_id, location_id) REFERENCES identity.location,
   FOREIGN KEY (tenant_id, patient_id) REFERENCES registry.patient,
+  FOREIGN KEY (tenant_id, client_id) REFERENCES registry.client,
   FOREIGN KEY (tenant_id, location_id, created_by) REFERENCES identity.staff,
   FOREIGN KEY (tenant_id, location_id, revoked_by) REFERENCES identity.staff,
   CHECK (date_from <= date_to)
 );
 CREATE INDEX record_share_patient ON clinical.record_share (tenant_id, location_id, patient_id, created_at DESC);
+CREATE INDEX record_share_client ON clinical.record_share (tenant_id, client_id);
 
 CREATE TABLE clinical.record_share_attachment (
   tenant_id uuid NOT NULL,

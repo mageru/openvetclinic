@@ -174,15 +174,9 @@ export async function anonymizeSubject(db: PoolClient, clientId: string) {
     marketing_email_changed_at=now(),marketing_sms_changed_at=now(),marketing_consent_source=NULL,
     notes='',alerts='',referral_source='',referring_clinic='',referring_vet='',tags='{}',
     tax_exempt_reason=NULL,version=version+1 WHERE (tenant_id,id)=($1,$2) RETURNING id`, args)).rows[0], 'Client');
-  const { rows: patients } = await db.query<{ id: string }>(`SELECT p.id FROM registry.patient p WHERE p.tenant_id=$1
-    AND (p.client_id=$2 OR EXISTS (SELECT 1 FROM clinical.record_share s WHERE (s.tenant_id,s.patient_id)=(p.tenant_id,p.id)
-      AND ${ownerAt('p', 's.created_at')}=$2))
-    ORDER BY p.id FOR UPDATE OF p`, args);
-  await db.query(`UPDATE clinical.record_share s SET recipient_name='Anonymized',recipient_email='',message='',
-    revoked_at=COALESCE(s.revoked_at,now()) FROM registry.patient p
-    WHERE (s.tenant_id,s.patient_id)=(p.tenant_id,p.id) AND s.tenant_id=$1 AND p.id=ANY($3::uuid[])
-      AND (p.client_id=$2 OR ${ownerAt('p', 's.created_at')}=$2)`, [...args, patients.map(patient => patient.id)]);
   for (const sql of [
+    `UPDATE clinical.record_share SET recipient_name='Anonymized',recipient_email='',message='',revoked_at=COALESCE(revoked_at,now())
+      WHERE (tenant_id,client_id)=($1,$2) AND recipient_type='owner'`,
     'DELETE FROM portal.magic_link WHERE (tenant_id,client_id)=($1,$2)',
     `UPDATE portal.session SET revoked_at=now() WHERE (tenant_id,client_id)=($1,$2) AND revoked_at IS NULL`,
     `UPDATE portal.message SET sender_name='Anonymized client'

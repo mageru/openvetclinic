@@ -132,9 +132,8 @@ async function patientContact(db: PoolClient, patientId: string, lock = false) {
 
 async function shareDeliveryContact(db: PoolClient, shareId: string) {
   return (await db.query<{ patient_id: string; client_id: string; recipient_email: string }>(`
-    SELECT s.patient_id,p.client_id,s.recipient_email FROM clinical.record_share s
-    JOIN registry.patient p ON (p.tenant_id,p.id)=(s.tenant_id,s.patient_id)
-    WHERE (s.tenant_id,s.location_id,s.id)=($1,$2,$3)`, [...scope, shareId])).rows[0]!;
+    SELECT patient_id,client_id,recipient_email FROM clinical.record_share
+    WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, shareId])).rows[0]!;
 }
 
 @Controller('patients/:patientId/record-export')
@@ -165,10 +164,10 @@ export class ClinicalExportController {
       if (attachments.rowCount !== input.attachment_ids.length) throw new BadRequestException('Choose only attachments belonging to this patient.');
       const summary = await recordPdf(await clinicalRecord(db, patientId, input.from ?? null, input.to ?? null));
       const { rows: [share] } = await db.query<Share>(`INSERT INTO clinical.record_share
-        (tenant_id,location_id,patient_id,recipient_email,recipient_name,recipient_type,message,date_from,date_to,token_hash,expires_at,status,created_by,created_by_name,summary_pdf)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '1 day',$12,$13,$14,$15)
+        (tenant_id,location_id,patient_id,recipient_email,recipient_name,recipient_type,message,date_from,date_to,token_hash,expires_at,status,created_by,created_by_name,summary_pdf,client_id)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '1 day',$12,$13,$14,$15,$16)
         RETURNING ${shareFields}`, [...scope, patientId, input.recipient_email, input.recipient_name, input.recipient_type,
-        input.message, input.from, input.to, hashToken(token), input.expires_in_days, send ? 'pending' : 'link_only', user.id, user.name, summary]);
+        input.message, input.from, input.to, hashToken(token), input.expires_in_days, send ? 'pending' : 'link_only', user.id, user.name, summary, patient.client_id]);
       await db.query(`INSERT INTO clinical.record_share_attachment (tenant_id,location_id,share_id,attachment_id)
         SELECT $1,$2,$3,unnest($4::uuid[])`, [...scope, share.id, input.attachment_ids]);
       await audit(db, user.id, 'clinical_record.shared', share.id, { subjectType: 'record_share', metadata: {
