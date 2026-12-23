@@ -5,8 +5,28 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { createServer } from 'vite';
 
 const addDays = (day, days) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
+
+test('appointment type allowlist options exclude inactive and reassigned staff', async () => {
+  const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false } });
+  try {
+    const { eligibleStaffOptions } = await vite.ssrLoadModule('/web/clinic-settings.tsx');
+    const staff = [
+      { id: 'doctor', role: 'veterinarian', active: true },
+      { id: 'primary', role: 'technician', active: true },
+      { id: 'assistant', role: 'technician', active: true },
+      { id: 'inactive', role: 'technician', active: false },
+      { id: 'reassigned', role: 'receptionist', active: true },
+    ];
+    assert.deepEqual(eligibleStaffOptions(staff, 'technician').map(person => person.id), ['primary', 'assistant']);
+    assert.deepEqual(eligibleStaffOptions(staff, 'veterinarian').map(person => person.id), ['doctor', 'primary', 'assistant']);
+    assert.deepEqual(eligibleStaffOptions([], 'technician'), []);
+  } finally {
+    await vite.close();
+  }
+});
 
 test('clinic settings, calendar ranges, and resource and closure conflicts', { timeout: 30000 }, async () => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');

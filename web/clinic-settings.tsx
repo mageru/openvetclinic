@@ -180,6 +180,10 @@ function ResourceSettings({ resources, onUpdate }: { resources: ClinicResource[]
   </section>;
 }
 
+export function eligibleStaffOptions(staff: ClinicSettingsResponse['online_staff'], role: ClinicAppointmentType['provider_role']) {
+  return staff.filter(person => person.active && (person.role === role || person.role === 'technician'));
+}
+
 function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
   row: ClinicAppointmentTypeInput; resources: ClinicResource[]; staff: ClinicSettingsResponse['online_staff']; editing?: boolean; busy: boolean;
   onSave: (type: ClinicAppointmentTypeInput) => void; onCancel?: () => void;
@@ -191,15 +195,18 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
   const [providers, setProviders] = useState(row.online_provider_ids);
   const [eligibleProviders, setEligibleProviders] = useState(row.eligible_provider_ids);
   const [eligibleError, setEligibleError] = useState('');
+  const eligibleStaff = eligibleStaffOptions(staff, role);
   function submit(event: FormEvent<HTMLFormElement>) {
     const ids = new FormData(event.currentTarget).getAll('required_equipment_ids').map(String);
     const fields = formValues(event);
     const requiresTechnician = Boolean(fields.requires_technician);
-    const eligibleChanged = eligibleProviders.length !== row.eligible_provider_ids.length ||
-      eligibleProviders.some(id => !row.eligible_provider_ids.includes(id));
-    if (eligibleProviders.length && (!editing || eligibleChanged || role !== row.provider_role ||
+    const selectedStaff = eligibleStaff.filter(person => eligibleProviders.includes(person.id));
+    const eligibleIds = selectedStaff.map(person => person.id);
+    const eligibleChanged = eligibleIds.length !== row.eligible_provider_ids.length ||
+      eligibleIds.some(id => !row.eligible_provider_ids.includes(id));
+    if (eligibleIds.length && (!editing || eligibleChanged || role !== row.provider_role ||
         role === 'technician' && requiresTechnician && !row.requires_technician)) {
-      const primary = staff.filter(person => person.active && person.role === role && eligibleProviders.includes(person.id));
+      const primary = selectedStaff.filter(person => person.role === role);
       if (!primary.length) {
         setEligibleError('Select at least one active eligible staff member with the required primary provider role.');
         return;
@@ -214,7 +221,7 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
       id: row.id || fields.id, name: fields.name, duration_minutes: Number(fields.duration_minutes), color: fields.color,
       provider_role: role, requires_technician: requiresTechnician,
       is_procedure: Boolean(fields.is_procedure), required_room_category: fields.required_room_category || null,
-      required_equipment_ids: ids, eligible_provider_ids: eligibleProviders, active: Boolean(fields.active),
+      required_equipment_ids: ids, eligible_provider_ids: eligibleIds, active: Boolean(fields.active),
       is_telemedicine: Boolean(fields.is_telemedicine), online_bookable: Boolean(fields.online_bookable),
       online_allow_new_clients: Boolean(fields.online_allow_new_clients), online_provider_ids: providers,
       online_lead_time_hours: Number(fields.online_lead_time_hours), online_max_days_ahead: Number(fields.online_max_days_ahead),
@@ -230,8 +237,7 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
       <label>Allowed provider<select name="provider_role" value={role} onChange={event => {
         const nextRole = event.target.value === 'technician' ? 'technician' : 'veterinarian';
         setRole(nextRole);
-        setEligibleProviders(ids => ids.filter(id => staff.some(person => person.id === id &&
-          (person.role === nextRole || person.role === 'technician'))));
+        setEligibleProviders(ids => eligibleStaffOptions(staff, nextRole).filter(person => ids.includes(person.id)).map(person => person.id));
         setProviders([]);
       }}>
         <option value="veterinarian">Doctor (DVM)</option><option value="technician">Technician</option>
@@ -279,11 +285,10 @@ function TypeForm({ row, resources, staff, editing, busy, onSave, onCancel }: {
       <Alert error={eligibleError} />
       <p className="muted">Leave all unchecked to allow any active staff member with the required role. If you select staff,
         include a primary provider. Assisting technicians are restricted when any technicians are selected.</p>
-      <div className="clinic-checks">{staff.filter(person => (person.active && (person.role === role || person.role === 'technician')) ||
-        eligibleProviders.includes(person.id)).map(person => <label className="workflow-checkbox" key={person.id}>
+      <div className="clinic-checks">{eligibleStaff.map(person => <label className="workflow-checkbox" key={person.id}>
         <input type="checkbox" checked={eligibleProviders.includes(person.id)} onChange={event => setEligibleProviders(ids =>
           event.target.checked ? [...ids, person.id] : ids.filter(id => id !== person.id))} />
-        {person.name} ({person.role === 'veterinarian' ? 'DVM' : 'Technician'}{person.active ? '' : ', inactive'})
+        {person.name} ({person.role === 'veterinarian' ? 'DVM' : 'Technician'})
       </label>)}</div>
     </fieldset>
     <div className="actions">
