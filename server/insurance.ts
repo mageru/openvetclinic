@@ -57,6 +57,11 @@ export class InsurancePoliciesController {
           (tenant_id,location_id,patient_id,insurer,policy_number,holder,starts_on,ends_on)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${policyFields}`, params);
       if (!policy) throw new ConflictException('Policy changed. Reopen it before saving.');
+      if (existing) await db.query(`UPDATE billing.insurance_claim
+        SET insurer=$4,policy_number=$5,holder=$6,updated_at=now(),version=version+1
+        WHERE (tenant_id,location_id,policy_id)=($1,$2,$3) AND status='draft'
+          AND (insurer,policy_number,holder) IS DISTINCT FROM ($4,$5,$6)`,
+      [...scope, policy.id, policy.insurer, policy.policy_number, policy.holder]);
       await audit(db, actor, existing ? 'insurance.policy_updated' : 'insurance.policy_created', policy.id,
         { subjectType: 'insurance_policy', metadata: { patient_id: patient } });
       return policy;

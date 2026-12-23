@@ -149,6 +149,23 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.equal((await db.query('SELECT count(*)::int AS n FROM billing.payment')).rows[0].n, 0);
     });
 
+    await t.test('policy corrections refresh draft claims but do not alter submitted forms', async () => {
+      const policies = 'patients/' + dog.patient_id + '/insurance-policies';
+      const claims = 'invoices/' + receipt.invoice_id + '/insurance-claims';
+      const { data: policy } = await request(policies, 'POST', { insurer: 'Correction test', policy_number: 'TYPO-415' }, 201);
+      const { data: draft } = await request(claims, 'POST', { policy_id: policy.id }, 201);
+      const policyPath = policies + '/' + policy.id;
+      const claimPath = claims + '/' + draft.id;
+      const { data: corrected } = await request(policyPath, 'PUT', { ...policy, policy_number: 'CORRECT-415' });
+      const pdfText = async () => (await extractText((await request(claimPath + '/form.pdf')).data, { mergePages: true })).text;
+      assert.match(await pdfText(), /Policy number: CORRECT-415/);
+      const submit = { status: 'submitted', version: draft.version, notes: '', claim_reference: '' };
+      await request(claimPath, 'PUT', submit, 409);
+      await request(claimPath, 'PUT', { ...submit, version: draft.version + 1 });
+      await request(policyPath, 'PUT', { ...corrected, policy_number: 'RENEWED-415' });
+      assert.match(await pdfText(), /Policy number: CORRECT-415/);
+    });
+
     await t.test('CSV mapping, rejected and duplicate rows, dry run, atomic apply, and safe rerun', async () => {
       const clients = '\uFEFFLegacy ID,Full Name,Email\r\nC-9,"Ada ""AJ"", Jones",ada@example.test\r\n';
       const patients = 'source_id,client_source_id,name,species,birth_date,microchip\nP-9,C-9,Luna,Cat,2020-01-02,CSV-CHIP-9';
