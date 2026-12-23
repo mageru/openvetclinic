@@ -95,6 +95,18 @@ test('one-step visit actions and clinical alert overrides', { timeout: 45000 }, 
     const rx = { drug: 'Baytril', ingredients: 'enrofloxacin', strength: '20', strength_unit: 'mg/tablet',
       dose: '20', dose_unit: 'mg', route: 'By mouth', frequency: 'Every 24 hours', weight_kg: '4',
       duration_days: 3, quantity: '3', quantity_unit: 'tablets', refills: 0 };
+    await t.test('replayed source UUIDs deduplicate regardless of case', async () => {
+      const source = 'abcdefab-abcd-4abc-8abc-abcdefabcdef';
+      const add = (source_action, quantity = 1, status = 201) => request(path(dog) + '/charges', status, 'POST', {
+        item_id: service.id, level: 'standard', source_action, quantity,
+      });
+      const first = await add(source.toUpperCase());
+      assert.deepEqual(await add(source), first);
+      await add(source.toUpperCase(), 2, 409);
+      const { rows } = await db.query('SELECT id,source_action FROM billing.charge WHERE appointment_id=$1 AND lower(source_action)=$2',
+        [dog.id, source]);
+      assert.deepEqual(rows, [{ id: first.id, source_action: source }]);
+    });
     await t.test('one-step treatment claims a converted estimate charge and its original stock movement', async () => {
       const visitPath = path(dog);
       const treatment = { kind: 'treatment', catalog_item_id: product };

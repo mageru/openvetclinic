@@ -39,7 +39,7 @@ const decision = z.object({
   selected_optional: z.array(id).max(50), authorized: z.literal(true),
 });
 const charge = z.object({
-  item_id: id, quantity, level, source_action: id.optional(), provider_id: id.nullish(),
+  item_id: id, quantity, level, source_action: id.transform(value => value.toLowerCase()).optional(), provider_id: id.nullish(),
   override: z.object({ unit_price_minor: minor, reason: noRawCardData(required(160)) }).optional(),
 });
 const conversion = z.object({
@@ -244,7 +244,7 @@ export async function insertCharge(db: PoolClient, appointmentId: string, itemId
     INSERT INTO billing.charge (tenant_id,location_id,appointment_id,item_id,quantity,price,estimate_version,source_action,provider_id)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
     RETURNING id,item_id,quantity,price,estimate_version,provider_id`,
-  [...scope, appointmentId, itemId, qty, price, estimateVersion, source, providerId])).rows[0];
+  [...scope, appointmentId, itemId, qty, price, estimateVersion, source?.toLowerCase() ?? null, providerId])).rows[0];
   if (price.components?.length) {
     for (const part of price.components) await consumeChargeStock(db, appointmentId, part.item_id, part.quantity * qty, today, actor, row.id, vaccinationId);
   } else await consumeChargeStock(db, appointmentId, itemId, qty, today, actor, row.id, vaccinationId);
