@@ -157,6 +157,11 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
         version: encounter.note?.version ?? 0, subjective: 'Owner reports normal appetite', objective: '',
         assessment: '', plan: 'Recheck as scheduled', weight_kg: null, sign: true,
       });
+      await request('patients/' + visit.patient_id + '/prescriptions', vet, 201, 'POST', {
+        drug: 'Hydralazine', ingredients: 'Hydralazine', strength: '2.500000', strength_unit: 'mg/mL',
+        dose: '.500000', dose_unit: 'mL', route: 'By mouth', frequency: 'Every 8 hours',
+        duration_days: 7, quantity: '12.000000', quantity_unit: 'mL', refills: 1, review_warnings: true,
+      });
       const { res, data: pdf } = await request(exportPath + 'pdf', vet);
       assert.equal(res.headers.get('content-type'), 'application/pdf');
       const { text: data } = await extractText(pdf, { mergePages: true });
@@ -166,6 +171,15 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       assert.match(data, /Surgery consent/);
       assert.match(data, /Мария 王/);
       assert.match(data, /牙科手术。/);
+      assert.ok(data.includes(today + ' - Prescription: hydrALAZINE'));
+      assert.match(data, /Strength: 2\.5 mg\/mL/);
+      assert.match(data, /Dose: 0\.5 mL/);
+      assert.match(data, /Route: By mouth/);
+      assert.match(data, /Frequency: Every 8 hours/);
+      assert.match(data, /Duration: 7 days/);
+      assert.match(data, /Quantity: 12 mL/);
+      assert.match(data, /Refills: 1/);
+      assert.match(data, /Prescriber: Dr\. Maya Chen/);
       if (!encounter.note?.signed_at) assert.match(data, /Owner reports normal appetite/);
       assert.doesNotMatch(data, /Internal case discussion|Call owner/);
       const structured = (await request(exportPath + 'json?from=' + today + '&to=' + today, vet)).data;
@@ -173,6 +187,11 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
       assert.equal(structured.patient.alerts, patientAlert);
       assert.ok(structured.records.length >= 3);
       assert.ok(structured.records.every(row => row.date === today));
+      assert.deepEqual(structured.records.find(row => row.title === 'Prescription: hydrALAZINE'), {
+        date: today, title: 'Prescription: hydrALAZINE',
+        fields: { ingredients: 'hydrALAZINE', strength: '2.5 mg/mL', dose: '0.5 mL', route: 'By mouth',
+          frequency: 'Every 8 hours', duration: '7 days', quantity: '12 mL', refills: 1, prescriber: 'Dr. Maya Chen' },
+      });
       const { data: filtered } = await request(exportPath + 'json?to=2020-01-01', vet);
       assert.deepEqual(filtered.records, []);
       assert.ok((await db.query("SELECT 1 FROM audit.event WHERE action='clinical_record.exported' AND subject_id=$1",

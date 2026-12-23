@@ -63,6 +63,12 @@ export class ClinicalExportController {
             jsonb_build_object('antigen',antigen,'manufacturer',manufacturer,'lot_number',lot_number,'expiration_date',expiration_date,
               'dose',dose,'route',route,'site',site,'due_on',due_on,'rabies_tag',rabies_tag,'notes',notes,'signed_at',signed_at)
           FROM clinical.vaccination WHERE (tenant_id,location_id,patient_id)=($1,$2,$3)
+          UNION ALL SELECT (created_at AT TIME ZONE $6)::date,'Prescription: ' || drug,id,
+            jsonb_build_object('ingredients',ingredients,'strength',trim_scale(strength)::text || ' ' || strength_unit,
+              'dose',trim_scale(dose)::text || ' ' || dose_unit,'route',route,'frequency',frequency,
+              'duration',duration_days::text || CASE WHEN duration_days=1 THEN ' day' ELSE ' days' END,
+              'quantity',trim_scale(quantity)::text || ' ' || quantity_unit,'refills',refills,'prescriber',prescriber_name)
+          FROM clinical.prescription WHERE (tenant_id,location_id,patient_id)=($1,$2,$3)
           UNION ALL SELECT occurred_on,title,id,
             jsonb_build_object('category',kind,'detail',detail,'venom',venom_code,'resolved_at',resolved_at)
           FROM clinical.chart_entry WHERE (tenant_id,location_id,patient_id)=($1,$2,$3) AND kind <> 'communication'
