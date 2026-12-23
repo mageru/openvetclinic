@@ -688,7 +688,10 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
           return <article className={cardClass} key={a.id} data-appointment-id={a.id} data-draggable={draggable ? 'true' : undefined}
             onPointerDown={draggable ? e => startPointerDrag(e, a, false) : undefined}>
             <div className="board-card-head">
-              <div className="table-patient"><PetIcon species={a.species} /><div><h3 title={a.patient}>{a.patient}</h3><small>{a.client}</small></div></div>
+              <div className="table-patient"><PetIcon species={a.species} /><div><h3 title={a.patient}>
+                {can(user, 'clinical.read') ? <a className="board-patient-link" href={`#chart/${a.patient_id}/history`}
+                  draggable={false} onPointerDown={e => e.stopPropagation()}>{a.patient}</a> : a.patient}
+              </h3><small>{a.client}</small></div></div>
               {draggable && <span className="drag-handle" aria-hidden="true" title="Drag to move between lanes"
                 onPointerDown={e => startPointerDrag(e, a, true)}><Icon name="grip" size={16} /></span>}
             </div>

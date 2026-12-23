@@ -190,8 +190,8 @@ async function measureWorkflows(b, f) {
       }, selector);
     } },
     { name: 'Open patient chart', source: () => fromBoard, run: async () => {
-      await b.click(card(f.maple.id) + ' a[href^="#chart/"]');
-      await ready(b, chart);
+      await b.click(card(f.maple.id) + ' .board-patient-link');
+      await ready(b, '.history-sheet .history-entry');
     } },
     { name: 'Search for a patient', source: () => fromOverview, run: async () => {
       await openPalette();
