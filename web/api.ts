@@ -190,7 +190,7 @@ export interface StaffShift {
   id: string;
   staff_id: string;
   staff_name: string;
-  staff_role: 'veterinarian' | 'technician' | 'kennel';
+  staff_role: Role;
   shift_date: string;
   start_time: string;
   end_time: string;
@@ -208,10 +208,41 @@ export interface RosterResponse {
   start: string;
   end: string;
   today: string;
-  staff: { id: string; name: string; role: 'veterinarian' | 'technician' | 'kennel' }[];
+  staff: ClinicStaffOption[];
   shifts: StaffShift[];
   coverage: RosterCoverage[];
 }
+
+export type CredentialType = 'license' | 'dea' | 'ce' | 'certification';
+export interface StaffCredential {
+  id: string; staff_id: string; staff_name: string; credential_type: CredentialType; title: string;
+  credential_number: string; issuing_authority: string; issued_on: string | null; expires_on: string | null; notes: string;
+  alert_status: 'expired' | 'expiring_soon' | 'valid' | 'no_expiry'; days_until_expiry: number | null;
+}
+export interface StaffSkill { staff_id: string; skill: string }
+export interface StaffCredentials { credentials: StaffCredential[]; skills: StaffSkill[] }
+export type CredentialAlert = StaffCredential & { alert_status: 'expired' | 'expiring_soon'; days_until_expiry: number };
+export type WorkforceRequestStatus = 'pending' | 'approved' | 'denied' | 'cancelled';
+export interface WorkforceRequest {
+  id: string; status: WorkforceRequestStatus; reason: string; review_note: string;
+  reviewed_by: string | null; reviewed_at: string | null; created_at: string;
+}
+export interface TimeOffRequest extends WorkforceRequest {
+  staff_id: string; staff_name: string; start_date: string; end_date: string; start_time: string; end_time: string;
+}
+export interface ShiftSwapRequest extends WorkforceRequest {
+  requester_id: string; target_staff_id: string; requester_name: string; target_staff_name: string;
+  requester_shift_id: string | null; target_shift_id: string | null;
+  requester_shift_start: string | null; target_shift_start: string | null; target_shift_required: boolean;
+}
+export interface ClockEntry {
+  id: string; staff_id: string; clock_in_at: string; clock_out_at: string | null;
+  break_start_at: string | null; break_minutes: number; notes: string;
+}
+export interface TimeEntry extends ClockEntry {
+  staff_name: string; staff_role: Role; work_date: string; net_minutes: number; net_hours: number;
+}
+export interface Timesheet { entries: TimeEntry[]; active: ClockEntry | null }
 
 export type KennelSize = 'small' | 'medium' | 'large' | 'cat_condo' | 'isolation';
 export type SpeciesAllowed = 'any' | 'dog' | 'cat' | 'exotic';

@@ -34,7 +34,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['board', 'Status board', 'board', 'appointments.read'],
   ['tasks', 'Staff tasks', 'clock', 'clinical.tasks'],
   ['labs', 'Lab results', 'board', 'clinical.read'],
-  ['roster', 'Staff roster', 'clock', 'schedules.read'],
+  ['roster', 'Staff roster', 'clock'],
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
   ['inpatient', 'Inpatient', 'kennel', 'clinical.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
@@ -389,9 +389,7 @@ function App() {
           {page === 'tasks' && (can(user, 'clinical.tasks')
             ? <TaskWorkspace key={id ?? 'queue'} appointmentId={id} standalone today={clinic.today} user={user} onChange={refresh} /> : <AccessDenied />)}
           {page === 'labs' && (can(user, 'clinical.read') ? <LabQueueScreen user={user} clinic={clinic} /> : <AccessDenied />)}
-          {page === 'roster' && (can(user, 'schedules.read')
-            ? <RosterScreen clinic={clinic} user={user} />
-            : <AccessDenied />)}
+          {page === 'roster' && <RosterScreen clinic={clinic} user={user} />}
           {page === 'boarding' && (can(user, 'boarding.read')
             ? <BoardingScreen clinic={clinic} user={user} />
             : <AccessDenied />)}

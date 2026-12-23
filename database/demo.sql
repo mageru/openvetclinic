@@ -60,6 +60,25 @@ WHERE l.id='00000000-0000-4000-8000-000000000002'
 ON CONFLICT (tenant_id, location_id, id) DO UPDATE SET
   email = CASE WHEN identity.staff.email LIKE '%@clinic.local' THEN EXCLUDED.email ELSE identity.staff.email END,
   password_hash = CASE WHEN identity.staff.password_hash = '' THEN EXCLUDED.password_hash ELSE identity.staff.password_hash END;
+INSERT INTO identity.staff_credential (tenant_id, location_id, id, staff_id, credential_type, title, credential_number, expires_on)
+SELECT s.tenant_id, s.location_id, d.id::uuid, s.id, d.kind, d.title, d.number,
+  (now() AT TIME ZONE l.time_zone)::date + d.offset_days
+FROM (VALUES
+  ('03400000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000003', 'license', 'Veterinary license', 'DEMO-VET-001', 25),
+  ('03400000-0000-4000-8000-000000000002', '00000000-0000-4000-8000-000000000004', 'ce', 'Continuing education renewal', '', -7)
+) d(id, staff_id, kind, title, number, offset_days)
+JOIN identity.staff s ON s.id=d.staff_id::uuid AND s.location_id='00000000-0000-4000-8000-000000000002'
+JOIN identity.location l ON (l.tenant_id,l.id)=(s.tenant_id,s.location_id)
+ON CONFLICT DO NOTHING;
+INSERT INTO identity.staff_skill (tenant_id, location_id, staff_id, skill)
+SELECT s.tenant_id, s.location_id, s.id, d.skill
+FROM (VALUES
+  ('00000000-0000-4000-8000-000000000003', 'dental'),
+  ('00000000-0000-4000-8000-000000000003', 'ultrasound'),
+  ('00000000-0000-4000-8000-000000000004', 'exotics')
+) d(staff_id, skill)
+JOIN identity.staff s ON s.id=d.staff_id::uuid AND s.location_id='00000000-0000-4000-8000-000000000002'
+ON CONFLICT DO NOTHING;
 INSERT INTO scheduling.appointment_type (tenant_id, id, name, duration_minutes, provider_role, requires_technician, color, is_procedure) VALUES
   ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30, 'veterinarian', false, '#286348', false),
   ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45, 'veterinarian', false, '#2e6f95', false),
@@ -145,7 +164,14 @@ CROSS JOIN (VALUES
   (5, time '08:00', time '18:00', 'Treatment & surgery tech shift'),
   (9, time '07:30', time '17:30', 'Boarding & kennel care shift')
 ) s(n, start_t, end_t, note)
-ON CONFLICT DO NOTHING;
+WHERE NOT EXISTS (
+  SELECT 1 FROM scheduling.staff_shift sh
+  WHERE sh.tenant_id='00000000-0000-4000-8000-000000000001' AND sh.location_id='00000000-0000-4000-8000-000000000002'
+    AND sh.staff_id=('00000000-0000-4000-8000-00000000000' || s.n)::uuid
+    AND sh.shift_date=d.today + day_offset AND sh.kind IN ('shift', 'on_call')
+    AND sh.start_time < s.end_t AND sh.end_time > s.start_t
+)
+ON CONFLICT (tenant_id, location_id, id) DO NOTHING;
 
 INSERT INTO boarding.kennel (tenant_id, location_id, id, code, name, size, species_allowed, daily_rate_minor, notes)
 SELECT '00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002',
