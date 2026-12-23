@@ -42,6 +42,15 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
+.offline-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+.offline-item { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; width: 100%; overflow-wrap: anywhere; }
+.loading-skeleton { padding: 1rem; }
+.loading-skeleton > div { display: grid; gap: .75rem; }
+.loading-skeleton i { display: block; height: 1rem; max-width: 32rem; border-radius: 6px; background: var(--line); animation: loading-pulse 1.4s ease-in-out infinite alternate; }
+.loading-skeleton i:first-child { width: 52%; }
+.loading-skeleton i:last-child { width: 75%; }
+@keyframes loading-pulse { to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .loading-skeleton i { animation: none; } }
 .portal-sign-in { width: min(100%, 460px); }
 .portal-workspace { width: min(100%, 1120px); margin: auto; padding: clamp(12px, 4vw, 36px); display: grid; gap: 18px; }
 .portal-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; }
@@ -517,6 +526,8 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .error, .success, .reconnecting { padding: 9px; margin: 8px 0; border: 1px solid #ebcec6; border-radius: 7px; color: #802d22; background: #fff2ee; font-size: 13px; overflow-wrap: anywhere; }
 .success { color: #225c3a; background: #edf6ec; border-color: #c7e1ca; }
 .reconnecting { color: #654c19; background: #fff6df; border-color: #eedcb2; }
+.clinical-alert-info { color: #2e5870; background: #e6f0f6; border-color: #b9d4e5; }
+:root[data-theme="dark"] .reconnecting.clinical-alert-info { color: #b5dbef; background: #1e3342; border-color: #38586e; }
 .controlled-discrepancy { width: fit-content; padding: 3px 6px; margin: 4px 0; }
 
 /* Login screen */

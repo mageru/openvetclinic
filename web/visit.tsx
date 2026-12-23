@@ -13,6 +13,7 @@ import { AnesthesiaWorkspace, DentalWorkspace } from './dental-anesthesia.js';
 import { InvoiceInsurance } from './insurance.js';
 import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
+import { VisitActions } from './visit-actions.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 
@@ -29,6 +30,8 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
   const [focused, setFocused] = useState(0);
   const [identityRevision, refreshIdentity] = useState(0);
   const [clinicalRevision, refreshClinical] = useState(0);
+  const [actionRevision, refreshActions] = useState(0);
+  const [actionReady, setActionReady] = useState(false);
   const [section, setSection] = useState<VisitSection>('notes');
   const [openedSections, setOpenedSections] = useState<ReadonlySet<VisitSection>>(() => new Set(['notes']));
   const openSection = (next: VisitSection) => {
@@ -71,7 +74,10 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
         </nav>}
         <div hidden={section !== 'notes'}>
           <div className="billing-stack"><SoapNote key={user.id} appointment={appointment} user={user} clinic={clinic}
-            onSave={() => refreshIdentity(value => value + 1)} />
+            onSave={() => refreshIdentity(value => value + 1)} actionRevision={actionRevision} onActionReady={setActionReady} />
+          {appointment.has_visit && <VisitActions appointment={appointment} user={user} ready={actionReady} onRecorded={() => {
+            refreshActions(value => value + 1); refreshClinical(value => value + 1); refreshIdentity(value => value + 1); onChange();
+          }} />}
           {appointment.has_visit && can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user}
             revision={revision + clinicalRevision} />}</div>
         </div>

@@ -4,11 +4,16 @@
 - [Getting started](Getting-Started)
 - [Roles and permissions](Roles-and-Permissions)
 - [Admin deployment and configuration](Admin-Deployment)
+- [Integrations](Integrations)
+- [Compliance & Privacy](Compliance-and-Privacy)
+- [Role tours and contextual help](Role-Tours)
+- [Backups and recovery](Backups-and-Recovery)
 
 **User guide**
 
 - [Signing in](Signing-In)
 - [Client portal](Client-Portal)
+- [Online booking and video visits](Online-Booking)
 - [Client outreach](Client-Outreach)
 - [Clients & pets](Clients-and-Pets)
 - [Species and breeds](Clients-and-Pets#species-and-breeds)

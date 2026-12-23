@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
+import type { AlertCode, AlertStatus, AlertTier } from '../shared/clinical-alerts.js';
 import { canViewReport, reportKinds, reportTitles } from '../shared/reporting.js';
 import type { Report, ReportColumn, ReportKind, ReportSchedule, ReportValue } from '../shared/reporting.js';
-import { api, can, errorText, formatDay, money } from './api.js';
+import { api, can, errorText, formatDay, formatTime, money } from './api.js';
 import type { AuthUser, Clinic } from './api.js';
-import { Alert, Empty, formValues, Icon } from './ui.js';
+import { Alert, alertTierLabels, Dialog, Empty, formValues, Icon } from './ui.js';
 
 const tabLabels: Record<ReportKind, string> = { daily: 'Daily overview', financial: 'Financial', operational: 'Operations', clinical: 'Clinical & compliance' };
 const descriptions: Record<ReportKind, string> = {
@@ -129,6 +130,81 @@ function EmailSchedule({ kind, user, timeZone }: { kind: ReportKind; user: AuthU
   </details>;
 }
 
+type AlertMetric = { alert_code: AlertCode; title: string; default_tier: AlertTier; effective_tier: AlertTier; status: AlertStatus;
+  tuning_note: string; shown_count: number; overridden_count: number; fixed_count: number; blocked_count: number;
+  override_rate: number; needs_review: boolean };
+type AlertAnalytics = { metrics: AlertMetric[]; recent_overrides: { id: string; alert_code: AlertCode; override_reason: string;
+  actor_name: string; patient_name: string; created_at: string }[] };
+
+function ClinicalAlertReport({ user, clinic }: { user: AuthUser; clinic: Clinic }) {
+  const [data, setData] = useState<AlertAnalytics>();
+  const [error, setError] = useState('');
+  const [update, setUpdate] = useState<{ row: AlertMetric; status: AlertStatus; label: string }>();
+  const [editError, setEditError] = useState('');
+  const [revision, setRevision] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const manage = can(user, 'clinical.templates.manage') || can(user, 'compliance.manage') || can(user, 'staff.manage');
+  useEffect(() => {
+    let live = true;
+    api<AlertAnalytics>('clinical-alerts/analytics').then(value => { if (live) { setData(value); setError(''); } })
+      .catch(e => { if (live) setError(errorText(e)); });
+    return () => { live = false; };
+  }, [revision]);
+  const edit = (row: AlertMetric, status: AlertStatus, label: string) => { setEditError(''); setUpdate({ row, status, label }); };
+  return <section className="panel">
+    <div className="panel-head"><div><h2>Clinical alert overrides</h2>
+      <p>All-time rates use interruptive warnings shown during submission. Review rules overridden more than 90% of the time.</p></div></div>
+    <Alert error={error} />
+    {!data && !error && <p role="status">Loading alert analytics…</p>}
+    {data && <>
+      <div className="table-scroll"><table aria-label="Clinical alert override rates">
+        <thead><tr><th>Rule</th><th>Tier / status</th><th>Shown</th><th>Blocked</th><th>Fixed</th><th>Overrides</th><th>Rate</th>
+          {manage && <th>Actions</th>}</tr></thead>
+        <tbody>{data.metrics.map(row => <tr key={row.alert_code}>
+          <td><strong>{row.title}</strong>{row.tuning_note && <><br />{row.tuning_note}</>}</td>
+          <td>{alertTierLabels[row.effective_tier]} · {row.status}</td>
+          <td>{row.shown_count}</td><td>{row.blocked_count}</td><td>{row.fixed_count}</td><td>{row.overridden_count}</td>
+          <td>{row.shown_count ? decimal.format(row.override_rate) + '%' : '—'}
+            {row.needs_review && row.status === 'active' && <div><span className="badge badge-awaiting">Needs review</span></div>}</td>
+          {manage && <td>{row.default_tier === 'hard_stop' ? 'Protected' : <div className="actions">
+            {row.status !== 'retired' && <button className="btn compact" onClick={() => edit(row, 'retired', 'Retire')}>Retire</button>}
+            <button className="btn compact" onClick={() => edit(row, 'retuned', 'Retune')}>Retune</button>
+            {row.status !== 'active' && <button className="btn compact" onClick={() => edit(row, 'active', 'Reactivate')}>Reactivate</button>}
+          </div>}</td>}
+        </tr>)}</tbody>
+      </table></div>
+      <div className="panel-head"><div><h3>Recent override audit</h3></div></div>
+      {data.recent_overrides.length ? <div className="table-scroll"><table aria-label="Recent clinical alert overrides">
+        <thead><tr><th>When</th><th>Alert</th><th>Staff</th><th>Patient</th><th>Reason</th></tr></thead>
+        <tbody>{data.recent_overrides.map(row => <tr key={row.id}>
+          <td>{formatDay(row.created_at, clinic.time_zone)} · {formatTime(row.created_at, clinic)}</td>
+          <td>{data.metrics.find(rule => rule.alert_code === row.alert_code)?.title ?? row.alert_code}</td>
+          <td>{row.actor_name}</td><td>{row.patient_name}</td><td>{row.override_reason}</td>
+        </tr>)}</tbody>
+      </table></div> : <Empty>No clinical alert overrides recorded.</Empty>}
+    </>}
+    {update && <Dialog title={update.label + ' alert rule'} hint={update.row.title} onClose={() => { if (!busy) setUpdate(undefined); }}>
+      <form className="detail-form billing-stack" onSubmit={async event => {
+        const values = formValues(event);
+        setBusy(true); setEditError('');
+        try {
+          await api('clinical-alerts/rules/' + update.row.alert_code, 'POST', { status: update.status,
+            tuning_note: values.tuning_note, tier_override: values.tier_override || undefined });
+          setUpdate(undefined); setRevision(value => value + 1);
+        } catch (err) { setEditError(errorText(err)); } finally { setBusy(false); }
+      }}>
+        {update.status === 'retuned' && <label>Alert tier<select name="tier_override" defaultValue={update.row.effective_tier} disabled={busy}>
+          <option value="interruptive_warning">Interruptive warning</option><option value="passive_info">Passive information</option>
+        </select></label>}
+        <label>Tuning note<textarea name="tuning_note" required maxLength={1000} disabled={busy} /></label>
+        <Alert error={editError} />
+        <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => setUpdate(undefined)}>Cancel</button>
+          <button className="btn primary" disabled={busy}>{update.label} rule</button></div>
+      </form>
+    </Dialog>}
+  </section>;
+}
+
 export function ReportsScreen({ kind, clinic, user }: { kind: ReportKind; clinic: Clinic; user: AuthUser }) {
   const [range, setRange] = useState({ from: clinic.today, to: clinic.today });
   const [result, setResult] = useState<{ query: string; report: Report }>();
@@ -185,6 +261,8 @@ export function ReportsScreen({ kind, clinic, user }: { kind: ReportKind; clinic
       <button className="btn primary">Apply dates</button>
       <span className="muted">Clinic time: {clinic.time_zone}</span>
     </form>}
+    {kind === 'clinical' && (can(user, 'reports.clinical') || can(user, 'audit.read')) &&
+      <ClinicalAlertReport user={user} clinic={clinic} />}
     <Alert error={error || exportError} />
     {!report && !error && <p role="status">Loading report…</p>}
     {report && <>

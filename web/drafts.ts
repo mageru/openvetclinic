@@ -47,9 +47,12 @@ export function confirmNavigation() {
   return !navigationWarning || window.confirm(navigationWarning);
 }
 
-export function confirmSignOut(userId: string) {
-  if (!navigationWarning && !hasUserDrafts(userId)) return true;
-  return window.confirm('Signing out will discard unsaved drafts for your account in this browser. Sign out anyway?');
+export function confirmSignOut(userId: string, hasQueuedCheckIns: boolean) {
+  const hasDrafts = Boolean(navigationWarning) || hasUserDrafts(userId);
+  const discarded = [
+    hasDrafts && 'unsaved drafts', hasQueuedCheckIns && 'unsynced check-ins',
+  ].filter(Boolean).join(' and ');
+  return !discarded || window.confirm('Signing out will discard ' + discarded + ' for your account in this browser. Sign out anyway?');
 }
 
 export function useNavigationWarning(dirty: boolean, message: string) {

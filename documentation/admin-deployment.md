@@ -4,7 +4,7 @@ This guide is for operators running OpenVetClinic outside the local demo. Use fi
 
 ## Overview and runtime architecture
 
-- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`.
+- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`. The API process also sends outbound integration webhooks; the separate reminder worker is not involved.
 - **Worker:** Run `npm run reminders:work` separately for appointment messages, preventive care recalls, and scheduled report email. The worker has no HTTP listener.
 - **Database:** Both processes use PostgreSQL. PostgreSQL 17 is the repository's reference version.
 - **Ingress:** Put a TLS-terminating reverse proxy in front of the web and API listener.
@@ -108,7 +108,9 @@ Ordinary migrations skip provisioning if an active admin already has a password.
 
 ### Backups and upgrades
 
-Take an encrypted PostgreSQL backup before upgrading and keep regular backups. Clinical attachment contents are stored in PostgreSQL with their records, not in the release directory. Test restores in an isolated database and verify sign-in and attachment downloads. Keep the delivery worker stopped on the restored copy so it cannot process copied queues.
+Apply `database/056_onboarding_and_recovery_drills.sql` before upgrading the API and reminder worker. Schedule `npm run db:backup` and store the paired dump and manifest on an encrypted volume outside the release directory; clinical attachment contents are in PostgreSQL. Daily logical dumps do not replace physical base backups and continuous WAL archiving for PITR. Use `npm run db:restore` and `npm run db:recovery-drill` with a private scratch target, then verify the restored records and reconcile deliveries and payments before clearing the recovery hold. Keep live providers and public ingress disconnected during drills, including blocking outbound webhook traffic from the restored API.
+
+See the [operator runbook](../docs/wiki/Admin-Deployment.md#backups-and-upgrades) for exact commands, configuration, and reopening checks, and [Backups & Recovery](../docs/wiki/Backups-and-Recovery.md) for the staff workspace.
 
 ## Configure email (SMTP)
 
@@ -138,6 +140,30 @@ In **Reminders & Recalls → Appointment reminders**, check that email is enable
 ### Optional Twilio SMS
 
 Set all three `TWILIO_*` variables on the API and worker for live SMS; if all are unset, SMS is simulated. Configure the Twilio number to POST incoming messages to `<origin>/api/v1/appointment-messages/twilio/inbound`. With the public origin set, the worker supplies the appointment status callback URL. Preserve the exact public URL and form parameters so the API can verify Twilio's signature. Verify sender registration, client consent, and opt-out handling before connecting a live number.
+
+## Configure online booking and video visits
+
+Apply migration `database/049_online_booking_multipet_telemedicine.sql` with `npm run db:migrate` before starting the upgraded API. Publish clinic hours and staff shifts, then enable types and set lead time, booking window, providers, new-client rules, and the required deposit in **Clinic settings → Appointment Types**.
+
+- Configure SMTP for email and/or Twilio for SMS on the API process to send six-digit guest booking codes. Codes expire after 15 minutes. Set `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` for deployment so code previews are not exposed. The reminder worker does not send guest verification codes.
+- Set the same private, randomly generated `ONLINE_BOOKING_CODE_SECRET` on every API instance. Without it, an instance uses an in-memory secret that changes at restart; a pending code may fail on another instance.
+- Set `TELEMEDICINE_VIDEO_BASE_URL` to the clinic-approved HTTPS room URL base without credentials, query, or fragment. It defaults to public Jitsi Meet for demos. Review the video provider’s access and privacy settings before live calls. OpenVetClinic links to the provider; it does not host call media.
+- Verify the booking path at `/#book` with fictional data. Confirm that the schedule receives the appointment and shows all pets, and that a video visit shows its link. The confirmation records and displays a required deposit without collecting payment.
+
+## Configure public API and webhooks
+
+Apply [`database/048_public_api_webhooks.sql`](../database/048_public_api_webhooks.sql) through `npm run db:migrate` before starting the upgraded API. Configure keys and subscriptions in [Administration → Integrations](https://github.com/mageru/openvetclinic/wiki/Integrations) with a staff account that has `integrations.manage`.
+
+- Serve the public API over HTTPS. Preserve the caller's `Authorization` or `X-API-Key` header through the proxy and redact both from logs. Do not log credential issuance responses.
+- Allow the API process to resolve and reach approved public HTTPS webhook destinations. Redirects are not followed. Keep the loopback-only test override `OVC_WEBHOOK_ALLOW_LOOPBACK` unset in deployment.
+- Limit access to database backups: API keys are stored as SHA-256 hashes, but webhook signing secrets must be available to the sender. Delivery logs can contain a receiver's response excerpt; receivers should not return secrets in response bodies.
+- Verify a least-privilege API key and a test webhook with fictional data. Review **Delivery logs** for failed or delayed events separately from reminder delivery.
+
+## Review compliance before go-live
+
+Run `npm run db:migrate` to apply [`database/050_compliance_retention_privacy.sql`](../database/050_compliance_retention_privacy.sql). It creates the compliance schema and seeds a retention policy and checklist for each location. In [Compliance & Privacy](https://github.com/mageru/openvetclinic/wiki/Compliance-and-Privacy), have an Admin or Practice Manager set the clinic’s jurisdiction and retention periods, review the seeded checklist, and record the clinic’s procedures for holds, privacy requests, and incident response. Confirm local legal obligations before using real records.
+
+Treat downloaded subject-data JSON and database backups as sensitive. Verify requester identity and authority, deliver exports securely, and account for prior redactions and active holds when restoring backups. The application does not purge records on policy expiry or notify regulators automatically.
 
 ## Set up monitoring
 

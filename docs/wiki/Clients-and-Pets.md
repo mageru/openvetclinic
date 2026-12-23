@@ -66,9 +66,13 @@ Admins and practice managers can open **CSV clinic import** from the sidebar. En
 
 See the [client and pet CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md) for headers, how pet rows identify their owners, and cutover and recovery steps.
 
+Bulk import does not emit `client.created` or `patient.created` [webhooks](Integrations#set-up-webhooks) for imported rows.
+
 ## Merge duplicate records
 
 Start from the duplicate you want to remove: choose **Merge client** on its client card or **More… → Merge patient** on its pet row. Select the record to keep and enter a reason. A merge moves linked records, removes the source, and keeps an audit trail. It cannot be undone. See [Roles and permissions](Roles-and-Permissions) for who can merge.
+
+Client merges move linked legal holds and privacy requests to the surviving client. Patient merges preserve holds on the surviving patient. See [Compliance & Privacy](Compliance-and-Privacy#legal-holds).
 
 - **Client merge:** moves patients, household members, bookings, and linked billing records to the retained client. It combines notes, alerts, tags, addresses, and additional contacts without changing the retained client's primary contact details or consent. If the combined profile exceeds a field limit, edit the records before retrying.
 - **Patient merge:** both records must belong to the same client and agree on deceased status. If both have a microchip, the numbers must match. The retained record can inherit a missing microchip, and gets the linked clinical and booking history. Resolve any conflicting active stays or booking overlaps before retrying.
@@ -82,6 +86,8 @@ Merges also preserve CSV source-ID links and wellness enrollment history; confli
 On the pet row choose **More… → Transfer ownership**, select the new owner, and enter a reason. The patient keeps the same chart and is listed under the new owner as **Transferred**. Booked and confirmed medical appointments, upcoming reserved boarding stays, and future scheduled grooming bookings move to the new owner. Past visits, billing, boarding, and grooming history keep the original owner; any prior estimate approvals for moved appointments remain available as history but cannot be used for the new owner. Eligible appointment messages are queued for the new owner after the old jobs are suppressed. **More… → Ownership & bereavement** shows who transferred from and to, when, and why.
 
 ## Patient lifecycle and bereavement
+
+On a shared medical appointment, transferring or marking a pet deceased removes it from the visit when eligible pets remain with the original household. The app can promote another pet to primary so the visit can go ahead. See [Schedule](Schedule#multi-pet-and-video-visits).
 
 Use **Edit → Patient lifecycle** to review or change **Active**, **Inactive**, **Deceased**, or **Transferred** status. To record a death, choose **Deceased**, enter the date and cause if known, and select **Save pet**. A newly recorded death without a date uses the clinic's current date. Saving cancels upcoming booked or confirmed medical appointments and future scheduled grooming bookings, suppresses pending appointment messages and open recalls, and keeps past records. A deceased patient cannot be booked for medical care, grooming, or boarding, or transferred. Changing the status back does not restore cancelled bookings or suppressed jobs.
 

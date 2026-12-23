@@ -8,7 +8,7 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 
 In **Administration → Integrations**, a staff member with `integrations.manage` can create, rotate, and revoke scoped API keys and manage webhook subscriptions. Copy the raw key or signing secret when it is issued: it is not shown again. Rotating or revoking an API key invalidates the previous value immediately.
 
-Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTTPS. These routes do not accept staff sessions as credentials. Missing, invalid, expired, and revoked keys return 401; valid keys without the requested scope return 403. Authorization decisions for recognized keys are audited.
+The public routes are under `/api/v1/public/*`. Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTTPS; if both headers are present, `Authorization` takes precedence. Staff sessions do not authorize these routes. Missing, invalid, expired, and revoked keys return 401; valid keys without the requested scope return 403. An allowed decision records `public_api.request` and updates the key's last-used timestamp. Denials for recognized keys record `public_api.denied`; missing or unrecognized keys do not create an audit row. The audit records identify the key and endpoint, not the raw credential.
 
 | Route | Required scope | Behavior |
 | --- | --- | --- |
@@ -21,13 +21,94 @@ Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTT
 
 List routes return a JSON array sorted by ID, with at most `limit` rows (1–100, default 100). To read the next page, pass the last row's ID as `after`.
 
+Client and patient data is tenant-scoped; appointments and invoices are scoped to the tenant and clinic location. Public API keys are issued for that tenant and location.
+
+### Integration management routes
+
+`/api/v1/integrations/*` is a staff API: it requires a staff session with `integrations.manage`, not a public API key. Paths in the table are relative to `/api/v1`.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /integrations/meta` | Lists supported scopes and events. |
+| `GET /integrations/api-keys` | Lists key metadata, including prefix, expiry, last use, and revocation; no raw key or hash. |
+| `POST /integrations/api-keys` | Accepts `name`, optional `description`, nonempty `scopes`, and optional future `expires_at` (ISO timestamp). Returns the raw value in `key` once; storage keeps its SHA-256 hash and display prefix. |
+| `POST /integrations/api-keys/:id/rotate` | Replaces an active key, preserving its name, description, scopes, and expiry. Returns the new `key` once and revokes the old key in the same transaction. |
+| `POST /integrations/api-keys/:id/revoke` | Revokes a key, with an optional JSON `reason`. |
+| `GET /integrations/webhooks` | Lists subscriptions without signing secrets. |
+| `POST /integrations/webhooks` | Creates a subscription with `name`, `target_url`, and nonempty `events`. Optional `active` defaults to true; optional `max_retries` ranges from 0 to 10 and defaults to 3. Returns `signing_secret` once. |
+| `PATCH /integrations/webhooks/:id` | Changes subscription settings; set `active` to false to pause or true to resume. |
+| `POST /integrations/webhooks/:id/rotate-secret` | Replaces and returns the signing secret once. Configure the receiver to use the new value. |
+| `POST /integrations/webhooks/:id/test` | Queues a test event for the selected subscription, even if paused. |
+| `DELETE /integrations/webhooks/:id` | Deletes the subscription and its delivery logs. |
+| `GET /integrations/webhooks/deliveries` | Returns the latest 100 delivery records for the location, including status, attempt counts, next attempt, and the latest HTTP status, response excerpt, or error when available. |
+| `POST /integrations/webhooks/deliveries/:id/retry` | Makes a failed or scheduled retry due immediately, unless an attempt is in flight. A failed delivery gets a fresh attempt budget; an already scheduled retry retains its attempt count. |
+| `POST /integrations/webhooks/deliveries/process` | Requests a pass over due deliveries and returns the number processed. Automatic delivery does not require calling this route. |
+
+Key lifecycle actions and webhook administration actions are audited.
+
 ### Webhook receivers
 
 Subscriptions send JSON POSTs to HTTPS destinations that resolve to public IP addresses. Redirects are not followed. An event has `id`, `type`, `occurred_at`, and `data`. The headers `X-OVC-Event` and `X-OVC-Event-Id` repeat the type and event ID. Supported operational events are `client.created`, `patient.created`, `appointment.booked`, `appointment.status_changed`, `invoice.created`, and `payment.recorded`. The **Test** action sends a `webhook.test` event to the selected subscription, including a paused one.
 
 `X-OVC-Signature` has the format `t=<Unix seconds>,v1=<hex digest>`. Verify the HMAC-SHA256 over the timestamp, a literal period, and the exact request body bytes (not re-serialized JSON), using the issued signing secret as the key. Compare signatures in constant time and reject stale timestamps. Deduplicate by event ID: retries keep the same ID and body, with a fresh timestamp and signature for each attempt.
 
-A 2xx response completes delivery. Other responses and network failures retry with exponential backoff starting at 30 seconds, up to the subscription's configured retry count. Staff can inspect and retry deliveries in **Delivery logs**; pausing a subscription stops its operational deliveries until it is re-enabled.
+A 2xx response completes delivery. Other responses and network failures retry with exponential backoff (30 seconds, 60 seconds, 120 seconds, and so on), up to the retry count captured when the event was queued. Staff can inspect and retry deliveries in **Delivery logs**. Paused subscriptions do not queue new operational events and do not attempt already queued operational deliveries until resumed. Bulk client and pet CSV imports do not emit per-record webhooks.
+
+See [Integrations](Integrations) for setup and recovery in the staff workspace.
+
+## Staff onboarding
+
+These routes require a staff session. Personal tours and progress are scoped to the signed-in staff member and location. Tours must match the staff member's role (except Admin and Practice Manager) and pass the tour's page permission checks.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /onboarding/tours` | Returns available `tours`, personal `progress`, and page-level `contextual_help`. |
+| `PUT /onboarding/tours/:tourId/progress` | Send `status` (`in_progress`, `completed`, or `dismissed`), zero-based `current_step_index`, and ordered `completed_steps` starting at 0. Returns the saved progress. Completion requires all steps and is audited; unavailable tours return 404 and invalid progress returns 400. |
+| `POST /onboarding/tours/:tourId/reset` | Returns progress reset to step 0 with no completed steps. Reset a completed tour before restarting it. |
+| `GET /onboarding/team-progress` | Requires `staff.read`. Returns location `staff` and a `summary` of active staff by their own-role tour status. |
+
+## Backup and recovery
+
+| Route | Permission | Behavior |
+| --- | --- | --- |
+| `GET /backups/status` | `compliance.read` | Returns RPO/RTO targets, latest and up to ten recent backups and drills each, live record counts, and `recovery_hold`. |
+| `POST /backups/runs` | `compliance.manage` | Runs a manual logical backup and returns its run record (201), including the outcome and metadata. |
+| `POST /backups/drills` | `compliance.manage` | Runs an isolated logical restore drill and returns its record (201), including measurements and integrity results. |
+
+Start routes run synchronously and audit the outcome. CLI and API operations share a lock: an operation in progress returns 409; an unavailable start or active recovery hold returns 503. Inspect the returned record's `status` even when the request returns 201. The API does not expose an endpoint to restore into a live database or release the hold. See [Backups and Recovery](Backups-and-Recovery).
+
+## Online booking
+
+`/api/v1/online-booking/*` does not use staff sessions or integration API keys. The two GET routes and code request do not require an account; booking requires either a verified guest code or a client portal session. POSTs use same-origin JSON.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /online-booking/config` | Returns clinic branding, `time_zone`, `currency`, local `today`, active species, and active online-bookable `types` with eligible providers and booking rules. |
+| `GET /online-booking/slots?type_id=wellness&date=YYYY-MM-DD` | Returns `{slots}` with local `time` values and eligible `providers`. Optionally pass `provider_id`. Times respect the booking window, minimum notice, clinic hours, closures, shifts, bookings, and required resources. |
+| `POST /online-booking/request-code` | Send `channel` (`email` or `sms`) and `contact` (email or international phone). Returns `verification_id`; the six-digit code expires in 15 minutes and is delivered via the configured provider. The loopback demo can return `dev_code` when no provider is configured. Returns 429 when the issuance limit is reached, or 503 when delivery is unavailable. |
+| `POST /online-booking/book` | Send `type_id`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`, clinic local), `reason`, and optional `provider_id`. For portal booking, send the `ovc_portal_session` cookie and one to ten `patient_ids` from the household. For guest booking, send `verification_id`, `code` as a six-digit string, `client_name`, the verified `email` or `phone`, and one to ten `pets` with `name`, `species` and optional `breed`. |
+
+A successful booking returns 201 with the appointment, `patients`, provider, room if assigned, `booked_online`, `deposit_required_cents`, and `video_link` for a video visit. The first pet remains the primary patient for visit notes and checkout. A stale slot or booking conflict returns 409; an invalid or expired code returns 401, and a guest with no matching account cannot book a current-clients-only type (403). The deposit is recorded, not collected.
+
+## Compliance and privacy
+
+These are staff routes under `/api/v1/compliance`, not public integration routes. The overview requires `compliance.read`; all other routes, including the subject-data export, require `compliance.manage`. Actions and export generation are audited. Writes use same-origin JSON.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /compliance/overview` | Returns the location’s policy, checklist, legal holds, incidents, privacy requests, and retention counts. The tenant subject picker is returned only with `compliance.manage`. |
+| `PATCH /compliance/retention-policy` | Updates `jurisdiction`, `notes` and/or the integer fields `medical_record_retention_years` (3–25), `controlled_drug_retention_years` (2–25), and `billing_retention_years` (3–25). |
+| `POST /compliance/checklist` | Adds a custom item with `title`, `description`, `category` and optional `jurisdiction_note`. Categories: `medical_retention`, `controlled_substances`, `consent`, `access_control`, `data_handling`, `incident_response`. |
+| `PATCH /compliance/checklist/:id` | Records a review with `status`, `evidence` and/or `jurisdiction_note`. Status: `not_started`, `in_progress`, `complete`, or `not_applicable`. |
+| `POST /compliance/legal-holds` | Places a hold with `scope_type` (`client`, `patient`, or `clinic`), `case_reference`, and `reason`. Provide `client_id` for client scope or `patient_id` for patient scope. |
+| `POST /compliance/legal-holds/:id/release` | Releases an active hold with `release_reason`. Returns 409 if already released. |
+| `POST /compliance/incidents` | Reports an incident with `title`, `summary`, `category` (`privacy`, `security`, `controlled_substance`, `clinical_record`, `other`), and `severity` (`low`, `medium`, `high`, `critical`). Defaults to `open`. |
+| `PATCH /compliance/incidents/:id` | Reviews an incident and records the reviewer and time. Incident fields also include `status` (`open`, `investigating`, `contained`, `resolved`, `closed`), `affected_scope`, `discovered_at`, `root_cause`, `remediation`, `regulatory_notification_required`, and `regulatory_notified_at`. |
+| `POST /compliance/privacy-requests` | Creates a request with `client_id`, `request_type` (`export` or `deletion`), `regulation` (`ccpa`, `gdpr`, or `other`), and optional `requester_name`, `requester_email`, `notes`, and `due_at` (`YYYY-MM-DD`). |
+| `GET /compliance/privacy-requests/:id/export` | Returns non-cacheable subject-data JSON and marks the export request `fulfilled`. Returns 409 for a denied or non-export request. |
+| `POST /compliance/privacy-requests/:id/execute-deletion` | Executes a `submitted` or `in_review` deletion request. A matching active hold records an audited denial, keeps the request `in_review`, and returns 409. Otherwise the API anonymizes in place and returns `fulfilled` or `partially_fulfilled` with `retained_exceptions`. |
+
+The export includes tenant registry data for the selected client, household, and current patients, with clinic-location records such as appointments, visits, prescriptions, communications, and invoices. It does not return portal credentials. Staff must verify identity and authority before acting and arrange secure delivery themselves. See [Compliance & Privacy](Compliance-and-Privacy#privacy-requests) for the staff workflow.
 
 ## Reporting
 
@@ -102,7 +183,7 @@ The portal is independent of staff authentication. Protected portal routes requi
 | `POST /portal/magic-link` | Public. Send `{email}`. Returns `{ok: true}` for a valid email syntax, without reporting whether the address is eligible. An eligible, unambiguous address can receive a single-use link valid for 30 minutes. Local development may also return `dev_token` and `dev_url`. |
 | `POST /portal/verify` | Public. Send `{token}` from the link. Returns a session summary and sets the eight-hour portal cookie. Expired, used or invalidated links return 401. |
 | `GET /portal/me`, `POST /portal/logout` | GET returns the current session summary. POST revokes the current portal session if present, clears the portal cookie, and returns `{ok: true}` without signing out staff. |
-| `GET /portal/summary` | Returns session and clinic details, `client`, `pets`, `appointment_types`, `appointments`, `vaccinations`, `invoices`, `receipts`, `balance_due_minor`, `prescriptions`, `refill_requests`, and `appointment_requests`. |
+| `GET /portal/summary` | Returns session and clinic details, `client`, `pets`, `appointment_types`, `appointments` (including `patients`, `is_telemedicine`, and `video_link`), `vaccinations`, `invoices`, `receipts`, `balance_due_minor`, `prescriptions`, `refill_requests`, and `appointment_requests`. |
 | `GET /portal/patients/:patientId/vaccines/:vaccineId/certificate.pdf` | Downloads a signed certificate available to this household. An unavailable certificate returns 404, including a certificate signed before an ownership transfer. |
 | `POST /portal/appointment-requests` | Send `patient_id`, `appointment_type` (active type ID), `preferred_date` (clinic-local today or later), and `reason`. Optional: `preferred_window` (`any`, `morning`, or `afternoon`) and `notes`. Returns a pending `{id, status}`, not a booking. |
 | `POST /portal/refill-requests` | Send `prescription_id` and optional `notes`. Returns pending `{id, status}`. A deceased pet, exhausted refills, or an existing pending request returns 409. |
@@ -123,16 +204,18 @@ Stale decisions, mismatched or already linked appointment bookings, and approval
 
 ## Clinic settings
 
-Read with any of `appointments.read`, `schedules.read`, or `branding.manage`. All writes require either `branding.manage` or `schedules.manage` and are audited. Hours, closures, rooms and equipment are location-scoped. Appointment types are tenant-scoped; required equipment assignments are location-scoped.
+Read with any of `appointments.read`, `schedules.read`, or `branding.manage`. All writes require either `branding.manage` or `schedules.manage` and are audited. Hours, closures, rooms and equipment are location-scoped. Appointment types are tenant-scoped; required equipment and online provider allowlists are location-scoped.
 
 | Method and path | Request and response |
 | --- | --- |
-| `GET /clinic-settings` | Returns `{ hours, closures, resources, appointment_types }`, including inactive resources and types. |
+| `GET /clinic-settings` | Returns `{ hours, closures, resources, appointment_types, online_staff }`, including inactive resources and types. |
 | `PUT /clinic-settings/hours` | Send `{ hours }` with all seven weekdays once each: `weekday` (0 = Sunday), `is_closed`, `open_time`, and `close_time` (`HH:mm`, clinic-local). If open, the closing time must be later than the opening time. Returns the saved `{ hours }`. |
 | `POST /clinic-settings/closures` | Send `closure_date`, `reason`, and optional `all_day` (defaults to true). For a partial day, send `all_day: false` with local `start_time` and `end_time`. Returns the closure with `flagged_appointments` (overlapping booked or confirmed visits, with `id` and updated `version`). |
 | `DELETE /clinic-settings/closures/:id` | Removes the closure; returns `{ deleted: true }`. |
 | `POST /clinic-settings/resources`, `PATCH /clinic-settings/resources/:id` | Create with `name`, `kind` (`room` or `equipment`), and optional `category`, `active`, `notes`. PATCH accepts only the fields to change. Returns the saved resource. Use `active: false` to retire it; an assigned resource cannot change kind. |
 | `POST /clinic-settings/appointment-types`, `PATCH /clinic-settings/appointment-types/:id` | Create with `id`, `name`, and `duration_minutes` (5–480). Optional fields: `provider_role` (`veterinarian` or `technician`), `requires_technician`, `color` (`#RRGGBB`), `is_procedure`, nullable `required_room_category`, `required_equipment_ids` (active equipment IDs), and `active`. PATCH accepts only the fields to change and does not change the ID. Both return the saved type. |
+
+Appointment type writes also accept `is_telemedicine`, `online_bookable`, `online_allow_new_clients`, `online_lead_time_hours` (0–168), `online_max_days_ahead` (1–180), `online_deposit_cents` (nonnegative integer cents), and `online_provider_ids`. An empty allowlist permits any active provider in the type’s role, subject to availability.
 
 ## Appointments and procedure reminders
 
@@ -141,8 +224,8 @@ Read with any of `appointments.read`, `schedules.read`, or `branding.manage`. Al
 | `GET /clinic` | Signed-in staff | The appointment `types` list includes `is_procedure`, `required_room_category`, and `required_equipment_ids`. |
 | `GET /appointments` | `appointments.read` | Use `date=YYYY-MM-DD` or both `from` and `to` (inclusive clinic-local dates, at most 14 days). Without a date or range, defaults to today. Optionally filter by `provider_id` or `role` (`veterinarian` or `technician`). Use `patient_id` instead to list that patient's future booked or confirmed visits, including waitlist candidates. |
 | `GET /appointments/:appointmentId` | Any of `appointments.read`, `clinical.read`, `billing.read`, `billing.write`, `estimate.read` | Full scheduling fields are returned with appointment or clinical read access. The billing- and estimate-only response is limited. |
-| `POST /appointments`, `PATCH /appointments/:appointmentId` | `appointments.book` | Book or reschedule an appointment. For procedure types, both accept the optional procedure fields below. PATCH requires the current `version`. |
-| `POST /appointments/series` | `appointments.book` | Send the usual booking fields plus `frequency` (`daily`, `weekly`, `biweekly`, or `monthly`) and `occurrences` (2–52, including the first visit). The start must be in the future. Returns the series and appointments; conflicts roll back the entire series. |
+| `POST /appointments`, `PATCH /appointments/:appointmentId` | `appointments.book` | Book or reschedule with a primary pet and up to nine `additional_patient_ids` from the same client. Accepts `video_link` (HTTPS) for a telemedicine type and the procedure fields below for procedure types. PATCH requires the current `version`. |
+| `POST /appointments/series` | `appointments.book` | Send the usual booking fields, including any `additional_patient_ids`, plus `frequency` (`daily`, `weekly`, `biweekly`, or `monthly`) and `occurrences` (2–52, including the first visit). The start must be in the future. Returns the series and appointments; conflicts roll back the entire series. |
 | `GET /appointments/series/:seriesId` | `appointments.read` | Returns the series with its appointments in occurrence order. |
 | `POST /appointments/series/:seriesId/cancel` | `appointments.status` | Accepts an optional `reason`. Cancels only future booked or confirmed visits without an active inpatient admission; returns the series status and `cancelled_count`. Each canceled appointment also runs reminder, attendance, and waitlist handling. |
 | `POST /appointments/:appointmentId/resolve-review` | `appointments.book` | Send the current `version`. Audits and clears the review flag without moving the appointment; returns `id`, `status`, the new `version`, and `needs_scheduling_review`. |

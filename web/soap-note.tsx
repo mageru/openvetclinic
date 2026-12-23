@@ -18,8 +18,9 @@ const blank: Note = { version: 0, subjective: '', objective: '', assessment: '',
 const examLabels: Record<ExamStatus, string> = { normal: 'Normal', abnormal: 'Abnormal', not_examined: 'Not examined' };
 type VisitRecord = { note: Note | null; previous_weight?: WeightReading; addenda?: NoteAddendum[] };
 
-export function SoapNote({ appointment, user, clinic, onSave }: {
+export function SoapNote({ appointment, user, clinic, onSave, actionRevision, onActionReady }: {
   appointment: Appointment; user: AuthUser; clinic: Clinic; onSave: () => void;
+  actionRevision: number; onActionReady: (ready: boolean) => void;
 }) {
   const path = 'appointments/' + appointment.id + '/visit';
   const temperatureRange = rectalTemperature(appointment.species);
@@ -42,10 +43,13 @@ export function SoapNote({ appointment, user, clinic, onSave }: {
     api<VisitRecord>(path).then(value => { if (live) setRecord(value); })
       .catch(e => { if (live) setLoadError(errorText(e)); });
     return () => { live = false; };
-  }, [path]);
+  }, [path, actionRevision]);
   useEffect(() => {
     if (record) load(record.note ?? blank);
   }, [load, record]);
+  useEffect(() => {
+    onActionReady(Boolean(draft.note && !draft.dirty && !draft.busy && !draft.signing));
+  }, [draft.note, draft.dirty, draft.busy, draft.signing, onActionReady]);
   useEffect(() => {
     if (!canWrite && !canManageTemplates) return;
     let live = true;

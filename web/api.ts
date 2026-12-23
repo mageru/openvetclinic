@@ -500,7 +500,11 @@ export function positiveMinor(value: string) {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly details?: unknown) { super(message); }
+}
+
+export class ApiNetworkError extends Error {
+  constructor(cause: unknown) { super('Could not reach the clinic server.', { cause }); }
 }
 
 export interface Vaccination {
@@ -526,8 +530,8 @@ export function can(user: AuthUser | undefined, permission: Permission): boolean
   return user ? user.permissions.includes(permission) : true;
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false, signal }: {
-  passive?: boolean; signal?: AbortSignal;
+export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false, signal, expectedStaff }: {
+  passive?: boolean; signal?: AbortSignal; expectedStaff?: string;
 } = {}): Promise<T> {
   const payload = body !== undefined ? body : (!['GET', 'HEAD', 'OPTIONS'].includes(method) ? {} : undefined);
   const response = await fetch('/api/v1/' + path, {
@@ -537,16 +541,25 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, { pas
     headers: {
       ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(passive ? { 'X-OVC-Passive': '1' } : {}),
+      ...(expectedStaff ? { 'X-OVC-Expected-Staff': expectedStaff } : {}),
     },
     ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+  }).catch(cause => {
+    if (!(cause instanceof TypeError) || signal?.aborted) throw cause;
+    window.dispatchEvent(new Event('ovc:network-unavailable'));
+    throw new ApiNetworkError(cause);
   });
+  if (path === 'auth/me' && [502, 503, 504].includes(response.status)) {
+    window.dispatchEvent(new Event('ovc:network-unavailable'));
+    throw new ApiNetworkError(new Error('Staff session gateway unavailable.'));
+  }
   return jsonResponse<T>(response);
 }
 
 async function jsonResponse<T>(response: Response): Promise<T> {
   const result = await response.json();
   if (!response.ok) {
-    const error = new ApiError(result.message ?? 'The operation could not be completed.', response.status);
+    const error = new ApiError(result.message ?? 'The operation could not be completed.', response.status, result);
     if (response.status === 401 && /^Your session (expired|timed out)/.test(error.message)) {
       window.dispatchEvent(new CustomEvent('ovc:session-expired', { detail: error.message }));
     }

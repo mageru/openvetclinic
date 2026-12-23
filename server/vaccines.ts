@@ -8,13 +8,14 @@ import { certificatePdf } from './pdf.js';
 import { activeRecallRule, createRecall, getRecallPatient } from './recalls.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
-const vaccination = z.object({
+export const vaccination = z.object({
   appointment_id: id.nullish(), catalog_item_id: id.nullish(), stock_lot_id: id.nullish(),
   vaccine_name: required(160), antigen: text(100).default(''), manufacturer: text(120).default(''),
   lot_number: text(80).default(''), expiration_date: date.nullish(), dose: text(60).default(''),
   route: text(60).default(''), site: text(60).default(''), administered_on: date, due_on: date.nullish(),
   rabies_tag: text(60).default(''), notes: text(3000).default(''),
-}).refine(v => !v.due_on || v.due_on >= v.administered_on, 'Due date must be on or after administration.');
+});
+const datedVaccination = vaccination.refine(v => !v.due_on || v.due_on >= v.administered_on, 'Due date must be on or after administration.');
 
 const rabiesWord = /(^|[^a-z0-9_])rabies([^a-z0-9_]|$)/i;
 const isRabies = (name: string, antigen: string) => rabiesWord.test(name + ' ' + antigen);
@@ -47,27 +48,8 @@ async function certificateDetails(db: PoolClient, patientId: string, vaccineId: 
   [...scope, patientId, vaccineId, signer])).rows[0], 'Vaccination');
 }
 
-@Controller('patients/:patientId/vaccines')
-export class VaccinesController {
-  @RequirePermission('clinical.read')
-  @Get()
-  list(@Param('patientId') rawId: string) {
-    const patientId = parse(id, rawId);
-    return transaction(async db => {
-      await getRecallPatient(db, patientId);
-      return listVaccinations(db, patientId);
-    });
-  }
-
-  @RequirePermission('clinical.write')
-  @Post()
-  create(@CurrentUser() user: AuthUser, @Param('patientId') rawId: string, @Body() raw: unknown) {
-    const patientId = parse(id, rawId);
-    const v = parse(vaccination, raw);
-    return transaction(async db => {
-      if (v.appointment_id) found((await db.query(`
-        SELECT id FROM scheduling.appointment WHERE (tenant_id,location_id,id,patient_id)=($1,$2,$3,$4) FOR KEY SHARE`,
-      [...scope, v.appointment_id, patientId])).rows[0], 'Patient appointment');
+export async function recordVaccination(db: PoolClient, user: AuthUser, patientId: string, v: z.infer<typeof vaccination>) {
+      v = parse(datedVaccination, v);
       const { deceased } = await getRecallPatient(db, patientId, true);
       let stockLot;
       if (v.catalog_item_id) {
@@ -88,7 +70,7 @@ export class VaccinesController {
         INSERT INTO clinical.vaccination (tenant_id,location_id,patient_id,appointment_id,catalog_item_id,vaccine_name,
           antigen,manufacturer,lot_number,expiration_date,dose,route,site,administered_on,due_on,rabies_tag,notes,administered_by,stock_lot_id)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
-        RETURNING id,patient_id,vaccine_name,antigen,administered_on::text,due_on::text,rabies_tag,signed_at,stock_lot_id`,
+      RETURNING id,patient_id,vaccine_name,antigen,administered_on::text,due_on::text,rabies_tag,signed_at,stock_lot_id,lot_number`,
       [...scope, patientId, v.appointment_id ?? null, v.catalog_item_id ?? null, v.vaccine_name, v.antigen, v.manufacturer,
         stockLot?.lot_number ?? v.lot_number, stockLot ? stockLot.expires_on : v.expiration_date ?? null,
         v.dose, v.route, v.site, v.administered_on, dueOn ?? null, v.rabies_tag, v.notes, user.id, stockLot?.id]);
@@ -105,6 +87,30 @@ export class VaccinesController {
         administeredOn: v.administered_on, vaccineName: v.vaccine_name, antigen: v.antigen });
       await audit(db, user.id, 'vaccination.created', row.id, { metadata: { patient_id: patientId } });
       return row;
+}
+
+@Controller('patients/:patientId/vaccines')
+export class VaccinesController {
+  @RequirePermission('clinical.read')
+  @Get()
+  list(@Param('patientId') rawId: string) {
+    const patientId = parse(id, rawId);
+    return transaction(async db => {
+      await getRecallPatient(db, patientId);
+      return listVaccinations(db, patientId);
+    });
+  }
+
+  @RequirePermission('clinical.write')
+  @Post()
+  create(@CurrentUser() user: AuthUser, @Param('patientId') rawId: string, @Body() raw: unknown) {
+    const patientId = parse(id, rawId);
+    const v = parse(datedVaccination, raw);
+    return transaction(async db => {
+      if (v.appointment_id) found((await db.query(`
+        SELECT id FROM scheduling.appointment WHERE (tenant_id,location_id,id,patient_id)=($1,$2,$3,$4) FOR KEY SHARE`,
+      [...scope, v.appointment_id, patientId])).rows[0], 'Patient appointment');
+      return recordVaccination(db, user, patientId, v);
     });
   }
 
