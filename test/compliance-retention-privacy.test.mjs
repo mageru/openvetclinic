@@ -175,6 +175,15 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       ) f(form_type,title,responses,summary) WHERE a.id=$1 RETURNING id,title`, [visit.appointment_id]);
 
     await t.test('subject export is audited, non-cacheable and excludes other clients and portal credentials', async () => {
+      const { rows: [otherClient] } = await db.query("SELECT id FROM registry.client WHERE name='Marcus Lee'");
+      const emptyExport = await call(manager, privacy, 201, 'POST', {
+        client_id: otherClient.id, request_type: 'export', regulation: 'gdpr',
+      });
+      assert.deepEqual((await call(admin, privacy + '/' + emptyExport.id + '/export')).portal_messages, []);
+      await call(admin, `clients/${otherClient.id}/portal-messages`, 201, 'POST', { body: 'Other household message' });
+      const message = await call(admin, `clients/${client.id}/portal-messages`, 201, 'POST', {
+        patient_id: visit.patient_id, body: 'Please bring the previous records.',
+      });
       const { rows: [addendum] } = await db.query(`INSERT INTO clinical.note_addendum
         (tenant_id,location_id,visit_id,author_id,author_name,body)
         VALUES ($1,$2,$3,$4,'Attending veterinarian','Signed follow-up') RETURNING id`, [args[0], args[1], args[2], vet.id]);
@@ -202,6 +211,8 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       assert.equal(exported.invoices[0].id, invoice.id);
       assert.equal(exported.payments[0].payer_name, 'Olivia Bennett');
       assert.equal(exported.vaccines[0].patient_id, visit.patient_id);
+      assert.deepEqual(exported.portal_messages.map(({ id, patient_id, sender_type, body }) => [id, patient_id, sender_type, body]),
+        [[message.id, visit.patient_id, 'staff', message.body]]);
       for (const key of ['communications', 'consents']) assert.deepEqual(exported[key], []);
       assert.doesNotMatch(JSON.stringify(exported), /token_hash|Marcus Lee/);
       const completed = (await overview(admin)).privacy_requests.find(r => r.id === record.id);

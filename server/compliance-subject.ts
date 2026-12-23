@@ -58,6 +58,8 @@ export async function buildSubjectExport(db: PoolClient, clientId: string) {
       ORDER BY v.administered_on,v.id`,
     communications: `SELECT id,patient_id,channel,direction,subject,body,contact_value,delivery_status,occurred_at
       FROM clinical.patient_communications WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY occurred_at,id`,
+    portal_messages: `SELECT id,patient_id,sender_type,sender_name,body,created_at FROM portal.message
+      WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY created_at,id`,
     invoices: `SELECT i.id,i.invoice_number,i.visit_id,i.posted_at,i.currency,i.total_minor,
       (SELECT jsonb_agg(jsonb_build_object('description',l.description,'quantity',l.quantity,
         'unit_price_minor',l.unit_price_minor,'total_minor',l.total_minor) ORDER BY l.position)
