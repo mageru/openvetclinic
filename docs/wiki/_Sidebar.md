@@ -13,6 +13,7 @@
 - [Visit notes](Visit-Notes)
 - [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs)
 - [Checkout](Checkout)
+- [Inventory](Inventory)
 - [Team & roles](Team-and-Roles)
 - [Branding](Branding)
 - [Account](Account)
