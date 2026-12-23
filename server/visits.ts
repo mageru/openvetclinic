@@ -47,7 +47,7 @@ const checkout = z.object({
   version, method: z.enum(['cash', 'check', 'external_card']).optional(), acknowledge_unsigned: z.boolean().default(false),
   payments: paymentList.optional(),
   expected_total_minor: z.number().int().nonnegative().optional(),
-  charge_ids: z.array(id).max(50).default([]),
+  charge_ids: z.array(id).default([]),
   estimate_version: version.nullable().default(null),
   acknowledge_variance: z.boolean().default(false),
   lines: z.array(z.object({
@@ -55,8 +55,7 @@ const checkout = z.object({
     unit_price_minor: z.number().int().min(0).max(10000000),
     override_reason: noRawCardData(required(160)),
   })).max(50).default([]),
-}).refine(value => value.lines.length + value.charge_ids.length <= 50, { message: 'An invoice can have up to 50 lines.' })
-  .refine(value => !value.method || !value.payments, { message: 'Use either a payment method or split payments, not both.' });
+}).refine(value => !value.method || !value.payments, { message: 'Use either a payment method or split payments, not both.' });
 
 async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
   return found((await db.query<{ id: string; client_id: string; patient_id: string; type_id: string; type_name: string; visit_date: string; status: string; version: number; currency: string; today: string }>(`
@@ -261,6 +260,9 @@ export class VisitsController {
       if (visit.status !== 'ready_for_checkout' || visit.version !== input.version) {
         throw new ConflictException('The appointment changed or is not ready for checkout. Open its current status before recording payment.');
       }
+      const inpatient = await db.query(`SELECT 1 FROM inpatient.admission WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3)
+        AND status='admitted'`, [...scope, appointmentId]);
+      if (inpatient.rowCount) throw new ConflictException('Discharge the inpatient before posting the final invoice.');
       if (!input.acknowledge_unsigned && !await signedNote(db, visit.id)) {
         throw new ConflictException('The SOAP note is unsigned. Confirm checkout without a signed note or return to Visit notes.');
       }

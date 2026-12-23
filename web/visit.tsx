@@ -192,7 +192,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const applicable = Math.min(remaining, Math.max(0, availableCredit - (payments ? usedCredit : 0)));
   const paymentError = total === null || total === 0 ? '' : totalPayment > total ? 'Payments cannot exceed the invoice balance due.'
     : usedCredit > availableCredit ? 'The selected payments exceed available account credit.' : '';
-  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || charges.length + lines.length > 50
+  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError
     || (!!review?.overage && acceptedReview !== reviewKey) || Boolean(paymentError)
     || (total !== 0 && payments !== null && intended.length !== payments.length);
   async function pay(acknowledgeUnsigned = false) {
@@ -265,7 +265,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
           <button type="button" className="btn icon-btn" aria-label={'Remove line ' + (i + 1)}
             onClick={() => setLines(lines.filter(item => item.id !== line.id))}><Icon name="trash" /></button>
         </div>)}
-        {canOverride && <button type="button" className="btn" disabled={lines.length + charges.length >= 50}
+        {canOverride && <button type="button" className="btn" disabled={lines.length >= 50}
           onClick={() => setLines([...lines, makeLine((lines.at(-1)?.id ?? 0) + 1)])}>
           <Icon name="plus" size={17} /> Add custom line</button>}
         {stale && <Alert error="Exclude lines from a superseded or expired estimate before recording payment." />}
