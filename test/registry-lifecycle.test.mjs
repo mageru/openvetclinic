@@ -324,7 +324,7 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
         assert.ok(actions.includes(action), action);
       }
     });
-    await t.test('patient merge rejects duplicate active admissions without changing either stay', async () => {
+    await t.test('patient merge rejects conflicting inpatient and boarding stays without changing either stay', async () => {
       const client = await json('clients', 201, 'POST', { name: 'Inpatient merge conflict' });
       const patientPath = 'clients/' + client.id + '/patients';
       const kennels = dogKennels(await json('inpatient/admission-options'));
@@ -346,6 +346,24 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
         assert.equal(admission.status, 'admitted');
         assert.equal(admission.patient_id, stay.patient_id);
       }
+      await json('inpatient/admissions/' + second.id + '/discharge', 201, 'POST', {});
+      const reservation = await json('boarding/reservations', 201, 'POST', {
+        patient_id: second.patient_id, kennel_id: second.kennel_id,
+        check_in_date: clinic.today, check_out_date: futureDay,
+      });
+      const boardingPath = 'boarding/reservations/' + reservation.id;
+      const checkedIn = await json(boardingPath + '/status', 200, 'POST', {
+        version: reservation.version, status: 'checked_in',
+      });
+      for (const [from, to] of [[first, second], [second, first]]) {
+        const conflict = await json(patientPath + '/' + from.patient_id + '/merge', 409, 'POST', body(to.patient_id));
+        assert.match(conflict.message, /One patient is hospitalized and the other is checked in to boarding/);
+      }
+      const { admission: unchanged } = await json('inpatient/admissions/' + first.id + '/flowsheet?date=' + clinic.today);
+      assert.equal(unchanged.patient_id, first.patient_id);
+      assert.equal(unchanged.status, 'admitted');
+      const { rows: [boarded] } = await db.query('SELECT patient_id,status,version FROM boarding.reservation WHERE id=$1', [reservation.id]);
+      assert.deepEqual(boarded, { patient_id: second.patient_id, status: 'checked_in', version: checkedIn.version });
     });
     await t.test('merge rejects field overflow without discarding data and succeeds after trimming', async () => {
       const profile = label => ({

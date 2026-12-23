@@ -95,6 +95,17 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       throw new ConflictException('These patient records have different microchips. Verify the microchips before merging.');
     }
     const ids = [tenant, sourceId, targetId];
+    if (kind === 'patient') {
+      const { rowCount } = await db.query(`
+        SELECT 1 FROM inpatient.admission a
+        JOIN boarding.reservation r ON (r.tenant_id,r.location_id)=(a.tenant_id,a.location_id)
+        WHERE a.tenant_id=$1 AND a.status='admitted' AND r.status='checked_in'
+          AND ((a.patient_id,r.patient_id)=($2,$3) OR (a.patient_id,r.patient_id)=($3,$2))
+        LIMIT 1`, ids);
+      if (rowCount) {
+        throw new ConflictException('One patient is hospitalized and the other is checked in to boarding. Resolve the stays before merging.');
+      }
+    }
     const auditId = await audit(db, actor, kind + '.merged', targetId, {
       subjectType: kind, reason, metadata: { source_id: sourceId, target_id: targetId },
     });
