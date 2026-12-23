@@ -161,6 +161,13 @@ async function assessPrescription(db: PoolClient, patientId: string, input: Pres
     weight_kg: input.weight_kg ?? null, rate_mg_kg: rate ?? null };
 }
 
+async function recordFixablePreview(db: PoolClient, user: AuthUser, patientId: string, alerts: ClinicalAlert[]) {
+  if (!user.permissions.includes('clinical.write')) return;
+  for (const alert of alerts.filter(candidate => candidate.fix)) {
+    await recordAlert(db, alert, { actor: user.id, patientId, source: 'prescription' }, 'shown', undefined, true);
+  }
+}
+
 export async function issuePrescription(db: PoolClient, user: AuthUser, patientId: string, input: Prescription, appointmentId?: string) {
   const safety = await assessPrescription(db, patientId, input, true);
   const source = appointmentId ? 'visit_action' : 'prescription';
@@ -213,21 +220,28 @@ export class PrescriptionsController {
 
   @RequirePermission('clinical.read')
   @Post('calculate')
-  calculate(@Param('patientId') rawId: string, @Body() body: unknown) {
+  calculate(@CurrentUser() user: AuthUser, @Param('patientId') rawId: string, @Body() body: unknown) {
     const patientId = parse(id, rawId);
     const input = parse(calculation, body);
     const rate = Number(input.rate_mg_kg);
     const dose = decimalProduct(input.weight_kg, input.rate_mg_kg);
     return transaction(async db => {
       const safety = await assess(db, patientId, await patient(db, patientId), input, rate, input.weight_kg);
+      await recordFixablePreview(db, user, patientId, safety.alerts);
       return { ...safety, dose_mg: safety.blocks.length ? null : dose };
     });
   }
 
   @RequirePermission('clinical.read')
   @Post('assess')
-  preview(@Param('patientId') rawId: string, @Body() body: unknown) {
-    return transaction(db => assessPrescription(db, parse(id, rawId), parse(prescription, body)));
+  preview(@CurrentUser() user: AuthUser, @Param('patientId') rawId: string, @Body() body: unknown) {
+    const patientId = parse(id, rawId);
+    const input = parse(prescription, body);
+    return transaction(async db => {
+      const safety = await assessPrescription(db, patientId, input);
+      await recordFixablePreview(db, user, patientId, safety.alerts);
+      return safety;
+    });
   }
 
   @RequirePermission('clinical.sign')

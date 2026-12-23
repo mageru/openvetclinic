@@ -54,13 +54,15 @@ export function Prescriptions({ id, patient, species, latestWeight, clinic, user
         </tr>)}</tbody>
       </table></div>}
     {editor && <PrescriptionEditor id={id} path={path} patient={patient} species={species} latestWeight={latestWeight} writer={editor === 'write'}
+      logFixes={can(user, 'clinical.write')}
       close={() => setEditor(undefined)} saved={() => { setEditor(undefined); setRevision(value => value + 1); onChange(); }} />}
   </section>;
 }
 
-export function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, close, saved, visit }: {
+export function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, close, saved, visit, logFixes = true }: {
   id: string; path: string; patient: string; species: string; latestWeight?: string; writer: boolean; close: () => void; saved: () => void;
   visit?: { appointmentId: string; billingFields: ReactNode };
+  logFixes?: boolean;
 }) {
   const [drug, setDrug] = useState('');
   const [ingredients, setIngredients] = useState('');
@@ -97,7 +99,7 @@ export function PrescriptionEditor({ id, path, patient, species, latestWeight, w
     setRate(next); setDose(String(patch.dose)); setDoseUnit(String(patch.dose_unit)); clearCalculation();
     setBusy(true);
     try {
-      await api('clinical-alerts/events', 'POST', { alert_code: alert.code, patient_id: id, source: visit ? 'visit_action' : 'prescription',
+      if (logFixes) await api('clinical-alerts/events', 'POST', { alert_code: alert.code, patient_id: id, source: visit ? 'visit_action' : 'prescription',
         appointment_id: visit?.appointmentId, outcome: 'fixed' });
       if (!writer) await calculate(next);
     } catch (e) { setError('Dose changed; the fix could not be logged. ' + errorText(e)); } finally { setBusy(false); }

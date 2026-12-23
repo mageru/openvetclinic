@@ -36,11 +36,12 @@ export async function applyAlertRules(db: PoolClient, alerts: ClinicalAlert[]) {
 }
 
 export async function recordAlert(db: PoolClient, alert: Pick<ClinicalAlert, 'code' | 'tier'>, context: AlertContext,
-  outcome: 'shown' | 'blocked' | 'overridden' | 'fixed', reason?: string) {
+  outcome: 'shown' | 'blocked' | 'overridden' | 'fixed', reason?: string, preview = false) {
   const { rows: [row] } = await db.query<{ id: string }>(`INSERT INTO clinical.alert_event
-    (tenant_id,location_id,alert_code,tier,outcome,override_reason,patient_id,appointment_id,source,actor_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
-  [...scope, alert.code, alert.tier, outcome, reason ?? null, context.patientId, context.appointmentId ?? null, context.source, context.actor]);
+    (tenant_id,location_id,alert_code,tier,outcome,override_reason,patient_id,appointment_id,source,actor_id,context)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
+  [...scope, alert.code, alert.tier, outcome, reason ?? null, context.patientId, context.appointmentId ?? null,
+    context.source, context.actor, preview ? { preview: true } : {}]);
   if (outcome === 'overridden') {
     await audit(db, context.actor, 'clinical_alert.overridden', row.id, { subjectType: 'clinical_alert', reason,
       metadata: { alert_code: alert.code, patient_id: context.patientId, appointment_id: context.appointmentId, source: context.source } });
@@ -57,7 +58,7 @@ export class ClinicalAlertsController {
       const { rows: totals } = await db.query<{ alert_code: AlertCode; shown_count: number; warning_count: number;
         overridden_count: number; fixed_count: number; blocked_count: number }>(`SELECT alert_code,
         count(*) FILTER (WHERE outcome='shown')::int AS shown_count,
-        count(*) FILTER (WHERE outcome='shown' AND tier='interruptive_warning')::int AS warning_count,
+        count(*) FILTER (WHERE outcome='shown' AND tier='interruptive_warning' AND NOT (context @> '{"preview":true}'))::int AS warning_count,
         count(*) FILTER (WHERE outcome='overridden')::int AS overridden_count,
         count(*) FILTER (WHERE outcome='fixed')::int AS fixed_count,
         count(*) FILTER (WHERE outcome='blocked')::int AS blocked_count
@@ -102,7 +103,7 @@ export class ClinicalAlertsController {
     });
   }
 
-  @RequirePermission('clinical.read')
+  @RequirePermission('clinical.write')
   @Post('events')
   recordFix(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const input = parse(fixEvent, raw);
@@ -115,10 +116,12 @@ export class ClinicalAlertsController {
       if (input.appointment_id) found((await db.query(`SELECT id FROM scheduling.appointment
         WHERE (tenant_id,location_id,id,patient_id)=($1,$2,$3,$4)`,
       [...scope, input.appointment_id, input.patient_id])).rows[0], 'Patient appointment');
-      const rule = (await rules(db)).get(input.alert_code);
-      const { tier } = alertRules[input.alert_code];
-      await recordAlert(db, { code: input.alert_code,
-        tier: tier === 'hard_stop' ? tier : rule?.tier_override ?? tier }, {
+      const { rows: [prior] } = await db.query<{ tier: AlertTier }>(`SELECT tier FROM clinical.alert_event
+        WHERE (tenant_id,location_id,alert_code,patient_id)=($1,$2,$3,$4)
+          AND outcome IN ('shown','blocked') AND created_at >= now() - interval '30 minutes'
+        ORDER BY created_at DESC,id DESC LIMIT 1`, [...scope, input.alert_code, input.patient_id]);
+      if (!prior) throw new ConflictException('No recent matching clinical alert was shown for this patient.');
+      await recordAlert(db, { code: input.alert_code, tier: prior.tier }, {
         actor: user.id, patientId: input.patient_id, appointmentId: input.appointment_id, source: input.source,
       }, 'fixed');
       return { recorded: true };

@@ -96,6 +96,24 @@ test('one-step visit actions and clinical alert overrides', { timeout: 45000 }, 
       dose: '20', dose_unit: 'mg', route: 'By mouth', frequency: 'Every 24 hours', weight_kg: '4',
       duration_days: 3, quantity: '3', quantity_unit: 'tablets', refills: 0 };
     const prescribe = (row, values, status, cookie) => submit(row, { kind: 'prescription', prescription: { ...rx, ...values } }, status, cookie);
+    await t.test('fix events require write permission and a recent alert for the same patient and code', async () => {
+      const event = { alert_code: 'dose_below_minimum', patient_id: dog.patient_id, source: 'prescription', outcome: 'fixed' };
+      const record = (status, body = event, cookie = vet) => request('clinical-alerts/events', status, 'POST', body, cookie);
+      const { rows: [{ id: reader }] } = await db.query("SELECT id FROM identity.staff WHERE email='avery@willowcreek.vet'");
+      await request('staff/' + reader + '/grants', 200, 'PUT', { grants: [{ permission: 'clinical.read', effect: 'grant' }] }, manager);
+      await record(403, event, reception);
+      await record(404, { ...event, patient_id: randomUUID() });
+      await record(409);
+      await db.query(`INSERT INTO clinical.alert_event (tenant_id,location_id,alert_code,tier,outcome,patient_id,source,actor_id,created_at,context)
+        SELECT tenant_id,$2,$3,'interruptive_warning','shown',id,'prescription',$4,now() - interval '31 minutes','{"preview":true}'
+        FROM registry.patient WHERE id=$1`, [dog.patient_id, location, event.alert_code, reader]);
+      await record(409);
+      const rxPath = 'patients/' + dog.patient_id + '/prescriptions';
+      await request(rxPath + '/calculate', 201, 'POST', { ...rx, rate_mg_kg: '4' });
+      await record(409, { ...event, patient_id: cat.patient_id });
+      await record(409, { ...event, alert_code: 'dose_above_maximum' });
+      await record(201);
+    });
     await t.test('hard stops, one-click fix event and passive information without acknowledgement', async () => {
       await prescribe(cat, {}, 403, tech);
       const blocked = await prescribe(cat, { dose: '24', override_reason: 'Cannot override' }, 409);
