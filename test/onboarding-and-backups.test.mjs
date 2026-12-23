@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -165,6 +165,34 @@ test('onboarding completion and backup recovery evidence', { timeout: 90000 }, a
       assert.equal(current.recent_backups.length, 2);
       assert.equal(current.counts.attachments, 1);
       assert.equal((await db.query("SELECT FROM audit.event WHERE action IN ('ops.backup.run','ops.recovery.drill')")).rowCount, 2);
+    });
+
+    await t.test('forced replacement preserves the previous database if the archive cannot be restored', async () => {
+      const { latest_backup: backup } = await call(adminUser.cookie, 'backups/status');
+      const targetUrl = databaseUrl(url, restoredName);
+      const previous = new pg.Client({ connectionString: targetUrl });
+      await previous.connect();
+      try {
+        await previous.query('CREATE TABLE previous_restore_marker (id integer)');
+        const dump = join(directory, 'invalid.dump');
+        const invalidArchive = Buffer.from('not a PostgreSQL archive');
+        await writeFile(dump, invalidArchive);
+        await writeFile(join(directory, 'invalid.manifest.json'), JSON.stringify({
+          backup_file: 'invalid.dump', size_bytes: invalidArchive.length, sha256: await sha256(dump),
+        }));
+        await assert.rejects(restoreToTarget({ adminConnection: url, name: restoredName, dump, force: true }), /pg_restore failed/);
+        await previous.query('SELECT FROM previous_restore_marker');
+        assert.equal((await admin.query("SELECT FROM pg_database WHERE left(datname,length($1))=$1 AND strpos(datname,'_restore_stage_')>0",
+          [restoredName.slice(0, 25)])).rowCount, 0);
+      } finally { await previous.end(); }
+      await restoreToTarget({ adminConnection: url, name: restoredName, dump: backup.backup_path, force: true });
+      const replacement = new pg.Client({ connectionString: targetUrl });
+      await replacement.connect();
+      try {
+        const { rows: [row] } = await replacement.query(`SELECT to_regclass('previous_restore_marker') AS old,
+          EXISTS(SELECT FROM ops.recovery_fence WHERE released_at IS NULL) AS hold`);
+        assert.deepEqual(row, { old: null, hold: true });
+      } finally { await replacement.end(); }
     });
 
     await t.test('a recovered clinic is read-only until the operator releases the hold', async () => {

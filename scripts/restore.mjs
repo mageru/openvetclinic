@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { basename, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -28,29 +29,57 @@ export function dropTarget(adminConnection, name) {
   return usingClient(adminConnection, db => db.query('DROP DATABASE IF EXISTS ' + target + ' WITH (FORCE)'));
 }
 
+function temporaryName(name, purpose) {
+  const suffix = '_restore_' + purpose + '_' + Date.now() + '_' + randomBytes(4).toString('hex');
+  return name.slice(0, 63 - suffix.length) + suffix;
+}
+
+async function replaceTarget(db, target, name, oid, staging, previous) {
+  await db.query('BEGIN');
+  try {
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', ['ovc_restore:' + name]);
+    const { rows: [current] } = await db.query('SELECT oid FROM pg_database WHERE datname=$1', [name]);
+    if (current?.oid !== oid) throw new RecoveryError('The target database changed during restore. No replacement was made.');
+    await db.query('SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity WHERE datid=$1', [oid]);
+    await db.query('ALTER DATABASE ' + target + ' ALLOW_CONNECTIONS false');
+    await db.query('ALTER DATABASE ' + target + ' RENAME TO ' + previous);
+    await db.query('ALTER DATABASE ' + staging + ' RENAME TO ' + target);
+    await db.query('COMMIT');
+  } catch (error) {
+    await db.query('ROLLBACK');
+    throw error;
+  }
+}
+
 export async function restoreToTarget({ adminConnection, name, dump, force = false }) {
   const target = targetIdentifier(name);
   const path = await verifiedDump(dump);
-  await usingClient(adminConnection, async db => {
-    const { rowCount } = await db.query('SELECT FROM pg_database WHERE datname=$1', [name]);
-    if (rowCount && !force) throw new RecoveryError('Target database already exists. Restore to a new name unless replacement is intentional.');
-    if (rowCount && force) {
-      if ((await db.query('SELECT current_database() AS name')).rows[0].name === name) {
-        throw new RecoveryError('Connect to a different maintenance database before replacing that target.');
+  return usingClient(adminConnection, async db => {
+    const { rows: [existing] } = await db.query('SELECT oid,datname=current_database() AS maintenance FROM pg_database WHERE datname=$1', [name]);
+    if (existing && !force) throw new RecoveryError('Target database already exists. Restore to a new name unless replacement is intentional.');
+    if (existing?.maintenance) throw new RecoveryError('Connect to a different maintenance database before replacing that target.');
+
+    const stageName = temporaryName(name, 'stage');
+    const staging = targetIdentifier(stageName);
+    await db.query('CREATE DATABASE ' + staging + ' TEMPLATE template0');
+    try {
+      const connection = databaseUrl(adminConnection, stageName);
+      await runPg('pg_restore', connection, ['--no-password', '--no-owner', '--no-privileges', '--single-transaction', '--exit-on-error'], { input: path });
+      await usingClient(connection, stage => stage.query('SELECT ops.activate_recovery_fence($1)', ['Restored from ' + basename(path)]));
+      if (existing) {
+        const previousName = temporaryName(name, 'previous');
+        await replaceTarget(db, target, name, existing.oid, staging, targetIdentifier(previousName));
+        try { await dropTarget(adminConnection, previousName); }
+        catch { console.warn('Replacement succeeded; remove the offline previous database manually: ' + previousName); }
+      } else {
+        await db.query('ALTER DATABASE ' + staging + ' RENAME TO ' + target);
       }
-      await db.query('DROP DATABASE ' + target + ' WITH (FORCE)');
+      return databaseUrl(adminConnection, name);
+    } catch (error) {
+      await dropTarget(adminConnection, stageName).catch(() => {});
+      throw error;
     }
-    await db.query('CREATE DATABASE ' + target + ' TEMPLATE template0');
   });
-  const connection = databaseUrl(adminConnection, name);
-  try {
-    await runPg('pg_restore', connection, ['--no-password', '--no-owner', '--no-privileges', '--single-transaction', '--exit-on-error'], { input: path });
-    await usingClient(connection, db => db.query('SELECT ops.activate_recovery_fence($1)', ['Restored from ' + basename(path)]));
-  } catch (error) {
-    await dropTarget(adminConnection, name).catch(() => {});
-    throw error;
-  }
-  return connection;
 }
 
 if (main(import.meta.url)) await cli(async () => {
