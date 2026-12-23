@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ROLE_META } from '../shared/rbac.js';
 import { canViewReport, reportKinds } from '../shared/reporting.js';
-import { ApiError, api, applyBranding, can, clinicSettingsApi, errorText, formatDay } from './api.js';
+import { ApiError, ApiNetworkError, api, applyBranding, can, clinicSettingsApi, errorText, formatDay } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, ClinicSettingsResponse, Patient, Permission, ThemePreference } from './api.js';
 import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
 import { AuditScreen } from './audit.js';
@@ -21,6 +21,8 @@ import { InpatientScreen } from './inpatient.js';
 import { LabQueueScreen } from './labs.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { Marketing } from './marketing.js';
+import { clearOfflineReads, displayedAppointment, offlineAccountKey, offlineLogoutKey, offlineSession, OfflineWorkspace, readOfflineSnapshot,
+  registerServiceWorker, rememberStaffSession, saveOfflineSnapshot, staffScope, useOfflineWorkspace, type StaffSession } from './offline.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
@@ -32,7 +34,7 @@ import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { appointmentQuery, type ScheduleView } from './schedule-calendar.js';
 import { SmsInbox } from './sms-inbox.js';
 import { Surveys } from './surveys.js';
-import { Alert, Icon, RoleBadge, initials } from './ui.js';
+import { Alert, Icon, LoadingSkeleton, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
 import { WellnessPlansScreen } from './wellness.js';
@@ -97,7 +99,11 @@ function App() {
   const [error, setError] = useState('');
   const [clinicError, setClinicError] = useState('');
   const [connection, setConnection] = useState<'connecting' | 'live' | 'degraded' | 'reconnecting'>('connecting');
+  const [offline, setOffline] = useState(() => !navigator.onLine);
   const refresh = () => setRevision(v => v + 1);
+  const sync = useOfflineWorkspace(user, offline || publicPage || page === 'token', refresh);
+  const scope = user && staffScope(user);
+  const staffId = user?.id;
   const appointmentDetail = ['visit', 'checkout', 'estimate'].includes(page);
   const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page === 'chart' ? 'clients' : page;
   const scheduleDay = day || clinic?.today;
@@ -118,7 +124,7 @@ function App() {
   }, [theme]);
 
   useEffect(() => {
-    if (!workspaceReady) {
+    if (!workspaceReady || offline) {
       setPaletteOpen(false);
       setThemeOverride(undefined);
       setThemeError('');
@@ -132,10 +138,10 @@ function App() {
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
-  }, [workspaceReady]);
+  }, [workspaceReady, offline]);
 
   async function toggleTheme() {
-    if (!user || ownTheme?.saving) return;
+    if (!user || offline || ownTheme?.saving) return;
     const staffId = user.id;
     const value = theme === 'dark' ? 'light' : 'dark';
     const pending = { staffId, value, saving: true } as const;
@@ -152,7 +158,8 @@ function App() {
 
   useEffect(() => {
     const expire = (event: Event) => {
-      setSignInMessage((event as CustomEvent<string>).detail);
+      clearOfflineReads();
+      setSignInMessage((event as CustomEvent<string>).detail || 'Your session ended. Sign in again.');
       setUser(null);
       setBooking(undefined);
       setPasswordModal(false);
@@ -163,6 +170,38 @@ function App() {
     window.addEventListener('ovc:session-expired', expire);
     return () => window.removeEventListener('ovc:session-expired', expire);
   }, []);
+
+  useEffect(() => {
+    const unavailable = () => setOffline(true);
+    window.addEventListener('offline', unavailable);
+    window.addEventListener('ovc:network-unavailable', unavailable);
+    return () => {
+      window.removeEventListener('offline', unavailable);
+      window.removeEventListener('ovc:network-unavailable', unavailable);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!scope) return;
+    const signedOut = (event: StorageEvent) => {
+      if (event.key === offlineLogoutKey(scope) || (event.key === offlineAccountKey && event.newValue !== scope)) {
+        window.dispatchEvent(new Event('ovc:session-expired'));
+      }
+    };
+    window.addEventListener('storage', signedOut);
+    return () => window.removeEventListener('storage', signedOut);
+  }, [scope]);
+
+  useEffect(() => {
+    if (!offline || !workspaceReady) return;
+    setBooking(undefined); setPasswordModal(false); setSessionsModal(false);
+    const expire = () => window.dispatchEvent(new CustomEvent('ovc:session-expired', {
+      detail: 'Offline access expired. Reconnect and sign in to continue.',
+    }));
+    const expires = offlineSession()?.validUntil;
+    const timer = window.setTimeout(expire, Math.max(0, (expires ?? 0) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [offline, scope, workspaceReady]);
 
   useEffect(() => {
     const hashChange = (event: HashChangeEvent) => {
@@ -183,40 +222,71 @@ function App() {
 
   useEffect(() => {
     if (publicPage) return;
-    if (page === 'token') { setUser(null); return; }
+    if (page === 'token') { clearOfflineReads(); setUser(null); return; }
     let current = true;
-    api<{ user: AuthUser }>('auth/me').then(({ user: me }) => {
-      if (current) setUser(me);
-    }).catch(() => { if (current) setUser(null); });
+    const restore = () => {
+      const cached = offlineSession();
+      if (!current) return;
+      setOffline(true);
+      setUser(cached?.user ?? null);
+      if (!cached) setSignInMessage('Reconnect to sign in. Offline reading needs an active staff session on this tab.');
+    };
+    const authenticate = () => {
+      if (!navigator.onLine) { restore(); return; }
+      api<StaffSession>('auth/me').then(session => {
+        if (!current) return;
+        rememberStaffSession(session); setUser(session.user); setOffline(false);
+      }).catch(e => {
+        if (!current) return;
+        if (e instanceof ApiNetworkError) restore();
+        else { clearOfflineReads(); setUser(null); }
+      });
+    };
+    authenticate();
     return () => { current = false; };
   }, [publicPage, page === 'token']);
 
   useEffect(() => {
     if (!workspaceReady || !user) return;
     let current = true;
-    const refreshAuth = (passive: boolean) => api<{ user: AuthUser }>('auth/me', 'GET', undefined, { passive })
-      .then(({ user: me }) => {
-        if (current) setUser(previous => previous && JSON.stringify(previous) !== JSON.stringify(me) ? me : previous);
-      }).catch(() => {});
-    const interval = window.setInterval(() => { void refreshAuth(true); }, 15000);
+    const refreshAuth = (passive: boolean) => api<StaffSession>('auth/me', 'GET', undefined, { passive })
+      .then(session => {
+        if (!current) return;
+        const { user: me } = session;
+        if (!passive || offline || staffScope(me) !== scope) rememberStaffSession(session);
+        if (staffScope(me) !== scope) {
+          setClinic(undefined); setAppointments(undefined); setClinicSettings(undefined);
+          setBooking(undefined); setPasswordModal(false); setSessionsModal(false);
+        }
+        setUser(previous => previous && JSON.stringify(previous) !== JSON.stringify(me) ? me : previous);
+        if (offline) { setOffline(false); refresh(); }
+      }).catch(e => {
+        if (current && e instanceof ApiError && e.status === 401) {
+          window.dispatchEvent(new CustomEvent('ovc:session-expired', { detail: e.message }));
+        }
+      });
+    const reconnect = () => { void refreshAuth(false); };
+    const interval = window.setInterval(() => { if (navigator.onLine) void refreshAuth(!offline); }, 15000);
     let lastActivity = 0;
     const recordActivity = (event: Event) => {
-      if (!event.isTrusted || Date.now() - lastActivity < 1000) return;
+      if (offline || !event.isTrusted || Date.now() - lastActivity < 1000) return;
       lastActivity = Date.now();
       void refreshAuth(false);
     };
     window.addEventListener('pointerdown', recordActivity);
     window.addEventListener('keydown', recordActivity);
+    window.addEventListener('online', reconnect);
     return () => {
       current = false;
       window.clearInterval(interval);
       window.removeEventListener('pointerdown', recordActivity);
       window.removeEventListener('keydown', recordActivity);
+      window.removeEventListener('online', reconnect);
     };
-  }, [user?.id, workspaceReady, page]);
+  }, [scope, workspaceReady, page, offline]);
 
   useEffect(() => {
-    if (!canReadBoard || !workspaceReady) return;
+    if (!canReadBoard || !workspaceReady || offline) return;
     let active = true;
     let checkingAuth = false;
     const events = new EventSource('/api/v1/board/events');
@@ -228,17 +298,15 @@ function App() {
       setConnection('reconnecting');
       if (checkingAuth) return;
       checkingAuth = true;
-      api<{ user: AuthUser }>('auth/me', 'GET', undefined, { passive: true }).then(({ user: me }) => {
-        if (active) setUser(me);
-      }).catch(e => {
+      api<StaffSession>('auth/me', 'GET', undefined, { passive: true }).catch(e => {
         if (active && e instanceof ApiError && e.status === 401) {
           events.close();
-          setUser(null);
+          window.dispatchEvent(new CustomEvent('ovc:session-expired', { detail: e.message }));
         }
       }).finally(() => { checkingAuth = false; });
     };
     return () => { active = false; events.close(); };
-  }, [user?.id, canReadBoard, workspaceReady]);
+  }, [scope, canReadBoard, workspaceReady, offline]);
 
   useEffect(() => {
     if (page !== 'inpatient' || !user) return;
@@ -247,40 +315,57 @@ function App() {
   }, [page, user?.id]);
 
   useEffect(() => {
-    if (!user || publicPage) { setClinic(undefined); setAppointments(undefined); return; }
+    if (!scope || publicPage) { setClinic(undefined); setAppointments(undefined); return; }
+    if (offline) {
+      const cached = readOfflineSnapshot<Clinic>(scope, 'clinic');
+      setClinic(cached);
+      setClinicError(cached ? '' : 'This workspace has no offline copy. Reconnect to load it.');
+      return;
+    }
     let current = true;
-    api<Clinic>('clinic', 'GET', undefined, { passive: true }).then(info => {
-      if (current) { setClinic(info); setClinicError(''); }
+    api<Clinic>('clinic', 'GET', undefined, { passive: true, expectedStaff: staffId }).then(info => {
+      if (current) { saveOfflineSnapshot(scope, 'clinic', info); setClinic(info); setClinicError(''); }
     }).catch(e => {
       if (!current) return;
-      if (e instanceof ApiError && e.status === 401) { setUser(null); return; }
+      if (e instanceof ApiError && e.status === 401) {
+        window.dispatchEvent(new CustomEvent('ovc:session-expired', { detail: e.message })); return;
+      }
       setClinicError(errorText(e));
     });
     return () => { current = false; };
-  }, [user, publicPage, revision]);
+  }, [scope, staffId, publicPage, revision, offline]);
 
   useEffect(() => {
     if (!user) { setClinicSettings(undefined); setSettingsError(''); return; }
-    if (!needsClinicSettings || publicPage) return;
+    if (!needsClinicSettings || publicPage || offline) return;
     let current = true;
     clinicSettingsApi.get(true).then(data => {
       if (current) { setClinicSettings(data); setSettingsError(''); }
     }).catch(e => { if (current) setSettingsError(errorText(e)); });
     return () => { current = false; };
-  }, [user?.id, needsClinicSettings, page, publicPage, revision]);
+  }, [scope, needsClinicSettings, page, publicPage, revision, offline]);
 
   useEffect(() => {
-    if (!appointmentPath) return;
+    if (!scope || !appointmentPath) { setError(''); return; }
+    if (offline) {
+      const rows = readOfflineSnapshot<Appointment[]>(scope, appointmentPath);
+      setAppointments(rows && { path: appointmentPath, rows });
+      setError(rows ? '' : 'No offline copy for this schedule or board view. Open a previously loaded date or view.');
+      return;
+    }
     let current = true;
-    api<Appointment[]>(appointmentPath, 'GET', undefined, { passive: true }).then(rows => {
-      if (current) { setAppointments({ path: appointmentPath, rows }); setError(''); }
+    setError('');
+    api<Appointment[]>(appointmentPath, 'GET', undefined, { passive: true, expectedStaff: staffId }).then(rows => {
+      if (current) { saveOfflineSnapshot(scope, appointmentPath, rows); setAppointments({ path: appointmentPath, rows }); setError(''); }
     }).catch(e => {
       if (!current) return;
-      if (e instanceof ApiError && e.status === 401) { setUser(null); return; }
+      if (e instanceof ApiError && e.status === 401) {
+        window.dispatchEvent(new CustomEvent('ovc:session-expired', { detail: e.message })); return;
+      }
       setError(errorText(e));
     });
     return () => { current = false; };
-  }, [appointmentPath, revision]);
+  }, [scope, staffId, appointmentPath, revision, offline]);
 
   async function signOut() {
     if (user && !confirmSignOut(user.id)) return;
@@ -294,6 +379,10 @@ function App() {
       }
     }
     if (user) clearUserDrafts(user.id);
+    clearOfflineReads(scope || undefined);
+    if (scope) {
+      try { localStorage.setItem(offlineLogoutKey(scope), String(Date.now())); } catch { /* Storage is optional. */ }
+    }
     setUser(null);
     setBooking(undefined);
     setPasswordModal(false);
@@ -315,7 +404,11 @@ function App() {
 
   if (user === null) {
     return <LoginScreen branding={branding} notice={signInMessage}
-      onLogin={nextUser => { setUser(nextUser); setSignInMessage(''); refresh(); }} />;
+      onLogin={session => {
+        rememberStaffSession(session);
+        try { localStorage.setItem(offlineAccountKey, staffScope(session.user)); } catch { /* Storage is optional. */ }
+        setUser(session.user); setOffline(false); setSignInMessage(''); refresh();
+      }} />;
   }
 
   const allowedReports = reportKinds.filter(kind => canViewReport(user.permissions, kind));
@@ -328,7 +421,8 @@ function App() {
     : key === 'clinic-settings' ? canManageClinic : key === 'clinic-import' ? canImportClinic
       : key === 'refills' ? can(user, 'clinical.read') || can(user, 'appointments.read')
       : key === 'wellness-plans' ? canViewWellness : !perm || can(user, perm));
-  const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
+  const rows = appointments?.path === appointmentPath
+    ? (appointments?.rows ?? []).map(row => displayedAppointment(row, sync.state(row))) : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
   const closePalette = () => setPaletteOpen(false);
@@ -368,14 +462,14 @@ function App() {
   const palette = paletteOpen && <CommandPalette key={user.id + user.permissions.join(',')} commands={commands}
     canOpenChart={can(user, 'clinical.read')} onNavigate={navigateFromPalette} onClose={closePalette} />;
 
-  if (page === 'wall' && can(user, 'appointments.read')) {
+  if (!offline && page === 'wall' && can(user, 'appointments.read')) {
     return <>{clinic ? <WallBoard name={clinicDisplayName} timeZone={clinic.time_zone} revision={revision} connection={connection} />
       : <div className="login-shell">{clinicError ? <><Alert error={clinicError} /><a href="#board">Exit wall view</a></>
         : <p role="status">Loading wall board…</p>}</div>}
       {themeError && <Alert error={themeError} />}{palette}</>;
   }
 
-  return <PatientWorkspace key={user.id}><div className="shell">
+  return <OfflineWorkspace.Provider value={sync}><PatientWorkspace key={scope || user.id}><div className="shell">
     <aside className="sidebar">
       <a className="brand" href="#overview">
         <img className="brand-logo" src={branding?.logo_data_url ?? '/clinic.svg'} alt="" />
@@ -403,12 +497,12 @@ function App() {
         </div>
       </div>
       <div className="sidebar-footer-actions">
-        <button type="button" className="sidebar-btn" aria-pressed={theme === 'dark'} disabled={ownTheme?.saving}
+        <button type="button" className="sidebar-btn" aria-pressed={theme === 'dark'} disabled={offline || ownTheme?.saving}
           onClick={() => void toggleTheme()}><Icon name="palette" size={15} /> Dark mode</button>
-        <button type="button" className="sidebar-btn" onClick={() => setPasswordModal(true)}>
+        <button type="button" className="sidebar-btn" disabled={offline} onClick={() => setPasswordModal(true)}>
           <Icon name="lock" size={15} /> Password
         </button>
-        <button type="button" className="sidebar-btn" onClick={() => setSessionsModal(true)}>
+        <button type="button" className="sidebar-btn" disabled={offline} onClick={() => setSessionsModal(true)}>
           <Icon name="clock" size={15} /> Sessions
         </button>
         <button type="button" className="sidebar-btn" onClick={() => void signOut()}>
@@ -422,13 +516,13 @@ function App() {
           {({ chart: 'Patient chart', visit: 'Visit notes', checkout: 'Checkout', estimate: 'Treatment estimate', reconciliation: 'Reconciliation' } as Record<string, string>)[page]
             ?? nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
         <div className="topbar-right">
-          <button type="button" className="btn compact palette-trigger" aria-keyshortcuts="Control+k Meta+k"
+          <button type="button" className="btn compact palette-trigger" disabled={offline} aria-keyshortcuts="Control+k Meta+k"
             aria-haspopup="dialog" onClick={() => setPaletteOpen(true)}>
             <Icon name="search" size={15} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
           <RoleBadge role={user.role} />
-          <button type="button" className="btn compact topbar-password" onClick={() => setSessionsModal(true)}>Sessions</button>
-          <button type="button" className="btn compact topbar-password" onClick={() => setPasswordModal(true)}>
+          <button type="button" className="btn compact topbar-password" disabled={offline} onClick={() => setSessionsModal(true)}>Sessions</button>
+          <button type="button" className="btn compact topbar-password" disabled={offline} onClick={() => setPasswordModal(true)}>
             <Icon name="lock" size={15} /> Password
           </button>
           <button type="button" className="btn compact topbar-signout" onClick={() => void signOut()}>
@@ -438,18 +532,35 @@ function App() {
       </header>
       <main>
         <OpenCharts active={page === 'chart' ? id : undefined} />
+        {(offline || sync.queued.length > 0 || sync.syncing || sync.syncError) && <section className="offline-notice" aria-label="Offline check-in">
+          <div role="status">{offline ? 'Offline — showing previously loaded data. Check-in is the only available change.' : 'Connected.'}
+            {sync.queued.length > 0 && ' ' + sync.queued.length + ' unsynced check-in(s).'}
+            {sync.syncing && ' Syncing check-ins…'}</div>
+          {!offline && sync.queued.some(item => !item.error) && <button className="btn compact" disabled={sync.syncing}
+            onClick={() => void sync.sync()}>Sync now</button>}
+          <Alert error={sync.syncError} />
+          {sync.queued.filter(item => item.error).map(item => <div className="offline-item" key={item.id}>
+            <span role="alert">{rows.find(row => row.id === item.id)?.patient ?? 'Appointment ' + item.id}: {item.error}</span>
+            <button className="btn compact" onClick={() => sync.discard(item.id)}>Dismiss failed check-in</button>
+          </div>)}
+        </section>}
         <Alert error={clinicError || error} />
         <Alert error={themeError} />
-        {connection === 'reconnecting' && page === 'schedule' &&
+        {!offline && connection === 'reconnecting' && page === 'schedule' &&
           <p className="reconnecting" role="status">Live connection interrupted. Reconnecting…</p>}
-        {!clinic && !clinicError && <p role="status">Loading workspace…</p>}
-        {clinic && <>
-          {page === 'overview' && <Overview clinic={clinic} user={user} rows={rows} revision={revision} book={() => setBooking({})} onChange={refresh}
+        {!clinic && !clinicError && <LoadingSkeleton label="Loading workspace…" />}
+        {clinic && (offline && !['overview', 'schedule', 'board', 'chart'].includes(page)
+          ? <p>This page needs a connection. <a href="#schedule">Open the offline schedule</a>.</p>
+          : <>
+          {page === 'overview' && !offline && <Overview clinic={clinic} user={user} rows={rows} revision={revision} book={() => setBooking({})} onChange={refresh}
             settings={clinicSettings} settingsError={settingsError} />}
-          {page === 'schedule' && (can(user, 'appointments.read')
-            ? <Schedule clinic={clinic} user={user} rows={rows} day={day || clinic.today} setDay={setDay} book={() => setBooking({})}
-                onChange={refresh} section={id} view={scheduleView} setView={setScheduleView}
-                settings={clinicSettings} settingsError={settingsError} pending={appointments?.path !== appointmentPath && !error} />
+          {(page === 'schedule' || (page === 'overview' && offline)) && (can(user, 'appointments.read')
+            ? <Schedule clinic={clinic} user={user} rows={rows} day={page === 'schedule' ? day || clinic.today : clinic.today}
+                setDay={page === 'schedule' ? setDay : date => { setDay(date); location.hash = 'schedule'; }}
+                book={() => setBooking({})} onChange={refresh} section={id} view={page === 'schedule' ? scheduleView : 'list'}
+                setView={page === 'schedule' ? setScheduleView : view => { setScheduleView(view); location.hash = 'schedule'; }}
+                settings={clinicSettings} settingsError={settingsError} pending={appointments?.path !== appointmentPath && !error}
+                unavailable={offline && appointments?.path !== appointmentPath && !!error} />
             : <AccessDenied />)}
           {page === 'board' && (can(user, 'appointments.read')
             ? <Board clinic={clinic} user={user} rows={rows} onChange={refresh} connection={connection}
@@ -515,16 +626,16 @@ function App() {
           )}
           {!nav.some(([key]) => key === page) && !((appointmentDetail || page === 'chart') && id) && !['reconciliation', 'wall'].includes(page) &&
             <p>Page not found. <a href="#overview">Back to overview</a></p>}
-          {booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today}
+          {!offline && booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today}
             user={user} settings={clinicSettings} settingsError={settingsError} patient={booking.patient} onClose={() => setBooking(undefined)}
             onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}
-        </>}
-        {passwordModal && <PasswordDialog onClose={() => setPasswordModal(false)} />}
-        {sessionsModal && <SessionsDialog onClose={() => setSessionsModal(false)} />}
-        {palette}
+        </>)}
+        {!offline && passwordModal && <PasswordDialog onClose={() => setPasswordModal(false)} />}
+        {!offline && sessionsModal && <SessionsDialog onClose={() => setSessionsModal(false)} />}
+        {!offline && palette}
       </main>
     </div>
-  </div></PatientWorkspace>;
+  </div></PatientWorkspace></OfflineWorkspace.Provider>;
 }
 
 function AccessDenied() {
@@ -557,4 +668,5 @@ function Overview({ clinic, user, rows, revision, book, onChange, settings, sett
   </>;
 }
 
+registerServiceWorker();
 createRoot(document.getElementById('root')!).render(<App />);

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { api, ApiError, can, errorText, formatDay, formatTime, labels, money, seriesApi } from './api.js';
 import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, AuthUser, BookingInput, Client, Clinic, ClinicSettingsResponse, Patient, ProcedureInput, RescheduleInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
@@ -6,10 +6,11 @@ import { AttendanceWorkspace } from './attendance.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
 import { categoryName } from './clinic-settings.js';
 import { IntakeAction, OwnerUpdateAction } from './communications.js';
+import { OfflineWorkspace } from './offline.js';
 import { ReminderHistory } from './reminders.js';
 import { EmergencyTriage, TriageBoardSummary, Waitlist } from './schedule-operations.js';
 import { clinicDay, equipmentUsage, shiftDate, weekDates, type ScheduleView } from './schedule-calendar.js';
-import { Alert, Badge, Dialog, Empty, Icon, PetIcon, RoleBadge, formValues } from './ui.js';
+import { Alert, Badge, Dialog, Empty, Icon, LoadingSkeleton, PetIcon, RoleBadge, formValues } from './ui.js';
 
 const locationLabel: Partial<Record<Status, string>> = {
   checked_in: 'Lobby', in_room: 'Exam room', with_doctor: 'Exam room', ready_for_checkout: 'Front desk',
@@ -29,6 +30,7 @@ function shiftSummaryFor(shifts: StaffShift[], staffId: string): string {
 }
 
 function AppointmentDetails({ appointment: a, clinic }: { appointment: Appointment; clinic: Clinic }) {
+  const offline = useContext(OfflineWorkspace)?.offline;
   const window = [
     a.drop_off_at && 'Drop-off ' + formatTime(a.drop_off_at, clinic),
     a.pick_up_at && 'Pick-up ' + formatTime(a.pick_up_at, clinic),
@@ -36,7 +38,7 @@ function AppointmentDetails({ appointment: a, clinic }: { appointment: Appointme
   return <>
     {(a.patients?.length ?? 0) > 1 && <small><span className="badge">Multi-pet</span> {a.patients?.map(pet => pet.name).join(', ')}</small>}
     {(a.is_telemedicine || a.video_link) && <span className="badge">Video visit</span>}
-    {a.video_link && <a href={a.video_link} target="_blank" rel="noreferrer">Join video visit</a>}
+    {a.video_link && !offline && <a href={a.video_link} target="_blank" rel="noreferrer">Join video visit</a>}
     {a.booked_online && <span className="badge">Booked online</span>}
     {a.deposit_required_cents > 0 && <small>Deposit required: {money(a.deposit_required_cents, clinic.currency)}</small>}
     {a.series_id && <span className="badge" title={a.occurrence_index ? 'Occurrence ' + a.occurrence_index : undefined}>Series</span>}
@@ -168,6 +170,7 @@ export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled, 
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
   settings?: ClinicSettingsResponse; settingsError?: string;
 }) {
+  const offline = useContext(OfflineWorkspace)?.offline;
   const [reminder, setReminder] = useState<Appointment>();
   if (!rows.length) return <Empty>No appointments for this day.</Empty>;
   return <><div className="table-scroll"><table>
@@ -183,14 +186,14 @@ export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled, 
         {a.needs_scheduling_review && <small className="review-flag">Needs review: {a.scheduling_review_note || 'Availability changed'}</small>}
         <AppointmentDetails appointment={a} clinic={clinic} />
       </td>
-      <td><Badge status={a.status} />
-        {can(user, 'appointments.read') && <button className="btn compact link-btn" onClick={() => setReminder(a)}>
+      <td><AppointmentStatus appointment={a} />
+        {!offline && can(user, 'appointments.read') && <button className="btn compact link-btn" onClick={() => setReminder(a)}>
           Messages<span className="sr-only"> for {a.patient}</span>
         </button>}</td>
       <td><AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={onRescheduled}
         settings={settings} settingsError={settingsError} /></td>
     </tr>)}</tbody>
-  </table></div>{reminder && <ReminderHistory id={reminder.id} patient={reminder.patient}
+  </table></div>{!offline && reminder && <ReminderHistory id={reminder.id} patient={reminder.patient}
     timeZone={clinic.time_zone} onClose={() => setReminder(undefined)} />}</>;
 }
 
@@ -213,23 +216,24 @@ function ClinicDayBanner({ settings, day }: { settings?: ClinicSettingsResponse;
   </aside>;
 }
 
-export function Schedule({ rows, clinic, user, day, setDay, book, onChange, section, view, setView, settings, settingsError, pending }: {
+export function Schedule({ rows, clinic, user, day, setDay, book, onChange, section, view, setView, settings, settingsError, pending, unavailable = false }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; day: string; setDay: (date: string) => void; book: () => void; onChange: () => void;
   section?: string; view: ScheduleView; setView: (view: ScheduleView) => void; settings?: ClinicSettingsResponse;
-  settingsError: string; pending: boolean;
+  settingsError: string; pending: boolean; unavailable?: boolean;
 }) {
-  const activeSection = scheduleSections.find(([key]) => key === section)?.[0] ?? 'appointments';
+  const offline = useContext(OfflineWorkspace)?.offline;
+  const activeSection = offline ? 'appointments' : scheduleSections.find(([key]) => key === section)?.[0] ?? 'appointments';
   const [roleFilter, setRoleFilter] = useState<'all' | 'veterinarian' | 'technician'>('all');
   const [dayShifts, setDayShifts] = useState<StaffShift[]>([]);
 
   useEffect(() => {
-    if (activeSection !== 'appointments' || !can(user, 'schedules.read')) return;
+    if (offline || activeSection !== 'appointments' || !can(user, 'schedules.read')) return;
     let active = true;
     api<RosterResponse>(`staff-shifts?start=${day}&end=${day}`).then(res => {
       if (active) setDayShifts(res.shifts);
     }).catch(() => {});
     return () => { active = false; };
-  }, [activeSection, day, rows.length, user]);
+  }, [activeSection, day, rows.length, user, offline]);
 
   const filtered = rows.filter(a => {
     if (roleFilter === 'veterinarian') return a.provider_role === 'veterinarian';
@@ -252,18 +256,18 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
     <header className="page-head"><div><div className="eyebrow">CLINIC OPERATIONS</div><h1>Schedule</h1>
       <p>Book doctor and technician appointments, check shift availability, and manage the day’s schedule.</p></div>
       <div className="actions">
-        {can(user, 'schedules.read') && <a className="btn" href="#roster"><Icon name="clock" size={16} /> Staff roster</a>}
-        {can(user, 'appointments.book') && <button className="btn primary" onClick={book}><Icon name="plus" /> Book appointment</button>}
+        {!offline && can(user, 'schedules.read') && <a className="btn" href="#roster"><Icon name="clock" size={16} /> Staff roster</a>}
+        {!offline && can(user, 'appointments.book') && <button className="btn primary" onClick={book}><Icon name="plus" /> Book appointment</button>}
       </div></header>
 
-    <nav className="chart-sections" aria-label="Schedule sections">{scheduleSections.map(([key, label]) =>
+    {!offline && <nav className="chart-sections" aria-label="Schedule sections">{scheduleSections.map(([key, label]) =>
       <a key={key} className="btn" href={key === 'appointments' ? '#schedule' : '#schedule/' + key}
-        aria-current={activeSection === key ? 'page' : undefined}>{label}</a>)}</nav>
+        aria-current={activeSection === key ? 'page' : undefined}>{label}</a>)}</nav>}
     {activeSection === 'waitlist' && <Waitlist clinic={clinic} user={user} onChange={onChange} />}
     {activeSection === 'triage' && <EmergencyTriage clinic={clinic} user={user} />}
     {activeSection === 'attendance' && <AttendanceWorkspace clinic={clinic} user={user} />}
     {activeSection === 'appointments' && <>
-    <Alert error={settingsError && 'Could not load clinic settings: ' + settingsError} />
+    {!offline && <Alert error={settingsError && 'Could not load clinic settings: ' + settingsError} />}
     <ClinicDayBanner settings={settings} day={day} />
     {flaggedCount > 0 && (
       <p className="reconnecting" role="status">
@@ -273,7 +277,7 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
 
     <section className="panel">
       <div className="panel-head roster-head"><div><h2>{isWeek ? 'Week of ' + formatDay(week[0]) : formatDay(day)}</h2>
-        <p>{pending ? 'Loading appointments…' : `${filtered.length} appointments · ${clinic.location}`}</p></div>
+        <p>{pending ? 'Loading appointments…' : unavailable ? 'Not available offline' : `${filtered.length} appointments · ${clinic.location}`}</p></div>
         <div className="date-controls">
           <button className="btn icon-btn" aria-label={isWeek ? 'Previous week' : 'Previous day'} onClick={() => setDay(shiftDate(day, -step))}><Icon name="back" /></button>
           <input aria-label="Schedule date" type="date" value={day} onChange={e => { if (e.target.value) setDay(e.target.value); }} />
@@ -295,7 +299,7 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
         </div>
       </div>
 
-      {pending ? <p role="status" className="workflow-body muted">Loading calendar…</p> : view === 'list' ? (
+      {pending ? <LoadingSkeleton label="Loading calendar…" /> : unavailable ? null : view === 'list' ? (
         <AppointmentTable rows={filtered} {...actions} />
       ) : view === 'rooms' ? (
         <RoomCalendar rows={filtered} dayRows={rows} {...actions} />
@@ -310,7 +314,7 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
                 <div className="provider-col-head">
                   <div>
                     <h3>{member.name}</h3>
-                    <small>{shiftSummaryFor(dayShifts, member.id)}</small>
+                    {!offline && <small>{shiftSummaryFor(dayShifts, member.id)}</small>}
                   </div>
                   <RoleBadge role={member.role} />
                 </div>
@@ -332,7 +336,7 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
                       {a.provider_id === member.id && a.technician && <small>Tech: {a.technician}</small>}
                       <ResourceBadges appointment={a} roomOnly />
                       {a.needs_scheduling_review && <p className="review-flag">Needs review: {a.scheduling_review_note}</p>}
-                      <p className="board-status"><Badge status={a.status} /></p>
+                      <p className="board-status"><AppointmentStatus appointment={a} /></p>
                       <AppointmentDetails appointment={a} clinic={clinic} />
                       <AppointmentActions appointment={a} {...actions} />
                     </article>
@@ -414,7 +418,7 @@ function CalendarCard({ appointment, week = false, ...actions }: CalendarActions
   const { clinic } = actions;
   const details = <>
     <small>{appointment.client} · {appointment.provider}</small>
-    <Badge status={appointment.status} />
+    <AppointmentStatus appointment={appointment} />
     <ResourceBadges appointment={appointment} />
     {appointment.needs_scheduling_review && <small className="review-flag">Needs review: {appointment.scheduling_review_note}</small>}
     <AppointmentDetails appointment={appointment} clinic={clinic} />
@@ -452,8 +456,10 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void;
   connection?: keyof typeof boardConnection; pending?: boolean; showSnapshot?: boolean;
 }) {
+  const workspace = useContext(OfflineWorkspace);
+  const offline = workspace?.offline;
   const today = formatDay(clinic.today);
-  const canStatus = can(user, 'appointments.status');
+  const canStatus = !offline && can(user, 'appointments.status');
   const [moveError, setMoveError] = useState('');
   const [announcement, setAnnouncement] = useState('');
   const [movingIds, setMovingIds] = useState<string[]>([]);
@@ -466,6 +472,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
   const moveCardRef = useRef<(appointment: Appointment, status: Status, acknowledgeFuture?: boolean) => Promise<void>>(async () => {});
 
   async function moveCard(appointment: Appointment, status: Status, acknowledgeFuture = false) {
+    if (!canStatus || workspace?.state(appointment)?.phase === 'sending') return;
     if (status === 'checked_in' && appointment.local_date > clinic.today && !acknowledgeFuture) {
       setEarlyError('');
       setEarlyCheckIn(appointment);
@@ -474,14 +481,17 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
     setMoveError('');
     setMovingIds(ids => ids.includes(appointment.id) ? ids : [...ids, appointment.id]);
     try {
-      await api('appointments/' + appointment.id + '/status', 'POST', {
-        status, version: appointment.version, acknowledge_future: acknowledgeFuture,
-      });
+      const result = status === 'checked_in' && workspace
+        ? await workspace.checkIn({ id: appointment.id, version: appointment.version, acknowledgeFuture })
+        : await api('appointments/' + appointment.id + '/status', 'POST', {
+          status, version: appointment.version, acknowledge_future: acknowledgeFuture,
+        });
       setEarlyCheckIn(undefined);
       setEarlyError('');
       const toLane = laneForStatus(status);
-      setAnnouncement(`Moved ${appointment.patient} to ${toLane ? `${toLane.name} (${labels[status]})` : labels[status]}.`);
-      onChange();
+      setAnnouncement(result === 'queued' ? appointment.patient + ': Check-in queued offline.'
+        : `Moved ${appointment.patient} to ${toLane ? `${toLane.name} (${labels[status]})` : labels[status]}.`);
+      if (result !== 'queued') onChange();
     } catch (e) {
       if (acknowledgeFuture) {
         setEarlyError(errorText(e));
@@ -643,12 +653,12 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       <p>{canStatus
         ? 'Track arrivals, visits and checkout across the clinic today. Drag cards between allowed lanes or use Move on any card.'
         : 'Track arrivals, visits and checkout across the clinic today.'}</p></div>
-      <div className="inpatient-actions"><span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span>
-        <a className="btn" href="#wall">Wall TV view</a></div></header>
-    <TriageBoardSummary />
+      {!offline && <div className="inpatient-actions"><span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span>
+        <a className="btn" href="#wall">Wall TV view</a></div>}</header>
+    {!offline && <TriageBoardSummary />}
     <p className="sr-only" aria-live="polite">{announcement}</p>
     <Alert error={moveError} />
-    {pending && <p role="status">Loading status board…</p>}
+    {pending && <LoadingSkeleton label="Loading status board…" />}
     {showSnapshot && <><p className="board-scroll-hint">Scroll horizontally to see all five lanes <Icon name="arrow" size={16} /></p>
     <div ref={lanesRef} className={'lanes' + (activeDrag ? ' lanes-dragging' : '')} tabIndex={0} aria-label="Status board lanes" role="region">{boardLanes.map(lane => {
       const entries = rows.filter(a => lane.statuses.includes(a.status));
@@ -667,7 +677,8 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
           <p className="lane-drop-hint">Complete via Checkout</p>}
         {entries.map(a => {
           const appointmentDay = formatDay(a.starts_at, clinic.time_zone);
-          const draggable = canDragStatus(a.status, canStatus);
+          const change = workspace?.state(a);
+          const draggable = (!change || change.phase === 'confirmed') && canDragStatus(a.status, canStatus);
           const isBeingDragged = activeDrag?.appointment.id === a.id;
           const moving = movingIds.includes(a.id);
           const cardClass = 'panel board-card'
@@ -685,9 +696,9 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
             {appointmentDay !== today && <p><strong>{appointmentDay}</strong></p>}
             <p>{a.type} · {formatTime(a.starts_at, clinic)}</p>
             <small>{a.provider}{a.technician ? ` · Tech: ${a.technician}` : ''}</small>
-            <p className="board-status"><Badge status={a.status} /></p>
+            <p className="board-status"><AppointmentStatus appointment={a} /></p>
             <AppointmentDetails appointment={a} clinic={clinic} />
-            {locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
+            {change?.phase !== 'queued' && locationLabel[a.status] && <small>{locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
             {moving && <small role="status">Moving…</small>}
             <AppointmentActions appointment={a} clinic={clinic} user={user} disabled={moving}
               onChange={() => { setMoveError(''); onChange(); }}
@@ -701,14 +712,14 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
         {!entries.length && <p className="lane-empty">No patients</p>}
       </section>;
     })}</div></>}
-    {activeDrag && <div className="panel board-card board-drag-ghost" aria-hidden="true"
+    {!offline && activeDrag && <div className="panel board-card board-drag-ghost" aria-hidden="true"
       style={{ width: activeDrag.width, transform: `translate3d(${activeDrag.x - activeDrag.offsetX}px, ${activeDrag.y - activeDrag.offsetY}px, 0) rotate(1deg)` }}>
       <div className="table-patient"><PetIcon species={activeDrag.appointment.species} />
         <div><h3>{activeDrag.appointment.patient}</h3><small>{activeDrag.appointment.client}</small></div></div>
       <p className="board-status"><Badge status={activeDrag.appointment.status} /></p>
       {hoverTarget && <span className="board-drag-ghost-target">{hoverTarget.label}</span>}
     </div>}
-    {earlyCheckIn && <Dialog title={'Check in ' + earlyCheckIn.patient + ' early?'}
+    {!offline && earlyCheckIn && <Dialog title={'Check in ' + earlyCheckIn.patient + ' early?'}
       hint={'This appointment is scheduled for ' + formatDay(earlyCheckIn.local_date) + '. Confirm only if the patient is here now.'}
       onClose={() => { if (!movingIds.includes(earlyCheckIn.id)) { setEarlyCheckIn(undefined); setEarlyError(''); } }}>
       <Alert error={earlyError} />
@@ -720,11 +731,20 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
   </>;
 }
 
+function AppointmentStatus({ appointment }: { appointment: Appointment }) {
+  const phase = useContext(OfflineWorkspace)?.state(appointment)?.phase;
+  if (phase === 'queued' || phase === 'sending') {
+    return <span className="badge badge-checked_in" role="status"><i />{phase === 'queued' ? 'Queued offline' : 'Checking in…'}</span>;
+  }
+  return <Badge status={appointment.status} />;
+}
+
 function AppointmentActions({ appointment: a, clinic, user, onChange, onRescheduled, onConflict, onMoved, settings, settingsError, disabled = false, primaryAction = false }: {
   appointment: Appointment; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
   onConflict?: (message: string) => void; onMoved?: (appointment: Appointment, status: Status) => void; disabled?: boolean; primaryAction?: boolean;
   settings?: ClinicSettingsResponse; settingsError?: string;
 }) {
+  const workspace = useContext(OfflineWorkspace);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [cancel, setCancel] = useState(false);
@@ -743,14 +763,18 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const available = canStatus ? (flow[a.status] ?? []) : [];
   const isDisabled = busy || disabled;
   async function update(status: Status, reason?: string, acknowledgeFuture = false) {
+    if (workspace?.offline && status !== 'checked_in') return;
     if (status === 'cancelled' && reason === undefined) { setCancel(true); return; }
     if (status === 'checked_in' && a.local_date > clinic.today && !acknowledgeFuture) { setEarly(true); return; }
     setBusy(true); setError('');
     try {
-      await api('appointments/' + a.id + '/status', 'POST', {
-        status, reason, version: a.version, acknowledge_future: acknowledgeFuture,
-      });
-      setCancel(false); setEarly(false); onMoved?.(a, status); onChange();
+      const result = status === 'checked_in' && workspace
+        ? await workspace.checkIn({ id: a.id, version: a.version, acknowledgeFuture })
+        : await api('appointments/' + a.id + '/status', 'POST', {
+          status, reason, version: a.version, acknowledge_future: acknowledgeFuture,
+        });
+      setCancel(false); setEarly(false);
+      if (result !== 'queued') { onMoved?.(a, status); onChange(); }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && onConflict && !cancel && !early) {
         onConflict(a.patient + ': ' + errorText(e));
@@ -808,6 +832,23 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   function closeDialog(close: () => void) {
     if (!busy) { close(); setError(''); setNeedsOverride(false); }
   }
+  const phase = workspace?.state(a)?.phase;
+  const chartLink = user && canVisit && a.patient_id
+    && <a className="btn compact" href={'#chart/' + a.patient_id}>Patient summary<span className="sr-only"> for {a.patient}</span></a>;
+  const earlyDialog = early && <Dialog title={'Check in ' + a.patient + ' early?'}
+    hint={'This appointment is scheduled for ' + formatDay(a.local_date) + '. Confirm only if the patient is here now.'}
+    onClose={() => closeDialog(() => setEarly(false))}>
+    <Alert error={error} /><div className="dialog-actions"><button className="btn" disabled={busy} onClick={() => closeDialog(() => setEarly(false))}>Keep scheduled</button>
+      <button className="btn primary" disabled={busy} onClick={() => update('checked_in', undefined, true)}>Confirm early check-in</button></div>
+  </Dialog>;
+  if (workspace?.offline || phase === 'queued') return <>
+    <div className="actions appointment-actions">{chartLink}
+      {!phase && available.some(([status]) => status === 'checked_in') &&
+        <button className="btn compact soft" disabled={isDisabled} onClick={() => void update('checked_in')}>Check in</button>}
+    </div>
+    {!early && <Alert error={error} />}
+    {earlyDialog}
+  </>;
   const rescheduleType = reschedule ? settings?.appointment_types.find(type => type.id === reschedule.type_id) ??
     clinic.types.find(type => type.id === reschedule.type_id) : undefined;
   const rescheduleRole = rescheduleType?.provider_role ?? reschedule?.provider_role;
@@ -818,7 +859,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const canSendIntake = !primaryAction && canBook && !['cancelled', 'no_show'].includes(a.status);
   const canSendUpdate = primaryAction && canStatus;
 
-  const hasAnyAction = (a.has_visit && (canVisit || canVisitTasks)) || canEstimate
+  const hasAnyAction = chartLink || (a.has_visit && (canVisit || canVisitTasks)) || canEstimate
     || ((a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling)
     || (!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed'))
     || (!primaryAction && canBook && a.needs_scheduling_review)
@@ -827,6 +868,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   return <>
     <div className="actions appointment-actions">
       {a.has_visit && canVisit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
+      {chartLink}
       {a.has_visit && canVisitTasks && <a className="btn compact" href={'#tasks/' + a.id}>Staff tasks<span className="sr-only"> for {a.patient}</span></a>}
       {canEstimate && <a className="btn compact" href={'#estimate/' + a.id}>Estimate<span className="sr-only"> for {a.patient}</span></a>}
       {canSendIntake && <IntakeAction appointmentId={a.id} patient={a.patient} clinic={clinic} />}
@@ -866,12 +908,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         </div>
       </form>
     </Dialog>}
-    {early && <Dialog title={'Check in ' + a.patient + ' early?'}
-      hint={'This appointment is scheduled for ' + formatDay(a.local_date) + '. Confirm only if the patient is here now.'}
-      onClose={() => closeDialog(() => setEarly(false))}>
-      <Alert error={error} /><div className="dialog-actions"><button className="btn" disabled={busy} onClick={() => closeDialog(() => setEarly(false))}>Keep scheduled</button>
-        <button className="btn primary" disabled={busy} onClick={() => update('checked_in', undefined, true)}>Confirm early check-in</button></div>
-    </Dialog>}
+    {earlyDialog}
     {reschedule && <Dialog title={'Reschedule ' + a.patient} hint={a.type + ' · ' + a.provider}
       onClose={() => closeDialog(() => setReschedule(undefined))}>
       <form onSubmit={move}><div className="form-grid">

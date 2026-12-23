@@ -560,6 +560,13 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const status = (version, status, expected = 200) => request(path + '/status', expected, 'POST', { version, status });
     await status(moved.version, 'ready_for_checkout', 409);
     assert.ok(!(await request('board')).some(row => row.id === id));
+    const wrongStaff = await fetch(base + path + '/status', {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json', 'x-ovc-expected-staff': randomUUID() },
+      body: JSON.stringify({ version: moved.version, status: 'checked_in' }),
+    });
+    assert.equal(wrongStaff.status, 401);
+    assert.equal((await request(path)).version, moved.version);
     const arrived = await status(moved.version, 'checked_in');
     assert.ok((await request('board')).some(row => row.id === id && row.status === 'checked_in'));
     assert.ok(!(await request('appointments?date=' + today)).some(row => row.id === id));

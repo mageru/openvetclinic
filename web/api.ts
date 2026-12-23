@@ -488,6 +488,10 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
+export class ApiNetworkError extends Error {
+  constructor(cause: unknown) { super('Could not reach the clinic server.', { cause }); }
+}
+
 export interface Vaccination {
   id: string; vaccine_name: string; antigen: string; lot_number: string; expiration_date: string | null;
   administered_on: string; due_on: string | null; signed_at: string | null; signed_by_name: string | null;
@@ -511,8 +515,8 @@ export function can(user: AuthUser | undefined, permission: Permission): boolean
   return user ? user.permissions.includes(permission) : true;
 }
 
-export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false, signal }: {
-  passive?: boolean; signal?: AbortSignal;
+export async function api<T>(path: string, method = 'GET', body?: unknown, { passive = false, signal, expectedStaff }: {
+  passive?: boolean; signal?: AbortSignal; expectedStaff?: string;
 } = {}): Promise<T> {
   const payload = body !== undefined ? body : (!['GET', 'HEAD', 'OPTIONS'].includes(method) ? {} : undefined);
   const response = await fetch('/api/v1/' + path, {
@@ -522,8 +526,13 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, { pas
     headers: {
       ...(payload !== undefined ? { 'Content-Type': 'application/json' } : {}),
       ...(passive ? { 'X-OVC-Passive': '1' } : {}),
+      ...(expectedStaff ? { 'X-OVC-Expected-Staff': expectedStaff } : {}),
     },
     ...(payload !== undefined ? { body: JSON.stringify(payload) } : {}),
+  }).catch(cause => {
+    if (!(cause instanceof TypeError) || signal?.aborted) throw cause;
+    window.dispatchEvent(new Event('ovc:network-unavailable'));
+    throw new ApiNetworkError(cause);
   });
   return jsonResponse<T>(response);
 }

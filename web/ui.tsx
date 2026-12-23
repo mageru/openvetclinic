@@ -49,6 +49,11 @@ export function Alert({ error }: { error: string }) {
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty"><Icon name="calendar" size={24} /><p>{children}</p></div>;
 }
+export function LoadingSkeleton({ label }: { label: string }) {
+  return <div className="loading-skeleton" role="status" aria-label={label}>
+    <div aria-hidden="true"><i /><i /><i /></div>
+  </div>;
+}
 export function Dialog({ title, hint, onClose, children }: { title: string; hint?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { ref.current?.showModal(); }, []);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
 import { kgToLb } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
@@ -6,11 +6,12 @@ import { ClinicalAttachments } from './attachments.js';
 import { CommunicationLog, SubmittedIntake } from './communications.js';
 import { ExportRecord } from './clinical-tools.js';
 import { useNavigationWarning } from './drafts.js';
-import { PatientLabs, RecentLabOrders, type LabOrder } from './labs.js';
+import { PatientLabs, RecentLabOrders, type LabOrder, type LabOrderSummary } from './labs.js';
+import { OfflineWorkspace, readOfflineSnapshot, saveOfflineSnapshot, staffScope } from './offline.js';
 import { useConfirmPatient } from './patient-context.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { Prescriptions } from './prescriptions.js';
-import { Alert, Dialog, Icon, PatientBanner, formValues, type WeightReading } from './ui.js';
+import { Alert, Dialog, Icon, LoadingSkeleton, PatientBanner, formValues, type WeightReading } from './ui.js';
 import { VaccinesAndRecalls } from './vaccines.js';
 
 const timelineLabels = {
@@ -42,7 +43,30 @@ const categories = [
   ['allergy', 'Allergies'], ['problem', 'Active problems'], ['medication', 'Current medications'], ['alert', 'Safety alerts'],
 ] as const;
 
+type SummaryEntry = Pick<TimelineEntry, 'kind' | 'id' | 'title' | 'venom_code' | 'occurred_on'>;
+type Summary = Pick<Chart, 'visits' | 'reminders' | 'weights'> & {
+  patient: Pick<Patient, 'name' | 'species' | 'alerts'>;
+  entries: SummaryEntry[];
+  recent_labs: LabOrderSummary[];
+};
+
+function patientSummary(chart: Chart): Summary {
+  const { name, species, alerts } = chart.patient;
+  return {
+    patient: { name, species, alerts },
+    visits: chart.visits.slice(0, 1),
+    reminders: chart.reminders.slice(0, 3),
+    weights: chart.weights.slice(0, 8),
+    entries: chart.entries.filter(row => safetyKinds.some(kind => kind === row.kind) || row.kind === 'lab')
+      .map(({ kind, id, title, venom_code, occurred_on }) => ({ kind, id, title, venom_code, occurred_on })),
+    recent_labs: chart.recent_labs.map(({ id, panel_name, provider_name, resulted_at, ordered_at, results, status, abnormal_count, critical_count }) =>
+      ({ id, panel_name, provider_name, resulted_at, ordered_at, resultCount: results.length, status, abnormal_count, critical_count })),
+  };
+}
+
 export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; user: AuthUser }) {
+  const offline = useContext(OfflineWorkspace)?.offline;
+  const scope = staffScope(user);
   const [chart, setChart] = useState<Chart>();
   const [section, setSection] = useState<ChartSection>('summary');
   const [filter, setFilter] = useState<TimelineKind | ''>('');
@@ -59,19 +83,25 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
   const canWrite = can(user, 'clinical.write');
   const path = 'patients/' + id + '/chart';
   useEffect(() => {
+    if (offline) {
+      setEditor(undefined); setExporting(false); setResolve(undefined); setImage(undefined); setSection('summary');
+      return;
+    }
     let active = true;
-    api<Chart>(path).then(value => { if (active) { setChart(value); setError(''); } })
+    api<Chart>(path, 'GET', undefined, { expectedStaff: user.id }).then(value => {
+      if (active) { saveOfflineSnapshot(scope, path, patientSummary(value)); setChart(value); setError(''); }
+    })
       .catch(e => { if (active) setError(errorText(e)); });
     return () => { active = false; };
-  }, [path, revision]);
+  }, [scope, user.id, path, revision, offline]);
   useEffect(() => {
-    if (section !== 'timeline') return;
+    if (offline || section !== 'timeline') return;
     let active = true;
     api<TimelineEntry[]>(path + '/timeline' + (filter ? '?kind=' + filter : '')).then(rows => {
       if (active) { setTimeline({ filter, rows }); setTimelineError(''); }
     }).catch(e => { if (active) setTimelineError(errorText(e)); });
     return () => { active = false; };
-  }, [path, section, filter, revision]);
+  }, [path, section, filter, revision, offline]);
   const drill = (kind: TimelineKind | '' = '') => { setFilter(kind); setSection('timeline'); };
   async function resolveEntry(row: TimelineEntry) {
     setBusy(true); setActionError('');
@@ -90,7 +120,19 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
     } catch (e) { setActionError(errorText(e)); }
   }
   const instant = (value: string) => formatDay(value, clinic.time_zone) + ', ' + formatTime(value, clinic);
-  const lastVisit = chart?.visits[0];
+  if (offline) {
+    const summary = readOfflineSnapshot<Summary>(scope, path);
+    return <>
+      <a className="back-link" href="#schedule"><Icon name="back" size={17} /> Back to schedule</a>
+      <header className="page-head"><div><div className="eyebrow">CLINICAL RECORD</div>
+        <h1>Patient chart</h1><p>Read-only offline summary.</p></div></header>
+      {summary ? <>
+        <PatientBanner id={id} name={summary.patient.name} species={summary.patient.species} onChart showDetails={false} />
+        {summary.patient.alerts && <p className="patient-alert">Alert: {summary.patient.alerts}</p>}
+        <SummaryCards summary={summary} clinic={clinic} />
+      </> : <Alert error="No offline copy of this patient summary. Reconnect to open it." />}
+    </>;
+  }
   return <>
     <a className="back-link" href="#clients"><Icon name="back" size={17} /> Back to clients &amp; pets</a>
     <header className="page-head"><div><div className="eyebrow">CLINICAL RECORD</div>
@@ -101,7 +143,7 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
           <Icon name="plus" /> Add chart entry</button>}
       </div>}</header>
     <Alert error={error} />
-    {!chart && !error && <p role="status">Loading chart…</p>}
+    {!chart && !error && <LoadingSkeleton label="Loading chart…" />}
     {chart && <>
       {exporting && <ExportRecord patientId={id} patient={chart.patient.name} onClose={() => setExporting(false)} />}
       <PatientBanner id={id} name={chart.patient.name} species={chart.patient.species} revision={revision} onChart />
@@ -109,35 +151,7 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
         <button className="btn" type="button" key={key} aria-current={section === key ? 'page' : undefined} onClick={() => {
           if (key === 'timeline') drill(); else setSection(key);
         }}>{sections[key]}</button>)}</nav>
-      {section === 'summary' && <div className="chart-summary">
-        <div className="chart-safety-grid">{categories.map(([kind, label]) => <section className="panel chart-card" key={kind}>
-          <header><h2>{label}</h2><button className="btn compact" onClick={() => drill(kind)}>View {label.toLowerCase()}</button></header>
-          <ChartItems rows={chart.entries.filter(row => row.kind === kind)} empty="None recorded." />
-        </section>)}</div>
-        <div className="chart-summary-grid">
-          <section className="panel chart-card">
-            <header><h2>Last visit</h2>{lastVisit && <a className="btn compact" href={'#visit/' + lastVisit.appointment_id}>Open visit</a>}</header>
-            {lastVisit ? <><p><strong>{lastVisit.reason}</strong></p><p className="muted">{instant(lastVisit.starts_at)}</p></> : <p className="muted">No visits yet.</p>}
-          </section>
-          <section className="panel chart-card">
-            <header><h2>Due reminders</h2><button className="btn compact" onClick={() => setSection('reminders')}>View reminders</button></header>
-            <Reminders rows={chart.reminders.slice(0, 3)} instant={instant} />
-          </section>
-          <section className="panel chart-card">
-            <header><h2>Recent labs</h2><button className="btn compact" onClick={() => {
-              if (!chart.recent_labs.length && chart.entries.some(row => row.kind === 'lab')) drill('lab');
-              else setSection('labs');
-            }}>View lab results</button></header>
-            {chart.recent_labs.length > 0 && <RecentLabOrders orders={chart.recent_labs} clinic={clinic} />}
-            {(chart.recent_labs.length === 0 || chart.entries.some(row => row.kind === 'lab')) &&
-              <ChartItems rows={chart.entries.filter(row => row.kind === 'lab')} empty="No lab results yet." />}
-          </section>
-          <section className="panel chart-card">
-            <header><h2>Weight trend</h2><button className="btn compact" onClick={() => setSection('weights')}>View weight history</button></header>
-            <WeightHistory weights={chart.weights.slice(0, 8)} />
-          </section>
-        </div>
-      </div>}
+      {section === 'summary' && <SummaryCards summary={patientSummary(chart)} clinic={clinic} drill={drill} setSection={setSection} />}
       {section === 'timeline' && <section className="panel chart-card">
         <header><h2>Patient timeline</h2><label className="chart-filter">Filter by type<select value={filter} onChange={e => {
           setTimelineError(''); setFilter(e.target.value as TimelineKind | '');
@@ -202,7 +216,43 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
   </>;
 }
 
-function ChartItems({ rows, empty }: { rows: TimelineEntry[]; empty: string }) {
+function SummaryCards({ summary, clinic, drill, setSection }: {
+  summary: Summary; clinic: Clinic; drill?: (kind: TimelineKind) => void; setSection?: (section: ChartSection) => void;
+}) {
+  const lastVisit = summary.visits[0];
+  const instant = (value: string) => formatDay(value, clinic.time_zone) + ', ' + formatTime(value, clinic);
+  const labEntries = summary.entries.filter(row => row.kind === 'lab');
+  return <div className="chart-summary">
+    <div className="chart-safety-grid">{categories.map(([kind, label]) => <section className="panel chart-card" key={kind}>
+      <header><h2>{label}</h2>{drill && <button className="btn compact" onClick={() => drill(kind)}>View {label.toLowerCase()}</button>}</header>
+      <ChartItems rows={summary.entries.filter(row => row.kind === kind)} empty="None recorded." />
+    </section>)}</div>
+    <div className="chart-summary-grid">
+      <section className="panel chart-card">
+        <header><h2>Last visit</h2>{drill && lastVisit && <a className="btn compact" href={'#visit/' + lastVisit.appointment_id}>Open visit</a>}</header>
+        {lastVisit ? <><p><strong>{lastVisit.reason}</strong></p><p className="muted">{instant(lastVisit.starts_at)}</p></> : <p className="muted">No visits yet.</p>}
+      </section>
+      <section className="panel chart-card">
+        <header><h2>Due reminders</h2>{setSection && <button className="btn compact" onClick={() => setSection('reminders')}>View reminders</button>}</header>
+        <Reminders rows={summary.reminders} instant={instant} />
+      </section>
+      <section className="panel chart-card">
+        <header><h2>Recent labs</h2>{setSection && <button className="btn compact" onClick={() => {
+          if (!summary.recent_labs.length && labEntries.length) drill?.('lab');
+          else setSection('labs');
+        }}>View lab results</button>}</header>
+        {summary.recent_labs.length > 0 && <RecentLabOrders orders={summary.recent_labs} clinic={clinic} />}
+        {(summary.recent_labs.length === 0 || labEntries.length > 0) && <ChartItems rows={labEntries} empty="No lab results yet." />}
+      </section>
+      <section className="panel chart-card">
+        <header><h2>Weight trend</h2>{setSection && <button className="btn compact" onClick={() => setSection('weights')}>View weight history</button>}</header>
+        <WeightHistory weights={summary.weights} />
+      </section>
+    </div>
+  </div>;
+}
+
+function ChartItems({ rows, empty }: { rows: SummaryEntry[]; empty: string }) {
   return rows.length ? <ul className="chart-items">{rows.map(row => <li key={row.id}><strong>{row.title}</strong>
     {row.venom_code && <small>VeNom {row.venom_code}</small>}
     {row.kind === 'lab' && <small>{formatDay(row.occurred_on)}</small>}</li>)}</ul> : <p className="muted">{empty}</p>;

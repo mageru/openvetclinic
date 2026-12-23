@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createServer } from 'vite';
+
+class MemoryStorage {
+  #data = new Map();
+  get length() { return this.#data.size; }
+  key(index) { return [...this.#data.keys()][index] ?? null; }
+  getItem(key) { return this.#data.get(key) ?? null; }
+  setItem(key, value) { this.#data.set(key, value); }
+  removeItem(key) { this.#data.delete(key); }
+}
+
+test('offline reads and check-ins persist within their staff scope and recover safely', async t => {
+  const vite = await createServer({
+    configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false },
+  });
+  try {
+    const { ApiError, ApiNetworkError } = await vite.ssrLoadModule('/web/api.ts');
+    const {
+      clearOfflineReads, displayedAppointment, flushOfflineCheckInQueue, listQueuedCheckIns, offlineSession,
+      queueOfflineCheckIn, readOfflineSnapshot, rememberStaffSession, saveOfflineSnapshot, sendCheckIn, staffScope,
+    } = await vite.ssrLoadModule('/web/offline.ts');
+    const user = { id: 'alex', tenant_id: 'tenant', location_id: 'clinic' };
+    const scope = staffScope(user);
+    const otherScope = staffScope({ ...user, id: 'jamie' });
+    const item = (id, version = 2) => ({ id, version, acknowledgeFuture: false });
+
+    await t.test('a valid session can read its snapshots, including an empty schedule; logout and expiry remove them', sub => {
+      sub.mock.method(globalThis, 'fetch', () => { throw new Error('No network read expected'); });
+      Object.defineProperty(globalThis, 'sessionStorage', { value: new MemoryStorage(), configurable: true });
+      try {
+        const session = { expires_at: new Date(Date.now() + 60_000).toISOString(), idle_timeout_seconds: 10 };
+        assert.equal(offlineSession(), undefined);
+        rememberStaffSession({ user, session });
+        saveOfflineSnapshot(scope, 'appointments?date=2026-12-22', []);
+        assert.deepEqual(readOfflineSnapshot(scope, 'appointments?date=2026-12-22'), []);
+        assert.equal(readOfflineSnapshot(otherScope, 'appointments?date=2026-12-22'), undefined);
+        assert.equal(readOfflineSnapshot(scope, 'board'), undefined);
+        clearOfflineReads(scope);
+        rememberStaffSession({ user, session });
+        assert.equal(readOfflineSnapshot(scope, 'appointments?date=2026-12-22'), undefined);
+        saveOfflineSnapshot(scope, 'board', [{ id: 'one' }]);
+        assert.equal(offlineSession(Date.now() + 15_000), undefined);
+        assert.equal(sessionStorage.length, 0);
+      } finally { delete globalThis.sessionStorage; }
+    });
+
+    await t.test('queue deduplicates without overwriting the acknowledged version, and only reads the signed-in staff scope', () => {
+      const storage = new MemoryStorage();
+      assert.deepEqual(listQueuedCheckIns(storage, scope), []);
+      queueOfflineCheckIn(storage, scope, item('one'));
+      queueOfflineCheckIn(storage, scope, item('one', 8));
+      queueOfflineCheckIn(storage, otherScope, item('one', 9));
+      assert.deepEqual(listQueuedCheckIns(storage, scope), [item('one')]);
+      assert.deepEqual(listQueuedCheckIns(storage, otherScope), [item('one', 9)]);
+      assert.deepEqual(displayedAppointment({ ...item('one'), status: 'booked', has_visit: false }, { phase: 'queued' }),
+        { ...item('one'), status: 'checked_in', has_visit: false });
+    });
+
+    await t.test('flush leaves conflicts visible, continues with other appointments, and stops on network loss', async () => {
+      const storage = new MemoryStorage();
+      for (const id of ['stale', 'synced', 'disconnected', 'untouched']) queueOfflineCheckIn(storage, scope, item(id));
+      queueOfflineCheckIn(storage, otherScope, item('other'));
+      const completed = [];
+      await assert.rejects(flushOfflineCheckInQueue(storage, scope, {
+        active: () => true,
+        confirmed: result => completed.push(result.id),
+        send: async ({ id }) => {
+          if (id === 'stale') throw new ApiError('Appointment changed.', 409);
+          if (id === 'disconnected') throw new ApiNetworkError('offline');
+          assert.equal(id, 'synced');
+          return { id, status: 'checked_in', version: 3 };
+        },
+      }), ApiNetworkError);
+      assert.deepEqual(completed, ['synced']);
+      assert.deepEqual(listQueuedCheckIns(storage, scope), [
+        { ...item('stale'), error: 'Appointment changed.' }, item('disconnected'), item('untouched'),
+      ]);
+      assert.deepEqual(listQueuedCheckIns(storage, otherScope), [item('other')]);
+    });
+
+    await t.test('replay recognizes a previously created visit but does not silently discard a stale booking', async sub => {
+      let hasVisit = true;
+      const fetch = sub.mock.method(globalThis, 'fetch', async (path, options) => {
+        assert.equal(options.headers['X-OVC-Expected-Staff'], user.id);
+        if (path.endsWith('/status')) {
+          assert.equal(JSON.parse(options.body).version, 2);
+          return Response.json({ message: 'Appointment changed.' }, { status: 409 });
+        }
+        return Response.json({ id: 'one', status: hasVisit ? 'with_doctor' : 'confirmed', version: 3, has_visit: hasVisit });
+      });
+      assert.equal((await sendCheckIn(user, item('one'))).status, 'with_doctor');
+      hasVisit = false;
+      await assert.rejects(sendCheckIn(user, item('one')), { status: 409 });
+      assert.equal(fetch.mock.callCount(), 4);
+    });
+  } finally {
+    await vite.close();
+  }
+});

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, errorText, type AuthUser, type ClinicBranding, type Role, type TokenInfo } from './api.js';
+import { api, errorText, type ClinicBranding, type Role, type TokenInfo } from './api.js';
+import type { StaffSession } from './offline.js';
 import { ROLE_META } from '../shared/rbac.js';
 import { Alert, Icon, RoleBadge } from './ui.js';
 
@@ -16,7 +17,7 @@ const DEMO_ACCOUNTS: { email: string; name: string; role: Role }[] = [
 export function LoginScreen({ branding, notice, onLogin }: {
   branding?: ClinicBranding;
   notice?: string;
-  onLogin: (user: AuthUser) => void;
+  onLogin: (session: StaffSession) => void;
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -32,11 +33,11 @@ export function LoginScreen({ branding, notice, onLogin }: {
     setError('');
     setBusy(true);
     try {
-      const { user } = await api<{ user: AuthUser }>('auth/login', 'POST', {
+      const session = await api<StaffSession>('auth/login', 'POST', {
         email: nextEmail,
         password: nextPassword,
       });
-      onLogin(user);
+      onLogin(session);
     } catch (err) {
       setError(errorText(err));
     } finally {
