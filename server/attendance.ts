@@ -26,7 +26,8 @@ export async function recordAttendance(db: PoolClient, appointmentId: string, st
     CROSS JOIN LATERAL (SELECT EXTRACT(EPOCH FROM a.starts_at-a.status_at)/3600 AS hours,
       CASE WHEN $4='no_show' THEN COALESCE(p.no_show_fee_cents,0) ELSE COALESCE(p.late_cancel_fee_cents,0) END AS fee) calc
     WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
-      AND ($4='no_show' OR (COALESCE(p.late_cancel_window_hours,$8)>0 AND hours BETWEEN 0 AND COALESCE(p.late_cancel_window_hours,$8)))
+      AND CASE WHEN $4='no_show' THEN hours<=0
+        ELSE COALESCE(p.late_cancel_window_hours,$8)>0 AND hours BETWEEN 0 AND COALESCE(p.late_cancel_window_hours,$8) END
     ON CONFLICT (tenant_id,location_id,appointment_id,kind) DO NOTHING RETURNING id,kind,fee_cents,fee_status`,
   [...scope, appointmentId, status, actorId, waive, reason, defaults.late_cancel_window_hours]);
   if (event) await audit(db, actorId, 'attendance.recorded', event.id, {
@@ -89,7 +90,7 @@ export class AttendanceController {
     };
   }
 
-  @RequirePermission('appointments.status')
+  @RequirePermission('appointments.status', 'billing.override')
   @Post('events/:eventId/waive')
   @HttpCode(200)
   waive(@CurrentUser() user: AuthUser, @Param('eventId') rawEvent: string, @Body() raw: unknown) {

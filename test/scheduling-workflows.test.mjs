@@ -29,9 +29,9 @@ test('recurrence, procedures, waitlist delivery, triage, and attendance', { time
     for (let i = 0; i < 100 && !logs.includes('Nest application successfully started') && server.exitCode === null; i++) await delay(50);
     assert.match(logs, /Nest application successfully started/);
     let cookie = '';
-    const call = async (path, status = 200, method = 'GET', body) => {
+    const call = async (path, status = 200, method = 'GET', body, sessionCookie = cookie) => {
       const response = await fetch('http://127.0.0.1:' + port + '/api/v1/' + path, {
-        method, headers: { cookie, 'content-type': 'application/json' },
+        method, headers: { cookie: sessionCookie, 'content-type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       const result = await response.json();
@@ -49,6 +49,12 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
       try { while (await deliverNext(providers)) {} console.log(JSON.stringify(messages)); } finally { await pool.end(); }
     `], { env, encoding: 'utf8' }));
     await call('auth/login', 200, 'POST', { email: 'admin@willowcreek.vet', password: 'demo1234' });
+    const adminCookie = cookie;
+    await call('auth/login', 200, 'POST', { email: 'sam@willowcreek.vet', password: 'demo1234' });
+    const kennelCookie = cookie;
+    await call('auth/login', 200, 'POST', { email: 'avery@willowcreek.vet', password: 'demo1234' });
+    const receptionistCookie = cookie;
+    cookie = adminCookie;
     const clinic = await call('clinic');
     const day = addDays(clinic.today, 30);
     const provider_id = clinic.doctors[0].id;
@@ -59,6 +65,20 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     const patient = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Juniper', species: 'Dog' });
     const other = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Peach', species: 'Cat' });
     const book = { patient_id: patient.id, provider_id, type_id: 'wellness', date: day, time: '11:00', reason: 'Follow-up' };
+    const placeNearNow = async (appointmentId, firstOffset, lastOffset) => {
+      const { rowCount } = await db.query(`UPDATE scheduling.appointment a
+        SET starts_at=slot.start,ends_at=slot.start+interval '30 minutes'
+        FROM (SELECT now()+make_interval(mins=>i) AS start FROM generate_series($2::int,$3::int,30) i
+          WHERE NOT EXISTS (SELECT FROM scheduling.appointment b JOIN scheduling.appointment target
+            ON (b.tenant_id,b.location_id)=(target.tenant_id,target.location_id)
+            WHERE target.id=$1 AND (b.provider_id=target.provider_id OR b.patient_id=target.patient_id)
+              AND b.status NOT IN ('cancelled','no_show')
+              AND tstzrange(b.starts_at,b.ends_at) && tstzrange(now()+make_interval(mins=>i),now()+make_interval(mins=>i+30)))
+          ORDER BY start LIMIT 1) slot
+        WHERE a.id=$1`,
+      [appointmentId, firstOffset, lastOffset]);
+      assert.equal(rowCount, 1);
+    };
 
     const series = await call('appointments/series', 201, 'POST', { ...book, frequency: 'weekly', occurrences: 3 });
     const recurring = await call('appointments/series/' + series.id);
@@ -96,15 +116,27 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     assert.match(instructions.find(m => m.kind === 'fasting')?.body, /fast for 10 hours/);
 
     assert.deepEqual(await call('waitlist'), []);
-    const later = await call('appointments', 201, 'POST', { ...book, date: addDays(day, 8) });
+    const laterSeries = await call('appointments/series', 201, 'POST', { ...book, date: addDays(day, 8), frequency: 'weekly', occurrences: 2 });
+    const [later, following] = laterSeries.appointments;
     const opening = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: addDays(day, 1) });
-    assert.deepEqual((await call('appointments?patient_id=' + patient.id)).map(row => row.id), [procedure.id, later.id]);
+    assert.deepEqual((await call('appointments?patient_id=' + patient.id)).map(row => row.id), [procedure.id, later.id, following.id]);
     assert.deepEqual(await call('appointments?patient_id=' + randomUUID()), []);
     await call('appointments?patient_id=invalid', 400);
     const wait = await call('waitlist', 201, 'POST', {
       patient_id: patient.id, type_id: book.type_id, preferred_provider_id: provider_id, current_appointment_id: later.id,
       earliest_date: addDays(day, 1), latest_date: addDays(day, 8), preferred_time_window: 'morning',
     });
+    const blocked = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: addDays(day, 3) });
+    await call('staff-shifts', 201, 'POST', { staff_id: provider_id, shift_date: addDays(day, 3), start_time: '11:00', end_time: '11:30', kind: 'time_off' });
+    await call('appointments/' + blocked.id + '/status', 200, 'POST', { version: blocked.version + 1, status: 'cancelled', reason: 'Provider on leave' });
+    assert.equal((await call('waitlist'))[0].latest_offer, null);
+
+    const estimates = 'appointments/' + later.id + '/estimates';
+    const item = (await call('catalog')).find(row => row.code === 'EXAM');
+    const draft = await call(estimates, 201, 'POST', { version: 0, expires_on: addDays(day, 20), level: 'standard',
+      lines: [{ item_id: item.id, low_quantity: 1, high_quantity: 1, optional: false }] });
+    await call(estimates + '/decision', 201, 'POST', { version: draft.version, status: 'approved', signer: owner.name,
+      signature: owner.name, authorized: true, selected_optional: [] });
     await call('waitlist/' + wait.id + '/offer', 409, 'POST', { ...book, date: addDays(day, 2), time: '14:00', channel: 'email' });
     await call('appointments/' + opening.id + '/status', 200, 'POST', { version: opening.version, status: 'cancelled', reason: 'Schedule conflict' });
     const queued = (await call('waitlist'))[0].latest_offer;
@@ -117,41 +149,95 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     const emailed = await call('waitlist/' + wait.id + '/offer', 201, 'POST', { ...book, date: addDays(day, 2), channel: 'email' });
     assert.equal(deliver().find(m => m.kind === 'waitlist')?.to, 'care@example.test');
     const booked = await call('waitlist/offers/' + emailed.id + '/accept', 200, 'POST', {});
-    assert.ok(booked.booked_appointment_id);
-    assert.equal((await call('appointments/' + later.id)).status, 'cancelled');
+    assert.equal(booked.booked_appointment_id, later.id);
+    const moved = await call('appointments/' + later.id);
+    assert.equal(moved.status, 'booked');
+    assert.equal(moved.version, later.version + 1);
+    assert.equal(moved.local_date, addDays(day, 2));
+    assert.equal(moved.series_id, laterSeries.id);
+    assert.equal(moved.occurrence_index, 1);
+    assert.equal((await call('appointments/' + later.id + '/charges')).approved.version, draft.version);
     assert.equal((await call('waitlist'))[0].status, 'booked');
     await call('waitlist/offers/' + emailed.id + '/accept', 409, 'POST', {});
 
+    const procedureWait = await call('waitlist', 201, 'POST', {
+      patient_id: patient.id, type_id: 'dental', current_appointment_id: procedure.id,
+      earliest_date: addDays(day, -3), latest_date: day,
+    });
+    const dentalSlot = await call('waitlist/' + procedureWait.id + '/offer', 201, 'POST', {
+      date: addDays(day, -2), time: '21:30', provider_id: clinic.doctors[1].id, technician_id, channel: 'email',
+    });
+    assert.equal(deliver().find(message => message.kind === 'waitlist')?.id, dentalSlot.id);
+    assert.equal((await call('waitlist/offers/' + dentalSlot.id + '/accept', 200, 'POST', {})).booked_appointment_id, procedure.id);
+    const movedProcedure = await call('appointments/' + procedure.id);
+    assert.equal(movedProcedure.provider_id, clinic.doctors[1].id);
+    assert.equal(movedProcedure.local_drop_off_time, '19:00');
+    assert.equal(movedProcedure.local_pick_up_time, '00:30');
+    assert.equal(movedProcedure.fasting_hours, 10);
+    const { rows: reminderVersions } = await db.query(`SELECT message_revision,status FROM scheduling.reminder
+      WHERE appointment_id=$1 AND kind='reminder' ORDER BY message_revision`, [procedure.id]);
+    assert.ok(reminderVersions.length >= 3);
+    assert.ok(reminderVersions.filter(row => row.message_revision < 3).every(row => row.status === 'suppressed'));
+    assert.ok(reminderVersions.some(row => row.message_revision === 3 && row.status === 'queued'));
+    await db.query(`UPDATE scheduling.reminder SET next_attempt_at=now()
+      WHERE appointment_id=$1 AND status='queued' AND kind='pre_op'`, [procedure.id]);
+    const nextDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' })
+      .format(new Date(addDays(day, -1)));
+    assert.ok(deliver().some(message => message.kind === 'pre_op' && message.body.includes(nextDay + ' at 12:30 AM')));
+
     assert.deepEqual(await call('triage'), []);
     const stable = await call('triage', 201, 'POST', { patient_id: other.id, priority: 'stable', chief_complaint: 'Limping' });
-    const critical = await call('triage', 201, 'POST', { patient_id: patient.id, priority: 'critical', chief_complaint: 'Collapse' });
+    const critical = await call('triage', 201, 'POST', { patient_id: patient.id, priority: 'critical', chief_complaint: 'Collapse',
+      vitals_summary: 'Clinical vitals', triage_notes: 'Clinical assessment' });
     assert.deepEqual((await call('triage')).map(q => q.id), [critical.id, stable.id]);
+    assert.equal((await call('triage'))[0].vitals_summary, 'Clinical vitals');
+    assert.equal((await call('triage'))[0].triage_notes, 'Clinical assessment');
+    const [redacted] = await call('triage', 200, 'GET', undefined, kennelCookie);
+    assert.equal(redacted.chief_complaint, 'Collapse');
+    assert.equal(redacted.vitals_summary, '');
+    assert.equal(redacted.triage_notes, '');
     await call('triage/' + critical.id, 409, 'PATCH', { version: critical.version, status: 'discharged' });
     const treating = await call('triage/' + critical.id, 200, 'PATCH', { version: critical.version, status: 'in_treatment', assigned_provider_id: provider_id });
     assert.ok(treating.seen_at);
     const admitted = await call('triage/' + critical.id, 200, 'PATCH', { version: treating.version, status: 'admitted' });
     assert.ok(admitted.resolved_at);
     assert.deepEqual((await call('triage')).map(q => q.id), [stable.id]);
+    const left = await call('triage/' + stable.id, 200, 'PATCH', { version: stable.version, status: 'left' });
+    assert.ok(left.resolved_at);
+    assert.equal(left.seen_at, null);
+    assert.deepEqual(await call('triage'), []);
     assert.equal((await call('triage?include_resolved=true')).length, 2);
 
     assert.equal((await call('attendance/policy')).late_cancel_window_hours, 24);
     assert.deepEqual(await call('attendance/events?client_id=' + owner.id), []);
     await call('attendance/policy', 400, 'PUT', { late_cancel_window_hours: -1, no_show_fee_cents: 2500, late_cancel_fee_cents: 1500 });
     await call('attendance/policy', 200, 'PUT', { late_cancel_window_hours: 24, no_show_fee_cents: 2500, late_cancel_fee_cents: 1500 });
+    const futureNoShow = await call('appointments', 201, 'POST', { ...book, date: addDays(day, 11) });
+    await call('appointments/' + futureNoShow.id + '/status', 200, 'POST', { version: futureNoShow.version, status: 'no_show' });
+    assert.deepEqual(await call('attendance/events?client_id=' + owner.id), []);
     const noShow = await call('appointments', 201, 'POST', { ...book, date: addDays(day, 12) });
+    await placeNearNow(noShow.id, -720, -60);
     await call('appointments/' + noShow.id + '/status', 200, 'POST', { version: noShow.version, status: 'no_show' });
     const late = await call('appointments', 201, 'POST', { ...book, date: addDays(day, 13) });
-    await db.query(`UPDATE scheduling.appointment SET starts_at=now()+interval '1 hour',ends_at=now()+interval '90 minutes' WHERE id=$1`, [late.id]);
-    await call('appointments/' + late.id + '/status', 200, 'POST', { version: late.version, status: 'cancelled', reason: 'Client called', waive_fee: true });
+    await placeNearNow(late.id, 60, 720);
+    const cancelled = { version: late.version, status: 'cancelled', reason: 'Client called', waive_fee: true };
+    await call('appointments/' + late.id + '/status', 403, 'POST', cancelled, receptionistCookie);
+    await call('appointments/' + late.id + '/status', 200, 'POST', cancelled);
     const summary = await call('attendance/clients/' + owner.id);
     assert.equal(summary.no_show_count, 1);
     assert.equal(summary.late_cancel_count, 1);
     assert.equal(summary.total_assessed_fee_cents, 2500);
     assert.equal(summary.events[0].fee_status, 'waived');
     const eventId = summary.events[1].id;
+    await call('attendance/events/' + eventId + '/waive', 403, 'POST', { reason: 'Courtesy waiver' }, receptionistCookie);
     await call('attendance/events/' + eventId + '/waive', 200, 'POST', { reason: 'Courtesy waiver' });
     await call('attendance/events/' + eventId + '/waive', 409, 'POST', { reason: 'Already waived' });
     assert.equal((await call('attendance/clients/' + owner.id)).total_assessed_fee_cents, 0);
+    await placeNearNow(later.id, 120, 720);
+    assert.equal((await call('appointments/series/' + laterSeries.id + '/cancel', 200, 'POST', {}, kennelCookie)).cancelled_count, 2);
+    const seriesEvents = (await call('attendance/events?client_id=' + owner.id)).filter(event => [later.id, following.id].includes(event.appointment_id));
+    assert.deepEqual(seriesEvents.map(event => [event.appointment_id, event.kind, event.fee_cents, event.fee_status]),
+      [[later.id, 'late_cancel', 1500, 'assessed']]);
   } finally {
     if (server && server.exitCode === null && server.signalCode === null) {
       server.kill();

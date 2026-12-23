@@ -140,6 +140,10 @@ test('schedule and board show series and procedure details without granting read
       const readOnly = renderToStaticMarkup(createElement(View, { ...props, user: { permissions: ['appointments.read'] } }));
       assert.match(readOnly, /title="Occurrence 2">Series/);
       assert.doesNotMatch(readOnly, /Cancel remaining series/);
+      const bookOnly = renderToStaticMarkup(createElement(View, { ...props, user: { permissions: ['appointments.read', 'appointments.book'] } }));
+      assert.doesNotMatch(bookOnly, /Cancel remaining series/);
+      const statusOnly = renderToStaticMarkup(createElement(View, { ...props, user: { permissions: ['appointments.read', 'appointments.status'] } }));
+      assert.match(statusOnly, /Cancel remaining series/);
       const empty = renderToStaticMarkup(createElement(View, { ...props, rows: [] }));
       assert.doesNotMatch(empty, /Drop-off|Cancel remaining series/);
     }

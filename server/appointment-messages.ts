@@ -8,9 +8,8 @@ import { appointmentMessagePage, type AppointmentSummary } from './appointment-m
 import { Public } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { suppressReminders } from './reminders.js';
-import { recordTransition } from './scheduling.js';
+import { offerCancelledSlot, recordTransition } from './scheduling.js';
 import { id, parse } from './validation.js';
-import { offerCancelledSlot } from './waitlist-offers.js';
 
 const phone = /^\+[1-9][0-9]{7,14}$/;
 const smsSid = /^(?:SM|MM)[0-9a-fA-F]{32}$/;

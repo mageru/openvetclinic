@@ -232,7 +232,7 @@ const priorities: Record<TriagePriority, { label: string; color: string }> = {
   stable: { label: 'Stable', color: 'confirmed' },
 };
 const triageActions: Partial<Record<TriageStatus, [TriageStatus, string][]>> = {
-  waiting: [['in_treatment', 'Start treatment']],
+  waiting: [['in_treatment', 'Start treatment'], ['left', 'Left']],
   in_treatment: [['admitted', 'Admit'], ['discharged', 'Discharge'], ['left', 'Left']],
 };
 function priorityOptions() {

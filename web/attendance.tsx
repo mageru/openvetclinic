@@ -11,6 +11,7 @@ function AttendanceEvents({ rows, clinic, user, onWaived, showClient = true }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const canWaive = can(user, 'appointments.status') && can(user, 'billing.override');
   const date = new Intl.DateTimeFormat('en-US', { timeZone: clinic.time_zone, dateStyle: 'medium', timeStyle: 'short' });
   async function waive(event: FormEvent<HTMLFormElement>, id: string) {
     const { reason } = formValues(event);
@@ -25,7 +26,7 @@ function AttendanceEvents({ rows, clinic, user, onWaived, showClient = true }: {
     {notice && <p className="workflow-notice" role="status">{notice}</p>}
     <div className="table-scroll"><table>
       <thead><tr><th>{showClient ? 'Client / patient' : 'Patient'}</th><th>Event</th><th>Hours before start</th><th>Fee</th><th>Fee status</th>
-        {can(user, 'appointments.status') && <th>Actions</th>}</tr></thead>
+        {canWaive && <th>Actions</th>}</tr></thead>
       <tbody>{rows.map(row => <tr key={row.id}>
         <td>{showClient && <strong>{row.client}</strong>}{showClient ? <small>{row.patient}</small> : <strong>{row.patient}</strong>}</td>
         <td><strong>{row.kind === 'no_show' ? 'No-show' : 'Late cancellation'}</strong><small>{date.format(new Date(row.occurred_at))}</small></td>
@@ -34,7 +35,7 @@ function AttendanceEvents({ rows, clinic, user, onWaived, showClient = true }: {
         <td><span className={'badge badge-' + (row.fee_status === 'assessed' ? 'checked_in' : row.fee_status === 'waived' ? 'confirmed' : 'booked')}>
           {{ none: 'No fee', assessed: 'Assessed', waived: 'Waived', invoiced: 'Invoiced' }[row.fee_status]}</span>
           {row.waive_reason && <small>{row.waive_reason}</small>}</td>
-        {can(user, 'appointments.status') && <td>{row.fee_status === 'assessed' ? waiving === row.id
+        {canWaive && <td>{row.fee_status === 'assessed' ? waiving === row.id
           ? <form className="workflow-inline-form" onSubmit={event => void waive(event, row.id)}>
               <label>Waiver reason<input name="reason" maxLength={500} required autoFocus /></label>
               <Alert error={error} /><div className="actions">

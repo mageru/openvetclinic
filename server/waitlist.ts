@@ -3,10 +3,10 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, scope, tenant, transaction } from './db.js';
-import { suppressReminders } from './reminders.js';
-import { bookingConflict, createAppointment, localStart, prepareBooking, recordTransition } from './scheduling.js';
+import { queueReminders, suppressReminders } from './reminders.js';
+import { bookingConflict, createAppointment, localStart, offerOpenedSlot, prepareBooking, publishBoardChange } from './scheduling.js';
 import { date, found, id, parse, required, text } from './validation.js';
-import { expireWaitlist, offerCancelledSlot, queueWaitlistOffer } from './waitlist-offers.js';
+import { expireWaitlist, queueWaitlistOffer, type WaitlistSlot } from './waitlist-offers.js';
 
 const entryInput = z.object({
   patient_id: id, type_id: required(40), preferred_provider_id: id.nullish(), current_appointment_id: id.nullish(),
@@ -18,10 +18,8 @@ const offerInput = z.object({
 });
 
 async function currentAppointment(db: PoolClient, appointmentId: string, patientId: string, clientId: string) {
-  const { rows: [row] } = await db.query<{
-    id: string; type_id: string; starts_at: Date; ends_at: Date; drop_off_at: Date | null; pick_up_at: Date | null;
-    pre_op_instructions: string; fasting_hours: number | null; status: string; inpatient: boolean;
-  }>(`SELECT a.id,a.type_id,a.starts_at,a.ends_at,a.drop_off_at,a.pick_up_at,a.pre_op_instructions,a.fasting_hours,a.status,
+  const { rows: [row] } = await db.query<WaitlistSlot & { id: string; status: string; inpatient: boolean }>(
+  `SELECT a.id,a.type_id,a.provider_id,a.technician_id,a.starts_at,a.ends_at,a.status,
     EXISTS (SELECT FROM inpatient.admission i WHERE (i.tenant_id,i.location_id,i.appointment_id)=(a.tenant_id,a.location_id,a.id)
       AND i.status='admitted') AS inpatient
     FROM scheduling.appointment a
@@ -140,27 +138,33 @@ export class WaitlistController {
       if (previous && previous.starts_at <= offer.slot_starts_at) {
         throw new ConflictException('The offered appointment is no longer earlier than the current appointment.');
       }
-      if (previous) {
-        const { rows: [old] } = await db.query(`UPDATE scheduling.appointment SET status='cancelled',status_at=now(),version=version+1
-          WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING version`, [...scope, previous.id]);
-        const reason = 'Replaced by an earlier waitlist appointment';
-        await suppressReminders(db, previous.id, reason);
-        await recordTransition(db, user.id, previous.id, old.version, 'cancelled', reason);
-      }
-      const appointment = await createAppointment(db, user.id, { patient_id: entry.patient_id, type_id: entry.type_id,
+      const slot = { patient_id: entry.patient_id, type_id: entry.type_id,
         provider_id: offer.provider_id, technician_id: offer.technician_id, starts_at: offer.slot_starts_at,
-        ends_at: offer.slot_ends_at, reason: entry.notes || 'Appointment booked from waitlist',
-        pre_op_instructions: previous?.pre_op_instructions, fasting_hours: previous?.fasting_hours,
-        drop_off_at: previous?.drop_off_at && new Date(offer.slot_starts_at.getTime() -
-          (previous.starts_at.getTime() - previous.drop_off_at.getTime())),
-        pick_up_at: previous?.pick_up_at && new Date(offer.slot_ends_at.getTime() +
-          (previous.pick_up_at.getTime() - previous.ends_at.getTime())),
-      });
+        ends_at: offer.slot_ends_at };
+      let appointment;
+      if (previous) {
+        await prepareBooking(db, slot, previous.id);
+        const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment a SET
+          starts_at=$4,ends_at=$5,provider_id=$6,technician_id=$7,
+          drop_off_at=$4::timestamptz+(a.drop_off_at-a.starts_at),pick_up_at=$5::timestamptz+(a.pick_up_at-a.ends_at),
+          version=a.version+1,message_revision=a.message_revision+1,
+          needs_scheduling_review=false,scheduling_review_note='',shift_override_reason=''
+          WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
+          RETURNING id,status,version,starts_at,ends_at,series_id,occurrence_index,drop_off_at,pick_up_at`,
+        [...scope, previous.id, slot.starts_at, slot.ends_at, slot.provider_id, slot.technician_id]);
+        appointment = updated;
+        await suppressReminders(db, previous.id, 'Rescheduled to an earlier waitlist slot');
+        await queueReminders(db, previous.id);
+        await audit(db, user.id, 'appointment.rescheduled', previous.id);
+        await publishBoardChange(db);
+      } else {
+        appointment = await createAppointment(db, user.id, { ...slot, reason: entry.notes || 'Appointment booked from waitlist' });
+      }
       await db.query(`UPDATE scheduling.waitlist_offer SET status='accepted',responded_at=now(),booked_appointment_id=$4
         WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, offerId, appointment.id]);
       await db.query(`UPDATE scheduling.waitlist_entry SET status='booked',updated_at=now()
         WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, entry.id]);
-      if (previous) await offerCancelledSlot(db, previous.id, user.id);
+      if (previous) await offerOpenedSlot(db, previous, previous.id, user.id);
       await audit(db, user.id, 'waitlist.offer.accepted', offerId, { subjectType: 'waitlist_offer', metadata: { appointment_id: appointment.id } });
       return { id: offerId, status: 'accepted', booked_appointment_id: appointment.id, appointment };
     }).catch(bookingConflict);

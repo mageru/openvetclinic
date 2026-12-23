@@ -65,7 +65,9 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
         to_char(a.starts_at AT TIME ZONE l.time_zone, 'FMMonth FMDD, YYYY') AS date,
         to_char(a.starts_at AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS time,
         to_char(COALESCE(a.drop_off_at,a.starts_at) AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS drop_off,
-        COALESCE(to_char(a.pick_up_at AT TIME ZONE l.time_zone, 'FMHH12:MI AM'),'contact the clinic') AS pick_up
+        COALESCE(to_char(a.pick_up_at AT TIME ZONE l.time_zone, CASE
+          WHEN (a.pick_up_at AT TIME ZONE l.time_zone)::date <> (a.starts_at AT TIME ZONE l.time_zone)::date
+          THEN 'FMMonth FMDD, YYYY "at" FMHH12:MI AM' ELSE 'FMHH12:MI AM' END), 'contact the clinic') AS pick_up
       FROM scheduling.reminder r
       JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
       JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)

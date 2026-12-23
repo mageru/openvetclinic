@@ -9,7 +9,7 @@ const priority = z.enum(['critical', 'urgent', 'stable']);
 const states = z.enum(['waiting', 'in_treatment', 'admitted', 'discharged', 'left']);
 type State = z.infer<typeof states>;
 const transitions: Record<State, State[]> = {
-  waiting: ['in_treatment'], in_treatment: ['admitted', 'discharged', 'left'], admitted: [], discharged: [], left: [],
+  waiting: ['in_treatment', 'left'], in_treatment: ['admitted', 'discharged', 'left'], admitted: [], discharged: [], left: [],
 };
 const details = {
   priority, chief_complaint: required(500), vitals_summary: text(1000), triage_notes: text(2000),
@@ -20,6 +20,10 @@ const registration = z.object({
   triage_notes: details.triage_notes.default(''), assigned_provider_id: details.assigned_provider_id.default(null),
 });
 const update = z.object(details).partial().extend({ version, status: states.optional() });
+
+function visibleTriage(row: Record<string, unknown>, user: AuthUser) {
+  return user.permissions.includes('clinical.read') ? row : { ...row, vitals_summary: '', triage_notes: '' };
+}
 
 async function validateProvider(db: PoolClient, providerId: string | null | undefined) {
   if (providerId && !(await db.query(`SELECT FROM identity.staff WHERE (tenant_id,location_id,id)=($1,$2,$3)
@@ -32,7 +36,7 @@ async function validateProvider(db: PoolClient, providerId: string | null | unde
 export class TriageController {
   @RequirePermission('appointments.read')
   @Get()
-  async list(@Query('include_resolved') rawResolved: unknown) {
+  async list(@CurrentUser() user: AuthUser, @Query('include_resolved') rawResolved: unknown) {
     const includeResolved = parse(z.enum(['true', 'false']).default('false'), rawResolved) === 'true';
     const { rows } = await pool.query(`SELECT q.*,p.name AS patient,c.name AS client,s.name AS assigned_provider
       FROM scheduling.triage_entry q
@@ -42,7 +46,7 @@ export class TriageController {
       WHERE (q.tenant_id,q.location_id)=($1,$2) AND ($3 OR q.resolved_at IS NULL)
       ORDER BY CASE q.priority WHEN 'critical' THEN 1 WHEN 'urgent' THEN 2 ELSE 3 END,q.arrived_at,q.id`,
     [...scope, includeResolved]);
-    return rows;
+    return rows.map(row => visibleTriage(row, user));
   }
 
   @RequirePermission('appointments.status')
@@ -63,7 +67,7 @@ export class TriageController {
       [...scope, patient.client_id, input.patient_id, input.appointment_id ?? null, input.priority, input.chief_complaint,
         input.vitals_summary, input.triage_notes, user.id, input.assigned_provider_id]);
       await audit(db, user.id, 'triage.registered', row.id, { subjectType: 'triage_entry', metadata: { priority: input.priority } });
-      return row;
+      return visibleTriage(row, user);
     });
   }
 
@@ -96,7 +100,7 @@ export class TriageController {
         input.status, retriaged, user.id]);
       await audit(db, user.id, 'triage.updated', entryId,
         { subjectType: 'triage_entry', metadata: { status: row.status, priority: row.priority } });
-      return row;
+      return visibleTriage(row, user);
     });
   }
 }

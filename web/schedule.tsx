@@ -588,7 +588,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
     if (!busy) { close(); setError(''); setNeedsOverride(false); }
   }
   const eligibleProviders = reschedule?.provider_role === 'technician' ? clinic.technicians : clinic.doctors;
-  const canCancelSeries = canBook && !!a.series_id && (a.status === 'booked' || a.status === 'confirmed');
+  const canCancelSeries = canStatus && !!a.series_id && (a.status === 'booked' || a.status === 'confirmed');
 
   const hasAnyAction = (a.has_visit && (canVisit || canVisitTasks)) || canEstimate
     || ((a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling)

@@ -1,8 +1,8 @@
 import type { PoolClient } from 'pg';
-import { audit, scope } from './db.js';
+import { scope } from './db.js';
 import type { ReminderChannel, ReminderProviders } from './reminder-worker.js';
 
-type Slot = {
+export type WaitlistSlot = {
   type_id: string; provider_id: string; technician_id: string | null; starts_at: Date; ends_at: Date;
 };
 
@@ -33,7 +33,7 @@ const contactEligibility = `
   CROSS JOIN LATERAL (SELECT email_ok AND (c.appointment_contact<>'sms' OR NOT sms_ok) AS email_allowed,
     sms_ok AND (c.appointment_contact<>'email' OR NOT email_ok) AS sms_allowed) allowed`;
 
-export async function queueWaitlistOffer(db: PoolClient, slot: Slot, entryId: string | null = null,
+export async function queueWaitlistOffer(db: PoolClient, slot: WaitlistSlot, entryId: string | null = null,
   channel: ReminderChannel | null = null) {
   const { rows: [entry] } = await db.query(`
     SELECT e.id,
@@ -72,23 +72,6 @@ export async function queueWaitlistOffer(db: PoolClient, slot: Slot, entryId: st
   await db.query(`UPDATE scheduling.waitlist_entry SET status='offered',updated_at=now()
     WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, entry.id]);
   return offer;
-}
-
-export async function offerCancelledSlot(db: PoolClient, appointmentId: string, actorId: string | null) {
-  const { rows: [slot] } = await db.query<Slot>(`
-    SELECT type_id,provider_id,technician_id,starts_at,ends_at FROM scheduling.appointment
-    WHERE (tenant_id,location_id,id)=($1,$2,$3) AND status='cancelled' AND starts_at>now()
-      AND EXISTS (SELECT FROM identity.staff s WHERE (s.tenant_id,s.location_id,s.id)=
-        (appointment.tenant_id,appointment.location_id,appointment.provider_id) AND s.active)
-      AND (technician_id IS NULL OR EXISTS (SELECT FROM identity.staff s WHERE (s.tenant_id,s.location_id,s.id)=
-        (appointment.tenant_id,appointment.location_id,appointment.technician_id) AND s.active))`, [...scope, appointmentId]);
-  if (!slot) return;
-  const offer = await queueWaitlistOffer(db, slot);
-  if (offer) {
-    await audit(db, actorId, 'waitlist.offer.queued', offer.id, {
-      subjectType: 'waitlist_offer', metadata: { opened_appointment_id: appointmentId },
-    });
-  }
 }
 
 export async function deliverWaitlistOffer(db: PoolClient, providers: ReminderProviders) {

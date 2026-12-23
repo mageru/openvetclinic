@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, Sse } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Param, Patch, Post, Query, Req, Sse } from '@nestjs/common';
 import pg, { type PoolClient } from 'pg';
 import { BehaviorSubject, EMPTY, catchError, exhaustMap, filter, interval, merge, Subject, takeUntil, timer } from 'rxjs';
 import { z } from 'zod';
@@ -7,7 +7,7 @@ import { auditPermissionDenied, checkSession, CurrentUser, RequireAnyPermission,
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
-import { offerCancelledSlot } from './waitlist-offers.js';
+import { queueWaitlistOffer, type WaitlistSlot } from './waitlist-offers.js';
 
 const transitions = {
   booked: ['confirmed', 'checked_in', 'no_show', 'cancelled'],
@@ -127,7 +127,7 @@ async function lockStaffMembers(db: PoolClient, staffIds: string[]) {
   return new Map(rows.map(r => [r.id, r]));
 }
 
-async function checkCrossRoleOverlap(
+async function hasStaffOverlap(
   db: PoolClient,
   staffIds: string[],
   startsAt: Date,
@@ -135,7 +135,7 @@ async function checkCrossRoleOverlap(
   excludeAppointmentId?: string,
 ) {
   const unique = [...new Set(staffIds)];
-  if (!unique.length) return;
+  if (!unique.length) return false;
   const { rows } = await db.query<{ staff_id: string }>(`
     SELECT CASE WHEN provider_id = ANY($3::uuid[]) THEN provider_id ELSE technician_id END AS staff_id
     FROM scheduling.appointment
@@ -145,7 +145,11 @@ async function checkCrossRoleOverlap(
       AND (provider_id = ANY($3::uuid[]) OR technician_id = ANY($3::uuid[]))
       AND tstzrange(starts_at, ends_at) && tstzrange($4::timestamptz, $5::timestamptz)
     LIMIT 1`, [...scope, unique, startsAt, endsAt, excludeAppointmentId ?? null]);
-  if (rows.length) {
+  return rows.length > 0;
+}
+
+async function checkCrossRoleOverlap(db: PoolClient, staffIds: string[], startsAt: Date, endsAt: Date, excludeAppointmentId?: string) {
+  if (await hasStaffOverlap(db, staffIds, startsAt, endsAt, excludeAppointmentId)) {
     throw new ConflictException('This provider, technician, or patient is already booked at that time. Choose another slot.');
   }
 }
@@ -199,6 +203,28 @@ export async function findStaffShiftConflict(
   return null;
 }
 
+export async function offerOpenedSlot(db: PoolClient, slot: WaitlistSlot, appointmentId: string, actorId: string | null) {
+  if (slot.starts_at.getTime() <= Date.now()) return;
+  const staffIds = [slot.provider_id, ...(slot.technician_id ? [slot.technician_id] : [])];
+  const { rows: staff } = await db.query<{ id: string; name: string }>(`
+    SELECT id,name FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND active`, [...scope, staffIds]);
+  if (staff.length !== staffIds.length || await hasStaffOverlap(db, staffIds, slot.starts_at, slot.ends_at)) return;
+  for (const member of staff) {
+    if (await findStaffShiftConflict(db, member.id, member.name, slot.starts_at, slot.ends_at)) return;
+  }
+  const offer = await queueWaitlistOffer(db, slot);
+  if (offer) await audit(db, actorId, 'waitlist.offer.queued', offer.id, {
+    subjectType: 'waitlist_offer', metadata: { opened_appointment_id: appointmentId },
+  });
+}
+
+export async function offerCancelledSlot(db: PoolClient, appointmentId: string, actorId: string | null) {
+  const { rows: [slot] } = await db.query<WaitlistSlot>(`
+    SELECT type_id,provider_id,technician_id,starts_at,ends_at FROM scheduling.appointment
+    WHERE (tenant_id,location_id,id)=($1,$2,$3) AND status='cancelled' AND starts_at>now()`, [...scope, appointmentId]);
+  if (slot) await offerOpenedSlot(db, slot, appointmentId, actorId);
+}
+
 export async function listenForBoardChanges() {
   const listener = new pg.Client(databaseConfig);
   let retrying = false;
@@ -234,8 +260,8 @@ export async function recordTransition(db: PoolClient, actorId: string | null, a
 }
 
 type BookingInput = z.output<typeof booking>;
-type BookingSlot = Omit<BookingInput, 'date' | 'time' | 'reason' | 'drop_off_time' | 'pick_up_time'> & {
-  starts_at: Date; ends_at?: Date; drop_off_at?: Date | null; pick_up_at?: Date | null;
+type BookingSlot = Omit<BookingInput, 'date' | 'time' | 'reason' | keyof ProcedureFields> & {
+  starts_at: Date; ends_at?: Date;
 };
 
 export async function prepareBooking(db: PoolClient, entry: BookingInput | BookingSlot, excludeAppointmentId?: string) {
@@ -302,8 +328,7 @@ export async function createAppointment(db: PoolClient, actorId: string, entry: 
   series?: { id: string; index: number }) {
   const { patient, provider, tech, apptType, start, endsAt, overrideReason } = await prepareBooking(db, entry);
   const procedure = 'date' in entry ? await procedureDetails(db, apptType.is_procedure, entry.date, start, endsAt, entry) : {
-    dropOff: entry.drop_off_at ?? null, pickUp: entry.pick_up_at ?? null,
-    instructions: entry.pre_op_instructions ?? '', fasting: entry.fasting_hours ?? null,
+    dropOff: null, pickUp: null, instructions: '', fasting: null,
   };
   const { rows: [row] } = await db.query(`
     INSERT INTO scheduling.appointment (tenant_id, location_id, client_id, patient_id, provider_id, technician_id,
@@ -476,7 +501,7 @@ export class SchedulingController {
     return { ...series, appointments: rows };
   }
 
-  @RequirePermission('appointments.book')
+  @RequirePermission('appointments.status')
   @Post('appointments/series/:seriesId/cancel')
   @HttpCode(200)
   cancelSeries(@CurrentUser() user: AuthUser, @Param('seriesId') rawId: string, @Body() raw: unknown) {
@@ -495,6 +520,7 @@ export class SchedulingController {
       for (const a of cancelled) {
         await suppressReminders(db, a.id, cancellationReason);
         await recordTransition(db, user.id, a.id, a.version, 'cancelled', cancellationReason);
+        await recordAttendance(db, a.id, 'cancelled', user.id);
         await offerCancelledSlot(db, a.id, user.id);
       }
       await audit(db, user.id, 'appointment.series.cancelled', seriesId, { reason: cancellationReason, metadata: { occurrences: cancelled.length } });
@@ -656,6 +682,9 @@ export class SchedulingController {
   advance(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
     const next = parse(change, raw);
+    if (next.waive_fee && !user.permissions.includes('billing.override')) {
+      throw new ForbiddenException('Waiving attendance fees requires billing override permission.');
+    }
     return transaction(async (db) => {
       const values = [...scope, appointmentId];
       const { rows: [result] } = await db.query<{ status: Status; version: number; patient_id: string; future: boolean }>(`
