@@ -18,7 +18,7 @@ test('clinical consent, discharge, tasks and record export', { timeout: 30000 },
   try {
     await admin.query('CREATE DATABASE ' + dbName);
     url.pathname = '/' + dbName;
-    const port = Number(process.env.TEST_PORT ?? '3001') + 7;
+    const port = Number(process.env.TEST_PORT ?? '3001') + 8;
     const origin = 'http://127.0.0.1:' + port;
     const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
       REMINDER_SMTP_URL: 'smtp://127.0.0.1:1025', REMINDER_EMAIL_FROM: 'care@example.test',

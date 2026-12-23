@@ -161,6 +161,7 @@ export function ReportsScreen({ kind, clinic, user }: { kind: ReportKind; clinic
       {reportKinds.filter(item => canViewReport(user.permissions, item)).map(item =>
         <a className={'btn' + (kind === item ? ' soft' : '')} href={'#reports/' + item}
           key={item} aria-current={kind === item ? 'page' : undefined}>{tabLabels[item]}</a>)}
+      {can(user, 'reports.financial') && <a className="btn" href="#reports/inventory">Stock report</a>}
     </nav>
     {kind !== 'daily' && <form className="panel detail-form billing-inline report-filter" onSubmit={event => {
       const { from, to } = formValues(event);
