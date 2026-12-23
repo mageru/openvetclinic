@@ -263,9 +263,21 @@ const swap = z.object({
   target_shift_id: workforceId.nullish(),
   reason: text(500).default(''),
 });
-type SwapShift = { id: string; staff_id: string; shift_date: string };
+type ShiftWindow = { shift_date: string; start_time: string; end_time: string };
+type SwapShift = ShiftWindow & { id: string; staff_id: string };
+type SwapRequest = RequestFields & {
+  requester_id: string; target_staff_id: string;
+  requester_shift_id: string | null; target_shift_id: string | null; target_shift_required: boolean;
+  requester_shift_date: string; requester_start_time: string; requester_end_time: string;
+  target_shift_date: string | null; target_start_time: string | null; target_end_time: string | null;
+};
+
+function matchesWindow(shift: ShiftWindow, day: string | null, start: string | null, end: string | null) {
+  return shift.shift_date === day && shift.start_time === start && shift.end_time === end;
+}
+
 async function workingShifts(db: PoolClient, ids: string[]) {
-  const { rows } = await db.query<SwapShift>(`SELECT id,staff_id,shift_date::text FROM scheduling.staff_shift
+  const { rows } = await db.query<SwapShift>(`SELECT id,staff_id,shift_date::text,start_time::text,end_time::text FROM scheduling.staff_shift
     WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND kind IN ('shift','on_call')
     ORDER BY id FOR UPDATE`, [...scope, ids]);
   return new Map(rows.map(row => [row.id, row]));
@@ -277,13 +289,13 @@ export class ShiftSwapsController {
   @Get()
   async list(@CurrentUser() user: AuthUser) {
     const { rows: requests } = await pool.query(`SELECT ${swapColumns}, s.name AS requester_name, t.name AS target_staff_name,
-      to_char(a.shift_date + a.start_time, 'YYYY-MM-DD HH24:MI') AS requester_shift_start,
-      to_char(b.shift_date + b.start_time, 'YYYY-MM-DD HH24:MI') AS target_shift_start
+      CASE WHEN r.requester_shift_id IS NOT NULL
+        THEN to_char(r.requester_shift_date + r.requester_start_time, 'YYYY-MM-DD HH24:MI') END AS requester_shift_start,
+      CASE WHEN r.target_shift_id IS NOT NULL
+        THEN to_char(r.target_shift_date + r.target_start_time, 'YYYY-MM-DD HH24:MI') END AS target_shift_start
       FROM scheduling.shift_swap_request r
       JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(r.tenant_id,r.location_id,r.requester_id)
       JOIN identity.staff t ON (t.tenant_id,t.location_id,t.id)=(r.tenant_id,r.location_id,r.target_staff_id)
-      LEFT JOIN scheduling.staff_shift a ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.requester_shift_id)
-      LEFT JOIN scheduling.staff_shift b ON (b.tenant_id,b.location_id,b.id)=(r.tenant_id,r.location_id,r.target_shift_id)
       WHERE (r.tenant_id,r.location_id)=($1,$2) AND ($3 OR $4 IN (r.requester_id,r.target_staff_id))
       ORDER BY r.created_at DESC, r.id`, [...scope, user.permissions.includes('schedules.manage'), user.id]);
     return { requests };
@@ -297,14 +309,18 @@ export class ShiftSwapsController {
     return transaction(async db => {
       await staffMembers(db, [user.id, input.target_staff_id]);
       const shifts = await workingShifts(db, targetId ? [input.requester_shift_id, targetId] : [input.requester_shift_id]);
-      if (shifts.get(input.requester_shift_id)?.staff_id !== user.id ||
-        (targetId && shifts.get(targetId)?.staff_id !== input.target_staff_id)) {
+      const requesterShift = shifts.get(input.requester_shift_id);
+      const targetShift = targetId ? shifts.get(targetId) : undefined;
+      if (requesterShift?.staff_id !== user.id || (targetId && targetShift?.staff_id !== input.target_staff_id)) {
         throw new BadRequestException('Choose a working shift assigned to each staff member.');
       }
       const { rows: [request] } = await db.query(`INSERT INTO scheduling.shift_swap_request AS r
-        (tenant_id,location_id,requester_id,target_staff_id,requester_shift_id,target_shift_id,target_shift_required,reason)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${swapColumns}`,
-        [...scope, user.id, input.target_staff_id, input.requester_shift_id, targetId, targetId !== null, input.reason]);
+        (tenant_id,location_id,requester_id,target_staff_id,requester_shift_id,target_shift_id,target_shift_required,reason,
+          requester_shift_date,requester_start_time,requester_end_time,target_shift_date,target_start_time,target_end_time)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING ${swapColumns}`,
+        [...scope, user.id, input.target_staff_id, input.requester_shift_id, targetId, targetId !== null, input.reason,
+          requesterShift.shift_date, requesterShift.start_time, requesterShift.end_time,
+          targetShift?.shift_date ?? null, targetShift?.start_time ?? null, targetShift?.end_time ?? null]);
       await audit(db, user.id, 'shift_swap_request.created', request.id);
       return request;
     });
@@ -324,9 +340,10 @@ export class ShiftSwapsController {
 
   private resolve(user: AuthUser, requestId: string, next: string, note: string) {
     return transaction(async db => {
-      const load = async (lock: boolean) => found((await db.query<RequestFields & { requester_id: string; target_staff_id: string;
-        requester_shift_id: string | null; target_shift_id: string | null; target_shift_required: boolean }>(
-        `SELECT ${swapColumns} FROM scheduling.shift_swap_request r
+      const load = async (lock: boolean) => found((await db.query<SwapRequest>(
+        `SELECT ${swapColumns}, r.requester_shift_date::text, r.requester_start_time::text, r.requester_end_time::text,
+          r.target_shift_date::text, r.target_start_time::text, r.target_end_time::text
+         FROM scheduling.shift_swap_request r
          WHERE (r.tenant_id,r.location_id,r.id)=($1,$2,$3) ${lock ? 'FOR UPDATE' : ''}`, [...scope, requestId])).rows[0], 'Shift swap request');
       const flagged_appointments: Flagged = [];
       if (next === 'approved') {
@@ -343,6 +360,10 @@ export class ShiftSwapsController {
         if (!requesterShift || requesterShift.staff_id !== requester_id ||
           (target_shift_required && targetShift?.staff_id !== target_staff_id)) {
           throw new ConflictException('The requested shifts have changed or are no longer available.');
+        }
+        if (!matchesWindow(requesterShift, request.requester_shift_date, request.requester_start_time, request.requester_end_time) ||
+          (targetShift && !matchesWindow(targetShift, request.target_shift_date, request.target_start_time, request.target_end_time))) {
+          throw new ConflictException('The shift was rescheduled after this swap was requested.');
         }
         const { rows: [unavailable] } = await db.query(`
           SELECT 1

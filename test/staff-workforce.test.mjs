@@ -214,6 +214,37 @@ test('staff credentials, scheduling requests, and time clock', { timeout: 30000 
       assert.equal(roster.shifts.find(s => s.id === second.id).staff_id, other.id);
     });
 
+    await t.test('swap decisions reject changed dates and hours without rewriting the request', async () => {
+      const day = addDays(clinic.today, 26);
+      const next = addDays(day, 1);
+      const first = await shift(doctor.id, day, '09:00', '13:00');
+      const second = await shift(other.id, day, '11:00', '15:00');
+      async function requestSwap(target_shift_id) {
+        return call(maya, 'shift-swaps', 201, 'POST',
+          { requester_shift_id: first.id, target_staff_id: other.id, target_shift_id });
+      }
+      async function assertStale(id) {
+        const result = await call(manager, 'shift-swaps/' + id + '/decide', 409, 'POST', approve);
+        assert.equal(result.message, 'The shift was rescheduled after this swap was requested.');
+        const row = (await call(maya, 'shift-swaps')).requests.find(r => r.id === id);
+        assert.equal(row.status, 'pending');
+        return row;
+      }
+
+      const oneWay = await requestSwap(null);
+      await call(manager, 'staff-shifts/' + first.id, 200, 'PATCH',
+        { shift_date: next, start_time: '09:00', end_time: '13:00', kind: 'shift' });
+      assert.equal((await assertStale(oneWay.id)).requester_shift_start, day + ' 09:00');
+
+      const twoWay = await requestSwap(second.id);
+      await call(manager, 'staff-shifts/' + second.id, 200, 'PATCH',
+        { shift_date: day, start_time: '11:00', end_time: '16:00', kind: 'shift' });
+      assert.equal((await assertStale(twoWay.id)).target_shift_start, day + ' 11:00');
+      const roster = await call(manager, `staff-shifts?start=${day}&end=${next}`);
+      assert.equal(roster.shifts.find(s => s.id === first.id).staff_id, doctor.id);
+      assert.equal(roster.shifts.find(s => s.id === second.id).staff_id, other.id);
+    });
+
     await t.test('clock operations, date range authorization, and payroll CSV', async () => {
       await call(null, 'time-clock', 401);
       assert.deepEqual(await call(maya, 'time-clock'), { entries: [], active: null });
