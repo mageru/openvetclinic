@@ -25,11 +25,26 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
     await adminDb.query('CREATE DATABASE ' + dbName);
     url.pathname = '/' + dbName;
     const port = String(Number(process.env.TEST_PORT ?? '3001') + 14);
-    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1' };
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
+      REMINDER_SMTP_URL: 'smtp://127.0.0.1:1025', REMINDER_EMAIL_FROM: 'lab@example.test',
+      TWILIO_ACCOUNT_SID: 'AC' + 'b'.repeat(32), TWILIO_AUTH_TOKEN: randomBytes(32).toString('hex'),
+      TWILIO_FROM_NUMBER: '+13125550102' };
     execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
     db = new pg.Client({ connectionString: url.href });
     await db.connect();
-    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const smsStub = `
+      const fetchReal = globalThis.fetch;
+      globalThis.fetch = async (url, options) => {
+        if (typeof url !== 'string' || !url.startsWith('https://api.twilio.com/')) return fetchReal(url, options);
+        const body = options.body.get('Body');
+        if (options.body.get('To') !== '+13125550154' || body !== 'Please call to discuss the lab results.\\nReply STOP to opt out.') {
+          return new Response(null, { status: 400 });
+        }
+        return Response.json({ sid: 'SM' + 'f'.repeat(32) });
+      };
+    `;
+    server = spawn(process.execPath, ['--import', 'data:text/javascript,' + encodeURIComponent(smsStub), 'dist/server/main.js'],
+      { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let logs = '';
     server.stdout.on('data', chunk => { logs += chunk; });
     server.stderr.on('data', chunk => { logs += chunk; });
@@ -157,6 +172,69 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.equal(followups.length, 2);
       assert.ok(followups.some(row => row.detail.includes('Reviewed results by phone.')));
       assert.ok(followups.some(row => row.detail.includes('Sent a written summary.')));
+    });
+
+    await t.test('doctors and admins send opted-in follow-ups and log the delivery on the chart', async () => {
+      const actions = 'labs/orders/' + second.id;
+      const path = actions + '/send-followup';
+      const body = 'Please call to discuss the lab results.';
+      const send = (cookie, status, channel = 'email', message = body) => request(path, cookie, status, 'POST', { channel, body: message });
+      await send(tech, 403);
+      await send(vet, 409);
+      const selected = (await request(queue + '?scope=all', vet)).data.find(order => order.id === second.id);
+      await request(actions + '/review', vet, 201, 'POST', { expected_result_ids: selected.results.map(row => row.id) });
+      await send(vet, 400, 'phone');
+      await send(vet, 400, 'email', ' ');
+      const email = dbName + '@example.test';
+      const phone = '+13125550154';
+      const { rows: [owner] } = await db.query(`UPDATE registry.client c SET email=$2,phone=$3,reminder_email=false,reminder_sms=true
+        FROM registry.patient p WHERE (c.tenant_id,c.id)=(p.tenant_id,p.client_id) AND p.id=$1 RETURNING c.id,c.tenant_id`,
+      [patient, email, phone]);
+      const queueOrder = async () => (await request(queue + '?scope=all&status=needs_followup', vet)).data.find(row => row.id === second.id);
+      const eligible = await queueOrder();
+      assert.equal(eligible.client_id, owner.id);
+      assert.equal(eligible.email_allowed, false);
+      assert.equal(eligible.sms_allowed, true);
+      assert.match((await send(vet, 409)).data.message, /email consent/i);
+      await db.query('INSERT INTO scheduling.sms_opt_out (tenant_id,phone) VALUES ($1,$2)', [owner.tenant_id, phone]);
+      assert.equal((await queueOrder()).sms_allowed, false);
+      assert.match((await send(admin, 409, 'sms')).data.message, /opted out/i);
+      await db.query('DELETE FROM scheduling.sms_opt_out WHERE tenant_id=$1 AND phone=$2', [owner.tenant_id, phone]);
+      await db.query("UPDATE registry.patient SET status='deceased', deceased=true,deceased_on=CURRENT_DATE WHERE id=$1", [patient]);
+      assert.equal((await queueOrder()).patient_deceased, true);
+      assert.match((await send(admin, 409, 'sms')).data.message, /deceased/i);
+      await db.query("UPDATE registry.patient SET status='active', deceased=false,deceased_on=NULL WHERE id=$1", [patient]);
+      await db.query('UPDATE registry.client SET reminder_email=true WHERE id=$1', [owner.id]);
+      assert.equal((await queueOrder()).email_allowed, true);
+      const { data: failed } = await send(admin, 201, 'sms', 'Provider rejects this text.');
+      assert.equal(failed.delivery_status, 'failed');
+      assert.match(failed.delivery_error, /could not be confirmed/);
+      assert.equal((await queueOrder()).client_notified_at, null);
+      const { data: sentEmail } = await send(vet, 201);
+      const { data: sentSms } = await send(admin, 201, 'sms');
+      const subject = 'Lab result follow-up: Chemistry 10';
+      assert.deepEqual([sentEmail, sentSms].map(row => [row.delivery_status, row.category, row.direction, row.subject, row.contact_value]),
+        [['sent', 'clinical_follow_up', 'outbound', subject, email], ['sent', 'clinical_follow_up', 'outbound', subject, phone]]);
+      const mailpit = 'http://127.0.0.1:8025/api/v1/';
+      const { messages } = await (await fetch(mailpit + 'search?query=' + encodeURIComponent('to:' + email))).json();
+      assert.equal(messages.length, 1);
+      const deliveredEmail = await (await fetch(mailpit + 'message/' + messages[0].ID)).json();
+      assert.equal(deliveredEmail.Subject, subject);
+      assert.ok(deliveredEmail.Text.includes(body));
+      const { data: timeline } = await request(root + '/chart/timeline?kind=communication', vet);
+      for (const id of [failed.id, sentEmail.id, sentSms.id]) assert.ok(timeline.some(row => row.id === id));
+      assert.match(timeline.find(row => row.id === failed.id).detail, /delivery failed/i);
+      assert.equal(timeline.filter(row => row.title === 'Lab client follow-up: Chemistry 10').length, 2);
+      assert.equal(await queueOrder(), undefined);
+      const { rows: [notified] } = await db.query('SELECT * FROM clinical.lab_order WHERE id=$1', [second.id]);
+      assert.ok(notified.client_notified_at);
+      assert.equal(notified.client_notified_by, (await me(admin)).id);
+      assert.equal(notified.client_notification_channel, 'sms');
+      assert.equal(notified.client_notification_summary, body);
+      const { rows: followups } = await db.query('SELECT communication_id FROM clinical.lab_followup WHERE order_id=$1 ORDER BY logged_at', [second.id]);
+      assert.deepEqual(followups.map(row => row.communication_id), [sentEmail.id, sentSms.id]);
+      const { rowCount } = await db.query("SELECT 1 FROM audit.event WHERE action='lab.client_followup.sent' AND subject_id=$1", [second.id]);
+      assert.equal(rowCount, 2);
     });
 
     await t.test('clinical exports filter each lab batch by its clinic-local observation date', async () => {

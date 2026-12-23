@@ -14,6 +14,7 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
     : kind === 'fasting' ? 'Fasting reminder'
     : kind === 'waitlist' ? 'Earlier appointment offer'
     : kind === 'status_update' ? 'Patient status update'
+    : kind === 'lab_followup' ? message.subject ?? 'Lab result follow-up'
     : kind === 'intake_invite' ? 'Pre-visit intake form'
     : kind === 'visit_survey' ? 'Post-visit survey'
     : kind === 'marketing' ? message.subject ?? 'Clinic news' : 'Appointment reminder';

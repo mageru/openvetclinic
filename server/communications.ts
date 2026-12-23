@@ -10,6 +10,9 @@ import { found, id, parse, required, text } from './validation.js';
 
 const channel = z.enum(['call', 'email', 'sms', 'in_person']);
 export const deliveryChannel = z.enum(['sms', 'email']);
+export const ownerDeliveryEligibility = `c.reminder_email AND c.email<>'' AS email_allowed,
+  c.reminder_sms AND c.phone ~ '^[+][1-9][0-9]{7,14}$' AND NOT EXISTS (
+    SELECT FROM scheduling.sms_opt_out WHERE (tenant_id,phone)=(c.tenant_id,c.phone)) AS sms_allowed`;
 const statusUpdate = z.object({ channel: deliveryChannel, body: required(600) });
 const logEntry = z.object({
   channel, body: required(6000), subject: text(160).default(''),
@@ -42,9 +45,7 @@ export async function ownerContact(db: PoolClient, target: Target, targetId: str
     SELECT p.id AS patient_id,c.id AS client_id,a.id AS appointment_id,v.id AS visit_id,a.status AS appointment_status,
       ${target === 'admission' ? 'i.id' : 'NULL'} AS inpatient_admission_id,p.name AS patient,p.deceased,
       p.client_id=c.id AS current_owner,c.email,c.phone,
-      c.reminder_email AND c.email<>'' AS email_allowed,
-      c.reminder_sms AND c.phone ~ '^[+][1-9][0-9]{7,14}$' AND NOT EXISTS (
-        SELECT FROM scheduling.sms_opt_out WHERE (tenant_id,phone)=(c.tenant_id,c.phone)) AS sms_allowed,
+      ${ownerDeliveryEligibility},
       t.name AS clinic,b.logo_data_url AS logo,b.primary_color AS primary,b.sidebar_color AS sidebar,b.accent_color AS accent
     FROM scheduling.appointment a ${admissions}
     JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
@@ -57,7 +58,7 @@ export async function ownerContact(db: PoolClient, target: Target, targetId: str
   return found(contact, target === 'appointment' ? 'Appointment' : 'Admission');
 }
 
-export function ownerBlock(contact: Contact, channel?: ReminderChannel) {
+export function ownerBlock(contact: Pick<Contact, 'deceased' | 'current_owner' | 'email_allowed' | 'sms_allowed'>, channel?: ReminderChannel) {
   if (contact.deceased) return 'Owner messages are suppressed for deceased patients.';
   if (!contact.current_owner) return 'The patient is no longer registered to this owner.';
   if (channel === 'sms' && !contact.sms_allowed) return 'SMS consent or a valid mobile number is missing, or this number opted out.';

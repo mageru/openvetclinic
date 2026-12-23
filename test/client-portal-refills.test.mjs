@@ -96,6 +96,66 @@ test('household portal sign-in, records and staff decision queues', { timeout: 4
       assert.equal((await json('portal/me', 200, vet + '; ' + mapleCookie)).client_id, maple.client_id);
     });
 
+    await t.test('portal messages are shared with clinical staff and only the signed-in household', async () => {
+      const path = 'portal/messages';
+      const staffPath = 'clients/' + maple.client_id + '/portal-messages';
+      await json(path, 401, '');
+      await json(staffPath, 401, mapleCookie);
+      await json(staffPath, 403, reception);
+      await json(staffPath, 403, reception, { body: 'Forbidden reply' });
+      assert.deepEqual(await json(path, 200, mapleCookie), []);
+      assert.deepEqual(await json(staffPath, 200, vet), []);
+      await json(path, 400, mapleCookie, { body: '  ' });
+      await json(path, 404, mapleCookie, { body: 'Wrong household', patient_id: fig.id });
+      await json(staffPath, 404, vet, { body: 'Wrong household', patient_id: fig.id });
+      const sent = await json(path, 201, mapleCookie,
+        { body: 'Could we discuss Maple’s care?', patient_id: maple.id, sender_type: 'staff', client_id: fig.client_id });
+      assert.equal(sent.sender_type, 'client');
+      assert.equal(sent.sender_name, (await json('portal/me', 200, mapleCookie)).display_name);
+      assert.equal(sent.patient_name, 'Maple');
+      const secondMember = await client('olivia@example.test');
+      assert.deepEqual(await json(path, 200, secondMember.cookie), [sent]);
+      assert.deepEqual(await json(staffPath, 200, vet), [sent]);
+      const reply = await json(staffPath, 201, vet, { body: 'Yes, please call when convenient.' });
+      assert.equal(reply.sender_type, 'staff');
+      assert.equal(reply.patient_id, null);
+      assert.deepEqual(await json(path, 200, mapleCookie), [sent, reply]);
+      assert.deepEqual(await json(path, 200, figCookie), []);
+      const { rows } = await db.query('SELECT action FROM audit.event WHERE subject_id IN ($1,$2) ORDER BY occurred_at',
+        [sent.id, reply.id]);
+      assert.deepEqual(rows.map(row => row.action), ['portal.message.sent', 'portal.message.replied']);
+    });
+
+    await t.test('portal documents are validated, household-scoped and available as chart attachments', async () => {
+      const path = 'portal/patients/' + maple.id + '/attachments';
+      const staffPath = 'patients/' + maple.id + '/attachments';
+      const photo = { category: 'photo', title: 'Prior photo', file_name: 'maple.png', mime_type: 'image/png',
+        content_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1sAAAAASUVORK5CYII=' };
+      await json(path, 401, '');
+      assert.deepEqual(await json(path, 200, mapleCookie), []);
+      await json(path, 404, figCookie);
+      await json(path, 404, figCookie, photo);
+      await json(path, 400, mapleCookie, { ...photo, mime_type: 'text/html' });
+      await json(path, 400, mapleCookie, { ...photo, mime_type: 'application/pdf' });
+      await json(path, 400, mapleCookie, { ...photo, file_name: '../maple.png' });
+      const saved = await json(path, 201, mapleCookie, { ...photo, notes: 'Prior vet photo' });
+      const pdf = await json(path, 201, mapleCookie, { ...photo, category: 'pdf', title: 'Prior record',
+        file_name: 'record.pdf', mime_type: 'application/pdf', content_base64: Buffer.from('%PDF-1.4\n%%EOF').toString('base64') });
+      const list = await json(path, 200, mapleCookie);
+      assert.deepEqual(list.map(row => row.id), [pdf.id, saved.id]);
+      assert.ok(list.every(row => row.uploaded_by_portal && row.uploaded_by === null && !('content_base64' in row)));
+      assert.equal(saved.uploaded_by_name, (await json('portal/me', 200, mapleCookie)).display_name);
+      await json(staffPath, 401, mapleCookie);
+      assert.deepEqual(await json(staffPath, 200, vet), list);
+      const content = await request(staffPath + '/' + saved.id + '/content', vet);
+      assert.equal(content.status, 200);
+      assert.equal(Buffer.from(await content.arrayBuffer()).toString('base64'), photo.content_base64);
+      await json(staffPath, 201, vet, { ...photo, title: 'Staff-only attachment' });
+      assert.deepEqual(await json(path, 200, mapleCookie), list);
+      assert.equal((await db.query(`SELECT 1 FROM audit.event
+        WHERE action='portal.attachment.created' AND subject_id=$1`, [saved.id])).rowCount, 1);
+    });
+
     await t.test('saved discharge instructions are visible only to the visit household', async () => {
       assert.deepEqual((await summary(mapleCookie)).discharge_instructions, []);
       const { rows: [visit] } = await db.query('SELECT appointment_id FROM clinical.visit WHERE patient_id=$1 LIMIT 1', [maple.id]);
