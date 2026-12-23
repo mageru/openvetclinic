@@ -12,6 +12,10 @@ The board shows a primary action. Use the appointment's **Change status** menu i
 
 ![The five status board lanes, with a patient in care](images/status-board.jpg)
 
+## Emergency triage summary
+
+The interactive board counts waiting walk-ins by **Critical**, **Urgent**, and **Stable**. The counts refresh every 15 seconds; patients leave the counts when they start treatment or otherwise stop waiting. Choose **Open triage queue** to register or update a walk-in in [Emergency triage](Schedule#emergency-triage).
+
 ## Wall TV view
 
 Sign in with an account that can view the status board, then choose **Wall TV view** from **Status board** or [Inpatient](Inpatient), or open `#wall` directly. This is a read-only display for a staff-area TV, not the interactive board. It shows a clinic-local clock and the **Waiting**, **In Exam**, **Treatment**, and **Ready for Checkout** lanes. Admitted patients appear in **Treatment** rather than a visit lane and also appear in **Inpatient Ward**, with their ward, cage, care team, and any overdue treatment count. If there are more cards than fit, the pages rotate every eight seconds.

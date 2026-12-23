@@ -159,6 +159,19 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
 
+### Implemented scheduling workflows
+
+Migration `030_waitlist_recurring_triage_noshow.sql` adds the following clinic-location-scoped records in `scheduling`:
+
+| Table | Responsibility |
+|---|---|
+| `appointment_series` | Groups appointments by `series_id` and `occurrence_index`. The API commits all occurrences in one transaction or rolls back on a conflict. Series cancellation touches only future booked or confirmed visits without an active inpatient admission. |
+| `waitlist_entry`, `waitlist_offer` | Store patient preferences and optional linked appointment, plus offered slot, delivery state, and response. Eligible openings can queue an offer, but never hold a slot. The worker rechecks contact eligibility; the acceptance transaction revalidates the slot, books or moves the visit, and records acceptance. |
+| `triage_entry` | Stores patient, optional appointment, priority, arrival, and versioned state. Reads preserve the chief complaint and redact vitals and triage notes without `clinical.read`. The board polls the triage queue for waiting counts. |
+| `attendance_policy`, `attendance_event` | Store the location's late-cancel window and fee amounts and record qualifying no-shows and late cancellations. A unique key prevents duplicate events of the same kind for an appointment. Waivers are audited; fees do not automatically write invoices. |
+
+The migration also adds `appointment_type.is_procedure` and `appointment.drop_off_at`, `pick_up_at`, `pre_op_instructions`, and `fasting_hours`. Per-type `reminder_rule` settings add email and SMS opt-ins, lead times, and templates for the `pre_op` and `fasting` reminder kinds. Rescheduling suppresses obsolete reminders and queues messages for the new visit details.
+
 ### Implemented registry relationships
 
 Migration `029_client_households_merge_transfers_bereavement.sql` adds these relationships. Appointments, reservations and admissions reference the patient and responsible client independently; previous visits and bills can still reference the former owner after the patient's current owner changes.
@@ -599,10 +612,12 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | Phase | Architectural scope |
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, waitlist, roster enhancements and time off, inpatient sheets and TV board, purchase orders and vendor catalogs, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
+| **v1 / P1** | Online booking/portal/forms, roster enhancements and time off, inpatient sheets and TV board, purchase orders and vendor catalogs, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
 | **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, boarding, telemedicine, insurance, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
 
 Adult canine/feline dental charts, anesthesia records and monitoring, structured missed-charge flags, and provider production reporting are already in the demo (MR-9, MR-10, BL-12, BL-14).
+
+Recurring appointments, staff-managed waitlist offers, procedure windows and messages, walk-in triage, and attendance tracking are also shipped (AP-6–AP-8, AP-11, AP-13). See the [Schedule guide](../docs/wiki/Schedule.md). Waitlist offers do not provide public booking, and attendance fees do not automatically enter billing.
 
 ### MVP build order
 

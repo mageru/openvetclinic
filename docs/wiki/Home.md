@@ -5,6 +5,7 @@ OpenVetClinic is a browser workspace for a single veterinary clinic. Use the loc
 For preventive care, use [Vaccines and recalls](Vaccines-and-Recalls) to review vaccination history, download signed certificates, and schedule or deliver follow-up.
 
 - **Clinic staff:** [Getting started](Getting-Started), [workspace search](Getting-Started#search-the-workspace), [dark mode](Account#appearance), [roles and permissions](Roles-and-Permissions), [inpatient care](Inpatient), [labs and attachments](Labs-and-Attachments), [prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs), [Reports](Reports), and the other workflow pages in the sidebar.
+- **Scheduling:** [Recurring visits](Schedule#recurring-appointments), [waitlist offers](Schedule#waitlist-and-earlier-slot-offers), [procedure windows and messages](Schedule#procedure-windows-and-messages), [emergency triage](Schedule#emergency-triage), and [attendance](Schedule#attendance-and-no-shows).
 - **Procedures:** [Dental and Anesthesia](Dental-and-Anesthesia) covers tooth charting, anesthesia records, and timed monitoring.
 - **Administrators:** [Admin deployment and configuration](Admin-Deployment).
 - **Developers:** [Development](Development), [architecture](Architecture), and [API reference](API).

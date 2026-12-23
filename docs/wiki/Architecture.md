@@ -38,6 +38,20 @@ flowchart LR
 - **Identity:** Staff sign in with an email and password. PostgreSQL stores sessions and staff roles; the global Nest guard checks the session and route permissions. UI actions are also permission-gated. Public branding loads before sign-in.
 - **Storage:** PostgreSQL is the system of record. Unsynced SOAP and addendum drafts use plaintext browser `localStorage`, scoped to the staff account, clinic location, and visit; they are not a shared or encrypted offline chart. Recovery checks the server note version before syncing a draft. Checkout edits remain tab-local.
 
+## Scheduling workflows
+
+Migration `030_waitlist_recurring_triage_noshow.sql` extends the `scheduling` schema. Bookings in an `appointment_series` commit together after conflict checks; canceling the series leaves past visits and active inpatient admissions alone.
+
+`waitlist_entry` tracks the patient's requested window and optional current appointment; `waitlist_offer` tracks the offered time, delivery, and response without reserving a slot. The reminder worker checks consent and contact preference again before sending. The API revalidates the slot and atomically books or moves the appointment on acceptance.
+
+Procedure types use `is_procedure`. The appointment stores `drop_off_at`, `pick_up_at`, `pre_op_instructions`, and `fasting_hours`. Per-type rules generate opt-in `pre_op` and `fasting` messages from the visit's current schedule and details.
+
+A `triage_entry` uses version checks independently of appointment status. The API redacts vitals and triage notes without `clinical.read`, but leaves the chief complaint visible. The board uses the queue to count waiting cases by priority.
+
+`attendance_policy` applies per clinic location; qualifying status changes create `attendance_event` records. Assessments stay in scheduling, not the invoice ledger. Fee waivers are permission-checked and audited.
+
+See [Schedule](Schedule) for the staff workflows and [API](API#appointments-and-procedure-reminders) for route permissions and payloads.
+
 ## Dental, anesthesia, and charge schema
 
 `031_dental_anesthesia_provider_charges.sql` adds these tenant- and location-scoped records:

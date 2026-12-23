@@ -122,14 +122,14 @@ The demo preserves the patient's ID and chart on transfer, records the former an
 | AP-3 | Book with client + one or more patients + provider + reason; multi-pet appointments | P0 |
 | AP-4 | Drag-and-drop or form-based reschedule and resize. Check DVM and technician shifts, existing bookings, required room/equipment and clinic closures on save. Block conflicts unless the conflict is overridable and an authorized user supplies an audited reason | P0 |
 | AP-5 | Appointment statuses: booked, confirmed, checked in, in room, with doctor, ready for checkout, checked out, no-show, cancelled (with reason) | P0 |
-| AP-6 | Recurring appointments (e.g. weekly allergy injections) | P1 |
-| AP-7 | Waitlist and "call me if earlier slot opens" with automatic offer by SMS | P1 |
-| AP-8 | Surgery/procedure scheduling with drop-off and pick-up times, pre-op instructions sent automatically, and fasting reminders | P1 |
+| AP-6 | Recurring appointments: daily, weekly, every two weeks, or monthly for 2–52 occurrences. Booking is all-or-nothing with normal conflict checks; series cancellation skips past visits and active inpatient admissions. | P1 |
+| AP-7 | Staff-managed waitlist for new or earlier visits. Manual and automatic SMS/email offers respect appointment consent and contact preference, expire at slot start or 24 hours, and do not hold a slot. Staff record acceptance and the app books or moves the visit atomically. | P1 |
+| AP-8 | Procedure scheduling with drop-off and pick-up times, instructions, and 1–72 fasting hours. Per-type opt-in email/SMS templates provide pre-op instructions and fasting reminders. | P1 |
 | AP-9 | Online booking for clients with clinic-controlled rules (which types, which providers, lead time, new-client restrictions, deposit required) | P1 |
 | AP-10 | Send automated appointment confirmations and reminders by SMS/email using clinic-configured rules (CM-9–CM-11). Confirm/cancel links affect only the intended appointment and are invalid after cancellation or rescheduling | P0 |
-| AP-11 | Walk-in / emergency queue with triage priority (critical, urgent, stable) | P1 |
+| AP-11 | Walk-in emergency queue sorted by priority (critical, urgent, stable) and arrival, with waiting counts on the board, versioned state changes, and clinical-read protection for vitals and triage notes. | P1 |
 | AP-12 | Telemedicine appointment type with video link | P2 |
-| AP-13 | No-show and late-cancel tracking per client, with optional fee | P1 |
+| AP-13 | No-show and late-cancel history per client, with a configurable 0–168-hour late window (24 by default). Optional fees are tracked, not automatically invoiced. Audited waivers require appointment status and billing override permissions. | P1 |
 
 ### 4.4 Staff scheduling
 
@@ -454,10 +454,12 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | Phase | Scope |
 |---|---|
 | **MVP (P0)** | Staff login, RBAC, audit log and clinic branding; clients and patients, calendar and appointment types, DVM/tech rosters and availability, status board with drag-and-drop; SOAP with templates and signing, vitals, Rx basics, chart and visit attachments; catalog, charge capture, stock decrement, estimates, invoicing, payments, deposits, taxes and EOD reconciliation; appointment and service reminders, core dashboard and pilot readiness |
-| **v1 (P1)** | Online booking, waitlist, time-off approvals and roster coverage, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
+| **v1 (P1)** | Online booking, time-off approvals and roster coverage, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
 | **Later (P2)** | Telemedicine, insurance claims, financing, grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
 
 **Shipped ahead of the original priorities (MR-9, MR-10, BL-12, BL-14):** Adult canine/feline dental charting, anesthesia records and timed monitoring, structured missed-charge capture and acknowledgement, and per-line provider production reporting are available in the demo. This does not include automated detection from free-text notes, broader treatment matching, or payroll. See the [Dental and Anesthesia guide](../docs/wiki/Dental-and-Anesthesia.md) and [Checkout](../docs/wiki/Checkout.md).
+
+**Shipped scheduling workflows (AP-6–AP-8, AP-11, AP-13):** The [Schedule guide](../docs/wiki/Schedule.md) covers recurring visits, earlier-slot offers, procedure instructions and reminders, emergency triage, and attendance tracking. This does not include client self-booking or automatic fee collection.
 
 **Shipped inpatient workflow (PS-2–PS-4, PS-6–PS-7, BL-16):** Check in an appointment, admit the patient to a compatible cage and ward, and optionally reference an estimate revision or client deposit. Admission blocks the cage through the expected discharge date. Staff chart care on a 24-hour clinic-local flowsheet and complete catalog-linked treatments to record draft charges. Discharge releases the cage and is required before cancellation or final invoice posting. The read-only wall board combines visit lanes with ward census and overdue treatment counts. See the [inpatient guide](../docs/wiki/Inpatient.md) for the current demo workflow.
 

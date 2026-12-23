@@ -14,6 +14,10 @@ Under **Household members**, add each person's name and optional phone and email
 
 ![Client details showing additional contacts, a mailing address, consent and referral information, and household roles](images/clients-and-pets.jpg)
 
+## Attendance and no-shows
+
+With appointment read access, open **Client details** and find **Attendance & No-shows**. The profile shows no-show and late-cancellation counts, the total currently assessed, and the ten most recent events. A fee recorded here is not a posted invoice or payment. Staff with appointment status and billing override access can waive an assessed fee and record a reason. See [Schedule](Schedule#attendance-and-no-shows) for the clinic policy and event list.
+
 ## Patient records
 
 - **Add pet**: On the owner's card, enter the patient's name and species. Add breed, sex, birth date, microchip, and patient alerts as known, then select **Save pet**. Use **Edit** on the pet row to make corrections.

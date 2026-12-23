@@ -13,3 +13,49 @@ An active [inpatient admission](Inpatient) blocks cancellation. Discharge the pa
 When a pet changes owners, booked and confirmed appointments move to the new owner; visits already checked in or completed keep their original owner. Marking a patient deceased cancels future booked or confirmed visits and suppresses pending messages. You cannot book or reschedule a visit for a deceased patient. See [Clients & pets](Clients-and-Pets).
 
 After check-in, **Visit notes** opens the clinical workspace. If you have task access but not clinical record access, the appointment instead offers **Staff tasks** to assign and complete visit follow-ups without opening the chart. See [Clinical workflows](Clinical-Workflows) for the task queue and [Status board](Status-Board) for check-in through checkout.
+
+## Recurring appointments
+
+In **Book appointment**, enable **Repeat visits**. Choose daily, weekly, every two weeks, or monthly, and enter 2–52 occurrences including the first visit. The first visit must be in the future. Each occurrence uses the selected clinic-local time, patient, visit type, and care team. The app checks availability for every occurrence; if any fails validation or conflicts, none are booked. Choose a different time or provider and try again.
+
+To cancel only one visit, use its **Change status** menu. To stop the series, choose **Cancel remaining series** on a visit in the series and confirm. Only future **Booked** or **Confirmed** visits are canceled, and visits with active inpatient admissions are skipped. Past visits and visits already in care are unchanged.
+
+## Waitlist and earlier-slot offers
+
+1. Open **Schedule → Waitlist** and choose **Add to waitlist**. Pick the patient, visit type, and acceptable dates. Optionally choose a preferred provider, morning or afternoon, and the existing appointment you want to move earlier.
+2. Choose **Offer slot** to suggest an available time. A future cancellation can also queue an offer for the oldest eligible entry that matches the opening; a move into an earlier slot through the waitlist can trigger an offer for the slot it frees. Offers use the client's appointment email/SMS consent and channel preference, which the worker checks again before sending.
+3. The message asks the client to call the clinic; it does not hold the time. The offer expires at the slot start or 24 hours after it was queued, whichever is earlier. Once a sent offer is accepted by phone, choose **Accept offer**. The app checks availability again and either books a visit or moves the linked appointment in place. If the time is no longer available, no appointment is changed.
+4. Choose **Decline offer** if the client declines. A declined, failed, or expired offer returns the entry to **Waiting** if its date range is still open. Use **Cancel entry** if the client no longer wants an offer.
+
+```mermaid
+flowchart LR
+    Waiting["Waiting"] -->|"Staff offer or eligible slot opens"| Offered["Offer queued"]
+    Offered -->|"Consent and preference still allow delivery"| Sent["Offer sent; slot not held"]
+    Offered -->|"Delivery fails or offer expires within date range"| Waiting
+    Sent -->|"Declined or offer expires within date range"| Waiting
+    Sent -->|"Staff accepts and slot is still available"| Booked["Visit booked or moved in place"]
+```
+
+## Procedure windows and messages
+
+When booking or rescheduling a procedure, enter **Drop-off time**, **Pick-up time**, **Pre-op instructions**, and, if needed, **Fasting hours** (1–72). Times are on the procedure's clinic-local date. Drop-off must be at or before the procedure starts, and pick-up at or after it ends. Schedule and the status board show these details on the visit.
+
+In **Reminders & Recalls → Appointment reminders**, staff with reminder management access can enable **Pre-op instructions** and **Fasting reminder** independently for email or SMS and set the lead time and template for each procedure type. These messages are off by default and use the client's appointment-message consent and preferred channel. The lead time is measured from drop-off or, if none is set, the procedure start. Fasting messages require recorded fasting hours and are sent only before fasting is due to start.
+
+Templates support `{clinic}`, `{date}`, `{time}`, `{patient}`, `{drop_off}`, `{pick_up}`, `{fasting_hours}`, and `{pre_op_instructions}`. Preview the message before choosing **Save rule**.
+
+## Emergency triage
+
+Open **Schedule → Emergency triage** and select **Register walk-in**. Choose an existing patient and enter a chief complaint and priority. Add vitals, triage notes, and an active veterinarian if applicable. The queue sorts **Critical**, **Urgent**, then **Stable**, with the earliest arrival first within each priority.
+
+- Re-triage a patient or assign a provider while the case is open. Refresh and review the current entry before retrying if another staff member changed it.
+- Move a waiting patient to **In treatment**, or mark them **Left**. From **In treatment**, the case can finish as **Admitted**, **Discharged**, or **Left**. Use **Include resolved** to see closed entries; they cannot be edited.
+- The chief complaint is visible to staff who can open the queue. Vitals and triage notes require clinical read access. The [status board](Status-Board#emergency-triage-summary) shows counts for patients still waiting.
+
+## Attendance and no-shows
+
+Open **Schedule → Attendance & No-shows** to review the policy and recent events. Staff who manage reminders can change the late-cancellation window and set separate optional fees for no-shows and late cancellations. The window defaults to 24 hours, accepts 0–168 hours, and is disabled at 0. Both fees default to zero.
+
+Mark the appointment **No-show** using **Change status**. Attendance records a no-show at or after the appointment's start. A cancellation within the configured window and no later than the scheduled start records a late cancellation, including qualifying series and client-link cancellations. Fees are tracked here, not automatically invoiced or collected at checkout.
+
+To waive an assessed fee, choose **Waive fee** in the event list or in the [client's attendance history](Clients-and-Pets#attendance-and-no-shows), then enter a reason. Waiving requires appointment status and billing override permissions; the event and the waiver remain in the history.

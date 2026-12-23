@@ -25,7 +25,7 @@ Both report reads accept optional `from` and `to` query parameters in `YYYY-MM-D
 | Session | `POST /auth/login`, `GET /auth/me`, `PATCH /auth/preferences`, `POST /auth/logout`, `POST /auth/password` |
 | Workspace search | [`GET /search?q=…`](#workspace-search) |
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) |
-| Clinic and scheduling | `GET /clinic`, `GET /appointments?date=YYYY-MM-DD`, `POST /appointments`, `GET /appointments/:appointmentId`, `PATCH /appointments/:appointmentId`, `POST /appointments/:appointmentId/status` |
+| Clinic and scheduling | See [Appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
 | Controlled drugs | See [controlled-drug log](#controlled-drug-log) |
@@ -46,6 +46,58 @@ Both report reads accept optional `from` and `to` query parameters in `YYYY-MM-D
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
+
+## Appointments and procedure reminders
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /clinic` | Signed-in staff | The appointment `types` list includes `is_procedure`. |
+| `GET /appointments?date=YYYY-MM-DD` | `appointments.read` | Lists the clinic-local date. Use `patient_id` instead of the date and staff filters to list that patient's future booked or confirmed visits, including candidates for a waitlist entry. |
+| `GET /appointments/:appointmentId` | Any of `appointments.read`, `clinical.read`, `billing.read`, `billing.write`, `estimate.read` | Full scheduling fields are returned with appointment or clinical read access. The billing- and estimate-only response is limited. |
+| `POST /appointments`, `PATCH /appointments/:appointmentId` | `appointments.book` | Book or reschedule an appointment. For procedure types, both accept the optional procedure fields below. PATCH requires the current `version`. |
+| `POST /appointments/series` | `appointments.book` | Send the usual booking fields plus `frequency` (`daily`, `weekly`, `biweekly`, or `monthly`) and `occurrences` (2–52, including the first visit). The start must be in the future. Returns the series and appointments; conflicts roll back the entire series. |
+| `GET /appointments/series/:seriesId` | `appointments.read` | Returns the series with its appointments in occurrence order. |
+| `POST /appointments/series/:seriesId/cancel` | `appointments.status` | Accepts an optional `reason`. Cancels only future booked or confirmed visits without an active inpatient admission; returns the series status and `cancelled_count`. Each canceled appointment also runs reminder, attendance, and waitlist handling. |
+| `POST /appointments/:appointmentId/status` | `appointments.status`; also `billing.override` for `waive_fee: true` | A qualifying `no_show` or `cancelled` transition records attendance. A cancellation requires a `reason` and can offer the opened slot to the waitlist. |
+| `GET /appointments/:appointmentId/reminders` | `appointments.read` | Message history can include `pre_op` and `fasting` kinds. |
+| `GET /reminder-settings`, `PUT /reminder-settings/:typeId` | `reminders.manage` | Reads or saves per-type rules. The list identifies procedure types with `is_procedure`. In addition to the existing rule fields, accept `pre_op_email`, `pre_op_sms`, `pre_op_lead_minutes`, `pre_op_template`, and the corresponding `fasting_*` fields. Each lead time is 1–10,080 minutes and each template is at most 320 characters. |
+
+Procedure writes accept `drop_off_time` and `pick_up_time` as clinic-local times on the appointment date, `pre_op_instructions` (up to 2,000 characters), and `fasting_hours` (integer 1–72). Drop-off cannot follow the start and pick-up cannot precede the end. Full appointment reads, including `GET /board`, include the stored `drop_off_at` and `pick_up_at` timestamps, local time fields, instructions, fasting hours, and any `series_id` and `occurrence_index`. See [Schedule](Schedule#procedure-windows-and-messages) for template tokens and delivery rules.
+
+## Waitlist and offers
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /waitlist` | `appointments.read` | Lists waiting and offered entries and closed entries updated in the last 30 days, each with its latest offer when available. |
+| `POST /waitlist` | `appointments.book` | Send `patient_id`, `type_id`, `earliest_date`, and `latest_date`. Optional fields: `preferred_provider_id`, `current_appointment_id`, `preferred_time_window` (`any`, `morning`, or `afternoon`), and `notes`. A linked appointment must be future, booked or confirmed, and match the patient, client, and type. It cannot have an active inpatient admission. |
+| `POST /waitlist/:entryId/offer` | `appointments.book` | Send clinic-local `date` and `time`, `provider_id`, optional `technician_id`, and optional `channel` (`email` or `sms`). Queues a matching offer if the client has an eligible contact channel. |
+| `POST /waitlist/offers/:offerId/accept` | `appointments.book` | Accepts a sent, unexpired offer if it is still available and applicable. Returns `booked_appointment_id` and the appointment. A linked booking keeps its ID. |
+| `POST /waitlist/offers/:offerId/decline` | `appointments.book` | Declines a sent, unexpired offer and returns the entry to waiting. |
+| `POST /waitlist/:entryId/cancel` | `appointments.book` | Cancels a waiting or offered entry and expires any queued or sent offer for it. |
+
+Eligible future cancellations, including client manage-link cancellations, and successful moves to earlier slots through the waitlist can queue a new offer. The worker rechecks contact eligibility before delivery. Offers expire at the slot start or after 24 hours, whichever is earlier. Offers are not reservations; a conflicting acceptance returns 409 without changing the linked appointment.
+
+## Emergency triage
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /triage` | `appointments.read` | Open cases by default; pass `include_resolved=true` to include closed cases. Sorts by priority (`critical`, `urgent`, `stable`), then arrival. |
+| `POST /triage` | `appointments.status` | Register a waiting case with `patient_id`, `priority`, `chief_complaint`, and optional `appointment_id`, `vitals_summary`, `triage_notes`, or `assigned_provider_id` (active veterinarian). |
+| `PATCH /triage/:entryId` | `appointments.status` | Send the current `version` and the fields to update. `waiting` can become `in_treatment` or `left`; `in_treatment` can become `admitted`, `discharged`, or `left`. A stale version, resolved case, or invalid transition returns 409. |
+
+Responses blank `vitals_summary` and `triage_notes` without `clinical.read`. The chief complaint is not hidden. The interactive board reads this queue separately from `GET /board`.
+
+## Attendance policy and events
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /attendance/policy` | `appointments.read` | Returns the clinic-location policy, or defaults of 24 hours and zero fees. |
+| `PUT /attendance/policy` | `reminders.manage` | Send `late_cancel_window_hours` (integer 0–168, 0 disables), `no_show_fee_cents`, and `late_cancel_fee_cents` (integers 0–2,147,483,647). |
+| `GET /attendance/events` | `appointments.read` | Lists up to 200 recent events. Optionally filter by `client_id`. |
+| `GET /attendance/clients/:clientId` | `appointments.read` | Returns `no_show_count`, `late_cancel_count`, `total_assessed_fee_cents`, and that client's location-scoped `events`. |
+| `POST /attendance/events/:eventId/waive` | `appointments.status` and `billing.override` | Send a nonblank `reason` (up to 500 characters). Saves and audits the waiver. If the fee is not assessed, returns 409. |
+
+Qualifying staff, series, and client-link cancellations use the same late-cancel policy. Each appointment has at most one event of each kind. Fee assessment and waiver update the attendance history, not the billing ledger.
 
 ## Staff appearance preferences
 

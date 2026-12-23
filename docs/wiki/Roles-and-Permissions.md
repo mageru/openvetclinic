@@ -24,6 +24,19 @@ Accounting can view and export financial reports, but cannot post or correct inv
 
 The role alone does not make a status action available: the current appointment or note state also matters. Admins and practice managers can review the in-app permissions matrix in [Team & roles](Team-and-Roles).
 
+### Scheduling workflows
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| View series, waitlist, triage queue, attendance policy, and attendance history | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Book recurring visits, book or reschedule with procedure details, and manage waitlist entries and offers | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
+| Cancel a series, register and update triage entries, and mark appointments canceled or no-show | `appointments.status` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| See vitals and triage notes when viewing the queue | `appointments.read` and `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| Edit per-type pre-op and fasting reminder rules or the attendance policy | `reminders.manage` | Admin |
+| Waive an assessed attendance fee | `appointments.status` and `billing.override` | Admin, Practice Manager |
+
+The triage chief complaint is visible to anyone who can view the queue. Viewing an attendance fee does not grant billing or waiver access. See [Schedule](Schedule) for the workflows.
+
 ### Registry and bereavement
 
 | Action | Required permission | Default staff roles |
