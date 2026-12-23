@@ -108,9 +108,10 @@ function AppointmentResourceFields({ type, settings, settingsError, appointment 
   </fieldset>;
 }
 
-function OverrideReason() {
+function OverrideReason({ canOverrideClinicHours }: { canOverrideClinicHours: boolean }) {
   return <label>Scheduling override reason (audited)
     <input name="override_reason" maxLength={300} placeholder="Explain why this time is needed" />
+    {!canOverrideClinicHours && <small>Overrides for clinic hours or closures require schedule management permission.</small>}
   </label>;
 }
 
@@ -691,7 +692,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const [reschedule, setReschedule] = useState<Appointment>();
   const [needsOverride, setNeedsOverride] = useState(false);
   const canBook = can(user, 'appointments.book');
-  const canOverride = can(user, 'schedules.manage');
+  const canOverrideClinicHours = can(user, 'schedules.manage');
   const canStatus = can(user, 'appointments.status');
   const canVisit = can(user, 'clinical.read');
   const canVisitTasks = !canVisit && can(user, 'clinical.tasks');
@@ -726,7 +727,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         time: data.time,
         provider_id: data.provider_id || reschedule.provider_id,
         technician_id: data.technician_id || null,
-        override_reason: canOverride ? data.override_reason || undefined : undefined,
+        override_reason: data.override_reason || undefined,
         version: reschedule.version,
         ...(isRescheduleProcedure ? procedurePayload(data) : {}),
         ...resources,
@@ -735,7 +736,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       setReschedule(undefined); setNeedsOverride(false); onRescheduled?.(data.date); onChange();
     } catch (e) {
       const msg = errorText(e);
-      if (canOverride && e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
+      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
       setError(msg);
     } finally { setBusy(false); }
   }
@@ -854,7 +855,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       </div>
       <AppointmentResourceFields type={rescheduleType} settings={settings} settingsError={settingsError} appointment={reschedule} />
       {isRescheduleProcedure && <ProcedureFields appointment={reschedule} />}
-      {needsOverride && canOverride && <OverrideReason />}
+      {needsOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
       <Alert error={error} />
       <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(() => setReschedule(undefined))}>Cancel</button>
         <button className="btn primary" disabled={busy}>Save changes</button></div></form>
@@ -893,7 +894,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
   const selectedType = types.find(t => t.id === typeId);
   const isTechLead = selectedType?.provider_role === 'technician';
   const primaryOptions = isTechLead ? clinic.technicians : clinic.doctors;
-  const canOverride = can(user, 'schedules.manage');
+  const canOverrideClinicHours = can(user, 'schedules.manage');
 
   useEffect(() => {
     let current = true;
@@ -926,7 +927,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
         date: data.date,
         time: data.time,
         reason: data.reason,
-        override_reason: canOverride ? data.override_reason || undefined : undefined,
+        override_reason: data.override_reason || undefined,
         ...(selectedType?.is_procedure ? procedurePayload(data) : {}),
         ...resources,
       };
@@ -935,7 +936,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
       onSaved(data.date);
     } catch (e) {
       const msg = errorText(e);
-      if (canOverride && e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
+      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
       setError(msg);
     } finally { setBusy(false); }
   }
@@ -1002,7 +1003,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
       </fieldset>
       {selectedType?.is_procedure && <ProcedureFields key={selectedType.id} />}
       <label>Reason for visit<textarea name="reason" rows={3} required maxLength={500} /></label>
-      {needsOverride && canOverride && <OverrideReason />}
+      {needsOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button className="btn primary" disabled={busy || !patientId}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
     </form>

@@ -143,6 +143,18 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     await call('staff-shifts', 201, 'POST', { staff_id: provider_id, shift_date: addDays(day, 3), start_time: '11:00', end_time: '11:30', kind: 'time_off' });
     await call('appointments/' + blocked.id + '/status', 200, 'POST', { version: blocked.version + 1, status: 'cancelled', reason: 'Provider on leave' });
     assert.equal((await call('waitlist'))[0].latest_offer, null);
+    const shiftBooking = { ...book, patient_id: other.id, date: addDays(day, 3) };
+    assert.match((await call('appointments', 409, 'POST', shiftBooking, receptionistCookie)).message, /override reason/);
+    const overrideBooking = await call('appointments', 201, 'POST', {
+      ...shiftBooking, override_reason: 'Reception override for this shift',
+    }, receptionistCookie);
+    assert.equal(overrideBooking.shift_override_reason, 'Reception override for this shift');
+    const shiftMove = { date: shiftBooking.date, time: '11:05', version: overrideBooking.version };
+    assert.match((await call('appointments/' + overrideBooking.id, 409, 'PATCH', shiftMove, receptionistCookie)).message, /override reason/);
+    const overrideMove = await call('appointments/' + overrideBooking.id, 200, 'PATCH', {
+      ...shiftMove, override_reason: 'Reception override for the new start',
+    }, receptionistCookie);
+    assert.equal(overrideMove.shift_override_reason, 'Reception override for the new start');
 
     const estimates = 'appointments/' + later.id + '/estimates';
     const item = (await call('catalog')).find(row => row.code === 'EXAM');
