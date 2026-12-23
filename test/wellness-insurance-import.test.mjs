@@ -191,6 +191,24 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.match(await pdfText(), /Policy number: ORIGINAL-910/);
     });
 
+    await t.test('refreshing a draft does not take another claim’s policy snapshot', async () => {
+      const policies = 'patients/' + dog.patient_id + '/insurance-policies';
+      const claims = 'invoices/' + receipt.invoice_id + '/insurance-claims';
+      const { data: original } = await request(policies, 'POST', { insurer: 'Draft collision test', policy_number: 'DRAFT-843' }, 201);
+      const { data: first } = await request(claims, 'POST', { policy_id: original.id }, 201);
+      await request(policies + '/' + original.id, 'PUT', { ...original, policy_number: 'RENEWED-843', starts_on: '2099-01-01' });
+      const { data: other } = await request(policies, 'POST', { insurer: original.insurer, policy_number: 'OTHER-843' }, 201);
+      const { data: second } = await request(claims, 'POST', { policy_id: other.id }, 201);
+      await request(policies + '/' + other.id, 'PUT', { ...other, policy_number: 'draft-843' });
+      const { data } = await request(claims);
+      const drafts = data.claims.filter(claim => claim.id === first.id || claim.id === second.id);
+      assert.deepEqual(drafts.map(claim => claim.policy_number).sort(), ['DRAFT-843', 'OTHER-843']);
+      for (const draft of [first, second]) {
+        await request(claims + '/' + draft.id, 'PUT',
+          { status: 'submitted', version: draft.version, notes: '', claim_reference: '' });
+      }
+    });
+
     await t.test('chart demographics use current insurance policies instead of legacy text', async () => {
       const patient = 'patients/' + cat.patient_id;
       await db.query("UPDATE registry.patient SET insurer='Legacy Insurer',insurance_policy='LEGACY-1' WHERE id=$1", [cat.patient_id]);

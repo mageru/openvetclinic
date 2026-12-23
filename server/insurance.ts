@@ -19,6 +19,16 @@ const claimUpdate = z.object({ status: z.enum(claimStatuses), claim_reference: t
 const examLabels: Record<ExamStatus, string> = { normal: 'Normal', abnormal: 'Abnormal', not_examined: 'Not examined' };
 const visitDay = '(a.starts_at AT TIME ZONE l.time_zone)::date';
 
+function claimSnapshotAvailable(invoice: string, insurer: string, number: string, except?: string) {
+  return `NOT EXISTS (
+    SELECT FROM billing.insurance_claim s
+    WHERE (s.tenant_id,s.location_id,s.invoice_id)=($1,$2,${invoice})
+      AND lower(btrim(s.insurer))=lower(btrim(${insurer}))
+      AND lower(btrim(s.policy_number))=lower(btrim(${number}))
+      ${except ? `AND s.id<>${except}` : ''}
+  )`;
+}
+
 @Controller('patients/:patientId/insurance-policies')
 export class InsurancePoliciesController {
   @RequireAnyPermission('billing.read', 'billing.write')
@@ -60,17 +70,24 @@ export class InsurancePoliciesController {
           (tenant_id,location_id,patient_id,insurer,policy_number,holder,starts_on,ends_on)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${policyFields}`, params);
       if (!policy) throw new ConflictException('Policy changed. Reopen it before saving.');
-      if (existing) await db.query(`UPDATE billing.insurance_claim c
-        SET insurer=$4,policy_number=$5,holder=$6,updated_at=now(),version=c.version+1
-        FROM billing.invoice i
-        JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(i.tenant_id,i.location_id,i.visit_id)
-        JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
-        JOIN identity.location l ON (l.tenant_id,l.id)=(i.tenant_id,i.location_id)
-        WHERE (c.tenant_id,c.location_id,c.policy_id)=($1,$2,$3) AND c.status='draft'
-          AND (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.invoice_id)
-          AND (c.insurer,c.policy_number,c.holder) IS DISTINCT FROM ($4,$5,$6)
-          AND ($7::date IS NULL OR $7::date<=${visitDay}) AND ($8::date IS NULL OR $8::date>=${visitDay})`,
-      [...scope, policy.id, policy.insurer, policy.policy_number, policy.holder, policy.starts_on, policy.ends_on]);
+      if (existing) {
+        await db.query(`SELECT i.id FROM billing.invoice i
+          JOIN billing.insurance_claim c ON (c.tenant_id,c.location_id,c.invoice_id)=(i.tenant_id,i.location_id,i.id)
+          WHERE (c.tenant_id,c.location_id,c.policy_id)=($1,$2,$3) AND c.status='draft'
+          ORDER BY i.id FOR NO KEY UPDATE OF i`, [...scope, policy.id]);
+        await db.query(`UPDATE billing.insurance_claim c
+          SET insurer=$4,policy_number=$5,holder=$6,updated_at=now(),version=c.version+1
+          FROM billing.invoice i
+          JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(i.tenant_id,i.location_id,i.visit_id)
+          JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+          JOIN identity.location l ON (l.tenant_id,l.id)=(i.tenant_id,i.location_id)
+          WHERE (c.tenant_id,c.location_id,c.policy_id)=($1,$2,$3) AND c.status='draft'
+            AND (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.invoice_id)
+            AND (c.insurer,c.policy_number,c.holder) IS DISTINCT FROM ($4,$5,$6)
+            AND ($7::date IS NULL OR $7::date<=${visitDay}) AND ($8::date IS NULL OR $8::date>=${visitDay})
+            AND ${claimSnapshotAvailable('c.invoice_id', '$4', '$5', 'c.id')}`,
+        [...scope, policy.id, policy.insurer, policy.policy_number, policy.holder, policy.starts_on, policy.ends_on]);
+      }
       await audit(db, actor, existing ? 'insurance.policy_updated' : 'insurance.policy_created', policy.id,
         { subjectType: 'insurance_policy', metadata: { patient_id: patient } });
       return policy;
@@ -126,14 +143,11 @@ export class InsuranceClaimsController {
       const voided = await db.query('SELECT 1 FROM billing.invoice_void WHERE (tenant_id,location_id,invoice_id)=($1,$2,$3)', [...scope, invoiceId]);
       if (voided.rowCount) throw new ConflictException('A voided invoice cannot start a claim.');
       const policy = found((await eligiblePolicies(db, bill, policy_id))[0], 'Policy covering this patient on the visit date');
+      await db.query('SELECT id FROM billing.invoice WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR NO KEY UPDATE', [...scope, invoiceId]);
       const { rows: [claim] } = await db.query<InsuranceClaim>(`INSERT INTO billing.insurance_claim
         (tenant_id,location_id,invoice_id,policy_id,insurer,policy_number,holder,notes)
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE NOT EXISTS (
-          SELECT FROM billing.insurance_claim c
-          WHERE (c.tenant_id,c.location_id,c.invoice_id)=($1,$2,$3)
-            AND lower(btrim(c.insurer))=lower(btrim($5))
-            AND lower(btrim(c.policy_number))=lower(btrim($6))
-        ) ON CONFLICT (tenant_id,location_id,invoice_id,policy_id) DO NOTHING RETURNING ${claimFields}`,
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE ${claimSnapshotAvailable('$3', '$5', '$6')}
+        ON CONFLICT (tenant_id,location_id,invoice_id,policy_id) DO NOTHING RETURNING ${claimFields}`,
       [...scope, invoiceId, policy.id, policy.insurer, policy.policy_number, policy.holder, notes]);
       if (!claim) throw new ConflictException('A claim already exists for this invoice and policy.');
       await audit(db, user.id, 'insurance.claim_created', claim.id, { subjectType: 'insurance_claim', metadata: { invoice_id: invoiceId } });
