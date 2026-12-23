@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ROLE_META } from '../shared/rbac.js';
 import { canViewReport, reportKinds } from '../shared/reporting.js';
-import { ApiError, ApiNetworkError, api, applyBranding, can, clinicSettingsApi, errorText, formatDay } from './api.js';
+import { ApiError, ApiNetworkError, api, applyBranding, can, clinicSettingsApi, errorText, formatDay, setStaffLocale } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, ClinicSettingsResponse, Patient, Permission, ThemePreference } from './api.js';
 import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
 import { AuditScreen } from './audit.js';
@@ -17,12 +17,12 @@ import { GroomingScreen } from './grooming.js';
 import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
 import { CommandPalette, type PaletteCommand } from './command-palette.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
-import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
+import { canParkTask, clearUserDrafts, confirmNavigation, confirmSignOut, parkedTasksKey, readParkedTasks, saveParkedTasks, type ParkedTask } from './drafts.js';
 import { InpatientScreen } from './inpatient.js';
 import { LabQueueScreen } from './labs.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { Marketing } from './marketing.js';
-import { clearOfflineReads, completePendingStaffLogout, displayedAppointment, hasQueuedCheckIns, markPendingStaffLogout, offlineAccountKey, offlineLogoutKey,
+import { canResumeOffline, clearOfflineReads, completePendingStaffLogout, displayedAppointment, hasQueuedCheckIns, markPendingStaffLogout, offlineAccountKey, offlineLogoutKey,
   offlineSession, OfflineWorkspace, pendingStaffLogout, pendingStaffLogoutKey, readOfflineSnapshot,
   registerServiceWorker, rememberStaffSession, resumeStaffSession, saveOfflineSnapshot, signedOutLocally, signOutOffline,
   staffScope, useOfflineWorkspace, type StaffSession } from './offline.js';
@@ -36,8 +36,11 @@ import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { appointmentQuery, type ScheduleView } from './schedule-calendar.js';
 import { SmsInbox } from './sms-inbox.js';
+import { isTypingTarget, matchesLetter, navigationShortcut, navigationShortcuts, workflowShortcuts } from './shortcuts.js';
 import { Surveys } from './surveys.js';
-import { Alert, Icon, LoadingSkeleton, RoleBadge, initials } from './ui.js';
+import { ParkTaskDialog, ParkedTasksTray } from './task-tray.js';
+import { Alert, Dialog, Icon, LoadingSkeleton, RoleBadge, initials } from './ui.js';
+import { UndoWorkspace } from './undo.js';
 import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
 import { WellnessPlansScreen } from './wellness.js';
@@ -87,7 +90,8 @@ function App() {
   const publicPage = isPortal || page === 'book';
   const [branding, setBranding] = useState<ClinicBranding>();
   const [user, setUser] = useState<AuthUser | null>();
-  const [clinic, setClinic] = useState<Clinic>();
+  const [clinic, updateClinic] = useState<Clinic>();
+  const setClinic = (next?: Clinic) => { setStaffLocale(next); updateClinic(next); };
   const [day, setDay] = useState('');
   const [scheduleView, setScheduleView] = useState<ScheduleView>('list');
   const [clinicSettings, setClinicSettings] = useState<ClinicSettingsResponse>();
@@ -97,6 +101,12 @@ function App() {
   const [passwordModal, setPasswordModal] = useState(false);
   const [sessionsModal, setSessionsModal] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [palettePatients, setPalettePatients] = useState(false);
+  const [workspaceDialog, setWorkspaceDialog] = useState<'park' | 'tray' | 'shortcuts'>();
+  const [trayError, setTrayError] = useState('');
+  const [parked, setParked] = useState<{ userId: string; tasks: ParkedTask[] }>();
+  const workflowKey = useRef<(event: KeyboardEvent) => void>(() => {});
+  const sequenceEnd = useRef(0);
   const [themeOverride, setThemeOverride] = useState<{ staffId: string; value: ThemePreference; saving: boolean }>();
   const [themeError, setThemeError] = useState('');
   const [signInMessage, setSignInMessage] = useState('');
@@ -126,6 +136,17 @@ function App() {
   const ownTheme = user && themeOverride?.staffId === user.id ? themeOverride : undefined;
   const theme = workspaceReady ? ownTheme?.value ?? user?.themePreference ?? 'light' : 'light';
 
+  useEffect(() => {
+    setWorkspaceDialog(undefined);
+    setTrayError('');
+    if (!staffId) { setParked(undefined); return; }
+    const reload = () => setParked({ userId: staffId, tasks: readParkedTasks(staffId) });
+    const onStorage = (event: StorageEvent) => { if (event.key === parkedTasksKey(staffId) || event.key === null) reload(); };
+    reload();
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [staffId, workspaceReady]);
+
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
@@ -140,12 +161,20 @@ function App() {
     const shortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
           !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      if (document.querySelector('dialog[open]:not(.command-palette)')) return;
       event.preventDefault();
-      if (!event.repeat) setPaletteOpen(open => !open);
+      if (!event.repeat) { setPalettePatients(false); setPaletteOpen(open => !open); }
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
   }, [workspaceReady, offline]);
+
+  useEffect(() => {
+    if (!workspaceReady) return;
+    const shortcut = (event: KeyboardEvent) => workflowKey.current(event);
+    window.addEventListener('keydown', shortcut);
+    return () => { sequenceEnd.current = 0; window.removeEventListener('keydown', shortcut); };
+  }, [workspaceReady, staffId, page]);
 
   async function toggleTheme() {
     if (!user || offline || ownTheme?.saving) return;
@@ -478,6 +507,84 @@ function App() {
   };
   const pageTitle = ({ chart: 'Patient chart', visit: 'Visit notes', checkout: 'Checkout', estimate: 'Treatment estimate', reconciliation: 'Reconciliation' } as Record<string, string>)[page]
     ?? nav.find(([key]) => key === page)?.[1] ?? 'Page not found';
+  const tasks = parked?.userId === user.id ? parked.tasks : [];
+  const appointment = rows.find(row => row.id === id);
+  const getTaskLabel = () => {
+    const taskName = id && (['chart', 'visit', 'checkout', 'estimate'].includes(page)
+    ? document.querySelector('.workspace main .identity[aria-label="Patient identity and safety"] .patient-identity-details > strong')?.textContent
+      ?? appointment?.patient
+    : page === 'clients' ? document.querySelector('.workspace main .client-card h2')?.textContent : undefined);
+    return taskName ? pageTitle + ' · ' + taskName : pageTitle;
+  };
+  function updateParked(next: ParkedTask[]) {
+    if (!saveParkedTasks(user!.id, next)) return false;
+    setParked({ userId: user!.id, tasks: next });
+    return true;
+  }
+  function parkTask(note: string) {
+    if (!canParkTask()) return 'This task has unsaved changes that could not be kept. Save them before parking.';
+    const section = document.querySelector<HTMLElement>('.workspace .chart-sections [aria-current="page"]')?.dataset.parkSection;
+    const target = id && section ? [page, id, section].join('/') : location.hash.slice(1) || 'overview';
+    const task: ParkedTask = {
+      id: crypto.randomUUID(), route: target, label: getTaskLabel(), note: note || undefined, parkedAt: new Date().toISOString(),
+      ...(page === 'schedule' && clinic ? { schedule: { day: day || clinic.today, view: scheduleView } } : {}),
+    };
+    if (!updateParked([task, ...readParkedTasks(user!.id)])) return 'This browser could not save the parked task.';
+    setWorkspaceDialog(undefined);
+    navigateWorkspace('overview');
+    return '';
+  }
+  function removeParked(task: ParkedTask) {
+    if (!updateParked(readParkedTasks(user!.id).filter(item => item.id !== task.id))) {
+      setTrayError('This browser could not update the parked tasks.');
+      return false;
+    }
+    setTrayError('');
+    return true;
+  }
+  function resumeTask(task: ParkedTask) {
+    if (offline && !canResumeOffline(user!, task, day, scheduleView)) {
+      setTrayError('Reconnect to resume this task. It will stay parked.');
+      return;
+    }
+    if (!navigateWorkspace(task.route)) return;
+    if (task.schedule) { setDay(task.schedule.day); setScheduleView(task.schedule.view); }
+    if (removeParked(task)) setWorkspaceDialog(undefined);
+  }
+  const canBookShortcut = !!clinic && !offline && page !== 'wall' && can(user, 'appointments.book');
+  const canFindPatients = !offline && (can(user, 'clients.read') || can(user, 'clinical.read'));
+  workflowKey.current = event => {
+    if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey) return;
+    const key = event.key.toLowerCase();
+    if (event.key === '?' && !event.altKey && !isTypingTarget(event.target) && workspaceDialog === 'shortcuts') {
+      event.preventDefault(); setWorkspaceDialog(undefined); return;
+    }
+    if (document.querySelector('dialog[open]') || isTypingTarget(event.target) || page === 'wall') { sequenceEnd.current = 0; return; }
+    if (event.altKey && !event.shiftKey) {
+      sequenceEnd.current = 0;
+      if (matchesLetter(event, 'p')) { event.preventDefault(); setWorkspaceDialog('park'); }
+      if (key === 'b' && canBookShortcut) { event.preventDefault(); setBooking({}); }
+      if (['t', 'w', 's'].includes(key)) {
+        const button = document.querySelector<HTMLButtonElement>(`main button[data-workflow-key="${key}"]:not([disabled])`);
+        if (button?.getClientRects().length) { event.preventDefault(); button.focus(); button.click(); }
+      }
+      return;
+    }
+    if (event.key === '?') {
+      event.preventDefault(); sequenceEnd.current = 0; setWorkspaceDialog('shortcuts'); return;
+    }
+    if (event.shiftKey || event.altKey) { sequenceEnd.current = 0; return; }
+    if (key === 'g') { sequenceEnd.current = Date.now() + 900; return; }
+    const pending = sequenceEnd.current >= Date.now();
+    sequenceEnd.current = 0;
+    if (!pending) return;
+    const shortcut = navigationShortcuts.find(entry => entry.key === key);
+    if (shortcut && (!shortcut.permission || can(user, shortcut.permission))) {
+      event.preventDefault(); navigateWorkspace(shortcut.target);
+    } else if (key === 'p' && canFindPatients) {
+      event.preventDefault(); setPalettePatients(true); setPaletteOpen(true);
+    }
+  };
   const themeCommand = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
   const commands: PaletteCommand[] = visibleNav.map(([target, label]) =>
     ({ id: target, label, run: () => navigateFromPalette(target) }));
@@ -502,7 +609,7 @@ function App() {
   if (!ownTheme?.saving) commands.push({
     id: 'toggle-theme', label: themeCommand, hint: 'Theme · Overnight dark mode', run: () => { closePalette(); void toggleTheme(); },
   });
-  const palette = paletteOpen && <CommandPalette key={user.id + user.permissions.join(',')} commands={commands}
+  const palette = paletteOpen && <CommandPalette key={user.id + user.permissions.join(',')} commands={commands} patientsOnly={palettePatients}
     canOpenChart={can(user, 'clinical.read')} onNavigate={navigateFromPalette} onClose={closePalette} />;
 
   if (!offline && page === 'wall' && can(user, 'appointments.read')) {
@@ -512,7 +619,7 @@ function App() {
       {themeError && <Alert error={themeError} />}{palette}</>;
   }
 
-  return <OfflineWorkspace.Provider value={sync}><PatientWorkspace key={scope || user.id}><div className="shell">
+  return <OfflineWorkspace.Provider value={sync}><PatientWorkspace key={scope || user.id}><UndoWorkspace><div className="shell">
     <aside className="sidebar">
       <a className="brand" href="#overview">
         <img className="brand-logo" src={branding?.logo_data_url ?? '/clinic.svg'} alt="" />
@@ -525,7 +632,7 @@ function App() {
       <nav aria-label="Main navigation">
         <div className="nav-caption">WORKSPACE</div>
         {visibleNav.filter(([target]) => target !== 'integrations').map(([target, label, icon]) => <a key={target} className={activePage === target ? 'selected' : ''}
-          aria-current={activePage === target ? 'page' : undefined} href={'#' + target}><Icon name={icon} /> {label}</a>)}
+          aria-current={activePage === target ? 'page' : undefined} href={'#' + target} {...navigationShortcut(target)}><Icon name={icon} /> {label}</a>)}
         {can(user, 'integrations.manage') && <>
           <div className="nav-caption">ADMINISTRATION</div>
           <a className={activePage === 'integrations' ? 'selected' : ''} aria-current={activePage === 'integrations' ? 'page' : undefined}
@@ -559,9 +666,17 @@ function App() {
           {pageTitle}</span>
         <div className="topbar-right">
           <button type="button" className="btn compact palette-trigger" disabled={offline} aria-keyshortcuts="Control+k Meta+k"
-            aria-haspopup="dialog" onClick={() => setPaletteOpen(true)}>
+            title="Search workspace (Ctrl+K / Cmd+K); find patients (G then P)"
+            aria-haspopup="dialog" onClick={() => { setPalettePatients(false); setPaletteOpen(true); }}>
             <Icon name="search" size={15} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
+          <button type="button" className="btn compact" title="Park task (Alt+P)" aria-keyshortcuts="Alt+P"
+            aria-haspopup="dialog" onClick={() => setWorkspaceDialog('park')}>Park task</button>
+          <button type="button" className="btn compact" aria-haspopup="dialog" onClick={() => { setTrayError(''); setWorkspaceDialog('tray'); }}>
+            Parked tasks <span className="badge">{tasks.length}</span>
+          </button>
+          <button type="button" className="btn compact" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts"
+            aria-keyshortcuts="Shift+/" aria-haspopup="dialog" onClick={() => setWorkspaceDialog('shortcuts')}>?</button>
           <Onboarding key={[user.id, user.role, ...user.permissions].join(':')} user={user}
             page={page} detailId={id} pageTitle={pageTitle} navigate={navigateWorkspace} />
           <RoleBadge role={user.role} />
@@ -628,7 +743,7 @@ function App() {
             ? <Registry key={id ?? 'all'} clientId={id} clinic={clinic} user={user} book={patient => setBooking({ patient })} />
             : <AccessDenied />)}
           {page === 'chart' && id && (can(user, 'clinical.read')
-            ? <ChartScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
+            ? <ChartScreen key={id + (detail ?? '')} id={id} clinic={clinic} user={user} initialSection={detail} /> : <AccessDenied />)}
           {page === 'catalog' && (can(user, 'catalog.read') ? <CatalogScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'wellness-plans' && (canViewWellness ? <WellnessPlansScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'controlled-drugs' && (can(user, 'controlled.read') ? <ControlledDrugsScreen user={user} clinic={clinic} /> : <AccessDenied />)}
@@ -656,7 +771,7 @@ function App() {
                 setBranding(next);
                 applyBranding(next);
                 refresh();
-              }} />
+              }} onLocalizationUpdated={() => refresh()} />
             : <AccessDenied />)}
           {page === 'reminders' && (can(user, 'reminders.manage') ? <ReminderSettings clinicName={clinicDisplayName} /> : <AccessDenied />)}
           {page === 'sms-inbox' && (can(user, 'clients.write') ? <SmsInbox /> : <AccessDenied />)}
@@ -665,7 +780,7 @@ function App() {
           {page === 'clinical-templates' && (can(user, 'clinical.templates.manage') ? <DocumentTemplatesScreen /> : <AccessDenied />)}
           {(page === 'visit' || page === 'checkout') && id && (
             (page === 'visit' ? can(user, 'clinical.read') : can(user, 'billing.read') || can(user, 'billing.write'))
-              ? <VisitScreen key={page + id} id={id} clinic={clinic} user={user} branding={branding} mode={page}
+              ? <VisitScreen key={page + id + (detail ?? '')} id={id} clinic={clinic} user={user} branding={branding} mode={page} initialSection={detail}
                   revision={revision} onChange={refresh} />
               : <AccessDenied />
           )}
@@ -678,9 +793,20 @@ function App() {
         {passwordModal && <PasswordDialog offline={offline} onClose={() => setPasswordModal(false)} />}
         {sessionsModal && <SessionsDialog offline={offline} onClose={() => setSessionsModal(false)} />}
         {!offline && palette}
+        {workspaceDialog === 'park' && <ParkTaskDialog label={getTaskLabel()} onClose={() => setWorkspaceDialog(undefined)} onPark={parkTask} />}
+        {workspaceDialog === 'tray' && <ParkedTasksTray tasks={tasks} error={trayError}
+          onClose={() => setWorkspaceDialog(undefined)} onResume={resumeTask} onDismiss={removeParked} />}
+        {workspaceDialog === 'shortcuts' && <Dialog title="Keyboard shortcuts" hint="Press keys in order for navigation."
+          onClose={() => setWorkspaceDialog(undefined)}>
+          <dl className="shortcut-list">
+            {navigationShortcuts.filter(entry => !entry.permission || can(user, entry.permission)).map(entry =>
+              <div key={entry.target}><dt>{entry.label}</dt><dd><kbd>G</kbd> then <kbd>{entry.key.toUpperCase()}</kbd></dd></div>)}
+            {workflowShortcuts.map(entry => <div key={entry.label}><dt>{entry.label}</dt><dd><kbd>{entry.keys}</kbd></dd></div>)}
+          </dl>
+        </Dialog>}
       </main>
     </div>
-  </div></PatientWorkspace></OfflineWorkspace.Provider>;
+  </div></UndoWorkspace></PatientWorkspace></OfflineWorkspace.Provider>;
 }
 
 function AccessDenied() {
@@ -700,7 +826,8 @@ function Overview({ clinic, user, rows, revision, book, onChange, settings, sett
       <div className="welcome-content"><div className="eyebrow"><Icon name="calendar" size={16} /> {formatDay(clinic.today)}</div>
         <h1>Clinic overview</h1><p>Plan the day, track patients, and keep visits moving from arrival to checkout.</p>
         <div className="actions">
-          {can(user, 'appointments.book') && <button className="btn hero-btn" onClick={book}><Icon name="plus" /> Book appointment</button>}
+          {can(user, 'appointments.book') && <button className="btn hero-btn" title="Book appointment (Alt+B)"
+            aria-keyshortcuts="Alt+B" onClick={book}><Icon name="plus" /> Book appointment</button>}
           {can(user, 'appointments.read') && <a href="#board" className="btn hero-link">Open status board <Icon name="arrow" /></a>}
         </div>
       </div>

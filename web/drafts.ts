@@ -1,4 +1,22 @@
 import { useEffect } from 'react';
+import type { ScheduleView } from './schedule-calendar.js';
+
+export type ParkedTask = {
+  id: string; route: string; label: string; note?: string; parkedAt: string;
+  schedule?: { day: string; view: ScheduleView };
+};
+
+export const parkedTasksKey = (userId: string) => 'ovc:parked-tasks:' + userId;
+export const readParkedTasks = (userId: string) => readDraft<ParkedTask[]>(parkedTasksKey(userId), true) ?? [];
+export const saveParkedTasks = (userId: string, tasks: ParkedTask[]) =>
+  writeDraft(parkedTasksKey(userId), tasks.length ? tasks : undefined, true);
+
+const invoiceDraftPrefix = (userId: string) => 'ovc:invoice:' + userId + ':';
+const estimateDraftPrefix = (userId: string) => 'ovc:estimate:' + userId + ':';
+export const invoiceDraftKey = (userId: string, appointmentId: string) => invoiceDraftPrefix(userId) + appointmentId;
+export const estimateDraftKey = (userId: string, appointmentId: string) => estimateDraftPrefix(userId) + appointmentId;
+
+const sessionDraftPrefixes = (userId: string) => ['ovc:soap:' + userId + ':', invoiceDraftPrefix(userId), estimateDraftPrefix(userId)];
 
 export function readDraft<T>(key: string, durable = false): T | undefined {
   try {
@@ -22,12 +40,12 @@ export function writeDraft(key: string, value?: unknown, durable = false) {
 
 export function hasUserDrafts(userId: string) {
   return draftKeys('ovc:' + userId + ':clinical:', true).length > 0 ||
-    draftKeys('ovc:soap:' + userId + ':').length > 0 || draftKeys('ovc:invoice:' + userId + ':').length > 0;
+    sessionDraftPrefixes(userId).some(prefix => draftKeys(prefix).length > 0);
 }
 
 export function clearUserDrafts(userId: string) {
   for (const key of draftKeys('ovc:' + userId + ':clinical:', true)) writeDraft(key, undefined, true);
-  for (const prefix of ['ovc:soap:' + userId + ':', 'ovc:invoice:' + userId + ':']) {
+  for (const prefix of sessionDraftPrefixes(userId)) {
     for (const key of draftKeys(prefix)) writeDraft(key);
   }
 }
@@ -42,6 +60,8 @@ export function draftKeys(prefix: string, durable = false) {
 }
 
 let navigationWarning = '';
+
+export const canParkTask = () => !navigationWarning;
 
 export function confirmNavigation() {
   return !navigationWarning || window.confirm(navigationWarning);

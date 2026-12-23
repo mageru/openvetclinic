@@ -3,6 +3,7 @@ import { amount, catalogKinds, estimateLines, feeLevels, paymentMethods, range, 
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic, type Reconciliation } from './api.js';
+import { estimateDraftKey, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 import { useConfirmPatient } from './patient-context.js';
 import { Alert, Dialog, PatientBanner } from './ui.js';
 
@@ -395,6 +396,13 @@ function UpdateCatalogPrice({ item, items, level, clinic, busy, onSchedule }: {
 }
 
 const emptyLine = (key: number) => ({ key, item_id: '', low_quantity: 1, high_quantity: 1, optional: false });
+type EstimateDraft = { version: number; lines: ReturnType<typeof emptyLine>[]; level: FeeLevel; expiry: string };
+
+export function estimateDraftState(draftVersion: number | undefined, latestVersion: number, linkedVersion: number | undefined, openedDraft: boolean) {
+  if (draftVersion === undefined) return 'none';
+  if (draftVersion !== latestVersion) return 'outdated';
+  return linkedVersion !== undefined && !openedDraft ? 'linked' : 'edit';
+}
 
 export function EstimateScreen({ id, clinic, user, initialVersion }: { id: string; clinic: Clinic; user: AuthUser; initialVersion?: number }) {
   const path = 'appointments/' + id;
@@ -402,17 +410,20 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [history, setHistory] = useState<Estimate[]>([]);
   const [selected, setSelected] = useState(initialVersion);
-  const [editing, setEditing] = useState(false);
-  const [lines, setLines] = useState([emptyLine(1)]);
-  const [level, setLevel] = useState<FeeLevel>('standard');
-  const [expiry, setExpiry] = useState(clinic.today);
+  const draftKey = estimateDraftKey(user.id, id);
+  const [draft, setDraft] = useState(() => readDraft<EstimateDraft>(draftKey));
+  const [openedDraft, setOpenedDraft] = useState(false);
+  const [storageError, setStorageError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const latest = history[0];
   const show = history.find(row => row.version === selected) ?? latest;
   const closed = !appointment || ['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
   const ready = !closed && can(user, 'estimate.write');
-  const editable = editing && ready;
+  const draftState = estimateDraftState(draft?.version, latest?.version ?? 0, initialVersion, openedDraft);
+  const editable = ready && draftState === 'edit';
+  const { lines, level, expiry } = draft ?? { lines: [], level: 'standard' as const, expiry: clinic.today };
+  useNavigationWarning(storageError && !!draft, 'Your estimate draft could not be kept in this tab. Leave and lose it?');
   const preview = lines.flatMap(line => {
     const row = catalog.find(item => item.id === line.item_id);
     const price = row && catalogPrice(row, catalog, level, clinic.today);
@@ -425,10 +436,21 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
     }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
   }, [path]);
+  function updateDraft(next?: EstimateDraft) {
+    const saved = writeDraft(draftKey, next);
+    if (saved || next) setDraft(next);
+    setStorageError(!saved);
+  }
   function edit() {
-    setLines(latest?.lines.map((line, i) => ({ ...line, key: i + 1 })) ?? [emptyLine(1)]);
-    setExpiry(latest && latest.expires_on >= clinic.today ? latest.expires_on : clinic.today);
-    setLevel(latest?.lines[0]?.price.level ?? 'standard'); setEditing(true);
+    setOpenedDraft(true);
+    if (draft) return;
+    updateDraft({
+      version: latest?.version ?? 0,
+      lines: latest?.lines.map(({ item_id, low_quantity, high_quantity, optional }, i) =>
+        ({ item_id, low_quantity, high_quantity, optional, key: i + 1 })) ?? [emptyLine(1)],
+      expiry: latest && latest.expires_on >= clinic.today ? latest.expires_on : clinic.today,
+      level: latest?.lines[0]?.price.level ?? 'standard',
+    });
   }
   async function save(endpoint: string, body: unknown) {
     setError(''); setBusy(true);
@@ -436,7 +458,7 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
       const next = await api<Estimate>(path + '/estimates' + endpoint, 'POST', body);
       setHistory(rows => [next, ...rows.filter(row => row.version !== next.version)]);
       setSelected(next.version);
-      setEditing(false);
+      if (!endpoint) updateDraft();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   function recordDecision(form: HTMLFormElement | null, version: number, status: 'approved' | 'declined') {
@@ -449,34 +471,42 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
     <a className="back-link" href="#board">← Back to status board</a>
     <header className="page-head"><div><div className="eyebrow">BILLING</div><h1>Treatment estimate</h1>
       <p>Build an itemized range and record the client’s decision on that exact version.</p></div>
-      {ready && !editable && <button className="btn primary" onClick={edit}>{latest ? 'Create revision' : 'Build estimate'}</button>}</header>
+      {ready && !editable && draftState !== 'outdated' && <button className="btn primary" onClick={edit}>
+        {draftState === 'linked' ? 'Resume estimate draft' : latest ? 'Create revision' : 'Build estimate'}</button>}</header>
     <Alert error={error} />
+    <Alert error={storageError ? 'This browser could not update the estimate draft in this tab.' : ''} />
+    {ready && draftState === 'outdated' && <div className="billing-inline">
+      <p role="status">The saved estimate has changed since this draft was started. Discard the outdated draft to start from the latest revision.</p>
+      <button type="button" className="btn" onClick={() => updateDraft()}>Discard outdated draft</button>
+    </div>}
     {appointment && <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species}
       status={appointment.status} chartLink={can(user, 'clinical.read')}
       showDetails={can(user, 'clients.read') && (user.role !== 'accounting' || patientRegistryPermissions.some(permission => can(user, permission)))} />}
     {!latest && !editable && appointment && <p className="muted">No estimate has been saved for this appointment.</p>}
-    {editable && <section className="panel detail-panel">
-      <div className="panel-head"><div><h2>Estimate builder</h2><p>Version {(latest?.version ?? 0) + 1} · Prices are checked when the draft is saved.</p></div></div>
+    {editable && draft && <section className="panel detail-panel">
+      <div className="panel-head"><div><h2>Estimate builder</h2><p>Version {draft.version + 1} · Prices are checked when the draft is saved.</p></div></div>
       <form className="detail-form billing-stack" onSubmit={e => {
-        e.preventDefault(); void save('', { version: latest?.version ?? 0, expires_on: expiry, level, lines });
+        e.preventDefault(); void save('', { version: draft.version, expires_on: expiry, level, lines });
       }}>
-        <div className="billing-fields"><LevelSelect value={level} onChange={setLevel} />
-          <label>Expires on<input type="date" required min={clinic.today} value={expiry} onChange={e => setExpiry(e.target.value)} /></label></div>
+        <div className="billing-fields"><LevelSelect value={level} onChange={level => updateDraft({ ...draft, level })} />
+          <label>Expires on<input type="date" required min={clinic.today} value={expiry} onChange={e => updateDraft({ ...draft, expiry: e.target.value })} /></label></div>
         {lines.map((line, i) => {
-          const update = (patch: Partial<typeof line>) => setLines(rows => rows.map(row => row.key === line.key ? { ...row, ...patch } : row));
+          const update = (patch: Partial<typeof line>) => updateDraft({ ...draft, lines: lines.map(row => row.key === line.key ? { ...row, ...patch } : row) });
           return <div key={line.key} className="estimate-fields">
             <label>Catalog item<select aria-label={'Catalog item ' + (i + 1)} required value={line.item_id} onChange={e => update({ item_id: e.target.value })}>
               <Options items={catalog} level={level} clinic={clinic} /></select></label>
             <label>Low quantity<input type="number" min="1" max="999" required value={line.low_quantity || ''} onChange={e => update({ low_quantity: Number(e.target.value) })} /></label>
             <label>High quantity<input type="number" min={line.low_quantity} max="999" required value={line.high_quantity || ''} onChange={e => update({ high_quantity: Number(e.target.value) })} /></label>
             <label className="billing-check"><input type="checkbox" checked={line.optional} onChange={e => update({ optional: e.target.checked })} /> Optional</label>
-            <button type="button" className="btn compact" disabled={lines.length <= 1} onClick={() => setLines(rows => rows.filter(row => row.key !== line.key))}>Remove</button>
+            <button type="button" className="btn compact" disabled={lines.length <= 1}
+              onClick={() => updateDraft({ ...draft, lines: lines.filter(row => row.key !== line.key) })}>Remove</button>
           </div>;
         })}
         {preview.length > 0 && <EstimateTable estimate={{ lines: preview, currency: clinic.currency, tax_exempt: appointment?.tax_exempt }} />}
         <div className="detail-actions">
-          <button type="button" className="btn" disabled={lines.length >= 50} onClick={() => setLines(rows => [...rows, emptyLine(rows.at(-1)!.key + 1)])}>Add item</button>
-          <button type="button" className="btn" onClick={() => setEditing(false)}>Cancel</button>
+          <button type="button" className="btn" disabled={lines.length >= 50}
+            onClick={() => updateDraft({ ...draft, lines: [...lines, emptyLine(lines.at(-1)!.key + 1)] })}>Add item</button>
+          <button type="button" className="btn" onClick={() => updateDraft()}>Cancel</button>
           <button className="btn primary" disabled={busy}>Save draft</button>
         </div>
       </form>

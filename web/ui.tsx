@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { Patient, Role, Status } from './api.js';
-import { api, errorText, formatDay, labels } from './api.js';
+import { api, errorText, formatDay, getStaffLocale, labels } from './api.js';
+import { formatWeight } from '../shared/weight.js';
 import { entryKinds, type EntryKind } from '../shared/clinical.js';
 import type { AlertTier, ClinicalAlert } from '../shared/clinical-alerts.js';
 import { ROLE_META } from '../shared/rbac.js';
@@ -132,13 +133,15 @@ export function PatientBanner({ id, name, species, status, revision = 0, onChart
     return () => { current = false; };
   }, [id, revision, showDetails]);
   const p = showDetails && identity?.id === id ? identity : undefined;
+  const clinic = getStaffLocale();
   return <section aria-label="Patient identity and safety" className="identity panel sticky-identity" style={{ borderTopColor: color, borderTopWidth: color ? 5 : undefined }}>
     {p?.photo_data_url ? <img className="patient-photo" src={p.photo_data_url} alt={name} /> : <PetIcon species={species} />}
     <div className="patient-identity-details">
       <strong>{name}</strong> <span>{species}{p?.breed && ' · ' + p.breed}</span>
       {p && <>
         <p>{patientAge(p)} · {p.sex} / {p.reproductive_status} · Owner: {p.client}</p>
-        <p className="identity-weight">{p.latest_weight ? `${Number(p.latest_weight.weight_kg)} kg · ${formatDay(p.latest_weight.date)}` : 'Weight not recorded'}</p>
+        <p className="identity-weight">{p.latest_weight ? formatWeight(Number(p.latest_weight.weight_kg), clinic?.weight_unit ?? 'kg', clinic?.locale)
+          + ' · ' + formatDay(p.latest_weight.date) : 'Weight not recorded'}</p>
         {p.deceased ? <p className="patient-alert">Deceased{p.deceased_on && ' · ' + formatDay(p.deceased_on)}
           {p.deceased_cause && ' · ' + p.deceased_cause}</p>
           : p.status !== 'active' && <p>{p.status === 'inactive' ? 'Inactive' : 'Transferred'}</p>}

@@ -1,6 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
-import { kgToLb } from '../shared/weight.js';
+import { formatWeight, kgToLb } from '../shared/weight.js';
+import { localShortcut } from './shortcuts.js';
 import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
 import { CommunicationLog, SubmittedIntake } from './communications.js';
@@ -64,11 +65,12 @@ function patientSummary(chart: Chart): Summary {
   };
 }
 
-export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; user: AuthUser }) {
+export function ChartScreen({ id, clinic, user, initialSection }: { id: string; clinic: Clinic; user: AuthUser; initialSection?: string }) {
   const offline = useContext(OfflineWorkspace)?.offline;
   const scope = staffScope(user);
   const [chart, setChart] = useState<Chart>();
-  const [section, setSection] = useState<ChartSection>('summary');
+  const [section, setSection] = useState<ChartSection>(() =>
+    initialSection && Object.hasOwn(sections, initialSection) ? initialSection as ChartSection : 'summary');
   const [filter, setFilter] = useState<TimelineKind | ''>('');
   const [timeline, setTimeline] = useState<{ filter: string; rows: TimelineEntry[] }>();
   const [revision, setRevision] = useState(0);
@@ -148,7 +150,8 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
       {exporting && <ExportRecord patientId={id} patient={chart.patient.name} onClose={() => setExporting(false)} />}
       <PatientBanner id={id} name={chart.patient.name} species={chart.patient.species} revision={revision} onChart />
       <nav className="chart-sections" aria-label="Chart sections">{(Object.keys(sections) as ChartSection[]).map(key =>
-        <button className="btn" type="button" key={key} aria-current={section === key ? 'page' : undefined} onClick={() => {
+        <button className="btn" type="button" key={key} aria-current={section === key ? 'page' : undefined} data-park-section={key}
+          {...(key === 'timeline' || key === 'weights' ? localShortcut(key === 'timeline' ? 't' : 'w', sections[key]) : {})} onClick={() => {
           if (key === 'timeline') drill(); else setSection(key);
         }}>{sections[key]}</button>)}</nav>
       {section === 'summary' && <SummaryCards summary={patientSummary(chart)} clinic={clinic} drill={drill} setSection={setSection} />}
@@ -175,7 +178,7 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
             </div>
           </li>)} </ol> : <p className="muted">No timeline entries for this filter.</p> : !timelineError && <p role="status">Loading timeline…</p>}
       </section>}
-      {section === 'weights' && <section className="panel chart-card"><h2>Weight history</h2><WeightHistory weights={chart.weights} detail /></section>}
+      {section === 'weights' && <section className="panel chart-card"><h2>Weight history</h2><WeightHistory weights={chart.weights} clinic={clinic} detail /></section>}
       {section === 'labs' && <PatientLabs id={id} patient={chart.patient.name} clinic={clinic} user={user}
         onChange={() => setRevision(value => value + 1)} />}
       {section === 'attachments' && <ClinicalAttachments id={id} patient={chart.patient.name} clinic={clinic} user={user}
@@ -246,7 +249,7 @@ function SummaryCards({ summary, clinic, drill, setSection }: {
       </section>
       <section className="panel chart-card">
         <header><h2>Weight trend</h2>{setSection && <button className="btn compact" onClick={() => setSection('weights')}>View weight history</button>}</header>
-        <WeightHistory weights={summary.weights} />
+        <WeightHistory weights={summary.weights} clinic={clinic} />
       </section>
     </div>
   </div>;
@@ -263,8 +266,9 @@ function Reminders({ rows, instant }: { rows: Chart['reminders']; instant: (time
     <small>{row.channel.toUpperCase()} · {instant(row.scheduled_at)}</small></li>)}</ul> : <p className="muted">No reminders due.</p>;
 }
 
-function WeightHistory({ weights, detail }: { weights: WeightReading[]; detail?: boolean }) {
-  const [unit, setUnit] = useState<'kg' | 'lb'>('kg');
+function WeightHistory({ weights, clinic, detail }: { weights: WeightReading[]; clinic: Clinic; detail?: boolean }) {
+  const [selectedUnit, setUnit] = useState<'kg' | 'lb'>();
+  const unit = selectedUnit ?? clinic.weight_unit ?? 'kg';
   if (!weights.length) return <p className="muted">No weights recorded yet.</p>;
   const data = [...weights].reverse().map(row => ({
     ...row, value: unit === 'kg' ? Number(row.weight_kg) : kgToLb(Number(row.weight_kg)), time: Date.parse(row.date),
@@ -277,18 +281,18 @@ function WeightHistory({ weights, detail }: { weights: WeightReading[]; detail?:
     12 + 336 * (endTime !== firstTime ? (row.time - firstTime) / (endTime - firstTime) : data.length > 1 ? i / (data.length - 1) : 0.5),
     max === min ? 52 : 88 - 72 * (row.value - min) / (max - min),
   ]);
-  const format = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 3 });
+  const format = (row: WeightReading) => formatWeight(Number(row.weight_kg), unit, clinic.locale);
   return <div className="weight-history">
-    <div className="chart-weight-head"><strong>{format(values.at(-1)!)} {unit}</strong><label>Units <select value={unit}
+    <div className="chart-weight-head"><strong>{format(data.at(-1)!)}</strong><label>Units <select value={unit}
       onChange={e => setUnit(e.target.value as 'kg' | 'lb')}><option value="kg">kg</option><option value="lb">lb</option></select></label></div>
-    <svg className="weight-plot" viewBox="0 0 360 104" role="img" aria-label={`Weight trend in ${unit}, ${points.length} measurement(s), latest ${format(values.at(-1)!)} ${unit}`}>
+    <svg className="weight-plot" viewBox="0 0 360 104" role="img" aria-label={`Weight trend in ${unit}, ${points.length} measurement(s), latest ${format(data.at(-1)!)}`}>
       <path d="M12 16H348 M12 52H348 M12 88H348" fill="none" stroke="var(--line)" />
       <polyline points={points.map(point => point.join(',')).join(' ')} fill="none" stroke="var(--forest)" strokeWidth="2.5" />
-      {points.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="4" fill="var(--forest)"><title>{data[i].date}: {format(values[i])} {unit}</title></circle>)}
+      {points.map(([x, y], i) => <circle key={i} cx={x} cy={y} r="4" fill="var(--forest)"><title>{data[i].date}: {format(data[i])}</title></circle>)}
     </svg>
-    <div className="chart-weight-range"><time>{data[0].date}</time><time>{data.at(-1)!.date}</time></div>
+    <div className="chart-weight-range"><time>{formatDay(data[0].date)}</time><time>{formatDay(data.at(-1)!.date)}</time></div>
     {detail && <table><thead><tr><th>Date</th><th>Weight ({unit})</th></tr></thead>
-      <tbody>{data.reverse().map((row, i) => <tr key={i}><td>{formatDay(row.date)}</td><td>{format(row.value)} {unit}</td></tr>)}</tbody></table>}
+      <tbody>{data.reverse().map((row, i) => <tr key={i}><td>{formatDay(row.date)}</td><td>{format(row)}</td></tr>)}</tbody></table>}
   </div>;
 }
 

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { defaultExam, examSystems, examStatuses, hasExamExceptions, vitalsFields, type ExamStatus, type NoteAddendum, type SoapText, type VitalKey, type Vitals } from '../shared/clinical.js';
 import { amountText, rectalTemperature } from '../shared/medication.js';
-import { isWeightWarning, parseWeight, weightDeviation } from '../shared/weight.js';
+import { formatWeight, isWeightWarning, kgToLb, parseWeight, parseWeightInUnit, weightDeviation } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type Appointment, type AuthUser, type Clinic, type Note } from './api.js';
 import { draftKeys, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 import { usePatientWorkspace } from './patient-context.js';
 import { useSoapDraft } from './soap-draft.js';
+import { localShortcut } from './shortcuts.js';
 import { Alert, Dialog, Icon, type WeightReading } from './ui.js';
 
 const sections = [
@@ -73,7 +74,11 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
   const currentExam = note.exam ?? (locked ? null : defaultExam);
   const hasClinicalContent = sections.some(([key]) => note[key].trim()) || hasExamExceptions(currentExam);
   const previousWeight = record?.previous_weight;
+  const unit = clinic.weight_unit ?? 'kg';
   const weight = note.weight_kg ? parseWeight(note.weight_kg) : null;
+  const rawWeight = note.weight_input?.unit === unit ? note.weight_input.value
+    : unit === 'lb' && weight !== null ? String(Number(kgToLb(weight).toFixed(3))) : note.weight_kg ?? '';
+  const displayWeight = (kg: number) => formatWeight(kg, unit, clinic.locale);
   const priorKg = previousWeight ? Number(previousWeight.weight_kg) : null;
   const warn = weight !== null && priorKg !== null && isWeightWarning(weight, priorKg);
   function edit(next: Note) {
@@ -97,7 +102,7 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
     edit(next);
   }
   function insertVitals() {
-    const values = weight === null ? [] : ['Weight: ' + weight + ' kg'];
+    const values = weight === null ? [] : ['Weight: ' + displayWeight(weight)];
     for (const key of Object.keys(vitalsFields) as VitalKey[]) {
       const value = note?.vitals?.[key];
       if (value != null) values.push(vitalsFields[key].label + ': ' + value);
@@ -124,10 +129,15 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
       <Alert error={templateError} />
       <fieldset className="visit-vitals"><legend>Vitals</legend>
         <div className="billing-fields">
-          <label>Weight (kg)<input type="text" inputMode="decimal" maxLength={12}
-            value={note.weight_kg ?? ''} readOnly={editingLocked} className={warn ? 'weight-warning' : undefined}
+          <label>Weight ({unit})<input type="text" inputMode="decimal" maxLength={12}
+            value={rawWeight} readOnly={editingLocked} className={warn ? 'weight-warning' : undefined}
             aria-describedby={warn ? 'weight-deviation' : undefined}
-            onChange={e => edit({ ...note, weight_kg: e.target.value || null })} /></label>
+            onChange={e => {
+              const value = e.target.value;
+              const kg = parseWeightInUnit(value, unit);
+              edit({ ...note, weight_input: { unit, value }, weight_kg: kg === null ? null : String(kg) });
+            }} />
+            {weight !== null && <small>{displayWeight(weight)}</small>}</label>
           {(Object.keys(vitalsFields) as VitalKey[]).map(key => {
             const { label, min, max, step } = vitalsFields[key];
             const measured = note.vitals?.[key];
@@ -144,7 +154,7 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
             onChange={e => editVital('mucous_membranes', e.target.value)} /></label>
         </div>
         {warn && previousWeight && <p className="reconnecting" id="weight-deviation" role="alert">
-          Weight changed by {weightDeviation(weight, priorKg).toFixed(1)}% from {priorKg} kg on {formatDay(previousWeight.date)}. Verify the weight and units.
+          Weight changed by {weightDeviation(weight, priorKg).toFixed(1)}% from {displayWeight(priorKg)} on {formatDay(previousWeight.date)}. Verify the weight and units.
         </p>}
       </fieldset>
       <fieldset className="visit-vitals"><legend>Body-system exam</legend>
@@ -176,7 +186,8 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
       {draft.conflict && <button className="btn" type="button" onClick={openSaved}>Open saved note</button>}
       {draft.otherKeys.length > 0 && <div className="billing-inline">{draft.otherKeys.map((key, index) => <button type="button"
         className="btn" key={key} disabled={draft.saving} onClick={() => draft.chooseKey(key)}>Open recovered draft {index + 1}</button>)}</div>}
-      {!locked && <div className="detail-actions"><button className="btn" disabled={draft.saving || Boolean(draft.conflict)}>Save draft</button>
+      {!locked && <div className="detail-actions"><button className="btn" {...localShortcut('s', 'Save SOAP draft')}
+        disabled={draft.saving || Boolean(draft.conflict)}>Save draft</button>
         {canSign && <button className="btn primary" type="button" disabled={draft.saving || draft.signing || Boolean(draft.conflict) || !hasClinicalContent}
           onClick={e => { if (e.currentTarget.form?.reportValidity()) setConfirm(true); }}><Icon name="check" /> Sign note</button>}</div>}
     </form>
@@ -258,7 +269,7 @@ function Addenda({ path, draftKey, clinic, appointment, initial, authorId, canSi
         Resume addendum draft{recovered.length > 1 && ' ' + (index + 1)}
       </button>)}
     </div>}
-    {editor && <Dialog title={'Add an addendum to ' + appointment.patient + '’s note'}
+    {editor && <Dialog title={'Amend ' + appointment.patient + '’s signed note?'}
       hint="Signing appends this correction to the legal record without changing the original note."
       onClose={() => { if (!busy && !storageError) setEditor(undefined); }}>
       <form className="billing-stack" onSubmit={async e => {

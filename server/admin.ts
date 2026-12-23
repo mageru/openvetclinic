@@ -14,14 +14,17 @@ import { randomBytes } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import {
+  AA_TEXT_CONTRAST,
   DEFAULT_BRANDING,
   HEX_COLOR_RE,
   LOGO_DATA_URL_RE,
   MAX_LOGO_BYTES,
   MAX_LOGO_DATA_URL_LENGTH,
   THEME_PRESET_IDS,
+  validateBrandingContrast,
   type ClinicBranding,
 } from '../shared/branding.js';
+import { dateFormats, supportedCurrency, supportedLocale, supportedTimeZone, timeFormats, weightUnits } from '../shared/localization.js';
 import { canManageStaffRole, PERMISSIONS, ROLES, type Role } from '../shared/rbac.js';
 import { activeSessionCondition, CurrentUser, hashPassword, hashToken, invalidateStaffTokens, loadPermissionGrants,
   Public, RequirePermission, sessionRevocations, type AuthUser } from './auth.js';
@@ -29,6 +32,16 @@ import { audit, pool, scope, tenant, transaction } from './db.js';
 import { found, id, parse, required, text } from './validation.js';
 
 const roleSchema = z.enum(ROLES);
+
+const localizationSchema = z.object({
+  locale: z.string().trim().max(64).refine(supportedLocale, 'Choose a supported locale, such as en-US.'),
+  currency: z.string().trim().toUpperCase().refine(supportedCurrency, 'Choose an ISO currency with two decimal places, such as USD.'),
+  time_zone: z.string().trim().max(100).refine(supportedTimeZone, 'Enter a valid IANA time zone, such as America/New_York.'),
+  date_format: z.enum(dateFormats),
+  time_format: z.enum(timeFormats),
+  weight_unit: z.enum(weightUnits),
+});
+const localeFields = 'locale, currency, time_zone, date_format, time_format, weight_unit';
 
 const createStaffSchema = z.object({
   name: required(100),
@@ -136,6 +149,40 @@ function handleStaffError(error: unknown): never {
 
 @Controller()
 export class AdminController {
+  @RequirePermission('branding.manage')
+  @Get('clinic/localization')
+  async getLocalization() {
+    const { rows: [row] } = await pool.query(`SELECT ${localeFields} FROM identity.location WHERE (tenant_id,id)=($1,$2)`, scope);
+    return found(row, 'Clinic');
+  }
+
+  @RequirePermission('branding.manage')
+  @Put('clinic/localization')
+  async updateLocalization(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
+    const input = parse(localizationSchema, raw);
+    return transaction(async db => {
+      const { rows: [zone] } = await db.query('SELECT name FROM pg_timezone_names WHERE name=$1', [input.time_zone]);
+      if (!zone) throw new BadRequestException('Enter a time zone supported by the clinic database.');
+      const { rows: [current] } = await db.query('SELECT currency FROM identity.location WHERE (tenant_id,id)=($1,$2) FOR UPDATE', scope);
+      if (input.currency !== found(current, 'Clinic').currency) {
+        const { rows: [records] } = await db.query(`SELECT
+          EXISTS (SELECT 1 FROM billing.invoice WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.payment WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.credit_note WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.deposit WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.estimate_revision WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.charge WHERE tenant_id=$1) AS has_billing`, [tenant]);
+        if (records.has_billing) throw new BadRequestException('Clinic currency cannot be changed once billing records exist.');
+      }
+      const { rows: [row] } = await db.query(`UPDATE identity.location
+        SET locale=$3, currency=$4, time_zone=$5, date_format=$6, time_format=$7, weight_unit=$8
+        WHERE (tenant_id,id)=($1,$2) RETURNING ${localeFields}`,
+      [...scope, input.locale, input.currency, input.time_zone, input.date_format, input.time_format, input.weight_unit]);
+      await audit(db, user.id, 'clinic.localization_updated', scope[1], { metadata: input });
+      return found(row, 'Clinic');
+    });
+  }
+
   @Public()
   @Get('branding')
   getBranding() {
@@ -146,6 +193,10 @@ export class AdminController {
   @Put('branding')
   async updateBranding(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const input = parse(brandingSchema, raw);
+    const failures = validateBrandingContrast(input).filter(pair => !pair.passes);
+    if (failures.length) throw new BadRequestException('Increase contrast: ' +
+      failures.map(({ label, ratio }) => `${label} is ${ratio.toFixed(3)}:1`).join('; ') +
+      `. WCAG AA requires at least ${AA_TEXT_CONTRAST}:1 for each pair.`);
     await transaction(async (db) => {
       await db.query('UPDATE identity.tenant SET name=$2 WHERE id=$1', [tenant, input.clinic_name]);
       await db.query('UPDATE identity.location SET name=$3 WHERE tenant_id=$1 AND id=$2', [...scope, input.location_name]);
