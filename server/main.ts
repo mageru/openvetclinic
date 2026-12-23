@@ -48,6 +48,9 @@ import { RegistryController } from './registry.js';
 import { ReminderSettingsController } from './reminder-settings.js';
 import { ReportsController } from './reports.js';
 import { RosterController } from './roster.js';
+import { CoverageRulesController } from './coverage-rules.js';
+import { MyRosterController, OnCallRotaController } from './on-call-rota.js';
+import { StaffRotationsController } from './staff-rotations.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { SmsInboxController } from './sms-inbox.js';
 import { SearchController } from './search.js';
@@ -70,6 +73,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
+    CoverageRulesController, MyRosterController, OnCallRotaController, StaffRotationsController,
     CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
     SpeciesController, GroomingController, ComplianceController, OnboardingController, BackupsController,
     PortalController, PortalAppointmentsController, RefillsController, OnlineBookingController,

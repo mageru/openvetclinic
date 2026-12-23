@@ -6,6 +6,7 @@ import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthUser } 
 import { audit, pool, scope, transaction } from './db.js';
 import { csvCell } from './reporting.js';
 import { flagAffectedAppointments } from './roster.js';
+import { notifyShift } from './shift-notifications.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const workforceId = id.transform(value => value.toLowerCase());
@@ -238,12 +239,14 @@ export class TimeOffRequestsController {
       const flagged_appointments: Flagged = [];
       if (next === 'approved') {
         const members = await staffMembers(db, [request.staff_id]);
-        const { rows: days } = await db.query<{ shift_date: string }>(`INSERT INTO scheduling.staff_shift
+        const { rows: days } = await db.query<{ id: string; shift_date: string }>(`INSERT INTO scheduling.staff_shift
           (tenant_id,location_id,staff_id,shift_date,start_time,end_time,kind)
           SELECT $1,$2,$3,$4::date+day,$6,$7,'time_off'
           FROM generate_series(0,$5::date-$4::date) AS day
-          RETURNING shift_date::text`, [...scope, request.staff_id, request.start_date, request.end_date, request.start_time, request.end_time]);
-        for (const { shift_date } of days) {
+          RETURNING id,shift_date::text`, [...scope, request.staff_id, request.start_date, request.end_date, request.start_time, request.end_time]);
+        for (const { id: shiftId, shift_date } of days) {
+          await notifyShift(db, user.id, request.staff_id, shiftId, shift_date, 'time_off_approved', 'Time off approved',
+            `Your time off on ${shift_date}, ${request.start_time.slice(0, 5)}–${request.end_time.slice(0, 5)}, was approved.`);
           flagged_appointments.push(...await flagAffectedAppointments(db, request.staff_id, members.get(request.staff_id)!, shift_date, user.id));
         }
       }
@@ -376,6 +379,17 @@ export class ShiftSwapsController {
         if (unavailable) throw new ConflictException('A staff member has approved time off during the incoming shift.');
         await db.query(`UPDATE scheduling.staff_shift SET staff_id=CASE WHEN id=$4 THEN $5::uuid ELSE $6::uuid END
           WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[])`, [...scope, shiftIds, requester_shift_id, target_staff_id, requester_id]);
+        await db.query(`UPDATE scheduling.on_call_assignment SET acknowledged_at=NULL, acknowledged_by=NULL
+          WHERE (tenant_id,location_id)=($1,$2) AND shift_id=ANY($3::uuid[])`, [...scope, shiftIds]);
+        for (const shift of [requesterShift, targetShift]) {
+          if (!shift) continue;
+          const recipient = shift.staff_id === requester_id ? target_staff_id : requester_id;
+          const window = `${shift.shift_date}, ${shift.start_time.slice(0, 5)}–${shift.end_time.slice(0, 5)}`;
+          await notifyShift(db, user.id, shift.staff_id, shift.id, shift.shift_date, 'shift_swap_approved', 'Shift swap approved',
+            `Your shift on ${window} was transferred to ${members.get(recipient)}.`);
+          await notifyShift(db, user.id, recipient, shift.id, shift.shift_date, 'shift_swap_approved', 'Shift swap approved',
+            `You are now scheduled on ${window}.`);
+        }
         const days = new Set([...shifts.values()].map(shift => shift.shift_date));
         for (const [memberId, name] of members) {
           const lostDate = memberId === requester_id ? requesterShift.shift_date : targetShift?.shift_date;

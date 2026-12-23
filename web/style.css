@@ -610,6 +610,25 @@ button.catalog-price:hover:not(:disabled) { border-color: var(--green); }
 .hours-table input[type="checkbox"] { min-height: auto; }
 .workflow-banner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; padding: 10px 14px; }
 .workforce-nav { margin-bottom: 14px; }
+.roster-unread { display: inline-block; margin-inline-start: 6px; padding: 0 6px; border-radius: 999px; background: var(--soft); color: var(--green); }
+.personal-roster { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.roster-card-list, .roster-fields, .roster-subfields { display: grid; gap: 10px; }
+.roster-card-list { padding: 0 18px 18px; }
+.roster-detail-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; overflow-wrap: anywhere; }
+.roster-detail-card h3 { margin: 0 0 4px; }
+.roster-kind { justify-self: start; padding: 3px 8px; border-radius: 8px; font-size: 12px; font-weight: 700; }
+.roster-editor { padding: 16px; }
+.roster-fields { border: 0; padding: 0; margin: 0; min-width: 0; }
+.roster-subfields { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 0; min-width: 0; }
+.roster-subfields legend { padding: 0 4px; font-weight: 650; }
+.roster-editor-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); align-items: end; gap: 10px; }
+.roster-editor .workflow-checkbox { justify-self: start; }
+.coverage-alerts summary { cursor: pointer; }
+.coverage-alerts ul { margin: 6px 0 0; padding-inline-start: 16px; font-weight: 500; white-space: normal; }
+@media (max-width: 680px) {
+  .personal-roster { grid-template-columns: minmax(0, 1fr); }
+  .personal-roster .btn { min-height: 44px; }
+}
 .workforce-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .procedure-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; max-width: 28em; }
 .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
