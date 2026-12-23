@@ -101,7 +101,7 @@ export class InpatientController {
         JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)
         JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
         JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
-        WHERE (a.tenant_id,a.location_id)=($1,$2) AND ${openVisit} AND NOT EXISTS (
+        WHERE (a.tenant_id,a.location_id)=($1,$2) AND a.client_id=p.client_id AND ${openVisit} AND NOT EXISTS (
           SELECT FROM inpatient.admission i WHERE (i.tenant_id,i.location_id,i.patient_id)=(a.tenant_id,a.location_id,a.patient_id)
             AND i.status='admitted') ORDER BY a.starts_at DESC,a.id`, scope),
       pool.query(`SELECT k.id,k.code,k.name,k.species_allowed
@@ -161,7 +161,12 @@ export class InpatientController {
         SELECT code,species_allowed FROM boarding.kennel WHERE (tenant_id,location_id,id)=($1,$2,$3) AND active FOR UPDATE`,
       [...scope, input.kennel_id])).rows[0], 'Active kennel');
       checkSpeciesCompatible(kennel.code, kennel.species_allowed, appt.species);
-      await db.query('SELECT id FROM registry.patient WHERE (tenant_id,id)=($1,$2) FOR NO KEY UPDATE', [scope[0], input.patient_id]);
+      const { client_id: currentOwner } = found((await db.query<{ client_id: string }>(`
+        SELECT client_id FROM registry.patient WHERE (tenant_id,id)=($1,$2) FOR NO KEY UPDATE`,
+      [scope[0], input.patient_id])).rows[0], 'Patient');
+      if (appt.client_id !== currentOwner) {
+        throw new ConflictException('This appointment belongs to a former owner. Use an appointment for the current owner to admit this patient.');
+      }
       const staff = (await db.query<{ id: string; role: string }>(`
         SELECT id,role FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND active AND id=ANY($3::uuid[])`,
       [...scope, [input.attending_vet_id, ...(input.assigned_tech_id ? [input.assigned_tech_id] : [])]])).rows;

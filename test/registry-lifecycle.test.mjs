@@ -196,6 +196,15 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.equal((await json('appointments/' + oldVisit.id)).client_id, source.id);
       assert.equal((await json('appointments/' + future.id)).client_id, recipient.id);
       await assertClinicalLinks(source.id, recipient.name);
+      const admissionOptions = await json('inpatient/admission-options');
+      assert.ok(!admissionOptions.appointments.some(row => row.id === oldVisit.id));
+      const { error: oldOwnerError, message: oldOwnerMessage } = await json('inpatient/admissions', 409, 'POST', {
+        ...admissionInput, patient_id: survivor.id, kennel_id: inpatientKennels[1].id,
+        deposit: { amount_minor: 1500, method: 'cash' },
+      });
+      assert.equal(oldOwnerError, 'Conflict');
+      assert.match(oldOwnerMessage, /This appointment belongs to a former owner/);
+      assert.equal((await db.query('SELECT count(*)::int AS count FROM billing.deposit WHERE amount_minor=1500')).rows[0].count, 0);
       const moved = await json(overduePath);
       assert.equal(moved.client_id, recipient.id);
       const rescheduled = await json(overduePath, 200, 'PATCH', { ...booking, time: '12:00', version: moved.version });
