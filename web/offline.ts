@@ -18,6 +18,9 @@ const snapshotPrefix = (scope: string) => 'ovc:offline:read:' + scope + ':';
 const queuePrefix = (scope: string) => 'ovc:offline:check-in:' + scope + ':';
 export const offlineLogoutKey = (scope: string) => 'ovc:offline:logout:' + scope;
 export const offlineAccountKey = 'ovc:offline:account';
+export const pendingStaffLogoutKey = 'ovc:offline:pending-logout';
+let pendingLogoutInMemory: string | undefined;
+let pendingLogoutRequest: Promise<void> | undefined;
 
 function read<T>(storage: Storage, key: string): T | undefined {
   try { return JSON.parse(storage.getItem(key) ?? 'null') ?? undefined; } catch { return undefined; }
@@ -69,6 +72,38 @@ export function signedOutLocally() {
 export function resumeStaffSession() {
   try { sessionStorage.removeItem(localSignOutKey); }
   catch { /* Browser storage may be unavailable. */ }
+}
+
+function readPendingStaffLogout() {
+  try { return localStorage.getItem(pendingStaffLogoutKey) ?? pendingLogoutInMemory; }
+  catch { return pendingLogoutInMemory; }
+}
+
+export function pendingStaffLogout() {
+  return Boolean(readPendingStaffLogout());
+}
+
+export function markPendingStaffLogout() {
+  const marker = crypto.getRandomValues(new Uint32Array(4)).join('-');
+  try { localStorage.setItem(pendingStaffLogoutKey, marker); }
+  catch { pendingLogoutInMemory = marker; }
+}
+
+export function completePendingStaffLogout() {
+  if (pendingLogoutRequest) return pendingLogoutRequest;
+  const complete = async () => {
+    const marker = readPendingStaffLogout();
+    if (!marker) return;
+    try { await api('auth/logout', 'POST', {}, { signal: AbortSignal.timeout(10_000) }); }
+    catch (error) { if (!(error instanceof ApiError && error.status === 401)) throw error; }
+    if (readPendingStaffLogout() !== marker) return;
+    try { localStorage.removeItem(pendingStaffLogoutKey); }
+    catch { /* Storage may have been unavailable when marking the logout. */ }
+    pendingLogoutInMemory = undefined;
+  };
+  pendingLogoutRequest = (navigator.locks ? navigator.locks.request(pendingStaffLogoutKey, complete) : complete())
+    .finally(() => { pendingLogoutRequest = undefined; });
+  return pendingLogoutRequest;
 }
 
 export function signOutOffline(scope?: string) {

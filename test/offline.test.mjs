@@ -21,6 +21,7 @@ test('offline reads and check-ins persist within their staff scope and recover s
       clearOfflineReads, displayedAppointment, flushOfflineCheckInQueue, listQueuedCheckIns, offlineSession,
       queueOfflineCheckIn, readOfflineSnapshot, rememberStaffSession, saveOfflineSnapshot, sendCheckIn, staffScope,
       signedOutLocally, signOutOffline, resumeStaffSession,
+      completePendingStaffLogout, markPendingStaffLogout, pendingStaffLogout, pendingStaffLogoutKey,
     } = await vite.ssrLoadModule('/web/offline.ts');
     const user = { id: 'alex', tenant_id: 'tenant', location_id: 'clinic', permissions: ['clinical.read'] };
     const scope = staffScope(user);
@@ -79,6 +80,32 @@ test('offline reads and check-ins persist within their staff scope and recover s
         delete globalThis.localStorage;
         delete globalThis.sessionStorage;
       }
+    });
+
+    await t.test('pending staff logout is shared across tabs and clears only after the server session is gone', async sub => {
+      Object.defineProperty(globalThis, 'localStorage', { value: new MemoryStorage(), configurable: true });
+      let status = 503;
+      const fetch = sub.mock.method(globalThis, 'fetch', async (url, options) => {
+        assert.equal(url, '/api/v1/auth/logout');
+        assert.equal(options.method, 'POST');
+        return Response.json({}, { status });
+      });
+      try {
+        assert.equal(pendingStaffLogout(), false);
+        await completePendingStaffLogout();
+        markPendingStaffLogout();
+        assert.ok(localStorage.getItem(pendingStaffLogoutKey));
+        await assert.rejects(completePendingStaffLogout(), { status: 503 });
+        assert.equal(pendingStaffLogout(), true);
+        status = 200;
+        await Promise.all([completePendingStaffLogout(), completePendingStaffLogout()]);
+        assert.equal(pendingStaffLogout(), false);
+        assert.equal(fetch.mock.callCount(), 2);
+        markPendingStaffLogout();
+        status = 401;
+        await completePendingStaffLogout();
+        assert.equal(pendingStaffLogout(), false);
+      } finally { delete globalThis.localStorage; }
     });
 
     await t.test('passive permission refresh purges charts without extending offline access or clearing the schedule', () => {

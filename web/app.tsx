@@ -21,7 +21,8 @@ import { InpatientScreen } from './inpatient.js';
 import { LabQueueScreen } from './labs.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { Marketing } from './marketing.js';
-import { clearOfflineReads, displayedAppointment, offlineAccountKey, offlineLogoutKey, offlineSession, OfflineWorkspace, readOfflineSnapshot,
+import { clearOfflineReads, completePendingStaffLogout, displayedAppointment, markPendingStaffLogout, offlineAccountKey, offlineLogoutKey,
+  offlineSession, OfflineWorkspace, pendingStaffLogout, pendingStaffLogoutKey, readOfflineSnapshot,
   registerServiceWorker, rememberStaffSession, resumeStaffSession, saveOfflineSnapshot, signedOutLocally, signOutOffline,
   staffScope, useOfflineWorkspace, type StaffSession } from './offline.js';
 import { OpenCharts, PatientWorkspace } from './patient-context.js';
@@ -96,6 +97,7 @@ function App() {
   const [themeOverride, setThemeOverride] = useState<{ staffId: string; value: ThemePreference; saving: boolean }>();
   const [themeError, setThemeError] = useState('');
   const [signInMessage, setSignInMessage] = useState('');
+  const [logoutPending, setLogoutPending] = useState(pendingStaffLogout);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [clinicError, setClinicError] = useState('');
@@ -184,6 +186,29 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const reconcile = () => {
+      const pending = pendingStaffLogout();
+      setLogoutPending(pending);
+      if (!pending) return;
+      localSignOut.current = true;
+      signOutOffline();
+      window.dispatchEvent(new Event('ovc:session-expired'));
+      if (navigator.onLine) void completePendingStaffLogout().then(() => {
+        setLogoutPending(pendingStaffLogout());
+        setSignInMessage('');
+      }).catch(() => {});
+    };
+    const changed = (event: StorageEvent) => { if (event.key === pendingStaffLogoutKey) reconcile(); };
+    reconcile();
+    window.addEventListener('storage', changed);
+    window.addEventListener('online', reconcile);
+    return () => {
+      window.removeEventListener('storage', changed);
+      window.removeEventListener('online', reconcile);
+    };
+  }, []);
+
+  useEffect(() => {
     if (!scope) return;
     const signedOut = (event: StorageEvent) => {
       if (event.key === offlineLogoutKey(scope)) {
@@ -228,11 +253,11 @@ function App() {
   useEffect(() => {
     if (publicPage) return;
     if (page === 'token') { clearOfflineReads(); setUser(null); return; }
-    if (localSignOut.current) { setUser(null); return; }
+    if (localSignOut.current || pendingStaffLogout()) { setUser(null); return; }
     let current = true;
     const restore = () => {
       const cached = offlineSession();
-      if (!current) return;
+      if (!current || localSignOut.current || pendingStaffLogout()) return;
       setOffline(true);
       setUser(cached?.user ?? null);
       if (!cached) setSignInMessage('Reconnect to sign in. Offline reading needs an active staff session on this tab.');
@@ -240,7 +265,7 @@ function App() {
     const authenticate = () => {
       if (!navigator.onLine) { restore(); return; }
       api<StaffSession>('auth/me').then(session => {
-        if (!current || localSignOut.current) return;
+        if (!current || localSignOut.current || pendingStaffLogout()) return;
         rememberStaffSession(session); setUser(session.user); setOffline(false);
       }).catch(e => {
         if (!current) return;
@@ -257,7 +282,7 @@ function App() {
     let current = true;
     const refreshAuth = (passive: boolean) => api<StaffSession>('auth/me', 'GET', undefined, { passive })
       .then(session => {
-        if (!current || localSignOut.current) return;
+        if (!current || localSignOut.current || pendingStaffLogout()) return;
         const { user: me } = session;
         rememberStaffSession(session, passive);
         if (staffScope(me) !== scope) {
@@ -377,6 +402,8 @@ function App() {
     if (user && !confirmSignOut(user.id)) return;
     setError('');
     localSignOut.current = true;
+    markPendingStaffLogout();
+    setLogoutPending(true);
     if (user) clearUserDrafts(user.id);
     signOutOffline(scope || undefined);
     setUser(null);
@@ -386,12 +413,9 @@ function App() {
     setClinic(undefined);
     setAppointments(undefined);
     try {
-      await api('auth/logout', 'POST', {});
-    } catch (e) {
-      if (localSignOut.current && !(e instanceof ApiError && e.status === 401)) {
-        setSignInMessage('Signed out on this tab. The server did not confirm sign-out.');
-      }
-    }
+      await completePendingStaffLogout();
+      setLogoutPending(pendingStaffLogout());
+    } catch { /* Retried when the browser reconnects. */ }
   }
 
   if (isPortal) return <PortalScreen key={id === 'verify' ? detail : 'portal'}
@@ -406,6 +430,12 @@ function App() {
   }
 
   if (user === null) {
+    if (logoutPending) return <div className="login-shell">
+      <p role="status">Signed out on this device. Reconnect to finish signing out of the clinic server.</p>
+      <button className="btn" type="button" onClick={() => {
+        void completePendingStaffLogout().then(() => setLogoutPending(pendingStaffLogout())).catch(() => {});
+      }}>Retry server sign-out</button>
+    </div>;
     return <LoginScreen branding={branding} notice={signInMessage}
       onLogin={session => {
         localSignOut.current = false;
