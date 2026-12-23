@@ -4,6 +4,7 @@ import { depositMethods, type CatalogItem } from '../shared/billing.js';
 import { vitalsFields, type Vitals } from '../shared/clinical.js';
 import { api, can, errorText, formatDay, money, positiveMinor } from './api.js';
 import type { Admission, AuthUser, Clinic, InpatientFlowsheet, Kennel, TreatmentCategory, TreatmentOrder, TreatmentSlot } from './api.js';
+import { OwnerUpdateAction } from './communications.js';
 import { Alert, Dialog, Empty, formValues, Icon } from './ui.js';
 
 const admissionsPath = 'inpatient/admissions';
@@ -261,7 +262,9 @@ function Flowsheet({ clinic, user, id, revision, onChange }: {
     <a className="back-link" href="#inpatient">← Back to inpatient</a>
     <header className="page-head"><div><div className="eyebrow">INPATIENT CARE</div><h1>{sheet?.admission.patient ?? 'Inpatient'} · Flowsheet</h1>
       {sheet && <p>{sheet.admission.ward} · {sheet.admission.kennel_code} · {sheet.admission.attending_vet}</p>}</div>
-      {editable && <div className="inpatient-actions"><button type="button" className="btn" onClick={() => setDischarge(true)}>Discharge</button>
+      {editable && <div className="inpatient-actions">
+        <OwnerUpdateAction path={admissionsPath + '/' + id} patient={sheet.admission.patient} clinic={clinic} />
+        <button type="button" className="btn" onClick={() => setDischarge(true)}>Discharge</button>
         <button type="button" className="btn primary" onClick={() => setAdd(true)}><Icon name="plus" size={16} /> Add treatment order</button></div>}
     </header>
     <Alert error={error} />

@@ -5,6 +5,7 @@ import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, Auth
 import { AttendanceWorkspace } from './attendance.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
 import { categoryName } from './clinic-settings.js';
+import { IntakeAction, OwnerUpdateAction } from './communications.js';
 import { ReminderHistory } from './reminders.js';
 import { EmergencyTriage, TriageBoardSummary, Waitlist } from './schedule-operations.js';
 import { clinicDay, equipmentUsage, shiftDate, weekDates, type ScheduleView } from './schedule-calendar.js';
@@ -768,18 +769,22 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const rescheduleRequiresTech = rescheduleType?.requires_technician ?? reschedule?.requires_technician;
   const eligibleProviders = rescheduleRole === 'technician' ? clinic.technicians : clinic.doctors;
   const canCancelSeries = canStatus && !!a.series_id && (a.status === 'booked' || a.status === 'confirmed');
+  const canSendIntake = !primaryAction && canBook && !['cancelled', 'no_show'].includes(a.status);
+  const canSendUpdate = primaryAction && canStatus;
 
   const hasAnyAction = (a.has_visit && (canVisit || canVisitTasks)) || canEstimate
     || ((a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling)
     || (!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed'))
     || (!primaryAction && canBook && a.needs_scheduling_review)
-    || canCancelSeries
+    || canCancelSeries || canSendIntake || canSendUpdate
     || available.length > 0;
   return <>
     <div className="actions appointment-actions">
       {a.has_visit && canVisit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
       {a.has_visit && canVisitTasks && <a className="btn compact" href={'#tasks/' + a.id}>Staff tasks<span className="sr-only"> for {a.patient}</span></a>}
       {canEstimate && <a className="btn compact" href={'#estimate/' + a.id}>Estimate<span className="sr-only"> for {a.patient}</span></a>}
+      {canSendIntake && <IntakeAction appointmentId={a.id} patient={a.patient} clinic={clinic} />}
+      {canSendUpdate && <OwnerUpdateAction path={'appointments/' + a.id} patient={a.patient} clinic={clinic} disabled={isDisabled} />}
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
       {!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed') &&

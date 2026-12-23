@@ -142,6 +142,16 @@ For [labs and attachments](Labs-and-Attachments), the existing clinical permissi
 | `clinical.write` | Create lab orders, update their status, enter results, and log client follow-up after sign-off; upload or delete attachments | Admin, Veterinarian, Veterinary Technician |
 | `clinical.sign` and Admin or Veterinarian role | Sign off on a resulted lab order; granting the permission to another role does not allow sign-off | Admin, Veterinarian |
 
+## Accounts Receivable permissions
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| View aging and open invoices; download statement PDFs | Either `billing.read` or `reports.financial` | Admin, Practice Manager, DVM, Receptionist / CSR, Accounting / Read-Only |
+| Read the collections follow-up log | `billing.read` | Admin, Practice Manager, DVM, Receptionist / CSR, Accounting / Read-Only |
+| Email statements, change the collections flag, or log a follow-up | `billing.write` | Admin, Practice Manager, Receptionist / CSR |
+
+PDF statements do not require `reports.export`. See [Accounts Receivable](Accounts-Receivable) for the workflow.
+
 ## Reporting permissions
 
 **Daily overview** is available with either `appointments.read` or `reports.financial`. Appointment and on-site metrics require the former; revenue requires the latter. The overdue-task count requires `clinical.tasks` in addition to Daily overview access. The other tabs require `reports.financial`, `reports.operational`, or `reports.clinical`, respectively. To download or schedule an accessible report, staff also need `reports.export`. Billing or clinical record access alone does not grant report access.
@@ -153,4 +163,6 @@ For [labs and attachments](Labs-and-Attachments), the existing clinical permissi
 | Veterinary Technician; Receptionist / CSR; Kennel / Boarding Staff | Daily overview without revenue | No |
 | Accounting / Read-Only | Daily overview without appointment or on-site metrics; Financial | Yes |
 
-Staff-specific grants or denials can change these defaults. Staff with no report access do not see **Reports** in the sidebar and cannot open it from a direct link. See [Reports](Reports) for how to use each tab.
+QuickBooks Online and Xero CSV downloads require both `reports.financial` and `reports.export` (Admin, Practice Manager, and Accounting / Read-Only by default). Clinical & compliance shows aggregate controlled-drug metrics under `reports.clinical`; it does not grant access to the bottle log.
+
+Staff-specific grants or denials can change these defaults. **Reports** is visible to staff with access to any report or to Accounts Receivable; direct links still enforce the destination's permissions. See [Reports](Reports) for how to use each tab.

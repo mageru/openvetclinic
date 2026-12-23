@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **77 Done**, **56 Partial**, **32 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **80 Done**, **55 Partial**, **30 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -91,7 +91,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-9 | Species-specific dental chart | Done | Canine and feline Modified Triadan charts with tooth-level findings and procedures. |
 | MR-10 | Anesthesia and timed monitoring record | Done | Visit anesthesia record with phased drug dosing, recovery, and a chronological vitals log. |
 | MR-11 | Templated discharge instructions with delivery | Partial | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: patient-specific instructions from a clinic template, SMTP email and an optional expiring client link. No SMS or integration with a household portal. |
-| MR-12 | Patient/visit communication log | Partial | `server/scheduling.ts`, `web/reminders.tsx`: appointment reminder history, not a log of calls and other correspondence. |
+| MR-12 | Patient/visit communication log | Done | `server/communications.ts`, `server/chart.ts`, `web/communications.tsx`: log and filter calls, emails, SMS and in-person notes against patients and visits; recorded messages appear in the chart timeline. `test/communications-intake.test.mjs`. |
 | MR-13 | Internal notes and assigned tasks with due dates | Done | `server/clinical-tasks.ts`, `web/clinical-tools.tsx`: visit-linked internal task notes, active staff assignment, clinic-local due dates, completion and a staff queue. |
 | MR-14 | Clinician-reviewed AI note drafting | Missing | `web/visit.tsx` has manual note entry only. |
 | MR-15 | PDF and structured clinical record sharing | Partial | `server/clinical-export.ts`, `web/clinical-tools.tsx`: date-filtered PDF and structured JSON downloads for manual sharing. Direct transmission and attachment files are not included. |
@@ -104,7 +104,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | PS-2 | Inpatient admission, cage, estimate and deposit | Done | Inpatient admissions reserve a cage, assign ward and staff, and link an estimate revision and client deposit; discharge releases the cage. |
 | PS-3 | Hourly inpatient treatment flowsheet | Done | Clinic-local hourly orders, overdue alerts, and done/skipped entries with notes and vitals. |
 | PS-4 | Auto-charge completed treatments | Done | Done treatments with a catalog item capture one charge per slot for the visit invoice; skipped treatments are not billed. |
-| PS-5 | Owner SMS updates on patient status | Missing | `server/reminders.ts` sends lead-time appointment messages, not clinical status updates. |
+| PS-5 | Owner SMS updates on patient status | Done | `server/communications.ts`, `web/schedule.tsx`, `web/inpatient.tsx`: send opted-in owner SMS or email from the status board and inpatient flowsheet; suppress deceased patients and record delivery outcomes. `test/communications-intake.test.mjs`. |
 | PS-6 | Boarding reservations, occupancy and care | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added reservations, kennel blocks, check-in/out, intake fields and care logs; automated patient-size matching is not shown. |
 | PS-7 | Wall-mounted TV board view | Done | Dedicated TV mode shows clinic lanes and inpatient ward with overdue alerts. |
 | PS-8 | Safe pointer, touch and keyboard board moves | Done | `web/board-dnd.ts`, `web/schedule.tsx`, `server/scheduling.ts`, `test/board.test.mjs`: supported moves, acknowledgments, conflict handling and standard audited transition path. |
@@ -155,7 +155,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | CM-2 | Service recall escalation and postcard export | Partial | `server/recall-delivery.ts`, `server/run-reminders.ts`, `web/recalls.tsx`: staged email/SMS with consent checks, postcard CSV and delivery history. SMS history records provider acceptance, not delivery receipts; postcard CSV supplies contact details but no mailing address (now stored in client profiles but not exported). Covered in `test/vaccines-recalls.test.mjs`. |
 | CM-3 | Shared two-way SMS inbox | Missing | `server/reminder-providers.ts` only sends outbound SMS. |
 | CM-4 | Client self-service portal | Missing | `web/app.tsx` provides the staff workspace only. |
-| CM-5 | Pre-visit forms in the clinical record | Missing | No client forms or intake submission routes in `server/`. |
+| CM-5 | Pre-visit forms in the clinical record | Done | `server/intake-forms.ts`, `server/visits.ts`, `server/chart.ts`, `web/communications.tsx`: send or copy a signed, expiring new-client or history questionnaire link; attach the submission to the visit and chart. `test/communications-intake.test.mjs`. |
 | CM-6 | Post-visit surveys and review requests | Missing | `server/reminders.ts` only schedules pre-appointment reminders. |
 | CM-7 | Consent-aware segmented marketing | Missing | `server/registry.ts` records appointment opt-ins, not marketing choices or campaigns. |
 | CM-8 | Bereavement suppression and sympathy workflow | Done | `server/registry-actions.ts`, `test/registry-lifecycle.test.mjs`: marking a patient deceased suppresses queued reminders and recalls and cancels future booked/confirmed visits. Staff can log a card or email one with configured email delivery and client email consent. |

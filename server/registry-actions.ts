@@ -13,12 +13,14 @@ const clientLinks = [
   'registry.patient', 'boarding.reservation', 'inpatient.admission',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
+  'clinical.patient_communications', 'clinical.intake_form_requests',
 ];
 const patientLinks = [
   'scheduling.appointment', 'boarding.reservation', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
   'inpatient.admission', 'clinical.lab_order', 'clinical.lab_result', 'clinical.attachment',
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
   'registry.ownership_event', 'registry.sympathy_card',
+  'clinical.patient_communications', 'clinical.intake_form_requests',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
 ];
 type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string;
@@ -149,6 +151,8 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
         referring_vet=COALESCE(NULLIF(t.referring_vet,''),s.referring_vet)
         FROM registry.client s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`, [...ids, ...profile]);
       await db.query('UPDATE registry.household_member SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
+      await db.query("UPDATE clinical.intake_form_requests SET status='revoked' WHERE (tenant_id,client_id)=($1,$2) AND status='sent'",
+        ids.slice(0, 2));
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
