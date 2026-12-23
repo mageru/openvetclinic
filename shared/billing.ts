@@ -56,6 +56,7 @@ export interface EstimateLine {
 export interface Estimate {
   version: number; currency: string; expires_on: string; lines: EstimateLine[]; tax_exempt: boolean;
   status: 'draft' | 'approved' | 'declined' | 'expired';
+  superseded_by_transfer: boolean;
   signer: string | null; decided_at: string | null; selected_optional: string[] | null;
 }
 
