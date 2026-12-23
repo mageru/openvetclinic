@@ -119,12 +119,12 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | RX-3 | Portal refills and DVM approval queue | Missing | No client portal or prescription workflow in `web/app.tsx`. |
 | RX-4 | Controlled-substance witnessed log and reports | Missing | `database/001_foundation.sql` has general audits, not a controlled-drug ledger. |
 | RX-5 | Online pharmacy integrations | Missing | No pharmacy adapters in `server/`. |
-| IN-1 | Shared service/product catalog | Partial | `database/005_catalog_estimates.sql`, `server/billing.ts`: codes, categories, descriptions, units and retirement; no barcode, cost/markup or unit conversion. |
-| IN-2 | Per-location inventory and automatic decrement | Missing | `database/005_catalog_estimates.sql` stores catalog/prices, not stock balances or movements. |
-| IN-3 | Lots, expiry and recall traceability | Missing | No stock lot or vaccination administration tables in `database/`. |
+| IN-1 | Shared service/product catalog | Done | `server/billing.ts`, `web/billing.tsx`: stable codes, barcodes, purchase-to-dispense conversion, cost-plus standard price fallback, dated fees and retirement. |
+| IN-2 | Per-location inventory and automatic decrement | Done | `database/024_inventory.sql`, `server/inventory.ts`: location balances from immutable movements; tracked products decrement on completed work or vaccine administration, not again at checkout. |
+| IN-3 | Lots, expiry and recall traceability | Done | `web/inventory.tsx`, `server/vaccines.ts`: lot receipts, expired and 30-day expiry alerts, earliest-expiry picking, and actual stock lot recorded on vaccination. |
 | IN-4 | Reordering, purchasing and vendors | Missing | No purchase or receiving module in `server/`. |
-| IN-5 | Stock counts, adjustments and transfers | Missing | No inventory movement/count model in `database/`. |
-| IN-6 | Expandable bundles and kits | Partial | `server/billing.ts` has a bundle catalog kind, but no components or line expansion. |
+| IN-5 | Stock counts, adjustments and transfers | Done | `server/inventory.ts`, `web/inventory.tsx`: count reconciliation, reasoned adjustments and paired transfers between configured stock locations; multi-location staff/scheduling remains deferred. |
+| IN-6 | Expandable bundles and kits | Done | `server/billing.ts`, `server/visits.ts`: flat kits with component price and quantity snapshots in estimates and charges; component lines on posted invoices. |
 
 ### 4.8 Billing and payments
 
@@ -180,7 +180,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | RP-2 | Financial reports and AR aging | Done | `server/report-metrics.ts` reports net invoiced revenue by day, category and provider, average transaction value, discounts, payments by method and current AR aging. |
 | RP-3 | Appointment, client and patient operational metrics | Done | `server/report-metrics.ts` reports provider utilization, booking lead time, no-show rates, new versus returning clients and patients seen in the last 18 months. |
 | RP-4 | Clinical and compliance reporting | Partial | `server/report-metrics.ts` reports reminder responses and records unsigned for more than 24 hours. Controlled-drug totals and vaccine compliance are “Not yet tracked” pending RX-4 and structured vaccine due dates. |
-| RP-5 | Stock value, turnover, expiry and shrinkage | Missing | No stock records or reports in `database/`. |
+| RP-5 | Stock value, turnover, expiry and shrinkage | Done | `server/inventory.ts`, `web/inventory.tsx`: date and location filters, closing value at current catalog cost, turnover, expiring balances and reasoned count/adjustment shrinkage. |
 | RP-6 | CSV export and scheduled reports | Done | `server/reports.ts` provides permission-gated CSV export for each report. `server/report-worker.ts` emails scheduled CSVs to eligible staff accounts; patient-level clinical details stay in the workspace. |
 
 ### 4.12 Administration and multi-location
