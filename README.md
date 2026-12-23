@@ -166,6 +166,16 @@ For email delivery, configure `REMINDER_SMTP_URL`, `REMINDER_EMAIL_FROM`, and `P
 
 Staff can review requests from **Refill queue**. Refill approval uses the existing clinical signing permission and does not dispense medication. To approve an appointment request, create the booking in **Schedule**, then select it in **Portal appointment requests**.
 
+## Online booking and video visits
+
+Select **Book an appointment online** on the sign-in page. Guests can book for up to 10 pets after verifying their email or mobile number. Signed-in portal clients can choose from their pets. Only the verified guest contact is saved. A required deposit is shown and recorded on the appointment; the app does not take payment during booking.
+
+In **Clinic settings → Appointment Types**, enable online booking for a visit type and set its providers, minimum notice, booking window, new-client policy, and deposit. Publish clinic hours and staff shifts before opening booking. Clients only see times that fit clinic hours, closures, working shifts, and required rooms, equipment, and assisting staff.
+
+Guest codes use the existing SMTP or Twilio settings below. Without a provider, codes are shown only in the loopback demo (never in production). Set the same randomly generated `ONLINE_BOOKING_CODE_SECRET` on all API instances in a deployed clinic so pending codes survive restarts and can be verified by any instance.
+
+Video visit types generate a link under `TELEMEDICINE_VIDEO_BASE_URL` (HTTPS, defaults to the public Jitsi Meet service for demos). For real consultations, configure a clinic-approved video service that supports room URLs or enter the clinic's approved HTTPS meeting link when booking or rescheduling. OpenVetClinic does not host the call or control the video provider's access, moderation, or privacy settings.
+
 ## Appointment reminders
 
 Appointment messaging consent is off by default and is separate from marketing consent and the general contact preference. In **Clients & pets**, edit a client and enable email and/or SMS only after they opt in. SMS requires a primary phone number in international format such as `+13125550100`. The default reminder is 24 clinic-local hours before the visit; an appointment booked inside its lead time is queued immediately. The schedule's **Messages** button shows delivery attempts and suppression reasons for each appointment.

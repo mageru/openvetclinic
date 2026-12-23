@@ -1,3 +1,26 @@
+.online-booking { width: min(100% - 2rem, 48rem); margin: 1rem auto 3rem; }
+.booking-header, .booking-header nav { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .75rem; }
+.booking-header { padding: 1rem; }
+.booking-header strong, .booking-header small { display: block; }
+.booking-heading { margin: 1.75rem 0 1.25rem; }
+.booking-heading h1 { margin: .35rem 0; }
+.booking-form { display: grid; gap: 1rem; }
+.booking-step { min-width: 0; padding: 1rem; display: grid; gap: .75rem; }
+.booking-step legend { font-weight: 700; font-size: 1.1rem; padding: 0 .35rem; }
+.booking-step p, .booking-step h2, .booking-summary, .booking-summary dd { margin: 0; }
+.booking-step .btn, .booking-step > .badge { justify-self: start; }
+.booking-fields, .booking-summary { display: grid; gap: .75rem; }
+.booking-fields > label { min-width: 0; }
+.booking-step input:not([type=checkbox]), .booking-step select, .booking-step textarea { min-width: 0; width: 100%; }
+.booking-slots { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.5rem, 1fr)); gap: .5rem; }
+.booking-slots .btn { justify-self: stretch; }
+.online-booking .btn { min-height: 44px; }
+.booking-summary { overflow-wrap: anywhere; }
+.booking-summary dt { font-weight: 700; }
+@media (min-width: 36rem) {
+  .booking-fields, .booking-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .booking-step { padding: 1.25rem; }
+}
 :root {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #192b23;

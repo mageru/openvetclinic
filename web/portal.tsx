@@ -92,6 +92,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
         {demoUrl && <a className="btn" href={demoUrl}>Open demo sign-in link</a>}
       </form>}
       <a className="btn link-btn" href="#overview">Staff workspace</a>
+      <a className="btn link-btn" href="#book">Book a visit online</a>
     </section>
   </main>;
 
@@ -102,7 +103,8 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
   return <main className="portal-workspace">
     <header className="panel portal-header">
       <div className="login-brand"><img className="login-logo" src={logo} alt="" /><div><h1>{title}</h1><small>CLIENT PORTAL</small></div></div>
-      <button className="btn" disabled={busy} onClick={() => void signOut()}>Sign out</button>
+      <div className="actions"><a className="btn primary" href="#book">Book a visit online</a>
+        <button className="btn" disabled={busy} onClick={() => void signOut()}>Sign out</button></div>
     </header>
     <div className="portal-welcome"><h2>Welcome, {data.session.display_name}</h2><p>{data.client.name} household · {brand?.location_name}</p></div>
     <nav className="portal-tabs" aria-label="Client portal">
@@ -126,8 +128,10 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       <h2>Upcoming appointments</h2>
       {!data.appointments.length && <p className="muted">No upcoming appointments.</p>}
       <div className="portal-grid">{data.appointments.map(row => <article className="panel portal-card" key={row.id}>
-        <h3>{row.patient} · {row.appointment_type}</h3>
+        <h3>{row.patients?.map(pet => pet.name).join(', ') || row.patient} · {row.appointment_type}</h3>
         <p>{instant(row.starts_at)} · {labels[row.status]}</p><p>{row.reason}</p>
+        {(row.is_telemedicine || row.video_link) && <p><span className="badge">Video visit</span></p>}
+        {row.video_link && <a className="btn" href={row.video_link} target="_blank" rel="noreferrer">Join video visit</a>}
       </article>)}</div>
       <form className="panel portal-card" onSubmit={requestAppointment}>
         <h2>Request an appointment</h2>

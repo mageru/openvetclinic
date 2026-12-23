@@ -36,6 +36,7 @@ import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
 import { WellnessPlansScreen } from './wellness.js';
 import { PortalScreen } from './portal.js';
+import { OnlineBooking } from './online-booking.js';
 import { RefillQueueScreen } from './refills.js';
 import './style.css';
 
@@ -72,6 +73,7 @@ const route = () => (location.hash.slice(1) || 'overview').split('/', 3);
 function App() {
   const [[page, id, detail], setRoute] = useState(route);
   const isPortal = page === 'portal';
+  const publicPage = isPortal || page === 'book';
   const [branding, setBranding] = useState<ClinicBranding>();
   const [user, setUser] = useState<AuthUser | null>();
   const [clinic, setClinic] = useState<Clinic>();
@@ -103,7 +105,7 @@ function App() {
   const needsClinicSettings = !!user && (can(user, 'appointments.read') || can(user, 'schedules.read') || can(user, 'branding.manage')) &&
     (['schedule', 'overview'].includes(page) || Boolean(booking));
   const canReadBoard = user && can(user, 'appointments.read');
-  const workspaceReady = !!user && page !== 'token' && !isPortal;
+  const workspaceReady = !!user && page !== 'token' && !publicPage;
   const ownTheme = user && themeOverride?.staffId === user.id ? themeOverride : undefined;
   const theme = workspaceReady ? ownTheme?.value ?? user?.themePreference ?? 'light' : 'light';
 
@@ -176,14 +178,14 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (isPortal) return;
+    if (publicPage) return;
     if (page === 'token') { setUser(null); return; }
     let current = true;
     api<{ user: AuthUser }>('auth/me').then(({ user: me }) => {
       if (current) setUser(me);
     }).catch(() => { if (current) setUser(null); });
     return () => { current = false; };
-  }, [isPortal, page === 'token']);
+  }, [publicPage, page === 'token']);
 
   useEffect(() => {
     if (!workspaceReady || !user) return;
@@ -241,7 +243,7 @@ function App() {
   }, [page, user?.id]);
 
   useEffect(() => {
-    if (!user || isPortal) { setClinic(undefined); setAppointments(undefined); return; }
+    if (!user || publicPage) { setClinic(undefined); setAppointments(undefined); return; }
     let current = true;
     api<Clinic>('clinic', 'GET', undefined, { passive: true }).then(info => {
       if (current) { setClinic(info); setClinicError(''); }
@@ -251,17 +253,17 @@ function App() {
       setClinicError(errorText(e));
     });
     return () => { current = false; };
-  }, [user, isPortal, revision]);
+  }, [user, publicPage, revision]);
 
   useEffect(() => {
     if (!user) { setClinicSettings(undefined); setSettingsError(''); return; }
-    if (!needsClinicSettings || isPortal) return;
+    if (!needsClinicSettings || publicPage) return;
     let current = true;
     clinicSettingsApi.get(true).then(data => {
       if (current) { setClinicSettings(data); setSettingsError(''); }
     }).catch(e => { if (current) setSettingsError(errorText(e)); });
     return () => { current = false; };
-  }, [user?.id, needsClinicSettings, page, isPortal, revision]);
+  }, [user?.id, needsClinicSettings, page, publicPage, revision]);
 
   useEffect(() => {
     if (!appointmentPath) return;
@@ -298,6 +300,7 @@ function App() {
 
   if (isPortal) return <PortalScreen key={id === 'verify' ? detail : 'portal'}
     token={id === 'verify' ? detail : undefined} branding={branding} />;
+  if (page === 'book') return <OnlineBooking />;
 
   if (page === 'token') return <TokenScreen key={id} token={id ?? ''} branding={branding}
     onCompleted={() => { setUser(null); setSignInMessage('Password saved. Sign in with your new password.'); location.hash = 'overview'; }} />;

@@ -1,0 +1,205 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+const addDays = (day, days) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
+
+test('staff, guest and portal booking with multiple pets and video visits', { timeout: 45000 }, async t => {
+  const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
+  const admin = new pg.Client({ connectionString: url.href });
+  const database = 'ovc_booking_' + randomUUID().replaceAll('-', '');
+  let db, server;
+  await admin.connect();
+  try {
+    await admin.query('CREATE DATABASE ' + database);
+    url.pathname = '/' + database;
+    const port = String(Number(process.env.TEST_PORT ?? 3001) + 69);
+    const origin = 'http://127.0.0.1:' + port;
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1', NODE_ENV: 'test',
+      PORTAL_DEV_LINKS: 'true', REMINDER_SMTP_URL: '', REMINDER_EMAIL_FROM: '', TELEMEDICINE_VIDEO_BASE_URL: 'https://video.example.test/',
+      TWILIO_ACCOUNT_SID: '', TWILIO_AUTH_TOKEN: '', TWILIO_FROM_NUMBER: '' };
+    execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+    db = new pg.Client({ connectionString: url.href });
+    await db.connect();
+    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let logs = '';
+    server.stdout.on('data', chunk => { logs += chunk; });
+    server.stderr.on('data', chunk => { logs += chunk; });
+    for (let i = 0; !logs.includes('Nest application successfully started') && i < 300 && server.exitCode === null; i++) await delay(50);
+    assert.match(logs, /Nest application successfully started/);
+
+    function request(path, { method = 'GET', cookie = '', body, headers } = {}) {
+      return fetch(origin + '/api/v1/' + path, { method, headers: { cookie, ...headers,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body) });
+    }
+    async function call(path, status, options) {
+      const response = await request(path, options);
+      const data = await response.json();
+      assert.equal(response.status, status, path + ': ' + JSON.stringify(data) + (response.status >= 500 ? '\n' + logs.slice(-4000) : ''));
+      return data;
+    }
+    const login = await request('auth/login', { method: 'POST', body: { email: 'manager@willowcreek.vet', password: 'demo1234' } });
+    assert.equal(login.status, 200);
+    await login.json();
+    const staffCookie = login.headers.get('set-cookie').split(';')[0];
+    const staff = (path, status = 200, body, method = body ? 'POST' : 'GET') => call(path, status, { method, cookie: staffCookie, body });
+    const clinic = await staff('clinic');
+    const [doctor, otherDoctor] = clinic.doctors;
+    const technician = clinic.technicians[0];
+    const [staffDay, onlineDay, nextDay] = [2, 3, 4].map(days => addDays(clinic.today, days));
+    const clients = await staff('clients?q=olivia%40example.test');
+    const household = clients.find(client => client.email === 'olivia@example.test');
+    assert.ok(household);
+    const pet = async (client, name, deceased = false) => staff('clients/' + client + '/patients', 201, { name, species: 'Dog', deceased });
+    const primary = await pet(household.id, 'Atlas');
+    const additional = await pet(household.id, 'Birch');
+    const sameHouse = await pet(household.id, 'Clover');
+    const deceased = await pet(household.id, 'Dove', true);
+    const outsider = await staff('clients', 201, { name: 'Different household' });
+    const outsidePet = await pet(outsider.id, 'Elm');
+    const input = { patient_id: primary.id, provider_id: doctor.id, type_id: 'telemedicine',
+      date: staffDay, time: '10:00', reason: 'Skin check' };
+    const book = (body, status = 201, cookie) => call('online-booking/book', status, { method: 'POST', body, cookie });
+    const requestCode = (contact, channel = 'email', status = 200, headers) => call('online-booking/request-code', status, {
+      method: 'POST', body: { channel, contact }, headers,
+    });
+    async function slots(type, day, provider, status = 200) {
+      return call('online-booking/slots?' + new URLSearchParams({ type_id: type, date: day, ...(provider ? { provider_id: provider } : {}) }), status);
+    }
+
+    await t.test('staff and recurring bookings validate every pet and accept only HTTPS video links', async () => {
+      await staff('appointments', 400, { ...input, additional_patient_ids: [outsidePet.id] });
+      await staff('appointments', 409, { ...input, additional_patient_ids: [deceased.id] });
+      await staff('appointments', 400, { ...input, video_link: 'http://video.example.test/a' });
+      const visit = await staff('appointments', 201, { ...input, additional_patient_ids: [additional.id, additional.id] });
+      assert.deepEqual(visit.patients.map(pet => pet.name), ['Atlas', 'Birch']);
+      assert.equal(visit.video_link, 'https://video.example.test/OpenVetClinic-' + visit.id);
+      assert.equal(visit.booked_online, false);
+      await staff('appointments', 409, { ...input, patient_id: sameHouse.id, provider_id: otherDoctor.id, additional_patient_ids: [additional.id] });
+      const revised = await staff('appointments/' + visit.id, 200, {
+        date: staffDay, time: '10:30', version: visit.version, additional_patient_ids: [], video_link: 'https://video.example.test/custom',
+      }, 'PATCH');
+      assert.deepEqual(revised.patients.map(pet => pet.id), [primary.id]);
+      assert.equal(revised.video_link, 'https://video.example.test/custom');
+      const detail = await staff('appointments/' + visit.id);
+      assert.deepEqual(detail.patients.map(pet => pet.id), [primary.id]);
+      assert.equal(detail.is_telemedicine, true);
+      const series = await staff('appointments/series', 201, {
+        ...input, type_id: 'wellness', time: '15:00', additional_patient_ids: [additional.id], frequency: 'daily', occurrences: 2,
+      });
+      assert.equal(series.appointments.length, 2);
+      for (const occurrence of series.appointments) {
+        assert.deepEqual(occurrence.patients.map(pet => pet.id), [primary.id, additional.id]);
+        assert.equal(occurrence.video_link, null);
+      }
+    });
+
+    const room = await staff('clinic-settings/resources', 201, { kind: 'room', category: 'booking-test', name: 'Booking test room' });
+    const chair = await staff('clinic-settings/resources', 201, { kind: 'equipment', category: 'booking-test', name: 'Booking test equipment' });
+    const type = await staff('clinic-settings/appointment-types', 201, {
+      id: 'online-test', name: 'Online test visit', duration_minutes: 30, requires_technician: true,
+      online_bookable: true, online_allow_new_clients: false, online_max_days_ahead: 4, online_lead_time_hours: 0,
+      online_provider_ids: [doctor.id], online_deposit_cents: 2500, required_room_category: room.category, required_equipment_ids: [chair.id],
+    });
+    const draft = { type_id: type.id, date: onlineDay, time: '13:00', reason: 'A checkup', client_name: 'Booking guest',
+      email: 'online-guest@example.test', pets: [{ name: 'Juniper', species: 'Dog' }, { name: 'Spruce', species: 'Cat' }] };
+
+    await t.test('slots enforce online rules, clinic hours, closures, roster and resources', async () => {
+      const config = await call('online-booking/config', 200);
+      assert.equal(config.today, clinic.today);
+      assert.ok(config.types.find(type => type.id === 'telemedicine').is_telemedicine);
+      assert.ok(!config.types.some(type => type.id === 'sick'));
+      assert.deepEqual(config.types.find(item => item.id === type.id).providers.map(item => item.id), [doctor.id]);
+      await slots('sick', onlineDay, undefined, 404);
+      await slots(type.id, onlineDay, otherDoctor.id, 400);
+      assert.deepEqual((await slots(type.id, addDays(clinic.today, 5))).slots, []);
+      assert.deepEqual((await slots(type.id, addDays(clinic.today, -1))).slots, []);
+      await staff('clinic-settings/appointment-types/' + type.id, 200, { online_lead_time_hours: 168 }, 'PATCH');
+      assert.deepEqual((await slots(type.id, onlineDay)).slots, []);
+      await staff('clinic-settings/appointment-types/' + type.id, 200, { online_lead_time_hours: 0 }, 'PATCH');
+      await staff('clinic-settings/closures', 201, { closure_date: onlineDay, all_day: false,
+        start_time: '11:00', end_time: '11:45', reason: 'Private meeting' });
+      await staff('clinic-settings/closures', 201, { closure_date: nextDay, reason: 'Clinic closed' });
+      await staff('staff-shifts', 201, { staff_id: technician.id, shift_date: onlineDay, start_time: '12:00', end_time: '12:30', kind: 'break' });
+      await staff('appointments', 201, { ...input, type_id: 'wellness', patient_id: outsidePet.id,
+        provider_id: otherDoctor.id, date: onlineDay, time: '09:00', room_id: room.id });
+      await staff('appointments', 201, { ...input, type_id: 'wellness', patient_id: outsidePet.id,
+        provider_id: otherDoctor.id, date: onlineDay, time: '10:00', equipment_ids: [chair.id] });
+      await staff('appointments', 201, { ...input, type_id: 'wellness', patient_id: outsidePet.id, date: onlineDay, time: '14:00' });
+      const times = (await slots(type.id, onlineDay)).slots.map(slot => slot.time);
+      for (const time of ['07:45', '09:00', '10:00', '10:45', '11:30', '12:00', '14:00', '17:45']) assert.ok(!times.includes(time), time);
+      assert.ok(times.includes('13:00'));
+      assert.deepEqual((await slots(type.id, nextDay)).slots, []);
+      assert.equal((await slots(type.id, onlineDay)).slots.some(slot => slot.time === '18:00'), false);
+    });
+
+    await t.test('guest code is hashed, contact-bound, expires, and cannot be reused', async () => {
+      await requestCode('other@example.test', 'email', 503, { 'x-forwarded-for': '192.0.2.1' });
+      const verification = await requestCode(draft.email);
+      assert.match(verification.dev_code, /^\d{6}$/);
+      const wrongCode = verification.dev_code === '123456' ? '654321' : '123456';
+      const data = { ...draft, verification_id: verification.verification_id, code: verification.dev_code };
+      await book({ ...data, code: wrongCode }, 401);
+      await book({ ...data, email: 'wrong@example.test' }, 401);
+      const stored = (await db.query('SELECT code_hash,attempts FROM portal.booking_verification WHERE id=$1', [verification.verification_id])).rows[0];
+      assert.match(stored.code_hash, /^[0-9a-f]{64}$/);
+      assert.equal(stored.attempts, 2);
+      await book(data, 403);
+      await staff('clinic-settings/appointment-types/' + type.id, 200, { online_allow_new_clients: true }, 'PATCH');
+      await book({ ...data, time: '09:00' }, 409);
+      const result = await book(data);
+      assert.deepEqual(result.patients.map(pet => pet.name), ['Juniper', 'Spruce']);
+      assert.equal(result.room, room.name);
+      assert.equal(result.provider.id, doctor.id);
+      assert.equal(result.booked_online, true);
+      assert.equal(result.deposit_required_cents, 2500);
+      assert.equal((await staff('appointments/' + result.id)).booked_online, true);
+      await book({ ...data, time: '13:30' }, 401);
+
+      const sms = await requestCode('+1 (312) 555-0199', 'sms');
+      const videoDraft = { ...draft, type_id: 'telemedicine', email: undefined, phone: '+13125550199',
+        time: '16:00', verification_id: sms.verification_id, code: sms.dev_code };
+      const racers = await Promise.all([videoDraft, { ...videoDraft, email: undefined }].map(body =>
+        request('online-booking/book', { method: 'POST', body })));
+      assert.deepEqual(racers.map(response => response.status).sort(), [201, 401]);
+      const video = await racers.find(response => response.status === 201).json();
+      assert.equal(video.video_link, 'https://video.example.test/OpenVetClinic-' + video.id);
+      assert.deepEqual(video.patients.map(pet => pet.name), ['Juniper', 'Spruce']);
+
+      const expired = await requestCode('expires@example.test');
+      await db.query("UPDATE portal.booking_verification SET expires_at=now()-interval '1 minute' WHERE id=$1", [expired.verification_id]);
+      await book({ ...data, email: 'expires@example.test', verification_id: expired.verification_id, code: expired.dev_code }, 401);
+      for (let i = 0; i < 3; i++) await requestCode(draft.email);
+      await requestCode(draft.email, 'email', 429);
+    });
+
+    await t.test('portal session books only its pets and shows the same pets and video link', async () => {
+      const { dev_token } = await call('portal/magic-link', 200, { method: 'POST', body: { email: household.email } });
+      const signin = await request('portal/verify', { method: 'POST', body: { token: dev_token } });
+      assert.equal(signin.status, 200);
+      await signin.json();
+      const cookies = signin.headers.getSetCookie();
+      const bookingCookie = cookies.find(line => line.includes('Path=/api/v1/online-booking')).split(';')[0];
+      const portalCookie = cookies.find(line => line.includes('Path=/api/v1/portal')).split(';')[0];
+      const args = { type_id: 'telemedicine', date: onlineDay, time: '11:45', reason: 'Video follow-up', patient_ids: [primary.id, additional.id] };
+      await book(args, 401);
+      await book({ ...args, patient_ids: [primary.id, outsidePet.id] }, 400, bookingCookie);
+      const video = await book(args, 201, bookingCookie);
+      const summary = await call('portal/summary', 200, { cookie: portalCookie });
+      const upcoming = summary.appointments.find(appointment => appointment.id === video.id);
+      assert.equal(upcoming.video_link, video.video_link);
+      assert.equal(upcoming.is_telemedicine, true);
+      assert.deepEqual(upcoming.patients.map(pet => pet.id), [primary.id, additional.id]);
+    });
+  } finally {
+    if (db) await db.end();
+    if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
+    await admin.query('DROP DATABASE IF EXISTS ' + database + ' WITH (FORCE)');
+    await admin.end();
+  }
+});

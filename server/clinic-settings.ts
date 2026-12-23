@@ -35,11 +35,21 @@ const resourceCreate = resourceFields.extend({
   notes: resourceFields.shape.notes.default(''),
 });
 const typeId = required(40);
+const onlineTypeFields = {
+  is_telemedicine: z.boolean(),
+  online_bookable: z.boolean(),
+  online_allow_new_clients: z.boolean(),
+  online_lead_time_hours: z.number().int().min(0).max(168),
+  online_max_days_ahead: z.number().int().min(1).max(180),
+  online_deposit_cents: z.number().int().min(0).max(2147483647),
+  online_provider_ids: z.array(id).max(100),
+};
 const appointmentTypeFields = z.object({
   name: required(100), duration_minutes: duration, provider_role: z.enum(['veterinarian', 'technician']),
   requires_technician: z.boolean(), color: z.string().regex(/^#[0-9a-f]{6}$/i),
   is_procedure: z.boolean(), required_room_category: required(60).nullable(),
   required_equipment_ids: z.array(id).max(100), active: z.boolean(),
+  ...onlineTypeFields,
 });
 const appointmentTypeCreate = appointmentTypeFields.extend({
   id: typeId,
@@ -50,11 +60,28 @@ const appointmentTypeCreate = appointmentTypeFields.extend({
   required_room_category: appointmentTypeFields.shape.required_room_category.default(null),
   required_equipment_ids: appointmentTypeFields.shape.required_equipment_ids.default([]),
   active: appointmentTypeFields.shape.active.default(true),
+  is_telemedicine: onlineTypeFields.is_telemedicine.default(false),
+  online_bookable: onlineTypeFields.online_bookable.default(false),
+  online_allow_new_clients: onlineTypeFields.online_allow_new_clients.default(true),
+  online_lead_time_hours: onlineTypeFields.online_lead_time_hours.default(2),
+  online_max_days_ahead: onlineTypeFields.online_max_days_ahead.default(30),
+  online_deposit_cents: onlineTypeFields.online_deposit_cents.default(0),
+  online_provider_ids: onlineTypeFields.online_provider_ids.default([]),
 });
 type AppointmentType = z.output<typeof appointmentTypeCreate>;
 type Resource = z.output<typeof resourceFields>;
 const clinicTypes = `SELECT t.id,t.name,t.duration_minutes,t.provider_role,t.requires_technician,t.color,t.is_procedure,
-  t.required_room_category,t.active,${requiredEquipment} FROM scheduling.appointment_type t WHERE t.tenant_id=$1`;
+  t.required_room_category,t.active,${requiredEquipment},t.is_telemedicine,t.online_bookable,t.online_allow_new_clients,
+  t.online_lead_time_hours,t.online_max_days_ahead,t.online_deposit_cents,
+  ARRAY(SELECT provider_id FROM scheduling.appointment_type_provider
+    WHERE (tenant_id,location_id,type_id)=(t.tenant_id,$2,t.id) ORDER BY provider_id) AS online_provider_ids
+  FROM scheduling.appointment_type t WHERE t.tenant_id=$1`;
+const typeValues = (type: AppointmentType) => [
+  tenant, type.id, type.name, type.duration_minutes, type.provider_role, type.requires_technician,
+  type.color, type.is_procedure, type.required_room_category, type.active, type.is_telemedicine,
+  type.online_bookable, type.online_allow_new_clients, type.online_lead_time_hours,
+  type.online_max_days_ahead, type.online_deposit_cents,
+];
 const hoursQuery = `SELECT weekday,is_closed,to_char(open_time,'HH24:MI') AS open_time,to_char(close_time,'HH24:MI') AS close_time
   FROM scheduling.clinic_hours WHERE (tenant_id,location_id)=($1,$2) ORDER BY weekday`;
 const closureFields = `id,closure_date::text,all_day,to_char(start_time,'HH24:MI') AS start_time,
@@ -81,6 +108,20 @@ async function saveTypeEquipment(db: PoolClient, type: AppointmentType, validate
     SELECT $1,$2,$3,resource_id FROM unnest($4::uuid[]) resource_id ON CONFLICT DO NOTHING`, [...scope, type.id, ids]);
 }
 
+async function saveTypeProviders(db: PoolClient, type: AppointmentType) {
+  const ids = [...new Set(type.online_provider_ids.map(value => value.toLowerCase()))];
+  if (ids.length) {
+    const { rowCount } = await db.query(`SELECT id FROM identity.staff
+      WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND role=$4 AND active`,
+    [...scope, ids, type.provider_role]);
+    if (rowCount !== ids.length) throw new BadRequestException('Select active online providers with the required role.');
+  }
+  await db.query(`DELETE FROM scheduling.appointment_type_provider
+    WHERE (tenant_id,location_id,type_id)=($1,$2,$3)`, [...scope, type.id]);
+  await db.query(`INSERT INTO scheduling.appointment_type_provider (tenant_id,location_id,type_id,provider_id)
+    SELECT $1,$2,$3,provider_id FROM unnest($4::uuid[]) provider_id`, [...scope, type.id, ids]);
+}
+
 @Controller('clinic-settings')
 export class ClinicSettingsController {
   @RequireAnyPermission('appointments.read', 'schedules.read', 'branding.manage')
@@ -94,7 +135,9 @@ export class ClinicSettingsController {
       const { rows: resources } = await db.query(`SELECT ${resourceColumns} FROM scheduling.resource
         WHERE (tenant_id,location_id)=($1,$2) ORDER BY kind,name,id`, scope);
       const { rows: appointment_types } = await db.query(clinicTypes + ' ORDER BY t.name,t.id', scope);
-      return { hours, closures, resources, appointment_types };
+      const { rows: online_staff } = await db.query(`SELECT id,name,role,active FROM identity.staff
+        WHERE (tenant_id,location_id)=($1,$2) AND role IN ('veterinarian','technician') ORDER BY name,id`, scope);
+      return { hours, closures, resources, appointment_types, online_staff };
     });
   }
 
@@ -207,11 +250,11 @@ export class ClinicSettingsController {
     return transaction(async db => {
       await lockClinicSettings(db, true);
       await db.query(`INSERT INTO scheduling.appointment_type
-        (tenant_id,id,name,duration_minutes,provider_role,requires_technician,color,is_procedure,required_room_category,active)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [tenant, input.id, input.name, input.duration_minutes, input.provider_role, input.requires_technician,
-        input.color, input.is_procedure, input.required_room_category, input.active]);
+        (tenant_id,id,name,duration_minutes,provider_role,requires_technician,color,is_procedure,required_room_category,active,
+          is_telemedicine,online_bookable,online_allow_new_clients,online_lead_time_hours,online_max_days_ahead,online_deposit_cents)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`, typeValues(input));
       await saveTypeEquipment(db, input, true);
+      await saveTypeProviders(db, input);
       await audit(db, user.id, 'clinic.appointment_type.created', location, {
         subjectType: 'location', metadata: { appointment_type_id: input.id },
       });
@@ -229,11 +272,13 @@ export class ClinicSettingsController {
       const { rows: [current] } = await db.query<AppointmentType>(clinicTypes + ' AND t.id=$3', [...scope, appointmentTypeId]);
       const next = { ...found(current, 'Appointment type'), ...input };
       await db.query(`UPDATE scheduling.appointment_type SET
-        name=$3,duration_minutes=$4,provider_role=$5,requires_technician=$6,color=$7,is_procedure=$8,required_room_category=$9,active=$10
-        WHERE (tenant_id,id)=($1,$2)`,
-      [tenant, appointmentTypeId, next.name, next.duration_minutes, next.provider_role, next.requires_technician,
-        next.color, next.is_procedure, next.required_room_category, next.active]);
+        name=$3,duration_minutes=$4,provider_role=$5,requires_technician=$6,color=$7,is_procedure=$8,required_room_category=$9,active=$10,
+        is_telemedicine=$11,online_bookable=$12,online_allow_new_clients=$13,online_lead_time_hours=$14,
+        online_max_days_ahead=$15,online_deposit_cents=$16 WHERE (tenant_id,id)=($1,$2)`, typeValues(next));
       if (input.required_equipment_ids !== undefined) await saveTypeEquipment(db, next, true);
+      if (input.online_provider_ids !== undefined || input.provider_role !== undefined && input.provider_role !== current.provider_role) {
+        await saveTypeProviders(db, next);
+      }
       await audit(db, user.id, 'clinic.appointment_type.updated', location, {
         subjectType: 'location', metadata: { appointment_type_id: appointmentTypeId },
       });

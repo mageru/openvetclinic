@@ -83,13 +83,21 @@ export async function applyBereavement(db: PoolClient, actor: string, patientId:
     RETURNING id,location_id,version`, [tenant, patientId]);
   await suppressAppointmentJobs(db, 'patient_id', patientId, deceasedReason);
   await suppressPatientRecalls(db, patientId);
+  const removed = await db.query(`WITH detached AS (
+    DELETE FROM scheduling.appointment_patient ap USING scheduling.appointment a
+    WHERE (ap.tenant_id,ap.location_id,ap.appointment_id)=(a.tenant_id,a.location_id,a.id)
+      AND (ap.tenant_id,ap.patient_id)=($1,$2) AND a.patient_id<>$2
+      AND a.starts_at>now() AND a.status IN ('booked','confirmed')
+    RETURNING ap.tenant_id,ap.location_id,ap.appointment_id
+  ) UPDATE scheduling.appointment a SET version=version+1 FROM detached d
+    WHERE (a.tenant_id,a.location_id,a.id)=(d.tenant_id,d.location_id,d.appointment_id)`, [tenant, patientId]);
   for (const row of cancelled) {
     await db.query(`INSERT INTO scheduling.transition (tenant_id, location_id, appointment_id, version, actor_id, status, reason)
       VALUES ($1,$2,$3,$4,$5,'cancelled',$6)`,
     [tenant, row.location_id, row.id, row.version, row.location_id === location ? actor : null, deceasedReason]);
     await audit(db, actor, 'appointment.cancelled', row.id, { reason: deceasedReason });
   }
-  if (cancelled.length) await publishBoardChange(db);
+  if (cancelled.length || removed.rowCount) await publishBoardChange(db);
   await audit(db, actor, 'patient.bereavement', patientId, { metadata: { appointments_cancelled: cancelled.length } });
 }
 
@@ -186,7 +194,23 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
     } else {
       const alerts = combinedText(target.alerts, source.alerts, 'patient alerts', patientAlertLimit);
       await db.query('SET CONSTRAINTS ALL DEFERRED');
-      await db.query('UPDATE scheduling.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
+      const { rowCount: overlaps } = await db.query(`SELECT 1
+        FROM scheduling.appointment_patient src
+        JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(src.tenant_id,src.location_id,src.appointment_id)
+        JOIN scheduling.appointment_patient dst ON dst.tenant_id=src.tenant_id AND dst.patient_id=$3
+        JOIN scheduling.appointment b ON (b.tenant_id,b.location_id,b.id)=(dst.tenant_id,dst.location_id,dst.appointment_id)
+        WHERE (src.tenant_id,src.patient_id)=($1,$2) AND a.id<>b.id
+          AND a.status NOT IN ('cancelled','no_show') AND b.status NOT IN ('cancelled','no_show')
+          AND tstzrange(a.starts_at,a.ends_at) && tstzrange(b.starts_at,b.ends_at)
+        LIMIT 1`, ids);
+      if (overlaps) throw new ConflictException('These patients have overlapping appointments. Resolve the overlap before merging.');
+      await db.query(`UPDATE scheduling.appointment a SET version=version+1 FROM scheduling.appointment_patient ap
+        WHERE (ap.tenant_id,ap.location_id,ap.appointment_id)=(a.tenant_id,a.location_id,a.id)
+          AND (ap.tenant_id,ap.patient_id)=($1,$2)`, ids.slice(0, 2));
+      await db.query(`INSERT INTO scheduling.appointment_patient (tenant_id,location_id,appointment_id,patient_id)
+        SELECT tenant_id,location_id,appointment_id,$3 FROM scheduling.appointment_patient
+        WHERE (tenant_id,patient_id)=($1,$2) ON CONFLICT DO NOTHING`, ids);
+      await db.query('DELETE FROM scheduling.appointment_patient WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query('UPDATE grooming.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       for (const table of patientLinks) {
@@ -236,6 +260,15 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
       UPDATE scheduling.appointment SET client_id=$3,message_revision=message_revision+1,version=version+1
       WHERE tenant_id=$1 AND patient_id=$2 AND status IN ('booked','confirmed') RETURNING id,location_id`,
     [tenant, patient.id, target.id]);
+    await db.query(`WITH removed AS (
+      DELETE FROM scheduling.appointment_patient ap USING scheduling.appointment a
+      WHERE (ap.tenant_id,ap.location_id,ap.appointment_id)=(a.tenant_id,a.location_id,a.id)
+        AND ap.tenant_id=$1 AND a.status IN ('booked','confirmed') AND ap.patient_id<>a.patient_id
+        AND (a.patient_id=$2 OR ap.patient_id=$2)
+      RETURNING ap.tenant_id,ap.location_id,ap.appointment_id
+    ) UPDATE scheduling.appointment a SET version=version+1
+      WHERE a.patient_id<>$2 AND EXISTS (SELECT 1 FROM removed r
+        WHERE (r.tenant_id,r.location_id,r.appointment_id)=(a.tenant_id,a.location_id,a.id))`, [tenant, patient.id]);
     for (const booking of bookings) {
       const invalidated = await db.query(`UPDATE scheduling.appointment a SET transferred_estimate_version=(
         SELECT max(e.version) FROM billing.estimate_revision e

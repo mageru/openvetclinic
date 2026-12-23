@@ -7,7 +7,7 @@ export type ReminderChannel = 'email' | 'sms';
 export type DeliveryMessage = {
   id: string; to: string; body: string; clinic: string; logo: string | null;
   primary: string | null; sidebar: string | null; accent: string | null;
-  kind: 'confirmation' | 'reminder' | 'recall' | 'pre_op' | 'fasting' | 'waitlist' | 'status_update' | 'intake_invite' | 'visit_survey' | 'marketing';
+  kind: 'confirmation' | 'reminder' | 'recall' | 'pre_op' | 'fasting' | 'waitlist' | 'status_update' | 'intake_invite' | 'visit_survey' | 'marketing' | 'booking_code';
   manage?: string; unsubscribe?: string; subject?: string;
 };
 export type ReminderProviders = Record<ReminderChannel, (message: DeliveryMessage) => Promise<string | void>>;

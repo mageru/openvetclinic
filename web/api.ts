@@ -71,6 +71,7 @@ export interface AppointmentTypeOption {
   provider_role: 'veterinarian' | 'technician';
   requires_technician: boolean;
   is_procedure: boolean;
+  is_telemedicine: boolean;
   color: string;
   required_room_category: string | null;
   required_equipment_ids: string[];
@@ -87,9 +88,14 @@ export type ClinicResourceInput = {
   name: string; kind: 'room' | 'equipment'; category: string; notes: string; active: boolean;
 };
 export interface ClinicResource extends ClinicResourceInput { id: string; created_at: string }
-export interface ClinicAppointmentType extends AppointmentTypeOption { active: boolean }
+export interface ClinicAppointmentType extends AppointmentTypeOption {
+  active: boolean;
+  online_bookable: boolean; online_allow_new_clients: boolean; online_lead_time_hours: number;
+  online_max_days_ahead: number; online_deposit_cents: number; online_provider_ids: string[];
+}
 export interface ClinicSettingsResponse {
   hours: ClinicHour[]; closures: ClinicClosure[]; resources: ClinicResource[]; appointment_types: ClinicAppointmentType[];
+  online_staff: (ClinicStaffOption & { active: boolean })[];
 }
 
 export interface Clinic {
@@ -174,6 +180,8 @@ export const labels: Record<Status, string> = {
 };
 export interface Appointment {
   id: string; patient_id: string; client_id: string; patient: string; client: string;
+  patients: Pick<Patient, 'id' | 'name' | 'species' | 'breed'>[] | null;
+  is_telemedicine: boolean; video_link: string | null; booked_online: boolean; deposit_required_cents: number;
   tax_exempt?: boolean;
   provider_id: string; provider: string; provider_role: 'veterinarian' | 'technician';
   technician_id: string | null; technician: string | null;
@@ -200,9 +208,11 @@ export interface AppointmentResourceInput {
 export interface BookingInput extends Partial<ProcedureInput>, AppointmentResourceInput {
   patient_id: string; provider_id: string; technician_id: string | null; type_id: string; date: string; time: string;
   reason: string; override_reason?: string;
+  additional_patient_ids?: string[]; video_link?: string | null;
 }
 export type RescheduleInput = Pick<BookingInput, 'date' | 'time' | 'override_reason'> &
-  Partial<Pick<BookingInput, 'provider_id' | 'technician_id'>> & Partial<ProcedureInput> & AppointmentResourceInput & { version: number };
+  Partial<Pick<BookingInput, 'provider_id' | 'technician_id' | 'additional_patient_ids' | 'video_link'>> &
+  Partial<ProcedureInput> & AppointmentResourceInput & { version: number };
 export interface RecurringBooking extends BookingInput { frequency: SeriesFrequency; occurrences: number }
 export interface AppointmentSeries {
   id: string; status: 'active' | 'cancelled'; frequency: SeriesFrequency; occurrences: number;
@@ -559,7 +569,8 @@ export interface PortalSummary {
   today: string; time_zone: string; currency: string; balance_due_minor: string;
   pets: Pick<Patient, 'id' | 'name' | 'species' | 'breed' | 'sex' | 'birth_date' | 'status' | 'deceased'>[];
   appointment_types: { id: string; name: string }[];
-  appointments: { id: string; patient: string; appointment_type: string; starts_at: string; reason: string; status: Status }[];
+  appointments: ({ id: string; patient: string; appointment_type: string; starts_at: string; reason: string; status: Status } &
+    Pick<Appointment, 'patients' | 'is_telemedicine' | 'video_link'>)[];
   vaccinations: { id: string; patient_id: string; patient: string; vaccine_name: string;
     administered_on: string; due_on: string | null; signed_at: string | null }[];
   prescriptions: { id: string; patient: string; drug: string; strength: string; strength_unit: string; frequency: string;

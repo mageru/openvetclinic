@@ -108,6 +108,11 @@ FROM identity.location l CROSS JOIN (VALUES
 ) r(n, name, kind, category)
 WHERE l.id='00000000-0000-4000-8000-000000000002' ON CONFLICT DO NOTHING;
 
+INSERT INTO scheduling.appointment_type (tenant_id,id,name,duration_minutes,provider_role,online_bookable,is_telemedicine) VALUES
+  ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30, 'veterinarian', true, false),
+  ('00000000-0000-4000-8000-000000000001', 'telemedicine', 'Telemedicine Video Consult', 20, 'veterinarian', true, true)
+ON CONFLICT DO NOTHING;
+
 INSERT INTO scheduling.appointment_type (tenant_id, id, name, duration_minutes, provider_role, requires_technician, color, is_procedure, required_room_category) VALUES
   ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30, 'veterinarian', false, '#286348', false, NULL),
   ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45, 'veterinarian', false, '#2e6f95', false, NULL),

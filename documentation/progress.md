@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **89 Done**, **55 Partial**, **21 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **93 Done**, **54 Partial**, **18 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -49,16 +49,16 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | AP-1 | Calendar by day, week, provider, resource and location | Partial | `server/scheduling.ts`, `web/schedule.tsx`, `test/schedule-calendar.test.mjs`: day list, day by provider, day by room with equipment usage, and a Monday–Sunday week view with hours and closures. Multi-location views remain deferred with AD-2. |
 | AP-2 | Appointment type defaults and required resources | Partial | `database/036_clinic_hours_rooms_resources.sql`, `server/clinic-settings.ts`, `server/scheduling.ts`, `web/clinic-settings.tsx`, `test/clinic-settings.test.mjs`: configure default duration, color, room category, equipment and technician requirements. Eligible providers are restricted by role; per-provider allowlists are not available. |
-| AP-3 | Provider booking with one or more pets | Partial | `server/scheduling.ts`, `web/schedule.tsx`: one patient and linked owner per booking; no multi-pet booking. |
+| AP-3 | Provider booking with one or more pets | Done | `server/scheduling.ts`, `web/schedule.tsx`: book or reschedule multiple pets from the same household, including recurring bookings; the primary pet remains the patient for clinical notes and checkout. `test/online-booking-multipet-telemedicine.test.mjs`. |
 | AP-4 | Reschedule/resize and enforce availability | Done | `server/clinic-availability.ts`, `server/scheduling.ts`, `web/schedule.tsx`, `test/clinic-settings.test.mjs`: form-based reschedule and resize check provider/technician shifts and overlaps, rooms, equipment, hours and closures. Authorized staff can override eligible conflicts with an audited reason. Calendar drag-and-drop resize is not implemented; the requirement allows form-based resize. |
 | AP-5 | Full appointment status lifecycle | Done | `server/scheduling.ts`, `server/visits.ts`, `web/schedule.tsx`, `test/workflow.test.mjs`: statuses, transition checks, cancellation reason and checkout. |
 | AP-6 | Recurring appointments | Done | `web/schedule.tsx`, `server/scheduling.ts`, `test/scheduling-workflows.test.mjs`: book recurring visits atomically and cancel remaining future bookings. |
 | AP-7 | Waitlist and earlier-slot SMS offers | Done | `web/schedule-operations.tsx`, `server/waitlist-offers.ts`, `test/scheduling-workflows.test.mjs`: send consent-aware SMS/email offers manually or after a cancellation; staff can record acceptance or decline. |
 | AP-8 | Procedure drop-off, pickup and pre-op messages | Done | `web/schedule.tsx`, `web/reminders.tsx`, `server/reminders.ts`, `test/scheduling-workflows.test.mjs`: procedure windows and automatic pre-op and fasting messages using configurable templates. |
-| AP-9 | Rule-driven online client booking | Missing | Booking is staff-only in `server/scheduling.ts` and `web/app.tsx`. |
+| AP-9 | Rule-driven online client booking | Done | `server/online-booking.ts`, `web/online-booking.tsx`, `web/clinic-settings.tsx`: clinic rules control availability, new clients, and required deposits. Bookings record and show deposit requirements; the clinic collects payment outside this flow. `test/online-booking-multipet-telemedicine.test.mjs`. |
 | AP-10 | Automated confirmation/reminder and scoped action links | Done | `server/reminders.ts`, `server/appointment-messages.ts`, `test/workflow.test.mjs`: queues configurable confirmations and reminders; signed client actions expire and are invalidated after rescheduling or cancellation. |
 | AP-11 | Walk-in emergency triage queue | Done | `web/schedule-operations.tsx`, `server/triage.ts`, `test/scheduling-workflows.test.mjs`: walk-in registration, priority queue, re-triage, and treatment outcomes. |
-| AP-12 | Telemedicine appointment and video link | Missing | No video link model or telemedicine workflow in `server/scheduling.ts`. |
+| AP-12 | Telemedicine appointment and video link | Done | `server/scheduling.ts`, `web/schedule.tsx`, `web/portal.tsx`, `web/online-booking.tsx`: video types get a generated or staff-entered HTTPS meeting link, shown on the schedule, booking confirmation, and client portal. `test/online-booking-multipet-telemedicine.test.mjs`. |
 | AP-13 | Client no-show/late-cancel tracking and fee | Done | `web/attendance.tsx`, `web/client-profile.tsx`, `server/attendance.ts`, `test/scheduling-workflows.test.mjs`: configurable late window, client history, optional fee assessments, and waivers. |
 
 ### 4.4 Staff scheduling
@@ -272,7 +272,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| UX-31 | Mobile-first guest client booking | Missing | No client portal or magic-link booking in `web/app.tsx`. |
+| UX-31 | Mobile-first guest client booking | Done | `web/online-booking.tsx` and `web/portal.tsx` support mobile-friendly booking in plain language, with a guest email/text code or a portal magic-link session. `test/online-booking-multipet-telemedicine.test.mjs`. |
 | UX-32 | Compassionate sensitive workflows and message suppression | Partial | `server/registry-actions.ts` suppresses appointment reminders and recalls for deceased patients and supports sympathy cards; `server/clinical-documents.ts` includes euthanasia consent. Other sensitive workflows and suppression rules are not verified. |
 
 ## 6. Non-functional requirements
