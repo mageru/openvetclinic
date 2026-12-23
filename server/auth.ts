@@ -8,6 +8,7 @@ import {
   Get,
   HttpCode,
   Injectable,
+  Patch,
   Post,
   Query,
   Req,
@@ -47,6 +48,7 @@ export interface AuthUser {
   name: string;
   email: string;
   role: Role;
+  themePreference: 'light' | 'dark';
   permissions: readonly Permission[];
 }
 
@@ -187,7 +189,7 @@ export async function checkSession(tokenHash: string, touch: boolean) {
     const { rows: [row] } = await db.query<Omit<AuthUser, 'permissions'> & {
       expires_at: Date; absolute_active: boolean; active: boolean; idle_expired: boolean; revoked_at: Date | null;
     }>(`
-      SELECT st.id, st.tenant_id, st.location_id, st.name, st.email, st.role,
+      SELECT st.id, st.tenant_id, st.location_id, st.name, st.email, st.role, st.theme_preference AS "themePreference",
         se.expires_at, se.expires_at > now() AS absolute_active, st.active, se.revoked_at,
         se.idle_expired OR (se.revoked_at IS NULL AND
           se.last_activity_at <= clock_timestamp() - interval '${SESSION_IDLE_TIMEOUT_SECONDS} seconds') AS idle_expired
@@ -239,6 +241,8 @@ const changePasswordSchema = z.object({
   new_password: z.string().min(8).max(200),
 });
 
+const preferencesSchema = z.strictObject({ themePreference: z.enum(['light', 'dark']) });
+
 @Controller('auth')
 export class AuthController {
   @Public()
@@ -272,7 +276,7 @@ export class AuthController {
     const tokenHash = hashToken(token);
     const result = await transaction(async (db) => {
       const { rows: [current] } = await db.query<AuthUser & { active: boolean; password_hash: string }>(
-        'SELECT id, tenant_id, location_id, name, email, role, active, password_hash FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+        'SELECT id, tenant_id, location_id, name, email, role, theme_preference AS "themePreference", active, password_hash FROM identity.staff WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [tenant, staff.location_id, staff.id],
       );
       if (!current || !current.active || current.password_hash !== staff.password_hash ||
@@ -315,6 +319,14 @@ export class AuthController {
   @Get('me')
   me(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest) {
     return { user, session: sessionInfo(new Date(req.sessionExpiresAt!)) };
+  }
+
+  @Patch('preferences')
+  async preferences(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
+    const { themePreference } = parse(preferencesSchema, raw);
+    await pool.query(`UPDATE identity.staff SET theme_preference=$4
+      WHERE (tenant_id, location_id, id)=($1,$2,$3)`, [user.tenant_id, user.location_id, user.id, themePreference]);
+    return { themePreference };
   }
 
   @Get('sessions')

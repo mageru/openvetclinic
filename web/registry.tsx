@@ -17,7 +17,7 @@ export function clientEditorPayload(values: ReturnType<typeof formValues>, clien
   return { ...values, version: client?.version, ...edits };
 }
 
-export function Registry({ book, clinic, user }: { book: (patient: Patient) => void; clinic: Clinic; user?: AuthUser }) {
+export function Registry({ book, clinic, user, clientId }: { book: (patient: Patient) => void; clinic: Clinic; user?: AuthUser; clientId?: string }) {
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState('');
   const [clients, setClients] = useState<Client[]>([]);
@@ -34,23 +34,24 @@ export function Registry({ book, clinic, user }: { book: (patient: Patient) => v
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {
-      api<Client[]>('clients?' + new URLSearchParams({ q: query, tag })).then(rows => {
+      api<Client[]>('clients?' + new URLSearchParams({ q: query, tag, ...(clientId ? { client: clientId } : {}) })).then(rows => {
         if (current) { setClients(rows); setError(''); setLoading(false); }
       }).catch(e => { if (current) { setError(errorText(e)); setLoading(false); } });
     }, 150);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [query, tag, revision, contactsOnly]);
+  }, [query, tag, revision, contactsOnly, clientId]);
   return <>
     <header className="page-head"><div><div className="eyebrow">PATIENT REGISTRY</div><h1>Clients &amp; pets</h1>
       <p>{contactsOnly ? 'Look up client billing contacts.' : 'Find a client, manage their contact information, or add a patient.'}</p></div>
       {canWrite && <button className="btn primary" onClick={() => setEditor({ kind: 'client' })}><Icon name="plus" /> New client</button>}</header>
-    <div className="registry-filters"><label className="search"><Icon name="search" />
+    {clientId ? <a className="btn" href="#clients">All clients &amp; pets</a> : <div className="registry-filters"><label className="search"><Icon name="search" />
       <input aria-label={contactsOnly ? 'Search client contacts' : 'Search clients and pets'}
-        placeholder={contactsOnly ? 'Search by name, email or phone…' : 'Search by name, phone or microchip…'} value={query}
+        placeholder={'Search by ' + (contactsOnly ? 'name, email, phone' : 'name, phone, microchip') +
+          (can(user, 'billing.read') ? ' or invoice number…' : '…')} value={query}
         maxLength={100} onChange={e => { setQuery(e.target.value); setLoading(true); }} /></label>
       {!contactsOnly && <label><input aria-label="Filter by client tag" placeholder="Filter by tag…" value={tag} maxLength={40}
         onChange={e => { setTag(e.target.value); setLoading(true); }} /></label>}
-    </div>
+    </div>}
     <Alert error={error} />
     {loading && <p className="muted" role="status">Searching…</p>}
     {!loading && !clients.length && !error && <Empty>No clients found. Try another search or add a new client.</Empty>}
@@ -105,8 +106,14 @@ export function Registry({ book, clinic, user }: { book: (patient: Patient) => v
     {details && <Dialog title="Client details" hint={details.name} onClose={() => setDetails(undefined)}>
       <ClientProfileDetails client={details} clinic={clinic} user={user} />
     </Dialog>}
-    {action && <RegistryActionDialog action={action} close={() => setAction(undefined)} saved={name => {
-      setAction(undefined); setQuery(name); setTag(''); setLoading(true); setRevision(v => v + 1);
+    {action && <RegistryActionDialog action={action} close={() => setAction(undefined)} saved={(name, destinationId) => {
+      setAction(undefined);
+      if (action.kind === 'client-merge' && clientId === action.owner.id && location.hash === '#clients/' + clientId) {
+        location.hash = 'clients/' + destinationId;
+        return;
+      }
+      if (!clientId) setQuery(name);
+      setTag(''); setLoading(true); setRevision(v => v + 1);
     }} />}
   </>;
 }

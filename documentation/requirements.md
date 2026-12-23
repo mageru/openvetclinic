@@ -94,7 +94,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | CL-6 | Referral source and referring clinic/vet tracking | P1 |
 | CL-7 | Client tags/flags (VIP, aggressive pet warning, collections, discount plan) | P0 |
 
-The demo implements expanded client profiles, household roles, referral tracking, and tags/flags with exact-tag filtering. Registry search includes additional contacts and household contacts. General contact preference and marketing consent are separate from appointment messaging preferences; bulk marketing and invoice-number registry search are not part of this workflow. Household roles record authorizations, not staff access.
+The demo implements expanded client profiles, household roles, referral tracking, and tags/flags with exact-tag filtering. Registry search includes additional contacts and household contacts, and staff with billing read access can search by invoice number. General contact preference and marketing consent are separate from appointment messaging preferences; bulk marketing is not part of this workflow. Household roles record authorizations, not staff access.
 
 Duplicate merges require a retained record and reason and commit with an audit trail. Client merge requires registry write and billing override permissions because it also relinks billing records. Patient merge requires registry write, a common owner, no conflicting microchips or deceased flags, and no conflicting bookings or occupied stays. Over-limit merged profiles are rejected rather than truncated.
 
