@@ -16,7 +16,7 @@ const clientLinks = [
   'billing.wellness_enrollment',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
   'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys',
-  'portal.appointment_request', 'clinical.prescription_refill_request',
+  'portal.appointment_request', 'portal.message', 'clinical.prescription_refill_request',
   'compliance.legal_hold', 'compliance.privacy_request',
 ];
 const patientLinks = [
@@ -27,7 +27,7 @@ const patientLinks = [
   'registry.ownership_event', 'registry.sympathy_card',
   'billing.insurance_policy', 'billing.wellness_enrollment',
   'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.sms_threads',
-  'portal.appointment_request', 'clinical.prescription_refill_request',
+  'portal.appointment_request', 'portal.message', 'clinical.prescription_refill_request',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
   'compliance.legal_hold',
 ];
@@ -234,6 +234,7 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
+      await db.query('UPDATE clinical.attachment SET portal_client_id=$3 WHERE (tenant_id,portal_client_id)=($1,$2)', ids);
       await db.query(`INSERT INTO billing.collections_flag (tenant_id,location_id,client_id)
         SELECT tenant_id,location_id,$3 FROM billing.collections_flag WHERE (tenant_id,client_id)=($1,$2)
         ON CONFLICT DO NOTHING`, ids);
