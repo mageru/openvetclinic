@@ -24,6 +24,7 @@ import { CommunicationsController } from './communications.js';
 import { ControlledDrugsController } from './controlled-drugs.js';
 import { DentalAnesthesiaController } from './dental-anesthesia.js';
 import { GroomingController } from './grooming.js';
+import { ComplianceController } from './compliance.js';
 import { InventoryController } from './inventory.js';
 import { IntegrationsController } from './integrations.js';
 import { InsuranceClaimsController, InsurancePoliciesController } from './insurance.js';
@@ -65,7 +66,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
     CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
-    SpeciesController, GroomingController,
+    SpeciesController, GroomingController, ComplianceController,
     PortalController, PortalAppointmentsController, RefillsController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
     IntegrationsController, PublicApiController],
