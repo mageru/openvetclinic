@@ -17,6 +17,7 @@ const policyFields = 'id,insurer,policy_number,holder,starts_on::text,ends_on::t
 const claimFields = 'id,policy_id,insurer,policy_number,status,claim_reference,notes,created_at,updated_at,version';
 const claimUpdate = z.object({ status: z.enum(claimStatuses), claim_reference: text(120), notes: text(2000), version });
 const examLabels: Record<ExamStatus, string> = { normal: 'Normal', abnormal: 'Abnormal', not_examined: 'Not examined' };
+const visitDay = '(a.starts_at AT TIME ZONE l.time_zone)::date';
 
 @Controller('patients/:patientId/insurance-policies')
 export class InsurancePoliciesController {
@@ -59,11 +60,17 @@ export class InsurancePoliciesController {
           (tenant_id,location_id,patient_id,insurer,policy_number,holder,starts_on,ends_on)
           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${policyFields}`, params);
       if (!policy) throw new ConflictException('Policy changed. Reopen it before saving.');
-      if (existing) await db.query(`UPDATE billing.insurance_claim
-        SET insurer=$4,policy_number=$5,holder=$6,updated_at=now(),version=version+1
-        WHERE (tenant_id,location_id,policy_id)=($1,$2,$3) AND status='draft'
-          AND (insurer,policy_number,holder) IS DISTINCT FROM ($4,$5,$6)`,
-      [...scope, policy.id, policy.insurer, policy.policy_number, policy.holder]);
+      if (existing) await db.query(`UPDATE billing.insurance_claim c
+        SET insurer=$4,policy_number=$5,holder=$6,updated_at=now(),version=c.version+1
+        FROM billing.invoice i
+        JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(i.tenant_id,i.location_id,i.visit_id)
+        JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+        JOIN identity.location l ON (l.tenant_id,l.id)=(i.tenant_id,i.location_id)
+        WHERE (c.tenant_id,c.location_id,c.policy_id)=($1,$2,$3) AND c.status='draft'
+          AND (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.invoice_id)
+          AND (c.insurer,c.policy_number,c.holder) IS DISTINCT FROM ($4,$5,$6)
+          AND ($7::date IS NULL OR $7::date<=${visitDay}) AND ($8::date IS NULL OR $8::date>=${visitDay})`,
+      [...scope, policy.id, policy.insurer, policy.policy_number, policy.holder, policy.starts_on, policy.ends_on]);
       await audit(db, actor, existing ? 'insurance.policy_updated' : 'insurance.policy_created', policy.id,
         { subjectType: 'insurance_policy', metadata: { patient_id: patient } });
       return policy;
@@ -76,7 +83,7 @@ type ClaimInvoice = { id: string; invoice_number: string; visit_id: string; pati
 async function invoice(db: PoolClient, invoiceId: string) {
   return found((await db.query<ClaimInvoice>(`
     SELECT i.id,i.invoice_number,v.id AS visit_id,v.patient_id,p.name AS patient,p.species,c.name AS client,
-      a.client_id,t.name AS clinic,(a.starts_at AT TIME ZONE l.time_zone)::date::text AS visit_day,i.currency,i.total_minor,
+      a.client_id,t.name AS clinic,${visitDay}::text AS visit_day,i.currency,i.total_minor,
       i.voided_at
     FROM billing.invoice_account i JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(i.tenant_id,i.location_id,i.visit_id)
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)

@@ -177,6 +177,20 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.match(await pdfText(), /Policy number: CORRECT-415/);
     });
 
+    await t.test('changing a policy outside the visit date does not rewrite draft claim forms', async () => {
+      const policies = 'patients/' + dog.patient_id + '/insurance-policies';
+      const claims = 'invoices/' + receipt.invoice_id + '/insurance-claims';
+      const { data: policy } = await request(policies, 'POST', { insurer: 'Renewal test', policy_number: 'ORIGINAL-910' }, 201);
+      const { data: draft } = await request(claims, 'POST', { policy_id: policy.id }, 201);
+      const policyPath = policies + '/' + policy.id;
+      const form = claims + '/' + draft.id + '/form.pdf';
+      const pdfText = async () => (await extractText((await request(form)).data, { mergePages: true })).text;
+      const { data: renewed } = await request(policyPath, 'PUT', { ...policy, policy_number: 'FUTURE-910', starts_on: '2099-01-01' });
+      assert.match(await pdfText(), /Policy number: ORIGINAL-910/);
+      await request(policyPath, 'PUT', { ...renewed, policy_number: 'EXPIRED-910', starts_on: null, ends_on: '2000-01-01' });
+      assert.match(await pdfText(), /Policy number: ORIGINAL-910/);
+    });
+
     await t.test('chart demographics use current insurance policies instead of legacy text', async () => {
       const patient = 'patients/' + cat.patient_id;
       await db.query("UPDATE registry.patient SET insurer='Legacy Insurer',insurance_policy='LEGACY-1' WHERE id=$1", [cat.patient_id]);
