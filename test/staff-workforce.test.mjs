@@ -179,6 +179,41 @@ test('staff credentials, scheduling requests, and time clock', { timeout: 30000 
       assert.equal((await call(manager, `staff-shifts?start=${day}&end=${day}`)).shifts.find(s => s.id === second.id).staff_id, other.id);
     });
 
+    await t.test('swap approval checks both incoming shift windows for approved leave', async () => {
+      const day = addDays(clinic.today, 21);
+      const next = addDays(day, 1);
+      const first = await shift(doctor.id, day, '09:00', '13:00');
+      const second = await shift(other.id, next, '11:00', '15:00');
+      async function leave(staff_id, date, start_time, end_time) {
+        const request = await call(manager, 'time-off-requests', 201, 'POST',
+          { staff_id, start_date: date, end_date: date, start_time, end_time });
+        await call(manager, 'time-off-requests/' + request.id + '/decide', 201, 'POST', approve);
+      }
+      async function requestSwap(target_shift_id) {
+        const request = await call(maya, 'shift-swaps', 201, 'POST',
+          { requester_shift_id: first.id, target_staff_id: other.id, target_shift_id });
+        return 'shift-swaps/' + request.id + '/decide';
+      }
+
+      const twoWay = await requestSwap(second.id);
+      await leave(other.id, day, '08:00', '09:00');
+      await leave(doctor.id, next, '14:30', '16:00');
+      const returnConflict = await call(manager, twoWay, 409, 'POST', approve);
+      assert.match(returnConflict.message, /approved time off/);
+
+      const oneWay = await requestSwap(null);
+      assert.equal((await call(manager, oneWay, 201, 'POST', approve)).status, 'approved');
+      const reverse = await call(ellis, 'shift-swaps', 201, 'POST',
+        { requester_shift_id: first.id, target_staff_id: doctor.id });
+      await leave(doctor.id, day, '12:00', '14:00');
+      const incomingConflict = await call(manager, 'shift-swaps/' + reverse.id + '/decide', 409, 'POST', approve);
+      assert.match(incomingConflict.message, /approved time off/);
+      assert.equal((await call(ellis, 'shift-swaps')).requests.find(r => r.id === reverse.id).status, 'pending');
+      const roster = await call(manager, `staff-shifts?start=${day}&end=${next}`);
+      assert.equal(roster.shifts.find(s => s.id === first.id).staff_id, other.id);
+      assert.equal(roster.shifts.find(s => s.id === second.id).staff_id, other.id);
+    });
+
     await t.test('clock operations, date range authorization, and payroll CSV', async () => {
       await call(null, 'time-clock', 401);
       assert.deepEqual(await call(maya, 'time-clock'), { entries: [], active: null });

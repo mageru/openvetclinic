@@ -344,6 +344,15 @@ export class ShiftSwapsController {
           (target_shift_required && targetShift?.staff_id !== target_staff_id)) {
           throw new ConflictException('The requested shifts have changed or are no longer available.');
         }
+        const { rows: [unavailable] } = await db.query(`
+          SELECT 1
+          FROM (VALUES ($3::uuid,$4::uuid),($5::uuid,$6::uuid)) AS incoming(shift_id,staff_id)
+          JOIN scheduling.staff_shift sh ON (sh.tenant_id,sh.location_id,sh.id)=($1,$2,incoming.shift_id)
+          JOIN scheduling.staff_shift leave
+            ON (leave.tenant_id,leave.location_id,leave.staff_id,leave.shift_date)=($1,$2,incoming.staff_id,sh.shift_date)
+            AND leave.kind='time_off' AND leave.start_time < sh.end_time AND leave.end_time > sh.start_time
+          LIMIT 1`, [...scope, requester_shift_id, target_staff_id, target_shift_id, requester_id]);
+        if (unavailable) throw new ConflictException('A staff member has approved time off during the incoming shift.');
         await db.query(`UPDATE scheduling.staff_shift SET staff_id=CASE WHEN id=$4 THEN $5::uuid ELSE $6::uuid END
           WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[])`, [...scope, shiftIds, requester_shift_id, target_staff_id, requester_id]);
         const days = new Set([...shifts.values()].map(shift => shift.shift_date));
