@@ -5,13 +5,9 @@ import type { AuthUser, Clinic, RosterResponse, ShiftKind, StaffShift } from './
 import { Alert, Dialog, Empty, Icon, RoleBadge, formValues } from './ui.js';
 import { CredentialAlerts } from './staff-credentials.js';
 import { addDays, RequestWorkspace, TimeClockWorkspace } from './workforce.js';
-
-const KIND_LABELS: Record<ShiftKind, string> = {
-  shift: 'Shift',
-  break: 'Break',
-  time_off: 'Time off',
-  on_call: 'On call',
-};
+import { KIND_LABELS, PersonalRoster, useMyRoster } from './personal-roster.js';
+import { CoverageRules, ShiftRotations } from './roster-rotations.js';
+import { OnCallRota } from './on-call-rota.js';
 
 function shortDay(isoDate: string): { weekday: string; label: string } {
   const d = new Date(isoDate + 'T00:00:00Z');
@@ -21,24 +17,40 @@ function shortDay(isoDate: string): { weekday: string; label: string } {
 }
 
 export function RosterScreen({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
+  return <RosterWorkspace key={user.id} clinic={clinic} user={user} />;
+}
+
+function RosterWorkspace({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
   const schedules = can(user, 'schedules.read');
-  const [tab, setTab] = useState<'weekly' | 'time-off-requests' | 'shift-swaps' | 'clock'>(schedules ? 'weekly' : 'clock');
-  const section = schedules ? tab : 'clock';
+  const canManage = can(user, 'schedules.manage');
+  const [tab, setTab] = useState<'mine' | 'weekly' | 'rotations' | 'on-call' | 'time-off-requests' | 'shift-swaps' | 'clock'>(
+    schedules ? 'weekly' : 'mine',
+  );
+  const section = schedules || tab === 'clock' ? tab : 'mine';
+  const roster = useMyRoster(user, section);
+  const unread = roster.data?.unread_count ?? 0;
   return <>
     <header className="page-head">
       <div>
         <div className="eyebrow">STAFF SCHEDULING</div>
         <h1>Staff roster</h1>
-        <p>{schedules ? 'Plan coverage, manage schedule requests, and track hours worked.' : 'Clock in, record breaks, and view time worked.'}</p>
+        <p>{schedules ? 'Plan coverage, manage schedule requests, and track hours worked.' : 'View your shifts, check schedule changes, and track hours worked.'}</p>
       </div>
     </header>
-    {schedules && <nav className="filter-pills workforce-nav" aria-label="Staff roster sections">
-      {([['weekly', 'Weekly roster'], ['time-off-requests', 'Time off'], ['shift-swaps', 'Shift swaps'], ['clock', 'Time clock']] as const)
+    <nav className="filter-pills workforce-nav" aria-label="Staff roster sections">
+      {([['mine', 'My roster'], ['weekly', 'Weekly roster'], ['rotations', 'Rotations'], ['on-call', 'On-call rota'],
+        ['time-off-requests', 'Time off'], ['shift-swaps', 'Shift swaps'], ['clock', 'Time clock']] as const)
+        .filter(([key]) => schedules || key === 'mine' || key === 'clock')
         .map(([key, label]) => <button key={key} type="button" className={'pill' + (section === key ? ' active' : '')}
-          aria-current={section === key ? 'true' : undefined} onClick={() => setTab(key)}>{label}</button>)}
-    </nav>}
-    {(section === 'weekly' || !schedules) && <CredentialAlerts />}
+          aria-current={section === key ? 'true' : undefined} onClick={() => setTab(key)}>{label}
+          {key === 'mine' && unread > 0 && <span className="roster-unread" aria-label={`${unread} unread notifications`}>{unread}</span>}
+        </button>)}
+    </nav>
+    {(section === 'weekly' || (!schedules && section === 'clock')) && <CredentialAlerts />}
+    {section === 'mine' && <PersonalRoster user={user} roster={roster} />}
     {section === 'weekly' && <WeeklyRoster clinic={clinic} user={user} />}
+    {section === 'rotations' && <ShiftRotations today={clinic.today} canManage={canManage} />}
+    {section === 'on-call' && <OnCallRota today={clinic.today} user={user} canManage={canManage} />}
     {(section === 'time-off-requests' || section === 'shift-swaps') &&
       <RequestWorkspace key={section} kind={section} clinic={clinic} user={user} />}
     {section === 'clock' && <TimeClockWorkspace clinic={clinic} user={user} />}
@@ -54,6 +66,7 @@ function WeeklyRoster({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState<{ shift?: StaffShift; staffId?: string; date?: string }>();
   const [showTemplate, setShowTemplate] = useState(false);
+  const [showRules, setShowRules] = useState(false);
 
   const canManage = can(user, 'schedules.manage');
   const weekEnd = addDays(weekStart, 6);
@@ -87,6 +100,7 @@ function WeeklyRoster({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
       <div className="panel-head">
         <div><h2>Weekly roster</h2><p>View scheduled shifts, breaks, and approved time off.</p></div>
         {canManage && <div className="actions">
+          <button type="button" className="btn" onClick={() => setShowRules(true)}>Coverage rules</button>
           <button type="button" className="btn" onClick={() => setShowTemplate(true)}>
             <Icon name="calendar" size={16} /> Apply weekday template
           </button>
@@ -139,7 +153,12 @@ function WeeklyRoster({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
                       <div className="roster-coverage">
                         <span>{cov.doctors} DVM · {cov.technicians} Tech</span>
                         {cov.warnings.length > 0 && (
-                          <span className="coverage-warn" title={cov.warnings.join('; ')}>Low coverage</span>
+                          <details className="coverage-alerts">
+                            <summary className="coverage-warn">Low coverage</summary>
+                            <ul>{cov.rule_alerts.length
+                              ? cov.rule_alerts.map(alert => <li key={alert.rule_id + alert.message}>{alert.rule_name}: {alert.message}</li>)
+                              : cov.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>
+                          </details>
                         )}
                       </div>
                     )}
@@ -189,6 +208,8 @@ function WeeklyRoster({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
         </div>
       )}
     </section>
+
+    {showRules && canManage && <CoverageRules onClose={() => setShowRules(false)} onChange={() => setRevision(v => v + 1)} />}
 
     {editing && data && (
       <ShiftDialog
@@ -312,7 +333,7 @@ function ShiftDialog({ staff, shift, defaultStaffId, defaultDate, onClose, onSav
           <label>Start time<input name="start_time" type="time" required defaultValue={shift?.start_time ?? '08:00'} /></label>
           <label>End time<input name="end_time" type="time" required defaultValue={shift?.end_time ?? '17:00'} /></label>
         </div>
-        <label>Notes<input name="notes" maxLength={300} defaultValue={shift?.notes ?? ''} placeholder="Optional notes (e.g. Surgery AM, lunch break)" /></label>
+        <label>Notes<textarea name="notes" rows={2} maxLength={300} defaultValue={shift?.notes ?? ''} placeholder="Optional notes (e.g. Surgery AM, lunch break)" /></label>
         <Alert error={error} />
         <div className="dialog-actions">
           {shift && <button type="button" className="btn" disabled={busy} onClick={() => void remove()}>Delete</button>}
