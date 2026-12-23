@@ -251,4 +251,4 @@ Eligible inpatient treatments can add draft charges automatically. Invoiced cata
 
 ## License
 
-TBD
+OpenVetClinic is licensed under the [MIT License](LICENSE).
