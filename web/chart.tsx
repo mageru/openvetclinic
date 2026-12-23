@@ -151,14 +151,8 @@ export function ChartScreen({ id, clinic, user, showHistory }: { id: string; cli
         </div>
       </div>}
       {section === 'timeline' && <section className="history-sheet" aria-labelledby="history-title">
-        <header className="history-heading"><div><div className="eyebrow">LONGITUDINAL RECORD</div>
-          <h2 id="history-title">{chart.patient.name}’s patient history</h2>
-          <p className="muted">Most recent first</p></div>
-          <label className="chart-filter">Filter by type<select value={filter} onChange={e => {
-          setTimelineError(''); setFilter(e.target.value as TimelineKind | '');
-        }}><option value="">All record types</option>{(Object.entries(timelineLabels) as [TimelineKind, string][])
-          .filter(([kind]) => kind !== 'invoice' || can(user, 'billing.read'))
-          .map(([kind, title]) => <option key={kind} value={kind}>{title}</option>)}</select></label></header>
+        <HistoryHeading patient={chart.patient.name} filter={filter} canReadBilling={can(user, 'billing.read')}
+          onFilter={kind => { setTimelineError(''); setFilter(kind); }} />
         <Alert error={timelineError || (!resolve ? actionError : '')} />
         {timeline?.filter === filter ? timeline.rows.length ? <div className="history-flow">{timeline.rows.map((row, index) =>
           <Fragment key={row.kind + row.id}>
@@ -223,6 +217,18 @@ export function ChartScreen({ id, clinic, user, showHistory }: { id: string; cli
       {image && <Dialog title={image.title} onClose={() => setImage(undefined)}><img className="chart-image" src={image.url} alt={image.title} /></Dialog>}
     </>}
   </>;
+}
+
+export function HistoryHeading({ patient, filter, canReadBilling, onFilter }: {
+  patient: string; filter: TimelineKind | ''; canReadBilling: boolean; onFilter: (kind: TimelineKind | '') => void;
+}) {
+  return <header className="history-heading"><div><div className="eyebrow">LONGITUDINAL RECORD</div>
+    <h2 id="history-title">{patient}’s patient history</h2>
+    <p className="muted">Most recent first{filter && <> · <strong>Filtered to: {timelineLabels[filter]}</strong></>}</p></div>
+    <label className="chart-filter">Filter by type<select value={filter} onChange={e => onFilter(e.target.value as TimelineKind | '')}>
+      <option value="">All record types</option>{(Object.entries(timelineLabels) as [TimelineKind, string][])
+        .filter(([kind]) => kind !== 'invoice' || canReadBilling)
+        .map(([kind, title]) => <option key={kind} value={kind}>{title}</option>)}</select></label></header>;
 }
 
 function HistoryFacts({ facts, prose = false }: { facts: [string, HistoryFact][]; prose?: boolean }) {
