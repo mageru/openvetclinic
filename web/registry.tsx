@@ -104,8 +104,14 @@ export function Registry({ book, user, clientId }: { book: (patient: Patient) =>
     }} />}
     {account && <AccountLedger key={account.id} client={account} user={user} onClose={() => setAccount(undefined)} />}
     {details && <Dialog title="Client details" hint={details.name} onClose={() => setDetails(undefined)}><ClientProfileDetails client={details} /></Dialog>}
-    {action && <RegistryActionDialog action={action} close={() => setAction(undefined)} saved={name => {
-      setAction(undefined); setQuery(name); setTag(''); setLoading(true); setRevision(v => v + 1);
+    {action && <RegistryActionDialog action={action} close={() => setAction(undefined)} saved={(name, destinationId) => {
+      setAction(undefined);
+      if (action.kind === 'client-merge' && clientId === action.owner.id && location.hash === '#clients/' + clientId) {
+        location.hash = 'clients/' + destinationId;
+        return;
+      }
+      if (!clientId) setQuery(name);
+      setTag(''); setLoading(true); setRevision(v => v + 1);
     }} />}
   </>;
 }
