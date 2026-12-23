@@ -10,11 +10,12 @@ import { queueReminders } from './reminders.js';
 import { found } from './validation.js';
 
 const clientLinks = [
-  'registry.patient', 'boarding.reservation',
+  'registry.patient', 'boarding.reservation', 'inpatient.admission',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note',
 ];
 const patientLinks = [
   'scheduling.appointment', 'boarding.reservation', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
+  'inpatient.admission', 'clinical.lab_order', 'clinical.lab_result', 'clinical.attachment',
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
   'registry.ownership_event', 'registry.sympathy_card',
 ];
@@ -164,8 +165,11 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
     await db.query(`DELETE FROM registry.${kind} WHERE (tenant_id,id)=($1,$2)`, ids.slice(0, 2));
     await publishBoardChange(db);
     return { source_id: sourceId, target_id: targetId };
-  }).catch((error: { code?: string }) => {
+  }).catch((error: { code?: string; constraint?: string }) => {
     if (error.code === '23P01') throw new ConflictException('These records have overlapping appointments or boarding stays. Resolve the overlap before merging.');
+    if (error.code === '23505' && error.constraint === 'active_inpatient_patient') {
+      throw new ConflictException('Both patients have an active inpatient admission at the same clinic. Resolve the admissions before merging.');
+    }
     if (error.code === '40P01') throw new ConflictException('Records changed during the merge. Refresh and try again.');
     throw error;
   });

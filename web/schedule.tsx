@@ -378,7 +378,8 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       <p>{canStatus
         ? 'Track arrivals, visits and checkout across the clinic today. Drag cards between allowed lanes or use Move on any card.'
         : 'Track arrivals, visits and checkout across the clinic today.'}</p></div>
-      <span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span></header>
+      <div className="inpatient-actions"><span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span>
+        <a className="btn" href="#wall">Wall TV view</a></div></header>
     <p className="sr-only" aria-live="polite">{announcement}</p>
     <Alert error={moveError} />
     {pending && <p role="status">Loading status board…</p>}

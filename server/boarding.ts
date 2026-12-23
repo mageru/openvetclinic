@@ -83,7 +83,7 @@ function addDays(isoDate: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-function checkSpeciesCompatible(kennelCode: string, allowed: string, patientSpecies: string) {
+export function checkSpeciesCompatible(kennelCode: string, allowed: string, patientSpecies: string) {
   if (allowed === 'any') return;
   const normalized = patientSpecies.trim().toLowerCase();
   if (allowed === 'dog' && normalized !== 'dog') {
@@ -118,6 +118,12 @@ async function assertNoKennelBlocks(db: PoolClient, kennelId: string, checkIn: s
   if (block) {
     throw new ConflictException(`This kennel is blocked for ${block.block_type} (${block.starts_on} to ${block.ends_on}).`);
   }
+}
+
+async function assertKennelHasNoInpatient(db: PoolClient, kennelId: string) {
+  const inpatient = await db.query(`SELECT 1 FROM inpatient.admission
+    WHERE (tenant_id,location_id,kennel_id)=($1,$2,$3) AND status='admitted'`, [...scope, kennelId]);
+  if (inpatient.rowCount) throw new ConflictException('This kennel is still occupied by an inpatient.');
 }
 
 @Controller('boarding')
@@ -310,10 +316,13 @@ export class BoardingController {
         species: string;
         status: string;
         version: number;
+        today: string;
       }>(`
-        SELECT r.id, r.kennel_id, r.patient_id, p.species, r.status, r.version
+        SELECT r.id, r.kennel_id, r.patient_id, p.species, r.status, r.version,
+          (now() AT TIME ZONE l.time_zone)::date::text AS today
         FROM boarding.reservation r
         JOIN registry.patient p ON (p.tenant_id, p.id) = (r.tenant_id, r.patient_id)
+        JOIN identity.location l ON (l.tenant_id,l.id) = (r.tenant_id,r.location_id)
         WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.id=$3 FOR UPDATE OF r`, [...scope, reservationId]);
       const res = found(existing, 'Boarding reservation');
       if (res.version !== input.version) {
@@ -330,6 +339,9 @@ export class BoardingController {
       const k = found(kennel, 'Kennel');
       if (!k.active && k.id !== res.kennel_id) throw new BadRequestException(`Kennel ${k.code} is inactive.`);
       checkSpeciesCompatible(k.code, k.species_allowed, res.species);
+      if (res.status === 'checked_in' || (input.check_in_date <= res.today && input.check_out_date > res.today)) {
+        await assertKennelHasNoInpatient(db, k.id);
+      }
 
       if (input.assigned_staff_id) {
         const { rows: [staff] } = await db.query<{ id: string; active: boolean }>(
@@ -368,8 +380,8 @@ export class BoardingController {
     const reservationId = parse(id, rawId);
     const input = parse(reservationStatusSchema, raw);
     return transaction(async db => {
-      const { rows: [existing] } = await db.query<{ id: string; kennel_id: string; status: string; version: number }>(
-        'SELECT id, kennel_id, status, version FROM boarding.reservation WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+      const { rows: [existing] } = await db.query<{ id: string; kennel_id: string; patient_id: string; status: string; version: number }>(
+        'SELECT id, kennel_id, patient_id, status, version FROM boarding.reservation WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [...scope, reservationId],
       );
       const res = found(existing, 'Boarding reservation');
@@ -384,6 +396,11 @@ export class BoardingController {
           'SELECT id, code FROM boarding.kennel WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
           [...scope, res.kennel_id],
         );
+        await assertKennelHasNoInpatient(db, res.kennel_id);
+        await db.query('SELECT id FROM registry.patient WHERE (tenant_id,id)=($1,$2) FOR NO KEY UPDATE', [scope[0], res.patient_id]);
+        const inpatient = await db.query(`SELECT 1 FROM inpatient.admission
+          WHERE (tenant_id,location_id,patient_id)=($1,$2,$3) AND status='admitted'`, [...scope, res.patient_id]);
+        if (inpatient.rowCount) throw new ConflictException('Discharge the inpatient before checking this patient into boarding.');
         const { rows: [occupant] } = await db.query<{ patient: string }>(
           `SELECT p.name AS patient
            FROM boarding.reservation r
@@ -496,6 +513,9 @@ export class BoardingController {
       found(removed, 'Kennel block');
       await audit(db, user.id, 'boarding.block_deleted', blockId);
       return { deleted: true };
+    }).catch(error => {
+      if (error.code === '23503') throw new ConflictException('Discharge the inpatient to release this kennel block.');
+      throw error;
     });
   }
 }

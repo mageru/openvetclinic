@@ -199,12 +199,12 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
 
 const emptyLine = (key: number) => ({ key, item_id: '', low_quantity: 1, high_quantity: 1, optional: false });
 
-export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clinic; user: AuthUser }) {
+export function EstimateScreen({ id, clinic, user, initialVersion }: { id: string; clinic: Clinic; user: AuthUser; initialVersion?: number }) {
   const path = 'appointments/' + id;
   const [appointment, setAppointment] = useState<Appointment>();
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [history, setHistory] = useState<Estimate[]>([]);
-  const [selected, setSelected] = useState<number>();
+  const [selected, setSelected] = useState(initialVersion);
   const [editing, setEditing] = useState(false);
   const [lines, setLines] = useState([emptyLine(1)]);
   const [level, setLevel] = useState<FeeLevel>('standard');

@@ -45,9 +45,20 @@ ALTER TABLE boarding.reservation
   ADD FOREIGN KEY (tenant_id,client_id) REFERENCES registry.client,
   ADD FOREIGN KEY (tenant_id,patient_id) REFERENCES registry.patient;
 
+ALTER TABLE inpatient.admission
+  DROP CONSTRAINT admission_tenant_id_client_id_patient_id_fkey,
+  ADD FOREIGN KEY (tenant_id,client_id) REFERENCES registry.client,
+  ADD FOREIGN KEY (tenant_id,patient_id) REFERENCES registry.patient,
+  ALTER CONSTRAINT admission_tenant_id_location_id_appointment_id_patient_id_fkey DEFERRABLE;
+
 ALTER TABLE clinical.visit ALTER CONSTRAINT visit_tenant_id_location_id_appointment_id_patient_id_fkey DEFERRABLE;
 ALTER TABLE clinical.chart_entry ALTER CONSTRAINT chart_entry_tenant_id_location_id_appointment_id_patient_i_fkey DEFERRABLE;
 ALTER TABLE clinical.vaccination ALTER CONSTRAINT vaccination_tenant_id_location_id_appointment_id_patient_i_fkey DEFERRABLE;
+ALTER TABLE clinical.lab_order ALTER CONSTRAINT lab_order_tenant_id_location_id_appointment_id_patient_id_fkey DEFERRABLE;
+ALTER TABLE clinical.lab_result ALTER CONSTRAINT lab_result_tenant_id_location_id_order_id_patient_id_fkey DEFERRABLE;
+ALTER TABLE clinical.attachment
+  ALTER CONSTRAINT attachment_tenant_id_location_id_appointment_id_patient_id_fkey DEFERRABLE,
+  ALTER CONSTRAINT attachment_tenant_id_location_id_lab_order_id_patient_id_fkey DEFERRABLE;
 
 CREATE TABLE registry.record_merge (
   tenant_id uuid REFERENCES identity.tenant,

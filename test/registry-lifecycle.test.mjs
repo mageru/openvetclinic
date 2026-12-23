@@ -16,7 +16,7 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
   try {
     await admin.query('CREATE DATABASE ' + dbName);
     url.pathname = '/' + dbName;
-    const port = String(Number(process.env.TEST_PORT ?? '3001') + 13);
+    const port = String(Number(process.env.TEST_PORT ?? '3001') + 15);
     const env = { ...process.env, DATABASE_URL: url.href, PORT: port, HOST: '127.0.0.1',
       REMINDER_SMTP_URL: '', REMINDER_EMAIL_FROM: '' };
     execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
@@ -104,6 +104,47 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
     const note = await json('patients/' + pet.id + '/chart/entries', 201, 'POST',
       { kind: 'alert', title: 'Clinical history', occurred_on: clinic.today, appointment_id: oldVisit.id });
     const recall = await json('patients/' + pet.id + '/recalls', 201, 'POST', { title: 'Preventive care', due_on: futureDay });
+    const dogKennels = options => options.kennels.filter(kennel => ['any', 'dog'].includes(kennel.species_allowed));
+    const inpatientKennels = dogKennels(await json('inpatient/admission-options'));
+    const admissionInput = {
+      patient_id: pet.id, appointment_id: oldVisit.id, kennel_id: inpatientKennels[0].id,
+      attending_vet_id: clinic.doctors[0].id, ward: 'Observation', reason: 'Treatment history',
+      expected_discharge_on: clinic.today,
+    };
+    const admission = await json('inpatient/admissions', 201, 'POST', admissionInput);
+    const admissionPath = 'inpatient/admissions/' + admission.id;
+    const flowPath = admissionPath + '/flowsheet?date=' + clinic.today;
+    const treatment = await json(admissionPath + '/orders', 201, 'POST', {
+      category: 'vitals', title: 'Monitor temperature', scheduled_hours: [23],
+    });
+    const lab = await json('patients/' + pet.id + '/labs/orders', 201, 'POST', {
+      appointment_id: oldVisit.id, assigned_doctor_id: clinic.doctors[0].id, destination_type: 'in_house',
+      provider_name: 'Clinic analyzer', panel_code: 'CBC', panel_name: 'Blood count',
+    });
+    const labResults = await json('patients/' + pet.id + '/labs/orders/' + lab.id + '/results', 201, 'POST', {
+      results: [{ analyte_code: 'WBC', analyte_name: 'White blood cells', value_numeric: 8 }],
+    });
+    const attachment = await json('patients/' + pet.id + '/attachments', 201, 'POST', {
+      lab_order_id: lab.id, category: 'lab_report', title: 'Blood count report', file_name: 'cbc.pdf',
+      mime_type: 'application/pdf', content_base64: Buffer.from('%PDF-1.4\n').toString('base64'),
+    });
+    const survivorRoot = 'patients/' + survivor.id;
+    async function assertClinicalLinks(admissionClient, currentClientName) {
+      const flow = await json(flowPath);
+      assert.equal(flow.admission.patient_id, survivor.id);
+      assert.equal(flow.admission.appointment_id, oldVisit.id);
+      assert.equal(flow.admission.client_id, admissionClient);
+      assert.equal(flow.orders[0].id, treatment.id);
+      const { orders } = await json(survivorRoot + '/labs');
+      const [order] = orders;
+      assert.equal(order.id, lab.id);
+      assert.equal(order.appointment_id, oldVisit.id);
+      assert.equal(order.visit_id, lab.visit_id);
+      assert.equal(order.client_name, currentClientName);
+      assert.deepEqual(order.results, labResults.results);
+      const [file] = await json(survivorRoot + '/attachments?appointment_id=' + oldVisit.id);
+      assert.deepEqual(file, { ...attachment, patient_id: survivor.id });
+    }
 
     await t.test('patient merge keeps dependent records and chip and rejects incompatible merges', async () => {
       await json(petPath + '/merge', 403, 'POST', body(survivor.id), kennel);
@@ -116,6 +157,7 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.equal(chart.visits[0].appointment_id, oldVisit.id);
       assert.equal(chart.entries[0].id, note.id);
       assert.equal(chart.recalls[0].id, recall.id);
+      await assertClinicalLinks(source.id, source.name);
       await json('patients/' + pet.id + '/chart', 404);
       await json(petPath + '/merge', 404, 'POST', body(survivor.id));
     });
@@ -153,6 +195,7 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.deepEqual(result, { id: survivor.id, client_id: recipient.id, status: 'transferred' });
       assert.equal((await json('appointments/' + oldVisit.id)).client_id, source.id);
       assert.equal((await json('appointments/' + future.id)).client_id, recipient.id);
+      await assertClinicalLinks(source.id, recipient.name);
       const moved = await json(overduePath);
       assert.equal(moved.client_id, recipient.id);
       const rescheduled = await json(overduePath, 200, 'PATCH', { ...booking, time: '12:00', version: moved.version });
@@ -174,6 +217,12 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       const conversion = { version: 1, lines: [{ item_id: itemId, quantity: 1 }] };
       const conversionError = await json(overduePath + '/charges/convert', 409, 'POST', conversion);
       assert.match(conversionError.message, /Only the current approved estimate can be converted/);
+      assert.deepEqual((await json('inpatient/admission-options/' + overdue.id)).estimates, []);
+      const admissionError = await json('inpatient/admissions', 409, 'POST', {
+        ...admissionInput, patient_id: survivor.id, appointment_id: overdue.id,
+        kennel_id: inpatientKennels[1].id, estimate_version: 1,
+      });
+      assert.match(admissionError.message, /Select an estimate for the current owner/);
       const replacement = await json(futurePath + '/estimates', 201, 'POST', { ...estimateInput, version: 1 });
       assert.equal(replacement.status, 'draft');
       assert.equal(replacement.version, 2);
@@ -246,6 +295,7 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.equal(merged.marketing_consent, false);
       assert.ok(merged.patients.some(p => p.id === conflicting.id));
       assert.equal((await json('appointments/' + oldVisit.id)).client_id, recipient.id);
+      await assertClinicalLinks(recipient.id, recipient.name);
       assert.equal((await json('appointments/' + upcoming.id)).client_id, recipient.id);
       const messageHistory = await json(reminderPath);
       for (const status of ['suppressed', 'queued']) {
@@ -263,6 +313,29 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       const actions = (await db.query('SELECT action FROM audit.event WHERE subject_id=$1', [survivor.id])).rows.map(row => row.action);
       for (const action of ['patient.transferred', 'patient.status.inactive', 'patient.bereavement', 'patient.sympathy_card.logged']) {
         assert.ok(actions.includes(action), action);
+      }
+    });
+    await t.test('patient merge rejects duplicate active admissions without changing either stay', async () => {
+      const client = await json('clients', 201, 'POST', { name: 'Inpatient merge conflict' });
+      const patientPath = 'clients/' + client.id + '/patients';
+      const kennels = dogKennels(await json('inpatient/admission-options'));
+      const stays = [];
+      for (const [i, kennel] of kennels.slice(0, 2).entries()) {
+        const patient = await json(patientPath, 201, 'POST', { name: 'Inpatient duplicate ' + i, species: 'Dog' });
+        const appointment = await json('appointments', 201, 'POST', { ...booking, patient_id: patient.id, time: i ? '16:00' : '15:00' });
+        await json('appointments/' + appointment.id + '/status', 200, 'POST',
+          { status: 'checked_in', version: appointment.version, acknowledge_future: true });
+        stays.push(await json('inpatient/admissions', 201, 'POST', {
+          ...admissionInput, patient_id: patient.id, appointment_id: appointment.id, kennel_id: kennel.id,
+        }));
+      }
+      const [first, second] = stays;
+      const error = await json(patientPath + '/' + first.patient_id + '/merge', 409, 'POST', body(second.patient_id));
+      assert.match(error.message, /Both patients have an active inpatient admission/);
+      for (const stay of stays) {
+        const { admission } = await json('inpatient/admissions/' + stay.id + '/flowsheet?date=' + clinic.today);
+        assert.equal(admission.status, 'admitted');
+        assert.equal(admission.patient_id, stay.patient_id);
       }
     });
     await t.test('merge rejects field overflow without discarding data and succeeds after trimming', async () => {

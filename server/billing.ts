@@ -238,9 +238,35 @@ async function insertCharge(db: PoolClient, appointmentId: string, itemId: strin
     ON CONFLICT (tenant_id,location_id,appointment_id,source_action) DO NOTHING
     RETURNING id,item_id,quantity,price,estimate_version`,
   [...scope, appointmentId, itemId, qty, price, estimateVersion, source])).rows[0];
+  if (!row) {
+    const existing = found((await db.query<Charge>(`
+      SELECT id,item_id,quantity,price,estimate_version FROM billing.charge
+      WHERE (tenant_id,location_id,appointment_id,source_action)=($1,$2,$3,$4)`,
+    [...scope, appointmentId, source])).rows[0], 'Charge');
+    if (existing.item_id !== itemId || existing.quantity !== qty) {
+      throw new ConflictException('That source action already has a different charge.');
+    }
+    return existing;
+  }
   if (price.components?.length) {
     for (const part of price.components) await consumeChargeStock(db, appointmentId, part.item_id, part.quantity * qty, today, actor, row.id);
   } else await consumeChargeStock(db, appointmentId, itemId, qty, today, actor, row.id);
+  return row;
+}
+
+export async function validateInpatientTreatmentPrice(db: PoolClient, appointmentId: string, itemId: string) {
+  const { today } = await appointment(db, appointmentId);
+  await pricing(db, itemId, 'standard', today);
+}
+
+export async function chargeInpatientTreatment(db: PoolClient, appointmentId: string, itemId: string,
+  qty: number, source: string, actor: string) {
+  const { today, has_visit } = await appointment(db, appointmentId, true);
+  if (!has_visit) throw new ConflictException('Check the patient in before recording completed work.');
+  await lockStock(db);
+  const price = await pricing(db, itemId, 'standard', today);
+  const row = await insertCharge(db, appointmentId, itemId, qty, price, null, source, actor, today);
+  await audit(db, actor, 'charge.completed', row.id);
   return row;
 }
 
