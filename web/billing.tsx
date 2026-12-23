@@ -236,10 +236,12 @@ function CatalogItemForm({ item, items, clinic, busy, onCancel, onSubmit, onTogg
     {initialFee && <section className="catalog-section">
       <h3>Standard pricing</h3>
       <div className="catalog-fields">
-        <label>Unit price ({clinic.currency})<input type="number" name="price" min="0" max="100000" step=".01"
-          value={fixedPrice} onChange={e => setFixedPrice(e.target.value)} required={markupPrice === undefined} placeholder="0.00" /></label>
+        <label>Unit price ({clinic.currency}, optional)<input type="number" name="price" min="0" max="100000" step=".01"
+          value={fixedPrice} onChange={e => setFixedPrice(e.target.value)} placeholder="0.00" /></label>
       </div>
-      {kind === 'product' && <p className="muted">Set a fixed price or leave it blank to use cost plus markup below.</p>}
+      <p className="muted">{kind === 'product'
+        ? 'Leave blank to use configured markup or set prices only at other levels later.'
+        : 'Leave blank to set prices only at other levels, such as Staff or Shelter / rescue, later.'}</p>
       {fixedPrice !== '' ? <details className="catalog-adjustments"><summary>Advanced pricing</summary>
         <div className="catalog-fields"><label>Effective date<input type="date" name="effective_on" defaultValue={clinic.today}
           required /></label></div>
