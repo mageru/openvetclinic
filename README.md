@@ -84,7 +84,7 @@ Select a date to review overdue, scheduled, and completed treatment slots. The *
 
 ### Prescriptions & Controlled Drugs
 
-See [PR #24's screenshots](https://github.com/mageru/openvetclinic/pull/24) for prescription entry, an allergy block, and a witnessed dispense. For step-by-step instructions, see the [prescribing and controlled-drug guide](docs/wiki/Prescriptions-and-Controlled-Drugs.md).
+See [PR #24's screenshots](https://github.com/openvetclinic/openvetclinic/pull/24) for prescription entry, an allergy block, and a witnessed dispense. For step-by-step instructions, see the [prescribing and controlled-drug guide](docs/wiki/Prescriptions-and-Controlled-Drugs.md).
 
 ### Lab Results & Attachments
 Review returned results with the assigned doctor's queue, compare individual analyte values over time, and add clinical files to the chart or visit.
@@ -259,7 +259,7 @@ The financial report's **Revenue by provider** groups net revenue by invoice-lin
 
 For staff with task access, today's daily report includes **Overdue tasks**: incomplete tasks due before the current clinic-local date. Historical daily reports omit this current-state count.
 
-See the [Reports guide](docs/wiki/Reports.md) and the [original reporting screenshots in PR #17](https://github.com/mageru/openvetclinic/pull/17).
+See the [Reports guide](docs/wiki/Reports.md) and the [original reporting screenshots in PR #17](https://github.com/openvetclinic/openvetclinic/pull/17).
 
 **Reports → Stock report** is a separate location- and date-filtered view for valuation at current catalog cost, unit turnover, expired and expiring stock, and shrinkage.
 
@@ -289,9 +289,9 @@ Eligible inpatient treatments can add draft charges automatically. Invoiced cata
 
 | Document | Purpose |
 |---|---|
-| [GitHub Wiki](https://github.com/mageru/openvetclinic/wiki) · [Source pages](docs/wiki/Home.md) | Current user and developer guides |
+| [GitHub Wiki](https://github.com/openvetclinic/openvetclinic/wiki) · [Source pages](docs/wiki/Home.md) | Current user and developer guides |
 | [Admin deployment and configuration](documentation/admin-deployment.md) | Packaging, deployment, PostgreSQL, email, and monitoring |
-| [Integrations guide](https://github.com/mageru/openvetclinic/wiki/Integrations) | Set up API keys and webhook subscriptions; inspect and retry deliveries |
+| [Integrations guide](https://github.com/openvetclinic/openvetclinic/wiki/Integrations) | Set up API keys and webhook subscriptions; inspect and retry deliveries |
 | [Client and pet CSV import runbook](documentation/clinic-csv-import.md) | File mapping, dry run, cutover, and recovery |
 | [Product requirements](documentation/requirements.md) | Draft product requirements and release priorities |
 | [Requirements progress](documentation/progress.md) | Implementation status against each requirement |

@@ -21,6 +21,6 @@ For preventive care, use [Vaccines and recalls](Vaccines-and-Recalls) to review 
 - **Administrators:** [Admin deployment and configuration](Admin-Deployment), [Integrations](Integrations) for scoped API keys and signed webhooks, and [Compliance & Privacy](Compliance-and-Privacy) for pre-go-live review, holds, incidents, and privacy requests.
 - **Recovery operators:** See [Backups and recovery](Backups-and-Recovery) for logical dumps, timed restore drills, and reopening checks.
 - **Developers:** [Development](Development), [architecture](Architecture), and [API reference](API).
-- **Source:** [mageru/openvetclinic](https://github.com/mageru/openvetclinic)
+- **Source:** [openvetclinic/openvetclinic](https://github.com/openvetclinic/openvetclinic)
 
 This is a demo. Use fictional data and keep it on a trusted local machine. The [client ledger](Clients-and-Pets#account--ledger) and [checkout](Checkout) track deposits, payments, and corrections. OpenVetClinic does not process cards or move money.

@@ -1,6 +1,6 @@
 # Getting started
 
-To try the local demo, install Node.js 22.12+ and Docker with the Compose plugin, then run this from a checkout of [the repository](https://github.com/mageru/openvetclinic):
+To try the local demo, install Node.js 22.12+ and Docker with the Compose plugin, then run this from a checkout of [the repository](https://github.com/openvetclinic/openvetclinic):
 
 ```sh
 npm ci
@@ -28,7 +28,7 @@ Use **↑** and **↓** to move through results and **Enter** to open the highli
 5. In **Clients & pets**, open the client's **Account & Ledger** and record a small fictional deposit. Back on the board, select **Ready for checkout**, then open [Checkout](Checkout). Add a charge, apply the deposit as credit, and record a second fictional payment or leave a balance due. Review the entries on the receipt. Open **Search** and enter its invoice number (for example, `#123`) to return to checkout for that visit. In **Patient chart**, try **Export record**.
 6. Find **Maple** in **Clients & pets** and open **Chart → Vaccines & Recalls**. Sign the sample rabies vaccination and download its PDF. See [Vaccines and recalls](Vaccines-and-Recalls) to try the follow-up queue and postcard export.
 
-To see what pet owners can do, watch the [client portal walkthrough](https://github.com/mageru/openvetclinic#client-portal). It covers magic-link sign-in, household records, appointment requests, and how a veterinarian approves a refill in the staff queue.
+To see what pet owners can do, watch the [client portal walkthrough](https://github.com/openvetclinic/openvetclinic#client-portal). It covers magic-link sign-in, household records, appointment requests, and how a veterinarian approves a refill in the staff queue.
 
 For inpatient care, open [Inpatient](Inpatient) and choose **Open flowsheet** for a seeded admission. To try a new admission, check a patient in and admit them before checkout. Select **Wall TV view** to see the [read-only board](Status-Board#wall-tv-view).
 

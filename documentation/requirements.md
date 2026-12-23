@@ -1,6 +1,6 @@
 # OpenVetClinic: Product Requirements
 
-**Status:** Draft v0.4 · **Date:** 2026-12-22 · **Target repo:** mageru/openvetclinic
+**Status:** Draft v0.4 · **Date:** 2026-12-22 · **Target repo:** openvetclinic/openvetclinic
 
 ## 1. Purpose and scope
 
