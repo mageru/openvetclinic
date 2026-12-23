@@ -99,10 +99,14 @@ test('an estimate revision link takes precedence over a local draft until editin
   const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false } });
   t.after(() => vite.close());
   const { estimateDraftState } = await vite.ssrLoadModule('/web/billing.tsx');
-  assert.equal(estimateDraftState(2, 1, false), 'linked');
-  assert.equal(estimateDraftState(2, 1, true), 'edit');
-  assert.equal(estimateDraftState(2, undefined, false), 'edit');
-  assert.equal(estimateDraftState(undefined, 1, false), 'none');
+  assert.equal(estimateDraftState(2, 2, 1, false), 'linked');
+  assert.equal(estimateDraftState(2, 2, 1, true), 'edit');
+  assert.equal(estimateDraftState(2, 2, undefined, false), 'edit');
+  assert.equal(estimateDraftState(undefined, 2, 1, false), 'none');
+  assert.equal(estimateDraftState(0, 0, undefined, false), 'edit');
+  assert.equal(estimateDraftState(1, 2, undefined, false), 'outdated');
+  assert.equal(estimateDraftState(1, 2, 1, true), 'outdated');
+  assert.equal(estimateDraftState(undefined, 2, undefined, false), 'none');
 });
 
 test('park and undo shortcut letters match macOS Option keys and ordinary keyboard input', async t => {

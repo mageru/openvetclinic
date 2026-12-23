@@ -398,8 +398,9 @@ function UpdateCatalogPrice({ item, items, level, clinic, busy, onSchedule }: {
 const emptyLine = (key: number) => ({ key, item_id: '', low_quantity: 1, high_quantity: 1, optional: false });
 type EstimateDraft = { version: number; lines: ReturnType<typeof emptyLine>[]; level: FeeLevel; expiry: string };
 
-export function estimateDraftState(draftVersion: number | undefined, linkedVersion: number | undefined, openedDraft: boolean) {
+export function estimateDraftState(draftVersion: number | undefined, latestVersion: number, linkedVersion: number | undefined, openedDraft: boolean) {
   if (draftVersion === undefined) return 'none';
+  if (draftVersion !== latestVersion) return 'outdated';
   return linkedVersion !== undefined && !openedDraft ? 'linked' : 'edit';
 }
 
@@ -419,7 +420,7 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
   const show = history.find(row => row.version === selected) ?? latest;
   const closed = !appointment || ['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
   const ready = !closed && can(user, 'estimate.write');
-  const draftState = estimateDraftState(draft?.version, initialVersion, openedDraft);
+  const draftState = estimateDraftState(draft?.version, latest?.version ?? 0, initialVersion, openedDraft);
   const editable = ready && draftState === 'edit';
   const { lines, level, expiry } = draft ?? { lines: [], level: 'standard' as const, expiry: clinic.today };
   useNavigationWarning(storageError && !!draft, 'Your estimate draft could not be kept in this tab. Leave and lose it?');
@@ -470,10 +471,14 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
     <a className="back-link" href="#board">← Back to status board</a>
     <header className="page-head"><div><div className="eyebrow">BILLING</div><h1>Treatment estimate</h1>
       <p>Build an itemized range and record the client’s decision on that exact version.</p></div>
-      {ready && !editable && <button className="btn primary" onClick={edit}>
+      {ready && !editable && draftState !== 'outdated' && <button className="btn primary" onClick={edit}>
         {draftState === 'linked' ? 'Resume estimate draft' : latest ? 'Create revision' : 'Build estimate'}</button>}</header>
     <Alert error={error} />
     <Alert error={storageError ? 'This browser could not update the estimate draft in this tab.' : ''} />
+    {ready && draftState === 'outdated' && <div className="billing-inline">
+      <p role="status">The saved estimate has changed since this draft was started. Discard the outdated draft to start from the latest revision.</p>
+      <button type="button" className="btn" onClick={() => updateDraft()}>Discard outdated draft</button>
+    </div>}
     {appointment && <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species}
       status={appointment.status} chartLink={can(user, 'clinical.read')}
       showDetails={can(user, 'clients.read') && (user.role !== 'accounting' || patientRegistryPermissions.some(permission => can(user, permission)))} />}
