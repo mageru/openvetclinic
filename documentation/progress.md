@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **112 Done**, **44 Partial**, **9 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **117 Done**, **39 Partial**, **9 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -192,8 +192,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | AD-3 | Validated migration/import and cutover | Partial | `database/040_csv_registry_import.sql`, `server/clinic-import.ts`, `web/clinic-import.tsx` and `test/wellness-insurance-import.test.mjs`: client/pet CSV mapping, duplicate and rejection reports, dry runs, atomic apply, record counts and source ID provenance. Dedicated PIMS adapters, medical history, appointments, reminders, catalog and opening balances are not covered. See [registry import and recovery](clinic-csv-import.md). |
 | AD-4 | Append-only, reviewable audit and export | Partial | `database/016_identity_audit_controls.sql`, `server/audit.ts`, `web/audit.tsx`, `test/identity-audit.test.mjs`: append-only events with structured outcomes and changes, clinical visit reads, denied permissions, sign-ins, filtered review and audited CSV export. Coverage beyond implemented clinical views and workflows is not verified. |
 | AD-5 | Public integration API and webhooks | Done | `database/048_public_api_webhooks.sql`, `server/integrations.ts`, `server/public-api.ts`, `server/webhooks.ts`, `web/integrations.tsx`: scoped, hashed credentials with rotation, revocation and audit, plus signed outbound events with delivery logs and retries. Covered in `test/integrations-api-webhooks.test.mjs`. |
-| AD-6 | Localized formats, units and languages | Partial | `web/api.ts` and `server/scheduling.ts` handle currency and clinic time zone; US English and kg-only inputs, no locale settings. |
-| AD-7 | Accessible clinic branding and logo | Partial | `server/admin.ts`, `web/admin.tsx`, `web/app.tsx`, `web/visit.tsx`, `server/reminder-providers.ts`: logo type/size, theme preview/save/reset, staff theme, receipts and outbound SMTP; custom colors are checked for hex syntax, not accessible contrast. |
+| AD-6 | Localized formats, units and languages | Done | `database/062_clinic_locale_and_units.sql`, `server/admin.ts`, `web/admin.tsx`, `web/api.ts` and `shared/weight.ts`: configurable locale, currency, time zone, date/time ordering and kg/lb with dual-unit chart and visit displays. The workspace UI text is US English; formats are localized. `test/ux-locale-contrast.test.mjs` covers settings, display formats and conversion. |
+| AD-7 | Accessible clinic branding and logo | Done | `shared/branding.ts`, `server/admin.ts` and `web/admin.tsx`: WCAG AA contrast checks with live ratios, blocked invalid saves, logo validation and theme preview/reset. Staff, receipt and email branding retain their existing behavior. `test/rbac-branding.test.mjs` and `test/ux-locale-contrast.test.mjs` cover authorized updates, contrast failures and presets. |
 | AD-8 | Compliance checklist, legal holds and incident review | Done | `database/050_compliance_retention_privacy.sql` seeds a pre-go-live checklist per location. `server/compliance.ts` and `web/compliance.tsx` support checklist evidence, scoped holds and releases, record requests, and documented incident reviews. Covered by `test/compliance-retention-privacy.test.mjs`. |
 
 ## 5.2 UI/UX requirements
@@ -240,7 +240,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | UX-18 | Global keyboard search or command palette | Done | `web/command-palette.tsx`, `web/app.tsx`, `server/search.ts`: Ctrl+K / Cmd+K, keyboard selection, permission-filtered records and commands, and direct navigation. |
-| UX-19 | Discoverable shortcuts across staff actions | Partial | `web/schedule.tsx` has keyboard board moves and the workspace has a discoverable Ctrl+K / Cmd+K shortcut; broader workflow shortcuts and tooltips remain. |
+| UX-19 | Discoverable shortcuts across staff actions | Done | `web/app.tsx`, `web/shortcuts.ts`, `web/schedule.tsx` and `web/undo.tsx`: keyboard shortcut cheat sheet, navigation and patient lookup, booking, parking, undo, and keyboard-accessible board moves. |
 | UX-20 | Optimistic updates, skeletons and speed budgets | Partial | `web/app.tsx`, `web/schedule.tsx`, `web/chart.tsx`: optimistic check-in and workspace, schedule, board, and chart skeletons; `test/performance-ux-benchmarks.test.mjs` checks local budgets. Optimistic updates are limited to check-in. |
 
 ### Context of use
@@ -249,7 +249,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | UX-21 | Tablet-first touch targets and orientation | Partial | `web/style.css` is responsive and `web/schedule.tsx` supports touch moves; no verified 44 px targets or glove/orientation testing. |
 | UX-22 | Wall-readable live board | Done | Wall mode uses large, high-contrast type, a live clinic clock, rotating overflow pages and SSE with a 15-second refresh fallback. |
-| UX-23 | Park and resume front-desk tasks | Partial | `web/drafts.ts`, `web/visit.tsx` preserve some drafts in-tab; no explicit task parking/resumption. |
+| UX-23 | Park and resume front-desk tasks | Done | `web/task-tray.tsx`, `web/app.tsx` and `web/drafts.ts`: explicit park, resume and dismiss with a durable per-user tray, saved view and optional note; existing drafts remain available. |
 | UX-24 | Optional overnight dark mode | Done | `web/style.css` adapts clinic branding to dark workspace surfaces; `web/app.tsx` offers the toggle and `server/auth.ts` persists it per staff user. Covered in `test/command-palette-dark-mode.test.mjs`. |
 
 ### Error prevention and recovery
@@ -257,7 +257,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | UX-25 | Inputs and constraints that prevent mistakes | Partial | `web/schedule.tsx`, `shared/weight.ts`, `server/validation.ts` supply pickers/ranges; overlap and other issues can still surface only after submission. |
-| UX-26 | Undo and patient-named destructive confirmation | Partial | `web/schedule.tsx`, `web/visit.tsx` name patients in selected confirmations; no general undo or full destructive-action coverage. |
+| UX-26 | Undo and patient-named destructive confirmation | Done | `web/undo.tsx`, `web/schedule.tsx`, `server/scheduling.ts`, `web/visit.tsx`, `web/soap-note.tsx` and `web/registry.tsx`: timed undo for reversible board moves, reschedules and draft invoice-line removal; patient-named invoice void, signed-note addendum and deceased confirmations. `test/ux-locale-contrast.test.mjs` covers versioned appointment reversal. |
 | UX-27 | Actionable errors that preserve input | Partial | `server/validation.ts`, `web/visit.tsx` preserve drafts and explain validation/conflicts on some flows; not verified across screens. |
 
 ### Learnability and onboarding

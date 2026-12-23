@@ -3,6 +3,7 @@ import { BadRequestException, Body, ConflictException, Controller, ForbiddenExce
 import pg, { type PoolClient } from 'pg';
 import { BehaviorSubject, EMPTY, catchError, exhaustMap, filter, interval, merge, Subject, takeUntil, timer } from 'rxjs';
 import { z } from 'zod';
+import { isReversibleAppointmentMove } from '../shared/appointment-undo.js';
 import { recordAttendance } from './attendance.js';
 import { auditPermissionDenied, checkSession, CurrentUser, RequireAnyPermission, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
 import { assignedEquipment, findClinicConflict, lockClinicSettings, requiredEquipment, saveAppointmentEquipment, selectAppointmentResources } from './clinic-availability.js';
@@ -340,12 +341,12 @@ export async function publishBoardChange(db: PoolClient) {
   await db.query("SELECT pg_notify('ovc_board', '')");
 }
 
-export async function recordTransition(db: PoolClient, actorId: string | null, appointmentId: string, revision: number, status: Status, reason?: string, occurredAt?: string) {
+export async function recordTransition(db: PoolClient, actorId: string | null, appointmentId: string, revision: number, status: Status, reason?: string, occurredAt?: string, undo = false) {
   await db.query(`INSERT INTO scheduling.transition (tenant_id, location_id, appointment_id, version, actor_id, status, reason, occurred_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now()))`, [...scope, appointmentId, revision, actorId, status, reason, occurredAt]);
-  await audit(db, actorId, 'appointment.' + status +
+  await audit(db, actorId, undo ? 'appointment.move_undone' : 'appointment.' + status +
     (actorId === null ? status === 'booked' ? '_online' : '.client_link' : ''), appointmentId);
-  await emitWebhookEvent(status === 'booked' ? 'appointment.booked' : 'appointment.status_changed',
+  await emitWebhookEvent(status === 'booked' && !undo ? 'appointment.booked' : 'appointment.status_changed',
     { id: appointmentId, version: revision, status }, db);
   await publishBoardChange(db);
 }
@@ -513,7 +514,7 @@ export class SchedulingController {
   @Get('clinic')
   async clinic() {
     const [{ rows: [clinic] }, { rows: staff }, { rows: types }] = await Promise.all([
-      pool.query(`SELECT t.name, l.name AS location, l.time_zone, l.currency,
+      pool.query(`SELECT t.name, l.name AS location, l.time_zone, l.currency, l.locale, l.date_format, l.time_format, l.weight_unit,
         (now() AT TIME ZONE l.time_zone)::date::text AS today
         FROM identity.location l JOIN identity.tenant t ON t.id=l.tenant_id
         WHERE l.tenant_id=$1 AND l.id=$2`, scope),
@@ -941,6 +942,38 @@ export class SchedulingController {
       if (!updated) throw new ConflictException('Appointment changed. Refresh and try again.');
       await audit(db, user.id, 'appointment.review_resolved', appointmentId);
       await publishBoardChange(db);
+      return updated;
+    });
+  }
+
+  @RequirePermission('appointments.status')
+  @Post('appointments/:appointmentId/status/undo')
+  @HttpCode(200)
+  undoMove(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
+    const values = [...scope, parse(id, rawId)];
+    const input = parse(z.object({ version }), raw);
+    return transaction(async db => {
+      const { rows: [current] } = await db.query<{ status: Status; version: number }>(
+        `SELECT status,version FROM scheduling.appointment WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`, values);
+      const row = found(current, 'Appointment');
+      if (row.version !== input.version || !isReversibleAppointmentMove(row.status)) {
+        throw new ConflictException('This move is no longer available to undo. Refresh the schedule.');
+      }
+      const { rows: [last, prior] } = await db.query<{ version: number; status: Status; actor_id: string;
+        occurred_at: Date; recent: boolean; reason: string | null }>(`
+        SELECT version,status,actor_id,occurred_at,reason,occurred_at>=now()-interval '20 seconds' AS recent
+        FROM scheduling.transition WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3)
+        ORDER BY version DESC LIMIT 2`, values);
+      if (!last || !prior || last.version !== row.version || last.status !== row.status ||
+          last.actor_id !== user.id || !last.recent || last.reason === 'Undo appointment move' ||
+          !(transitions[prior.status] as readonly Status[]).includes(row.status)) {
+        throw new ConflictException('This move is no longer available to undo. Refresh the schedule.');
+      }
+      const { rows: [updated] } = await db.query<{ id: string; version: number; status: Status }>(`
+        UPDATE scheduling.appointment SET status=$4,status_at=$5,version=version+1
+        WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING id,status,version`,
+      [...values, prior.status, prior.occurred_at]);
+      await recordTransition(db, user.id, updated.id, updated.version, updated.status, 'Undo appointment move', undefined, true);
       return updated;
     });
   }

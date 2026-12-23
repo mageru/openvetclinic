@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultExam } from '../shared/clinical.js';
-import { parseWeight, weightError } from '../shared/weight.js';
+import { parseWeight, parseWeightInUnit, weightError } from '../shared/weight.js';
 import { ApiError, api, errorText, type Note } from './api.js';
 import { draftKeys, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 
@@ -91,9 +91,12 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, au
       return false;
     }
     const snapshot = local?.attempt?.note ?? local?.note ?? note;
-    const weight = snapshot.weight_kg?.trim();
-    if (weight && parseWeight(weight) === null) {
-      if (mode !== 'auto') setError(weightError);
+    const { weight_input, ...record } = snapshot;
+    const weight = record.weight_kg?.trim();
+    const invalidInput = weight_input?.value.trim() && parseWeightInUnit(weight_input.value, weight_input.unit) === null;
+    if (invalidInput || (weight && parseWeight(weight) === null)) {
+      if (mode !== 'auto') setError(weight_input?.unit === 'lb'
+        ? 'Enter a weight in lb with up to 3 decimal places that converts to 0.001–9999 kg.' : weightError);
       return false;
     }
     const revision = local?.revision ?? crypto.randomUUID();
@@ -105,7 +108,7 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, au
     if (mode !== 'auto' || attempt.sign) setBusy(true);
     try {
       const updated = await api<Note>(path + '/note', 'PUT', {
-        ...attempt.note, sign: attempt.sign, weight_kg: weight || null, exam: attempt.note.exam ?? defaultExam, draft_write_id: attempt.id,
+        ...record, sign: attempt.sign, weight_kg: weight || null, exam: attempt.note.exam ?? defaultExam, draft_write_id: attempt.id,
         expected_author_id: authorId,
       }, { passive: mode === 'auto' && !attempt.sign, signal: AbortSignal.timeout(12000) });
       if (!live.current) return false;

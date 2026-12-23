@@ -18,7 +18,7 @@ test('offline reads and check-ins persist within their staff scope and recover s
   try {
     const { ApiError, ApiNetworkError } = await vite.ssrLoadModule('/web/api.ts');
     const {
-      clearOfflineReads, displayedAppointment, flushOfflineCheckInQueue, listQueuedCheckIns, offlineSession,
+      canResumeOffline, clearOfflineReads, displayedAppointment, flushOfflineCheckInQueue, listQueuedCheckIns, offlineSession,
       queueOfflineCheckIn, readOfflineSnapshot, rememberStaffSession, saveOfflineSnapshot, sendCheckIn, staffScope,
       signedOutLocally, signOutOffline, resumeStaffSession,
       completePendingStaffLogout, hasQueuedCheckIns, markPendingStaffLogout, pendingStaffLogout, pendingStaffLogoutKey,
@@ -67,6 +67,29 @@ test('offline reads and check-ins persist within their staff scope and recover s
         saveOfflineSnapshot(scope, 'board', [{ id: 'one' }]);
         assert.equal(offlineSession(Date.now() + 15_000), undefined);
         assert.equal(sessionStorage.length, 0);
+      } finally { delete globalThis.sessionStorage; }
+    });
+
+    await t.test('parked tasks can resume offline only when their view has a snapshot', () => {
+      Object.defineProperty(globalThis, 'sessionStorage', { value: new MemoryStorage(), configurable: true });
+      try {
+        const staff = { ...user, permissions: ['clinical.read', 'appointments.read'] };
+        const session = { expires_at: new Date(Date.now() + 60_000).toISOString(), idle_timeout_seconds: 10 };
+        rememberStaffSession({ user: staff, session });
+        const schedule = { route: 'schedule', schedule: { day: '2026-12-22', view: 'list' } };
+        const canResume = task => canResumeOffline(staff, task, '2026-12-23', 'week');
+        assert.equal(canResume(schedule), false);
+        saveOfflineSnapshot(scope, 'clinic', { today: '2026-12-22' });
+        assert.equal(canResume(schedule), false);
+        saveOfflineSnapshot(scope, 'appointments?date=2026-12-22', []);
+        assert.equal(canResume(schedule), true);
+        assert.equal(canResume({ route: 'schedule' }), false);
+        assert.equal(canResume({ route: 'overview' }), true);
+        assert.equal(canResume({ route: 'checkout/visit' }), false);
+        assert.equal(canResume({ route: 'chart/patient/summary' }), false);
+        saveOfflineSnapshot(scope, 'patients/patient/chart', {});
+        assert.equal(canResume({ route: 'chart/patient/summary' }), true);
+        assert.equal(canResume({ route: 'chart/patient/timeline' }), false);
       } finally { delete globalThis.sessionStorage; }
     });
 

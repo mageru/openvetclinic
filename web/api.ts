@@ -1,5 +1,7 @@
 import type { BackupRun, BackupStatus, RecoveryDrill } from '../shared/backups.js';
 import type { ClinicBranding } from '../shared/branding.js';
+import { AA_TEXT_CONTRAST, contrastRatio } from '../shared/branding.js';
+import type { ClinicLocale, WeightUnit } from '../shared/localization.js';
 import type { Charge, PaymentMethod, Price } from '../shared/billing.js';
 import type { Exam, Vitals } from '../shared/clinical.js';
 import type { TeamOnboarding, TourCatalog, TourProgress, TourUpdate } from '../shared/onboarding.js';
@@ -113,8 +115,8 @@ export interface ClinicSettingsResponse {
   online_staff: (ClinicStaffOption & { active: boolean })[];
 }
 
-export interface Clinic {
-  name: string; location: string; time_zone: string; currency: string; today: string;
+export interface Clinic extends ClinicLocale {
+  name: string; location: string; today: string;
   providers: ClinicStaffOption[];
   doctors: ClinicStaffOption[];
   technicians: ClinicStaffOption[];
@@ -208,6 +210,7 @@ export interface Appointment {
   starts_at: string; ends_at: string; reason: string; status: Status; status_at: string; version: number;
   local_date: string; local_time: string; local_end_time: string;
   needs_scheduling_review: boolean; scheduling_review_note: string;
+  shift_override_reason?: string;
   has_visit: boolean; species: string; breed: string; alerts: string;
   series_id: string | null; occurrence_index: number | null; is_procedure: boolean;
   drop_off_at: string | null; pick_up_at: string | null;
@@ -493,6 +496,7 @@ export interface BoardingCalendarResponse {
 export interface Note {
   version: number; subjective: string; objective: string; assessment: string; plan: string;
   weight_kg: string | null; signed_at: string | null; updated_at?: string;
+  weight_input?: { unit: WeightUnit; value: string };
   vitals?: Vitals;
   exam?: Exam | null;
   signer_name?: string | null;
@@ -817,7 +821,9 @@ export function applyBranding(branding: ClinicBranding) {
   root.setProperty('--brand-primary', branding.primary_color);
   root.setProperty('--brand-primary-hover', mixHex(branding.primary_color, '#000000', 0.18));
   root.setProperty('--brand-sidebar', branding.sidebar_color);
-  root.setProperty('--brand-sidebar-active', mixHex(branding.sidebar_color, '#ffffff', 0.15));
+  const sidebarHighlight = mixHex(branding.sidebar_color, '#ffffff', 0.15);
+  root.setProperty('--brand-sidebar-active', ['#ffffff', branding.accent_color]
+    .every(text => contrastRatio(text, sidebarHighlight) >= AA_TEXT_CONTRAST) ? sidebarHighlight : branding.sidebar_color);
   root.setProperty('--brand-accent', branding.accent_color);
   root.setProperty('--brand-soft', mixHex(branding.primary_color, '#ffffff', 0.88));
   root.setProperty('--brand-hero-end', mixHex(branding.primary_color, '#ffffff', 0.16));
@@ -827,11 +833,30 @@ export function applyBranding(branding: ClinicBranding) {
 }
 
 export const errorText = (error: unknown) => error instanceof Error ? error.message : 'Try again.';
-export const formatDay = (date: string, timeZone = 'UTC') => new Intl.DateTimeFormat('en-US', {
-  weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone,
-}).format(new Date(date));
-export const formatTime = (instant: string, clinic: Clinic) => new Intl.DateTimeFormat('en-US', {
-  hour: 'numeric', minute: '2-digit', timeZone: clinic.time_zone,
+let staffLocale: ClinicLocale | undefined;
+export function setStaffLocale(settings?: ClinicLocale) { staffLocale = settings; }
+export function getStaffLocale() { return staffLocale; }
+
+export function formatDay(date: string, settings: string | ClinicLocale = staffLocale ?? 'UTC') {
+  const calendarDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
+  const clinic = typeof settings === 'string' ? staffLocale : settings;
+  const timeZone = calendarDate ? 'UTC' : typeof settings === 'string' ? settings : settings.time_zone;
+  const value = new Date(date);
+  const locale = clinic?.locale ?? 'en-US';
+  if (!clinic?.date_format) return new Intl.DateTimeFormat(locale, {
+    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone,
+  }).format(value);
+  const parts = new Intl.DateTimeFormat(locale, {
+    weekday: 'long', month: '2-digit', day: '2-digit', year: 'numeric', timeZone, calendar: 'gregory',
+  }).formatToParts(value);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value;
+  const order = { M: 'month', D: 'day', Y: 'year' } as const;
+  return part('weekday') + ', ' + [...clinic.date_format].map(key => part(order[key as keyof typeof order])).join('/');
+}
+
+export const formatTime = (instant: string, clinic: Pick<ClinicLocale, 'locale' | 'time_format' | 'time_zone'>) =>
+  new Intl.DateTimeFormat(clinic.locale ?? 'en-US', {
+    hour: 'numeric', minute: '2-digit', hourCycle: clinic.time_format === '24h' ? 'h23' : 'h12', timeZone: clinic.time_zone,
 }).format(new Date(instant));
-export const money = (minor: string | number, currency: string) =>
-  new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(minor) / 100);
+export const money = (minor: string | number, currency: string, locale = staffLocale?.locale ?? 'en-US') =>
+  new Intl.NumberFormat(locale, { style: 'currency', currency }).format(Number(minor) / 100);

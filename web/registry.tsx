@@ -257,6 +257,8 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
   async function submit(event: FormEvent<HTMLFormElement>) {
     const data = new FormData(event.currentTarget);
     const values = formValues(event);
+    if (editor.kind === 'patient' && status === 'deceased' && !patient?.deceased &&
+      !window.confirm(`Mark ${patient?.name || values.name.trim()} as deceased? This cancels upcoming appointments and stops reminders.`)) return;
     setError(''); setSaving(true);
     try {
       if (editor.kind === 'client') {

@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
+import { isReversibleAppointmentMove } from '../shared/appointment-undo.js';
 import { api, ApiError, can, errorText, formatDay, formatTime, labels, money, seriesApi } from './api.js';
 import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, AuthUser, BoardArea, BookingInput, Client, Clinic, ClinicSettingsResponse, OnSiteBoard, Patient, ProcedureInput, RescheduleInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
 import { AttendanceWorkspace } from './attendance.js';
@@ -11,6 +12,16 @@ import { ReminderHistory } from './reminders.js';
 import { EmergencyTriage, TriageBoardSummary, Waitlist } from './schedule-operations.js';
 import { clinicDay, equipmentUsage, shiftDate, weekDates, type ScheduleView } from './schedule-calendar.js';
 import { Alert, Badge, Dialog, Empty, Icon, LoadingSkeleton, PetIcon, RoleBadge, formValues } from './ui.js';
+import { useOfferUndo } from './undo.js';
+
+function offerMoveUndo(offer: ReturnType<typeof useOfferUndo>, appointment: Appointment, status: Status,
+  result: { version: number } | string, refresh: () => void) {
+  if (typeof result === 'string' || !isReversibleAppointmentMove(status)) return;
+  offer({ label: `Moved ${appointment.patient} to ${labels[status]}.`, run: async () => {
+    try { await api('appointments/' + appointment.id + '/status/undo', 'POST', { version: result.version }); }
+    finally { refresh(); }
+  } });
+}
 
 const locationLabel: Partial<Record<Status, string>> = {
   checked_in: 'Lobby', in_room: 'Exam room', with_doctor: 'Exam room', ready_for_checkout: 'Front desk',
@@ -257,7 +268,8 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
       <p>Book doctor and technician appointments, check shift availability, and manage the day’s schedule.</p></div>
       <div className="actions">
         {!offline && can(user, 'schedules.read') && <a className="btn" href="#roster"><Icon name="clock" size={16} /> Staff roster</a>}
-        {!offline && can(user, 'appointments.book') && <button className="btn primary" onClick={book}><Icon name="plus" /> Book appointment</button>}
+        {!offline && can(user, 'appointments.book') && <button className="btn primary" title="Book appointment (Alt+B)"
+          aria-keyshortcuts="Alt+B" onClick={book}><Icon name="plus" /> Book appointment</button>}
       </div></header>
 
     {!offline && <nav className="chart-sections" aria-label="Schedule sections">{scheduleSections.map(([key, label]) =>
@@ -538,6 +550,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
   const lanesRef = useRef<HTMLDivElement>(null);
   const laneEls = useRef<Record<string, HTMLElement | null>>({});
   const moveCardRef = useRef<(appointment: Appointment, status: Status, acknowledgeFuture?: boolean) => Promise<void>>(async () => {});
+  const offerUndo = useOfferUndo();
 
   async function moveCard(appointment: Appointment, status: Status, acknowledgeFuture = false) {
     if (!canStatus || workspace?.state(appointment)?.phase === 'sending') return;
@@ -551,7 +564,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
     try {
       const result = status === 'checked_in' && workspace
         ? await workspace.checkIn({ id: appointment.id, version: appointment.version, acknowledgeFuture })
-        : await api('appointments/' + appointment.id + '/status', 'POST', {
+        : await api<{ version: number }>('appointments/' + appointment.id + '/status', 'POST', {
           status, version: appointment.version, acknowledge_future: acknowledgeFuture,
         });
       setEarlyCheckIn(undefined);
@@ -560,6 +573,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       setAnnouncement(result === 'queued' ? appointment.patient + ': Check-in queued offline.'
         : `Moved ${appointment.patient} to ${toLane ? `${toLane.name} (${labels[status]})` : labels[status]}.`);
       if (result !== 'queued') onChange();
+      offerMoveUndo(offerUndo, appointment, status, result, onChange);
     } catch (e) {
       if (acknowledgeFuture) {
         setEarlyError(errorText(e));
@@ -823,6 +837,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const [early, setEarly] = useState(false);
   const [reschedule, setReschedule] = useState<Appointment>();
   const [needsOverride, setNeedsOverride] = useState(false);
+  const offerUndo = useOfferUndo();
   const canBook = can(user, 'appointments.book');
   const canOverrideClinicHours = can(user, 'schedules.manage');
   const canStatus = can(user, 'appointments.status');
@@ -840,11 +855,12 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
     try {
       const result = status === 'checked_in' && workspace
         ? await workspace.checkIn({ id: a.id, version: a.version, acknowledgeFuture })
-        : await api('appointments/' + a.id + '/status', 'POST', {
+        : await api<{ version: number }>('appointments/' + a.id + '/status', 'POST', {
           status, reason, version: a.version, acknowledge_future: acknowledgeFuture,
         });
       setCancel(false); setEarly(false);
       if (result !== 'queued') { onMoved?.(a, status); onChange(); }
+      offerMoveUndo(offerUndo, a, status, result, onChange);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && onConflict && !cancel && !early) {
         onConflict(a.patient + ': ' + errorText(e));
@@ -870,7 +886,22 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         ...resources,
         ...visitPayload(form),
       };
-      await api('appointments/' + a.id, 'PATCH', input);
+      const updated = await api<{ version: number }>('appointments/' + a.id, 'PATCH', input);
+      const original: RescheduleInput = {
+        date: reschedule.local_date, time: reschedule.local_time, version: updated.version,
+        provider_id: reschedule.provider_id, technician_id: reschedule.technician_id,
+        room_id: reschedule.room_id, equipment_ids: reschedule.equipment?.map(item => item.id),
+        override_reason: reschedule.shift_override_reason || undefined,
+        duration_minutes: (Date.parse(reschedule.ends_at) - Date.parse(reschedule.starts_at)) / 60000,
+        additional_patient_ids: reschedule.patients?.filter(patient => patient.id !== reschedule.patient_id).map(patient => patient.id),
+        ...(reschedule.is_telemedicine ? { video_link: reschedule.video_link } : {}),
+        ...(reschedule.is_procedure ? { drop_off_time: reschedule.local_drop_off_time, pick_up_time: reschedule.local_pick_up_time,
+          pre_op_instructions: reschedule.pre_op_instructions, fasting_hours: reschedule.fasting_hours } : {}),
+      };
+      offerUndo({ label: `Rescheduled ${reschedule.patient}.`, run: async () => {
+        try { await api('appointments/' + a.id, 'PATCH', original); onRescheduled?.(original.date); }
+        finally { onChange(); }
+      } });
       setReschedule(undefined); setNeedsOverride(false); onRescheduled?.(data.date); onChange();
     } catch (e) {
       const msg = errorText(e);

@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { amount, catalogKinds, estimateLineCharged, estimateLines, feeLevels, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
+import { amount, catalogKinds, dispenseUnitsByKind, estimateLineCharged, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
 import { appointmentMessageLinks, estimateLinkPath, validMessageToken } from './appointment-message-links.js';
 import { auditPermissionDenied, CurrentUser, Public, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
@@ -27,6 +27,11 @@ const catalogItem = z.object({
   track_stock: z.boolean().optional(),
   components: z.array(z.object({ item_id: id, quantity })).max(20).optional(),
 });
+function validateDispenseUnit(input: Pick<CatalogItem, 'kind' | 'unit'>) {
+  if (!isDispenseUnitForKind(input.kind, input.unit)) {
+    throw new BadRequestException(`For ${input.kind} items, choose a dispense unit from: ${dispenseUnitsByKind[input.kind].join(', ')}.`);
+  }
+}
 const fee = z.object({
   level, effective_on: date, unit_price_minor: minor, minimum_minor: minor, dispensing_minor: minor,
   discount_bps: bps, tax_bps: bps,
@@ -155,6 +160,7 @@ export class CatalogController {
   @Post()
   create(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const input = parse(catalogItem.extend({ initial_fee: fee.optional() }), raw);
+    validateDispenseUnit(input);
     if (input.track_stock && input.kind !== 'product') throw new BadRequestException('Only products can track stock.');
     return transaction(async db => {
       await lockStock(db);
@@ -180,6 +186,7 @@ export class CatalogController {
       await lockStock(db);
       const before = found((await db.query<CatalogItem>('SELECT * FROM billing.catalog_item WHERE (tenant_id,location_id,id)=($1,$2,$3)',
         [...scope,itemId])).rows[0], 'Catalog item');
+      if (before.kind !== input.kind || before.unit !== input.unit) validateDispenseUnit(input);
       const track = input.track_stock ?? before.track_stock;
       if (track && input.kind !== 'product') throw new BadRequestException('Only products can track stock.');
       if (before.kind !== input.kind) {

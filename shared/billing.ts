@@ -1,5 +1,11 @@
 export const feeLevels = ['standard', 'after_hours', 'staff', 'shelter'] as const;
 export const catalogKinds = ['service', 'product', 'bundle'] as const;
+export const dispenseUnitsByKind = {
+  service: ['visit', 'exam', 'procedure', 'treatment', 'test', 'panel', 'session', 'hour', 'day'],
+  product: ['each', 'dose', 'tablet', 'capsule', 'mL', 'bottle', 'vial', 'syringe', 'tube', 'pack', 'bag'],
+  bundle: ['bundle', 'kit', 'package'],
+} as const;
+export const dispenseUnits = [...dispenseUnitsByKind.service, ...dispenseUnitsByKind.product, ...dispenseUnitsByKind.bundle] as const;
 export const depositMethods = ['cash', 'check', 'external_card', 'card_not_present', 'gift_card'] as const;
 export const paymentMethods = [...depositMethods, 'account_credit'] as const;
 export const taxCategories = ['standard', 'medical_exempt', 'retail', 'reduced'] as const;
@@ -18,6 +24,14 @@ export interface CatalogItem {
   barcode: string | null; purchase_unit: string | null; units_per_purchase: number;
   purchase_cost_minor: number; markup_bps: number | null; track_stock: boolean;
   components: { item_id: string; quantity: number }[];
+}
+
+export function isDispenseUnitForKind(kind: CatalogItem['kind'], unit: string) {
+  return (dispenseUnitsByKind[kind] as readonly string[]).includes(unit);
+}
+
+export function defaultDispenseUnit(kind: CatalogItem['kind']) {
+  return dispenseUnitsByKind[kind][0];
 }
 
 export interface Price extends Fee {
