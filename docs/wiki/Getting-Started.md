@@ -15,6 +15,8 @@ Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Adm
 4. Back on the board select **Ready for checkout**, then open [Checkout](Checkout). For the demo, record a fictional payment and review the receipt.
 5. Find **Maple** in **Clients & pets** and open **Chart → Vaccines & Recalls**. Sign the sample rabies vaccination and download its PDF. See [Vaccines and recalls](Vaccines-and-Recalls) to try the follow-up queue and postcard export.
 
+To try [Inventory](Inventory), enable **Track inventory** on a demo product in **Price catalog**, then receive a fictional lot before recording the product as completed work. Check **Stock on hand** before and after recording the charge.
+
 The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and the clinic's daily activity at a glance. Different [roles](Roles-and-Permissions) see different actions.
 
 Press Ctrl+C in the terminal to stop the app and run `docker compose stop` to stop PostgreSQL without deleting the demo data. See [Development](Development) for separate setup and test commands.

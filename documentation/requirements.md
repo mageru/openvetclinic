@@ -4,7 +4,7 @@
 
 ## 1. Purpose and scope
 
-OpenVetClinic is a practice information management system (PIMS) for a single small-animal or mixed-practice veterinary clinic (one location). Multi-location support is deferred; the data model keeps a `Location` entity so it can be added later without migration pain. It covers the full clinic workflow: client and patient records, medical appointments, staff scheduling, clinical notes, inpatient tracking, inventory, billing and payments, client communication and reporting.
+OpenVetClinic is a practice information management system (PIMS) for a single small-animal or mixed-practice veterinary clinic. The demo seeds one location. Inventory balances, transfers, and stock reporting are location-aware; broader multi-location clinic workflows are deferred (AD-2). It covers the full clinic workflow: client and patient records, medical appointments, staff scheduling, clinical notes, inpatient tracking, inventory, billing and payments, client communication and reporting.
 
 **Out of scope for v1:** equine/large-animal field service routing, full lab instrument (LIS) and imaging (PACS) software of our own (we integrate instead), general ledger accounting (we export to QuickBooks/Xero), payroll, multi-location groups (deferred, see AD-2).
 
@@ -187,8 +187,10 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | IN-2 | Stock levels per location, automatic decrement when dispensed/used/sold | P0 |
 | IN-3 | Lot numbers and expiry dates; expiry alerts; lot recorded on vaccine administration for recalls | P1 |
 | IN-4 | Reorder points, purchase orders, receiving, vendor catalogs | P1 |
-| IN-5 | Stock counts and adjustments with reasons; transfers between locations (with multi-location) | P2 |
+| IN-5 | Reasoned stock counts and adjustments; paired stock transfers between configured locations in the same clinic | P2 |
 | IN-6 | Bundles / service kits (e.g. "Spay package" = surgery + anesthesia + meds + e-collar) expanding into line items | P0 |
+
+The demo implements location stock, manual lot receiving, expiry flags, reasoned movements and transfers, including purchase-to-dispense unit conversion. It deducts tracked units when completed charges are recorded or a vaccination is saved against a lot. A later matching charge links the vaccination instead of using that dose again; estimates and checkout do not deduct stock. Bundles snapshot component pricing and produce component invoice lines. Purchase orders, reorder points, vendor catalogs and the controlled-drug register are separate requirements.
 
 ### 4.8 Billing and payments
 
@@ -244,7 +246,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | RP-2 | Financial: revenue by period, category, provider; average transaction value; discounts given; AR aging; payments by method | P0 |
 | RP-3 | Operational: appointment utilization per provider, booking lead time, no-show rate, new vs returning clients, active patients (seen in 18 months) | P1 |
 | RP-4 | Clinical/compliance: vaccine compliance, reminder response rate, controlled drug reports, record unsigned > 24h | P1 |
-| RP-5 | Inventory: stock value, turnover, expiring stock, shrinkage | P1 |
+| RP-5 | Inventory reports by location and date range: closing stock value and shrinkage at current catalog cost; net usage divided by average opening/closing stock for turnover; expired and soon-to-expire lots with stock on hand | P1 |
 | RP-6 | Export any report to CSV; scheduled email reports | P1 |
 
 ### 4.12 Administration and multi-location
@@ -396,7 +398,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 `Appointment` (patients, DVM and/or technician, resources, type, status, transitions)
 `Hospitalization` → `TreatmentSheetItem`
 `BoardingReservation` → `RunAssignment` / `CareLog`
-`Product`/`Service` → `PriceLevel` (effective-dated prices), `Bundle`, `StockItem` (location, lot, expiry)
+`CatalogItem` → `PriceLevel` (effective-dated prices), `BundleComponent` (product/service and quantity), `Lot` (number and expiry) → `Movement` (stock location, signed quantity, actor, reason); tracked vaccinations reference a lot and can link to a completed charge.
 `Estimate` → `EstimateVersion` / `Approval` → `Invoice` → `InvoiceLine` (provider, catalog item, patient, charge source) → `Payment` / `Refund`
 `ReminderRule` → `Reminder` → `Message` (consent, delivery attempts and outcomes)
 `Patient` → `Vaccination` (administration details, signed certificate snapshot)
@@ -434,7 +436,7 @@ The **built** column describes the current local demo, not production readiness.
 |---|---|---|
 | 1. Secure the workspace | Seeded single clinic and fixed demo actor; basic write audit events | Staff sign-in, MFA and account lifecycle; default roles and server-side checks (including live board feeds); audit review and export; clinic logo and theme. Verify deactivation, denied actions and branding contrast (R-ROLE-1, R-ROLE-3, AD-4, AD-7) |
 | 2. Book and coordinate care | Client/pet registry and search, single-patient booking with overlap checks, day schedule and live board transitions | DVM/tech shifts, resource booking, multi-patient booking and calendar rescheduling; status-board drag-and-drop plus keyboard control. Verify conflict and concurrent-move handling (AP-1–AP-5, ST-2–ST-3, PS-8) |
-| 3. Document care and capture charges | Versioned SOAP notes with location/visit-type templates, quick text, default-normal body-system exam, continuous autosave and same-browser draft recovery; note signing and locking with attributed, append-only addenda; vaccination history with tracked-lot consumption and signed vaccine/rabies PDF certificates (PT-6, IN-3) | Remaining patient chart workflows, vitals and attachments; catalog and fee schedules, Rx, and remaining inventory and charge capture workflows. Verify that a completed action records one charge and one applicable stock movement (MR-1–MR-6, RX-1, IN-1–IN-2, BL-16) |
+| 3. Document care and capture charges | Versioned SOAP notes with location/visit-type templates, quick text, default-normal body-system exam, continuous autosave and same-browser draft recovery; note signing and locking with attributed, append-only addenda. Catalog stock tracking, bundle snapshots and charge capture; per-location stock ledger and reports; vaccination history, tracked vaccine lot selection and deduction, and signed vaccine/rabies PDF certificates (PT-6). | Patient chart, remaining vitals, attachments and Rx; verify stock rollback on failed charges and that a tracked vaccination recorded before its charge uses the dose only once (MR-1–MR-6, RX-1, IN-1–IN-3, IN-5–IN-6, BL-16, RP-5) |
 | 4. Approve, collect and reconcile | Manual invoice lines, single full payment recorded and receipt; no funds moved by the app | Versioned, client-approved estimates and variance review; taxes, discounts, deposits, split payments, refunds and reconciliation. Verify approved prices survive catalog changes and totals reconcile across payment methods (MR-7, BL-1–BL-7, BL-13) |
 | 5. Automate follow-up | Appointment messaging; catalog-linked preventive care rules, staged email/SMS notices with consent checks and delivery history, and postcard CSV exports (CM-1–CM-2) | Validate provider delivery and opt-outs before rollout. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-9–CM-11) |
 | 6. Validate pilot readiness | Local fictional-data demo and registry-to-checkout integration test | Core dashboard, accessibility, broader offline mode and pilot verification of clinical draft recovery, timed restore, compliance and end-to-end sign-off before using live clinic data. Rehearse imports and reconciliation before migrating an existing clinic; full PIMS import support is P1 (RP-1–RP-2, AD-3, AD-8, NF-3, NF-8–NF-9) |

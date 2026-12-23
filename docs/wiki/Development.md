@@ -15,6 +15,7 @@ npm start
 ```
 
 - `npm run db:migrate` applies numbered SQL files in filename order and records them in `public.schema_migration` within a transaction. `npm run db:seed` also applies pending migrations before loading fictional Willow Creek records and appointments for the clinic-local day. Migrations alone do not load that clinic.
+- `024_inventory.sql` adds inventory lots and movements, catalog tracking and bundle components, and the invoice component and vaccine lot links. `025_vaccination_charge.sql` adds the link used to avoid deducting a recorded vaccine dose again when billing it.
 - `npm run build` uses TypeScript and Vite. `npm start` serves the result; rebuild after modifying source. There is no `npm run dev` script.
 - `npm run reminders:work` runs separately from the API and checks for due preventive care recalls about once a minute. Review the [vaccines and recalls guide](Vaccines-and-Recalls) for on-demand processing and test delivery settings.
 - `DATABASE_URL` overrides the local Compose connection on loopback port 55432. The app defaults to `HOST=127.0.0.1` and `PORT=3000`; keep the demo on loopback. Compose stores data in a named volume. `docker compose stop` preserves it.

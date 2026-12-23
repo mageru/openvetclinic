@@ -378,7 +378,8 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       <p>{canStatus
         ? 'Track arrivals, visits and checkout across the clinic today. Drag cards between allowed lanes or use Move on any card.'
         : 'Track arrivals, visits and checkout across the clinic today.'}</p></div>
-      <span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span></header>
+      <div className="inpatient-actions"><span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span>
+        <a className="btn" href="#wall">Wall TV view</a></div></header>
     <p className="sr-only" aria-live="polite">{announcement}</p>
     <Alert error={moveError} />
     {pending && <p role="status">Loading status board…</p>}
@@ -465,6 +466,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const canBook = can(user, 'appointments.book');
   const canStatus = can(user, 'appointments.status');
   const canVisit = can(user, 'clinical.read');
+  const canVisitTasks = !canVisit && can(user, 'clinical.tasks');
   const canBilling = can(user, 'billing.read') || can(user, 'billing.write');
   const canEstimate = can(user, 'estimate.read') && !['cancelled', 'no_show'].includes(a.status);
   const available = canStatus ? (flow[a.status] ?? []) : [];
@@ -519,7 +521,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   }
   const eligibleProviders = reschedule?.provider_role === 'technician' ? clinic.technicians : clinic.doctors;
 
-  const hasAnyAction = (a.has_visit && canVisit) || canEstimate
+  const hasAnyAction = (a.has_visit && (canVisit || canVisitTasks)) || canEstimate
     || ((a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling)
     || (!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed'))
     || (!primaryAction && canBook && a.needs_scheduling_review)
@@ -527,6 +529,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   return <>
     <div className="actions appointment-actions">
       {a.has_visit && canVisit && <a className="btn compact" href={'#visit/' + a.id}>Visit notes<span className="sr-only"> for {a.patient}</span></a>}
+      {a.has_visit && canVisitTasks && <a className="btn compact" href={'#tasks/' + a.id}>Staff tasks<span className="sr-only"> for {a.patient}</span></a>}
       {canEstimate && <a className="btn compact" href={'#estimate/' + a.id}>Estimate<span className="sr-only"> for {a.patient}</span></a>}
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}

@@ -9,6 +9,8 @@ Choose **Clients & pets** in the sidebar. Search by client or pet name, client p
 
 A nonempty microchip cannot be shared by two active patients. If a chip is already in use or was cleared for review in an older database, verify the chip against the patient before making corrections.
 
-In **Edit client**, record email and SMS opt-ins only after the client agrees to receive appointments and care recalls. In **Edit** on a pet row, marking the patient deceased suppresses open preventive care recalls as well as appointment reminders.
+In **Edit client**, record email and SMS opt-ins only after the client agrees to receive appointment messages and care recalls. Under **Edit → Patient lifecycle**, setting **Status** to **Deceased** suppresses appointment reminders, open preventive care recalls, and queued recall notices, and cancels future booked or confirmed appointments.
+
+When recording a vaccination in the patient's chart, select its catalog item and, for a stock-tracked product, an available **Stock lot**. Saving records the lot number and expiry in vaccination history and deducts one dose from that lot. See [Inventory](Inventory#stock-used-in-a-visit) for how the visit charge avoids a second deduction.
 
 ![The client registry with pet records and booking actions](images/clients-and-pets.jpg)

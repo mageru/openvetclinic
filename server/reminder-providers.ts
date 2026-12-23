@@ -23,6 +23,15 @@ function configuredEmail(env: NodeJS.ProcessEnv) {
   return { sender, smtp };
 }
 
+export function clinicalEmailProvider(env: NodeJS.ProcessEnv) {
+  const email = configuredEmail(env);
+  if (!email) return;
+  return async ({ to, clinic, subject, text }: { to: string; clinic: string; subject: string; text: string }) => {
+    const result = await email.smtp.sendMail({ from: { name: clinic, address: email.sender }, to, subject, text });
+    if (!result.accepted.length) throw new Error('Email provider did not accept the message');
+  };
+}
+
 export function reportEmailProvider(env: NodeJS.ProcessEnv): ReportEmail | undefined {
   const email = configuredEmail(env);
   if (!email) return;

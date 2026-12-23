@@ -13,6 +13,7 @@
 - [Visit notes](Visit-Notes)
 - [Vaccines and recalls](Vaccines-and-Recalls)
 - [Checkout](Checkout)
+- [Inventory](Inventory)
 - [Team & roles](Team-and-Roles)
 - [Branding](Branding)
 - [Account](Account)
