@@ -66,7 +66,7 @@ export function InsurancePoliciesDialog({ patient, user, close, changed }: {
   </Dialog>;
 }
 
-export function InvoiceInsurance({ invoice, patient, user, voided }: { invoice: string; patient: Patient; user: AuthUser; voided: boolean }) {
+export function InvoiceInsurance({ invoice, patientName, user, voided }: { invoice: string; patientName: string; user: AuthUser; voided: boolean }) {
   const [data, setData] = useState<InvoiceClaims>();
   const [revision, setRevision] = useState(0);
   const [showPolicies, setShowPolicies] = useState(false);
@@ -99,7 +99,7 @@ export function InvoiceInsurance({ invoice, patient, user, voided }: { invoice: 
   return <section className="detail-form billing-stack invoice-claims">
     <div className="billing-record-head"><div><h3>Pet insurance claims</h3>
       <p className="muted">Track external claims for this invoice. Claim status does not record payment on the invoice.</p></div>
-      <button type="button" className="btn compact" onClick={() => setShowPolicies(true)}>Pet insurance policies</button></div>
+      <button type="button" className="btn compact" disabled={!data} onClick={() => setShowPolicies(true)}>Pet insurance policies</button></div>
     <Alert error={error} />
     {data?.claims.length === 0 && <p className="muted">No claims recorded.</p>}
     {data?.claims.map(claim => <section key={claim.id} className="billing-record">
@@ -137,6 +137,7 @@ export function InvoiceInsurance({ invoice, patient, user, voided }: { invoice: 
           <button className="btn primary" disabled={busy}>Save claim</button></div>
       </form>
     </Dialog>}
-    {showPolicies && <InsurancePoliciesDialog patient={patient} user={user} close={() => setShowPolicies(false)} changed={refresh} />}
+    {showPolicies && data && <InsurancePoliciesDialog patient={{ id: data.patient_id, name: patientName }}
+      user={user} close={() => setShowPolicies(false)} changed={refresh} />}
   </section>;
 }

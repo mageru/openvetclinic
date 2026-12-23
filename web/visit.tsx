@@ -291,7 +291,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       setReceipt(result.receipt);
       setAvailableCredit(Number(result.available_credit_minor));
     }} />
-    <InvoiceInsurance key={receipt.invoice_id} invoice={receipt.invoice_id} patient={{ id: appointment.patient_id, name: appointment.patient }}
+    <InvoiceInsurance key={receipt.invoice_id} invoice={receipt.invoice_id} patientName={appointment.patient}
       user={user} voided={Boolean(receipt.voided_at)} />
   </section>;
   if (!canWrite) {
