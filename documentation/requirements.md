@@ -200,6 +200,8 @@ The demo implements witnessed, typed in-clinic signatures and immutable consent 
 
 The demo implements location stock, manual lot receiving, expiry flags, reasoned movements and transfers, including purchase-to-dispense unit conversion. It deducts tracked units when completed charges are recorded or a vaccination is saved against a lot. A later matching charge links the vaccination instead of using that dose again; estimates and checkout do not deduct stock. Bundles snapshot component pricing and produce component invoice lines. Reorder suggestions use nonexpired on-hand stock and outstanding orders at the selected location to calculate how many purchase units are needed to reach par. Vendor catalogs map clinic products to supplier SKUs and costs. Purchase orders support draft editing, ordering, cancellation before receiving, and partial or full receipts linked to stock lots.
 
+See the [Inventory guide](../docs/wiki/Inventory.md) for the shipped IN-4 workflow. Reorder suggestions can prefill a draft; staff place the order with the supplier separately, then mark it ordered in the app.
+
 ### 4.8 Billing and payments
 
 **Current implementation (PR #13):** The client account shows balances, deposits, available credit, and payment history (CL-4). Checkout records payments, including split tenders and partial payments, and applies account credit. Authorized staff can record refunds, issue credit notes, void invoices, and reconcile daily totals by method (BL-5–BL-7, BL-13). Estimates and invoices snapshot the client's tax exemption (BL-3). Terminal and hosted card entries record transactions completed externally; they are not processor integrations or a claim of PCI DSS compliance (NF-5). The requirements below describe the intended scope.

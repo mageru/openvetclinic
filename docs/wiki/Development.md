@@ -20,6 +20,7 @@ npm start
 - `030_waitlist_recurring_triage_noshow.sql` adds recurring series, the waitlist and offers, emergency triage entries, and attendance policy and events. It flags procedure appointment types and extends appointments and reminder rules with procedure windows and messages.
 - `031_dental_anesthesia_provider_charges.sql` adds visit dental and anesthesia tables, nullable provider links on charges and invoice lines, and a unique source-action index limited to included charges.
 - `032_staff_theme_preference.sql` adds `identity.staff.theme_preference`, restricted to `light` or `dark` and defaulting to `light` for existing and new staff accounts.
+- `033_vendors_purchase_orders.sql` adds vendors and catalog mappings, stock-location reorder rules, purchase orders and lines, and a purchase-order-line link on stock movements.
 - `npm run build` uses TypeScript and Vite. `npm start` serves the result; rebuild after modifying source. There is no `npm run dev` script.
 - `npm run reminders:work` runs separately from the API and checks for due preventive care recalls about once a minute. Review the [vaccines and recalls guide](Vaccines-and-Recalls) for on-demand processing and test delivery settings.
 - `DATABASE_URL` overrides the local Compose connection on loopback port 55432. The app defaults to `HOST=127.0.0.1` and `PORT=3000`; keep the demo on loopback. Compose stores data in a named volume. `docker compose stop` preserves it.
@@ -42,6 +43,8 @@ After building, run `node --test test/scheduling-workflows.test.mjs` for recurri
 After building, run `node --test test/dental-anesthesia-billing.test.mjs` to check the adult tooth maps, clinical records, missed-charge capture and checkout guard, and provider revenue attribution. The integration test uses the base test port plus 16 (3017 by default).
 
 Run `node --test test/command-palette-dark-mode.test.mjs` after building to check preference validation and isolation, search permissions and matching, and registry invoice-match ranking.
+
+Run `node --test test/purchasing.test.mjs` after building to check vendor catalogs, reorder suggestions by location, order status and permissions, and partial and full lot receiving. It uses `TEST_PORT + 17` (3018 by default).
 
 ## Where to work
 

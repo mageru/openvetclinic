@@ -159,6 +159,27 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
 
+### Implemented purchasing relationships
+
+Migration `033_vendors_purchase_orders.sql` adds these inventory tables and the optional `inventory.movement.purchase_order_line_id` link:
+
+```mermaid
+erDiagram
+    VENDOR ||--o{ VENDOR_ITEM : supplies
+    CATALOG_ITEM ||--o{ VENDOR_ITEM : maps
+    VENDOR o|--o{ REORDER_RULE : preferred_by
+    CATALOG_ITEM ||--o{ REORDER_RULE : configured_by
+    STOCK_LOCATION ||--o{ REORDER_RULE : sets
+    VENDOR ||--o{ PURCHASE_ORDER : supplies
+    STOCK_LOCATION ||--o{ PURCHASE_ORDER : receives
+    PURCHASE_ORDER ||--|{ PURCHASE_ORDER_LINE : contains
+    CATALOG_ITEM ||--o{ PURCHASE_ORDER_LINE : identifies
+    PURCHASE_ORDER_LINE o|--o{ MOVEMENT : receipts
+    LOT ||--o{ MOVEMENT : records
+```
+
+Vendors are tenant-wide; vendor-item mappings belong to a catalog location. Reorder rules and purchase orders keep the catalog location and stock location distinct. Reorder suggestions derive from usable lots at the stock location and the unreceived balance of ordered or partially received lines. Draft lines snapshot vendor SKU, cost, purchase unit, and conversion; ordering rechecks the conversion. Receipt transactions lock stock and the order, convert received purchase units using the snapshot, and update the lines and order status alongside append-only movements. A failed receipt leaves both order and ledger unchanged. Supplier submission is outside the app.
+
 ### Implemented scheduling workflows
 
 Migration `030_waitlist_recurring_triage_noshow.sql` adds the following clinic-location-scoped records in `scheduling`:
@@ -612,12 +633,14 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | Phase | Architectural scope |
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, roster enhancements and time off, inpatient sheets and TV board, purchase orders and vendor catalogs, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
+| **v1 / P1** | Online booking/portal/forms, roster enhancements and time off, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
 | **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, boarding, telemedicine, insurance, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
 
 Adult canine/feline dental charts, anesthesia records and monitoring, structured missed-charge flags, and provider production reporting are already in the demo (MR-9, MR-10, BL-12, BL-14).
 
 Recurring appointments, staff-managed waitlist offers, procedure windows and messages, walk-in triage, and attendance tracking are also shipped (AP-6–AP-8, AP-11, AP-13). See the [Schedule guide](../docs/wiki/Schedule.md). Waitlist offers do not provide public booking, and attendance fees do not automatically enter billing.
+
+Vendor catalogs, per-location reorder suggestions, and purchase orders with lot receiving are shipped (IN-4). See the [Inventory guide](../docs/wiki/Inventory.md).
 
 ### MVP build order
 

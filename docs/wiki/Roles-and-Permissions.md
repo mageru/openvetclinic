@@ -57,7 +57,7 @@ The [command palette](Getting-Started#search-the-workspace) only offers screens 
 
 Any signed-in staff member can change their own [appearance preference](Account#appearance), regardless of branding permissions.
 
-[Inventory](Inventory) and stock movements require `catalog.manage` (Admin and Practice Manager by default). The stock report requires `reports.financial`, independently of inventory management. Recording a tracked vaccination and reading its available lots require `clinical.write`; recording or excluding completed charges requires `charges.write`.
+[Inventory](Inventory) requires `catalog.manage` (Admin and Practice Manager by default). This covers viewing stock and recording movements, reading and managing vendor records and catalogs, configuring reorder rules and viewing suggestions, and creating, ordering, canceling, or receiving purchase orders. `catalog.read` alone does not grant access to purchasing. The stock report requires `reports.financial`, independently of inventory management. Recording a tracked vaccination and reading its available lots require `clinical.write`; recording or excluding completed charges requires `charges.write`.
 
 For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and its signed addenda, and `clinical.write` permits saving drafts. Signing a note or appending a signed addendum requires both `clinical.write` and `clinical.sign`. Managing location- and visit-type templates requires `clinical.templates.manage` (Admin only by default). No permission allows editing a signed note or addendum.
 

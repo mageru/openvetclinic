@@ -42,7 +42,7 @@ Both report reads accept optional `from` and `to` query parameters in `YYYY-MM-D
 | Invoice ledger | `POST /invoices/:invoiceId/payments`, `POST /invoices/:invoiceId/refunds`, `POST /invoices/:invoiceId/credit-notes`, `POST /invoices/:invoiceId/void` |
 | Reconciliation | `GET /billing/reconciliation?date=YYYY-MM-DD`, `POST /billing/reconciliation` |
 | Financial reports | See [Revenue by provider](#revenue-by-provider) |
-| Inventory and billing stock | See [Inventory, catalog, and stock usage](#inventory-catalog-and-stock-usage) |
+| Inventory and billing stock | See [Inventory, catalog, and stock usage](#inventory-catalog-and-stock-usage) and [Vendors, reordering, and purchase orders](#vendors-reordering-and-purchase-orders) |
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
@@ -302,7 +302,7 @@ An omitted date bound is open-ended. Visit dates use clinic time. The API return
 
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
-| `GET /inventory?location_id=…` | `catalog.manage` | Defaults to the active location. Returns `location`, `locations`, `lots`, tracked `products`, and up to 50 recent `movements`. |
+| `GET /inventory?location_id=…` | `catalog.manage` | Defaults to the active location. Returns `location`, `locations`, `lots`, tracked `products`, and up to 50 recent `movements`. PO receipts include their `purchase_order_line_id`. |
 | `POST /inventory/movements` | `catalog.manage` | Records a movement using the payload below and returns its `id`. |
 | `GET /inventory/clinical-lots?item_id=…` | `clinical.write` | Lists positive-balance, unexpired lots for that catalog item at the active location. |
 | `GET /inventory/report?from=YYYY-MM-DD&to=YYYY-MM-DD&location_id=…` | `reports.financial` | Returns `location`, `locations`, valuation/turnover/shrinkage `rows`, and `expiring` lots. Location is optional; dates are inclusive and the end date cannot be in the future at the selected location. |
@@ -327,6 +327,28 @@ Send `kind`, `location_id`, a nonempty `reason`, and an integer `quantity` for e
 Stock conflicts, including insufficient stock and an inconsistent expiry on a previously received lot, return 409. Checkout limits custom lines to 50; draft charges do not count toward that limit. Checkout then expands bundle snapshots into invoice lines without another stock deduction. See [Inventory](Inventory) for the lot selection rules and report formulas.
 
 Charge quantity is an integer from 1 to 999; `level` is `standard`, `after_hours`, `staff`, or `shelter`. New charges without an explicit provider default to the appointment provider. Replaying an included `source_action` with the same item and quantity returns the existing charge; a different item or quantity returns 409. Charge writes to closed appointments, adding a charge before check-in, and changing the provider of a no-longer-included charge also return 409. An invalid provider or unavailable price returns 400; an unknown appointment returns 404.
+
+## Vendors, reordering, and purchase orders
+
+All routes below require `catalog.manage`, including reads. A stock location can be different from the signed-in user's catalog location but must belong to the same clinic. Vendors are clinic-wide; mappings and orders use the active catalog.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /inventory/vendors` | Lists active and inactive vendors. |
+| `POST /inventory/vendors`, `PATCH /inventory/vendors/:id` | Create or update a vendor. Create requires `name`; optional fields are `account_number`, `contact_name`, `email`, `phone`, `notes`, and `active` (defaults to true on create). PATCH accepts a nonempty subset; set `active: false` to deactivate. Active names are unique, ignoring case. |
+| `GET /inventory/vendors/:id/items` | Lists the vendor's catalog mappings, including product code, description, and active state. |
+| `PUT /inventory/vendors/:id/items/:itemId` | Upserts the mapping for an active vendor and an active stock-tracked product. Send `vendor_sku` and `unit_cost_minor` per purchase unit. A SKU cannot identify two products for the same vendor and catalog. |
+| `DELETE /inventory/vendors/:id/items/:itemId` | Removes the mapping and returns its `item_id`. |
+| `GET /inventory/reorder?location_id=…` | Lists active tracked products with rules, nonexpired `on_hand`, outstanding `on_order` (both in dispense units), `low_stock`, `suggested_order_quantity` (purchase units), and effective SKU and cost. Suggestions are part of this response, not a separate route. |
+| `PUT /inventory/reorder/:itemId` | Upserts one product's rule for `location_id`. Send nonnegative integer `reorder_point` and `par_level` in dispense units, with par at least the reorder point. `preferred_vendor_id` and `vendor_sku` are optional. |
+| `GET /inventory/purchase-orders?location_id=…` | Lists orders for the stock location with their lines. Like the reorder list, it defaults to the active location. |
+| `POST /inventory/purchase-orders` | Creates a draft. Send `location_id`, `vendor_id`, optional `expected_on` and `notes`, and 1–100 `lines` with distinct `item_id` values. Each line takes `ordered_quantity` (1–10,000 whole purchase units), optional `vendor_sku`, and optional `unit_cost_minor`. An omitted cost uses the vendor mapping, then the catalog purchase cost. |
+| `PATCH /inventory/purchase-orders/:id` | Edits a draft. If supplied, `lines` replaces all draft lines; changing the vendor requires sending reviewed lines. |
+| `POST /inventory/purchase-orders/:id/order` | Moves a draft to `ordered` after checking that the vendor and products are active and the saved unit conversions still match the catalog. Does not send the order to the vendor. |
+| `POST /inventory/purchase-orders/:id/cancel` | Moves a draft or ordered PO to `cancelled`. Send a nonempty `reason` of at most 160 characters. Cannot cancel a partially or fully received order. |
+| `POST /inventory/purchase-orders/:id/receive` | Receives against an `ordered` or `partially_received` PO. Send 1–100 `lines` with `line_id`, `lot_number`, optional `expires_on`, and `quantity` (1–10,000 whole purchase units). A line can be split across lots, but the combined quantity cannot exceed what remains. Returns the updated order as `partially_received` or `received`. |
+
+Receipts update order lines and append linked lot movements in one transaction. Invalid transitions, duplicate active vendor names or vendor SKUs, changed conversions at ordering, and over-receipts return 409. The reorder calculation uses only open quantities on ordered or partially received POs and does not reserve stock. See [Inventory](Inventory#reorder-and-par-levels) for an example.
 
 ## Missed charges and checkout
 

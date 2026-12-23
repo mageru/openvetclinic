@@ -38,6 +38,12 @@ flowchart LR
 - **Identity:** Staff sign in with an email and password. PostgreSQL stores sessions and staff roles; the global Nest guard checks the session and route permissions. UI actions are also permission-gated. Public branding loads before sign-in.
 - **Storage:** PostgreSQL is the system of record. Unsynced SOAP and addendum drafts use plaintext browser `localStorage`, scoped to the staff account, clinic location, and visit; they are not a shared or encrypted offline chart. Recovery checks the server note version before syncing a draft. Checkout edits remain tab-local.
 
+## Inventory purchasing
+
+Migration `033_vendors_purchase_orders.sql` adds clinic-wide `inventory.vendor` records and `vendor_item` mappings from the active clinic catalog to supplier SKUs and purchase costs. A `reorder_rule` ties a catalog item to its stock location; the API derives suggestions from unexpired on-hand stock and outstanding ordered quantities.
+
+`purchase_order` identifies the vendor and receiving location. A `purchase_order_line` snapshots the SKU, cost, purchase unit, and conversion. Receiving locks the order, updates received quantities and status, and appends lot movements linked by `purchase_order_line_id` in one transaction. Marking an order ordered records a local state change, not a supplier integration. See [Inventory](Inventory#purchase-orders) and the [API reference](API#vendors-reordering-and-purchase-orders).
+
 ## Scheduling workflows
 
 Migration `030_waitlist_recurring_triage_noshow.sql` extends the `scheduling` schema. Bookings in an `appointment_series` commit together after conflict checks; canceling the series leaves past visits and active inpatient admissions alone.
