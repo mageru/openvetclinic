@@ -14,7 +14,7 @@ const clientLinks = [
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
   'billing.wellness_enrollment',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
-  'clinical.patient_communications', 'clinical.intake_form_requests',
+  'clinical.patient_communications', 'clinical.intake_form_requests', 'portal.appointment_request', 'clinical.prescription_refill_request',
 ];
 const patientLinks = [
   'scheduling.appointment', 'boarding.reservation', 'grooming.appointment', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
@@ -22,7 +22,7 @@ const patientLinks = [
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
   'registry.ownership_event', 'registry.sympathy_card',
   'billing.insurance_policy', 'billing.wellness_enrollment',
-  'clinical.patient_communications', 'clinical.intake_form_requests',
+  'clinical.patient_communications', 'clinical.intake_form_requests', 'portal.appointment_request', 'clinical.prescription_refill_request',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
 ];
 type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string;
@@ -158,6 +158,9 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
         referring_clinic=COALESCE(NULLIF(t.referring_clinic,''),s.referring_clinic),
         referring_vet=COALESCE(NULLIF(t.referring_vet,''),s.referring_vet)
         FROM registry.client s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`, [...ids, ...profile]);
+      for (const table of ['portal.magic_link', 'portal.session']) {
+        await db.query(`DELETE FROM ${table} WHERE (tenant_id,client_id)=($1,$2)`, ids.slice(0, 2));
+      }
       await db.query('UPDATE registry.household_member SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
       await db.query("UPDATE clinical.intake_form_requests SET status='revoked' WHERE (tenant_id,client_id)=($1,$2) AND status='sent'",
         ids.slice(0, 2));
@@ -232,6 +235,11 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
       AND status='reserved' AND check_in_date>=CURRENT_DATE`, [tenant, patient.id, target.id]);
     await db.query(`UPDATE grooming.appointment SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
       AND status='scheduled' AND starts_at>now()`, [tenant, patient.id, target.id]);
+    const cancellation = [tenant, patient.id, 'Cancelled because the pet changed owners.'];
+    await db.query(`UPDATE clinical.prescription_refill_request SET status='cancelled',decision_notes=$3
+      WHERE (tenant_id,patient_id)=($1,$2) AND status='pending'`, cancellation);
+    await db.query(`UPDATE portal.appointment_request SET status='cancelled',review_notes=$3
+      WHERE (tenant_id,patient_id)=($1,$2) AND status='pending'`, cancellation);
     await suppressAppointmentJobs(db, 'patient_id', patient.id, 'Patient transferred to a different owner');
     for (const booking of bookings) await queueReminders(db, booking.id, booking.location_id);
     await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.transferred');
