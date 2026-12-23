@@ -346,6 +346,29 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
       assert.equal((await call(root + '?q=New secondary phone owner'))[0].client_id, secondary.id);
     });
 
+    await t.test('rejects replies after a secondary number is removed from the linked client', async () => {
+      const phone = '+13125550184';
+      const client = await addClient({ name: 'Removed SMS contact', phone: '+13125550185',
+        additional_phones: [phone], reminder_sms: true });
+      await inbound('Text from a secondary number', { from: phone });
+      const [thread] = await call('sms-inbox/threads?q=Removed SMS contact');
+      const path = 'sms-inbox/threads/' + thread.id;
+      assert.equal(thread.client_id, client.id);
+      const reply = await call(path + '/messages', 201, 'POST', { body: 'Number still on profile' });
+      assert.equal(reply.to_phone, phone);
+      assert.equal(reply.delivery_status, 'sent');
+
+      const current = await getClient(client.id);
+      const updated = await call('clients/' + client.id, 200, 'PUT', { ...current, additional_phones: [] });
+      assert.equal(updated.reminder_sms, true);
+      assert.deepEqual(updated.additional_phones, []);
+      const rejected = await call(path + '/messages', 409, 'POST', { body: 'Number no longer on profile' });
+      assert.match(rejected.message, /not a valid phone on the linked client/);
+      const detail = await call(path);
+      assert.equal(detail.thread.client_id, client.id);
+      assert.deepEqual(detail.messages.filter(message => message.direction === 'outbound').map(message => message.id), [reply.id]);
+    });
+
     await t.test('commits earlier SMS deliveries while later recipients are waiting and prevents duplicate sends', async () => {
       const clients = [];
       for (const phone of ['+13125550192', '+13125550193']) {

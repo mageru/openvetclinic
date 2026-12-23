@@ -49,13 +49,14 @@ async function threadById(db: PoolClient, threadId: string, lock = false) {
 }
 
 async function verifyClient(db: PoolClient, clientId: string, phone?: string) {
-  const { rows: [client] } = await db.query<{ phone: string; additional_phones: string[] }>(`
-    SELECT phone,additional_phones FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, clientId]);
-  found(client, 'Client');
+  const { rows } = await db.query<{ phone: string; additional_phones: string[]; reminder_sms: boolean }>(`
+    SELECT phone,additional_phones,reminder_sms FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, clientId]);
+  const client = found(rows[0], 'Client');
   if (!smsPhone.test(phone ?? client.phone) || (phone && phone !== client.phone && !client.additional_phones.includes(phone))) {
-    throw new ConflictException('The client must have the same valid mobile number as the thread.');
+    throw new ConflictException(phone ? 'This thread’s number is not a valid phone on the linked client’s profile.'
+      : 'The client must have a valid primary mobile number.');
   }
-  return client.phone;
+  return client;
 }
 
 async function verifyPatient(db: PoolClient, patientId: string, clientId: string | null, sending = false) {
@@ -110,7 +111,7 @@ export class SmsInboxController {
   create(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const input = parse(createThread, raw);
     return transaction(async db => {
-      const phone = await verifyClient(db, input.client_id);
+      const { phone } = await verifyClient(db, input.client_id);
       if (input.patient_id) await verifyPatient(db, input.patient_id, input.client_id);
       const { rows: [thread] } = await db.query<Thread>(`
         INSERT INTO clinical.sms_threads AS t (tenant_id,location_id,phone,client_id,patient_id)
@@ -161,9 +162,7 @@ export class SmsInboxController {
         throw new ConflictException('This number is invalid or has opted out of SMS.');
       }
       if (thread.client_id) {
-        const client = found((await db.query<{ reminder_sms: boolean }>(`
-          SELECT reminder_sms FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE`,
-        [tenant, thread.client_id])).rows[0], 'Client');
+        const client = await verifyClient(db, thread.client_id, phone);
         if (!client.reminder_sms) throw new ConflictException('The linked client has not opted in to SMS.');
       }
       if (thread.patient_id) await verifyPatient(db, thread.patient_id, thread.client_id, true);
