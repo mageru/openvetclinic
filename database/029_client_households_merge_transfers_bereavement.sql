@@ -36,6 +36,7 @@ ALTER TABLE registry.patient ADD CHECK (deceased = (status='deceased')
 
 ALTER TABLE scheduling.appointment
   DROP CONSTRAINT appointment_tenant_id_client_id_patient_id_fkey,
+  ADD COLUMN transferred_estimate_version integer NOT NULL DEFAULT 0,
   ADD FOREIGN KEY (tenant_id,client_id) REFERENCES registry.client,
   ADD FOREIGN KEY (tenant_id,patient_id) REFERENCES registry.patient;
 

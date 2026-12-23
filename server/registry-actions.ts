@@ -149,6 +149,16 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
       UPDATE scheduling.appointment SET client_id=$3,message_revision=message_revision+1,version=version+1
       WHERE tenant_id=$1 AND patient_id=$2 AND starts_at>now() AND status IN ('booked','confirmed') RETURNING id,location_id`,
     [tenant, patient.id, target.id]);
+    for (const booking of bookings) {
+      const invalidated = await db.query(`UPDATE scheduling.appointment a SET transferred_estimate_version=(
+        SELECT max(e.version) FROM billing.estimate_revision e
+        WHERE (e.tenant_id,e.location_id,e.appointment_id)=(a.tenant_id,a.location_id,a.id))
+        WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
+          AND EXISTS (SELECT FROM billing.estimate_revision e
+            WHERE (e.tenant_id,e.location_id,e.appointment_id)=(a.tenant_id,a.location_id,a.id)
+              AND e.version>a.transferred_estimate_version)`, [tenant, booking.location_id, booking.id]);
+      if (invalidated.rowCount) await audit(db, actor, 'estimate.expired.ownership_transfer', booking.id, { reason });
+    }
     await db.query(`UPDATE boarding.reservation SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
       AND status='reserved' AND check_in_date>=CURRENT_DATE`, [tenant, patient.id, target.id]);
     await suppressAppointmentJobs(db, 'patient_id', patient.id, 'Patient transferred to a different owner');

@@ -207,9 +207,11 @@ export class CatalogController {
 async function estimates(db: PoolClient, appointmentId: string, today: string) {
   return (await db.query<Estimate>(`
     SELECT e.version,e.currency,e.expires_on::text,e.lines,e.tax_exempt,
-      COALESCE(d.status,CASE WHEN e.expires_on < $4 THEN 'expired' ELSE 'draft' END) AS status,
+      CASE WHEN e.version <= a.transferred_estimate_version THEN 'expired'
+        ELSE COALESCE(d.status,CASE WHEN e.expires_on < $4 THEN 'expired' ELSE 'draft' END) END AS status,
       d.signer,d.decided_at,d.selected_optional
     FROM billing.estimate_revision e LEFT JOIN billing.estimate_decision d USING (tenant_id,location_id,appointment_id,version)
+    JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(e.tenant_id,e.location_id,e.appointment_id)
     WHERE e.tenant_id=$1 AND e.location_id=$2 AND e.appointment_id=$3 ORDER BY e.version DESC`,
   [...scope, appointmentId, today])).rows;
 }

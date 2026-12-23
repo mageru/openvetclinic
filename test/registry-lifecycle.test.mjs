@@ -123,6 +123,14 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
     const survivingPath = sourcePath + '/patients/' + survivor.id;
     const newPath = destination + '/patients/' + survivor.id;
     const future = await json('appointments', 201, 'POST', { ...booking, patient_id: survivor.id });
+    const futurePath = 'appointments/' + future.id;
+    const { id: itemId } = (await json('catalog')).find(item => item.code === 'DENTAL-CLEAN');
+    const estimateInput = { version: 0, expires_on: futureDay, level: 'standard',
+      lines: [{ item_id: itemId, low_quantity: 1, high_quantity: 1, optional: false }] };
+    const approve = { version: 1, status: 'approved', signer: source.name, signature: source.name,
+      selected_optional: [], authorized: true };
+    await json(futurePath + '/estimates', 201, 'POST', estimateInput);
+    await json(futurePath + '/estimates/decision', 201, 'POST', approve);
     await t.test('ownership transfer preserves past owners and clinical history, and moves future bookings', async () => {
       assert.deepEqual(await json(survivingPath + '/history'), { ownership: [], sympathy_cards: [] });
       await json(survivingPath + '/transfer', 403, 'POST', body(recipient.id), kennel);
@@ -132,6 +140,12 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.deepEqual(result, { id: survivor.id, client_id: recipient.id, status: 'transferred' });
       assert.equal((await json('appointments/' + oldVisit.id)).client_id, source.id);
       assert.equal((await json('appointments/' + future.id)).client_id, recipient.id);
+      const [expired] = await json(futurePath + '/estimates');
+      assert.equal(expired.status, 'expired');
+      assert.equal(expired.signer, source.name);
+      const replacement = await json(futurePath + '/estimates', 201, 'POST', { ...estimateInput, version: 1 });
+      assert.equal(replacement.status, 'draft');
+      assert.equal(replacement.version, 2);
       assert.equal((await json('appointments/' + future.id + '/reminders'))[0].status, 'suppressed');
       assert.equal((await json('patients/' + survivor.id + '/chart')).visits[0].appointment_id, oldVisit.id);
       await json(survivingPath + '/history', 404);
