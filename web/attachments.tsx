@@ -6,8 +6,80 @@ import { Alert, Dialog, Empty, formValues } from './ui.js';
 
 type Attachment = {
   id: string; title: string; file_name: string; mime_type: string; category: keyof typeof attachmentCategories;
-  size_bytes: number; uploaded_by_name: string; created_at: string; notes: string;
+  size_bytes: number; uploaded_by_name: string; uploaded_by_portal: boolean; created_at: string; notes: string;
 };
+
+async function filePayload(file?: File) {
+  if (!file || !attachmentMimeTypes.some(type => type === file.type) || file.size < 1 || file.size > attachmentMaxBytes) {
+    throw new Error('Choose a non-empty JPEG, PNG, WebP or PDF file up to 4 MB.');
+  }
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 16384) binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
+  return { file_name: file.name, mime_type: file.type, content_base64: btoa(binary) };
+}
+
+export function PortalDocuments({ pets, stamp }: { pets: { id: string; name: string }[]; stamp: (value: string) => string }) {
+  const [patient, setPatient] = useState(pets[0]?.id ?? '');
+  return <section className="panel portal-card" aria-label="Documents">
+    <h2>Documents</h2>
+    {pets.length === 0 ? <p className="muted">No pets are listed on this account.</p> : <>
+      <label>Pet<select value={patient} onChange={e => setPatient(e.target.value)}>
+        {pets.map(pet => <option key={pet.id} value={pet.id}>{pet.name}</option>)}
+      </select></label>
+      <PortalDocumentUploads key={patient} patient={patient} stamp={stamp} />
+    </>}
+  </section>;
+}
+
+function PortalDocumentUploads({ patient, stamp }: { patient: string; stamp: (value: string) => string }) {
+  const path = 'portal/patients/' + patient + '/attachments';
+  const [rows, setRows] = useState<Attachment[]>();
+  const [revision, setRevision] = useState(0);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    api<Attachment[]>(path, 'GET', undefined, { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) { setRows(value); setError(''); } })
+      .catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
+    return () => controller.abort();
+  }, [path, revision]);
+
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    const form = event.currentTarget;
+    const file = new FormData(form).get('document');
+    const { title, category, notes } = formValues(event);
+    setBusy(true); setError('');
+    try {
+      await api(path, 'POST', { title, category, notes, ...await filePayload(file instanceof File ? file : undefined) });
+      form.reset();
+      setRevision(value => value + 1);
+    } catch (e) { setError(errorText(e)); }
+    finally { setBusy(false); }
+  }
+
+  return <>
+    <Alert error={error} />
+    {!rows && !error && <p role="status">Loading documents…</p>}
+    {rows?.length === 0 && <p className="muted">No uploaded documents for this pet yet.</p>}
+    {!!rows?.length && <ul className="chart-items">{rows.map(row => <li key={row.id}>
+      <strong>{row.title}</strong> <span className="badge">{attachmentCategories[row.category]}</span>
+      <small>{row.file_name} · {stamp(row.created_at)}</small>
+      {row.notes && <p className="clinical-body">{row.notes}</p>}
+    </li>)}</ul>}
+    <form className="portal-card-form" onSubmit={upload}>
+      <h3>Upload a document</h3>
+      <p>Share previous records or photos with your clinic. JPEG, PNG, WebP or PDF, up to 4 MB.</p>
+      <label>Title<input name="title" maxLength={160} required /></label>
+      <label>Category<select name="category">{Object.entries(attachmentCategories).map(([key, value]) =>
+        <option key={key} value={key}>{value}</option>)}</select></label>
+      <label>Notes<textarea name="notes" maxLength={4000} /></label>
+      <label>Choose a file<input name="document" type="file" accept={attachmentMimeTypes.join(',')} required /></label>
+      <button className="btn primary" disabled={busy}>{busy ? 'Uploading…' : 'Upload document'}</button>
+    </form>
+  </>;
+}
 
 export function ClinicalAttachments({ id, patient, appointmentId, clinic, user, onChange }: {
   id: string; patient: string; appointmentId?: string; clinic: Clinic; user: AuthUser; onChange?: () => void;
@@ -42,16 +114,7 @@ export function ClinicalAttachments({ id, patient, appointmentId, clinic, user, 
   }
   function upload(event: FormEvent<HTMLFormElement>) {
     const values = formValues(event);
-    if (!file || !attachmentMimeTypes.some(type => type === file.type) || file.size < 1 || file.size > attachmentMaxBytes) {
-      setActionError('Choose a non-empty JPEG, PNG, WebP or PDF file up to 4 MB.'); return;
-    }
-    void mutate(async () => {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      let binary = '';
-      for (let i = 0; i < bytes.length; i += 16384) binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
-      return api(path, 'POST', { ...values, appointment_id: appointmentId, file_name: file.name,
-        mime_type: file.type, content_base64: btoa(binary) });
-    });
+    void mutate(async () => api(path, 'POST', { ...values, appointment_id: appointmentId, ...await filePayload(file) }));
   }
   const contentUrl = (row: Attachment) => '/api/v1/' + path + '/' + row.id + '/content';
   const close = () => { if (!busy) open(undefined); };
@@ -63,6 +126,7 @@ export function ClinicalAttachments({ id, patient, appointmentId, clinic, user, 
     {rows?.length === 0 && <Empty>No attachments yet.</Empty>}
     {!!rows?.length && <ul className="chart-items">{rows.map(row => <li key={row.id}>
       <strong>{row.title}</strong> <span className="note-state">{attachmentCategories[row.category]}</span>
+      {row.uploaded_by_portal && <span className="badge">Client portal</span>}
       <p>{row.file_name} · {Math.max(1, Math.ceil(row.size_bytes / 1024))} KB · {row.uploaded_by_name} · {formatDay(row.created_at, clinic.time_zone)} {formatTime(row.created_at, clinic)}</p>
       {row.notes && <p>{row.notes}</p>}
       <div className="chart-entry-actions">

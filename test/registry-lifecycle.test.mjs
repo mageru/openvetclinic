@@ -94,6 +94,9 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
 
     const pet = await json(sourcePath + '/patients', 201, 'POST', { name: 'Merge Patient', species: 'Dog', microchip: 'CL5-300' });
     const petPath = sourcePath + '/patients/' + pet.id;
+    const portalMessage = await json(sourcePath + '/portal-messages', 201, 'POST', {
+      patient_id: pet.id, body: 'Records reviewed before consolidation.',
+    });
     const survivor = await json(sourcePath + '/patients', 201, 'POST', { name: 'Surviving Patient', species: 'Dog' });
     const conflicting = await json(sourcePath + '/patients', 201, 'POST', { name: 'Conflicting Patient', species: 'Dog', microchip: 'CL5-400' });
     const oldVisit = await json('appointments', 201, 'POST', { ...booking, patient_id: pet.id });
@@ -152,6 +155,7 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       await json(petPath + '/merge', 404, 'POST', body(randomUUID()));
       await json(petPath + '/merge', 409, 'POST', body(conflicting.id));
       await json(petPath + '/merge', 201, 'POST', body(survivor.id));
+      assert.equal((await json(sourcePath + '/portal-messages')).find(row => row.id === portalMessage.id).patient_id, survivor.id);
       const chart = await json('patients/' + survivor.id + '/chart');
       assert.equal(chart.patient.microchip, pet.microchip);
       assert.equal(chart.visits[0].appointment_id, oldVisit.id);
@@ -291,10 +295,17 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       const reminderPath = 'appointments/' + upcoming.id + '/reminders';
       assert.deepEqual((await json(reminderPath)).map(row => row.kind).sort(), ['confirmation', 'reminder']);
       const { id: depositId } = await json(sourcePath + '/deposits', 201, 'POST', { amount_minor: 1200, method: 'cash' });
+      const { rows: [portalAttachment] } = await db.query(`INSERT INTO clinical.attachment
+        (tenant_id,location_id,patient_id,portal_client_id,category,title,file_name,mime_type,size_bytes,content_base64,uploaded_by_name)
+        SELECT tenant_id,location_id,$2,client_id,'pdf','Prior record','record.pdf','application/pdf',5,'JVBERi0=',$3
+        FROM scheduling.appointment WHERE id=$1 RETURNING id`, [upcoming.id, conflicting.id, source.name]);
       await json(sourcePath + '/merge', 403, 'POST', body(recipient.id), kennel);
       await json(sourcePath + '/merge', 403, 'POST', body(recipient.id), technician);
       await json(sourcePath + '/merge', 400, 'POST', body(source.id));
       await json(sourcePath + '/merge', 201, 'POST', body(recipient.id));
+      assert.ok((await json(destination + '/portal-messages')).some(row => row.id === portalMessage.id));
+      assert.equal((await db.query('SELECT portal_client_id FROM clinical.attachment WHERE id=$1',
+        [portalAttachment.id])).rows[0].portal_client_id, recipient.id);
       assert.deepEqual(await json('clients?q=Source%20Household'), []);
       const [merged] = await json('clients?tag=vip');
       assert.equal(merged.id, recipient.id);

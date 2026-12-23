@@ -6,9 +6,11 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { loadBranding } from './admin.js';
 import { publicMessageOrigin } from './appointment-message-links.js';
+import { attachmentInput, attachmentMetadata, decodePayload } from './attachments.js';
 import { hashToken, Public } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { certificatePdf } from './pdf.js';
+import { portalMessages, portalPet, sendPortalMessage } from './portal-messages.js';
 import { approvedRefills, lockRefillPrescription, refillCounts } from './refills.js';
 import { clinicalEmailProvider } from './reminder-providers.js';
 import { appointmentPatients } from './scheduling.js';
@@ -259,6 +261,55 @@ export class PortalController {
       });
       return new StreamableFile(certificatePdf(title, lines), { type: 'application/pdf',
         disposition: 'attachment; filename="vaccination-certificate.pdf"' });
+    });
+  }
+
+  @Get('messages')
+  messages(@Req() req: Request) {
+    return transaction(async db => {
+      const session = await requirePortalSession(db, req);
+      return portalMessages(db, session.client_id);
+    });
+  }
+
+  @Post('messages')
+  sendMessage(@Req() req: Request, @Body() raw: unknown) {
+    return transaction(async db => {
+      const session = await requirePortalSession(db, req, true);
+      return sendPortalMessage(db, session.client_id, { id: null, name: session.display_name }, raw);
+    });
+  }
+
+  @Get('patients/:patientId/attachments')
+  attachments(@Req() req: Request, @Param('patientId') rawPatient: string) {
+    return transaction(async db => {
+      const session = await requirePortalSession(db, req);
+      const patientId = parse(id, rawPatient);
+      await portalPet(db, session.client_id, patientId);
+      return (await db.query(`SELECT ${attachmentMetadata} FROM clinical.attachment
+        WHERE (tenant_id,location_id,patient_id,portal_client_id)=($1,$2,$3,$4)
+        ORDER BY created_at DESC,id`, [...scope, patientId, session.client_id])).rows;
+    });
+  }
+
+  @Post('patients/:patientId/attachments')
+  uploadAttachment(@Req() req: Request, @Param('patientId') rawPatient: string, @Body() raw: unknown) {
+    return transaction(async db => {
+      const session = await requirePortalSession(db, req, true);
+      const patientId = parse(id, rawPatient);
+      await portalPet(db, session.client_id, patientId);
+      const a = parse(attachmentInput, raw);
+      const bytes = decodePayload(a.content_base64, a.mime_type);
+      const { rows: [attachment] } = await db.query(`INSERT INTO clinical.attachment
+        (tenant_id,location_id,patient_id,portal_client_id,category,title,file_name,mime_type,
+          size_bytes,content_base64,notes,uploaded_by_name)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING ${attachmentMetadata}`,
+      [...scope, patientId, session.client_id, a.category, a.title, a.file_name, a.mime_type,
+        bytes.length, a.content_base64, a.notes, session.display_name]);
+      await audit(db, null, 'portal.attachment.created', attachment.id, {
+        subjectType: 'attachment', metadata: { client_id: session.client_id, patient_id: patientId },
+      });
+      return attachment;
     });
   }
 

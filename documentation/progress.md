@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **117 Done**, **39 Partial**, **9 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **118 Done**, **38 Partial**, **9 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -154,7 +154,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | CM-1 | Product/service-triggered recall rules | Done | `server/recalls.ts`, `server/visits.ts`, `web/recalls.tsx`: catalog rules create follow-up after vaccination or invoice checkout; renewed care supersedes the prior open recall. Covered in `test/vaccines-recalls.test.mjs`. |
 | CM-2 | Service recall escalation and postcard export | Done | `server/recall-delivery.ts`, `server/run-reminders.ts`, `web/recalls.tsx`: staged email/SMS with consent checks and delivery history, and postcard CSV with the first mailing address from the client profile. SMS status records provider acceptance. Covered in `test/vaccines-recalls.test.mjs`. |
 | CM-3 | Shared two-way SMS inbox | Done | `server/appointment-messages.ts`, `server/sms-inbox.ts`, `web/sms-inbox.tsx`, `test/sms-surveys-marketing.test.mjs`: signed, deduplicated Twilio ingestion, linked client and pet threads, assignment, templates, staff replies, and STOP/START handling. |
-| CM-4 | Client self-service portal | Partial | `server/portal.ts`, `server/portal-appointments.ts`, `web/portal.tsx`, `test/client-portal-refills.test.mjs`: mobile portal sign-in by email link, household pets, upcoming appointments, signed vaccine certificates, invoices, receipts and balance, appointment requests with staff review, and refill requests. Direct booking, online payments, clinic messaging and document uploads are not implemented. |
+| CM-4 | Client self-service portal | Partial | `server/portal.ts`, `server/portal-messages.ts`, `web/portal.tsx`, `test/client-portal-refills.test.mjs`: mobile portal sign-in by email link, household pets, upcoming appointments, signed vaccine certificates, invoices, receipts and balance, appointment and refill requests, a link to direct online booking, two-way clinic messaging, and household document uploads visible in clinical attachments. Online payments are not implemented. |
 | CM-5 | Pre-visit forms in the clinical record | Done | `server/intake-forms.ts`, `server/visits.ts`, `server/chart.ts`, `web/communications.tsx`: send or copy a signed, expiring new-client or history questionnaire link; attach the submission to the visit and chart. `test/communications-intake.test.mjs`. |
 | CM-6 | Post-visit surveys and review requests | Done | `server/surveys.ts`, `web/surveys.tsx`, `test/sms-surveys-marketing.test.mjs`: checked-out visit invitations, signed single-use forms, optional Google review links, and clinic feedback summary. |
 | CM-7 | Consent-aware segmented marketing | Done | `server/marketing.ts`, `web/marketing.tsx`, `test/sms-surveys-marketing.test.mjs`: explicit email/SMS consent separate from reminders, species/recall/visit segmentation, deceased suppression, campaign delivery logs, and email unsubscribe. |
@@ -168,7 +168,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | LB-1 | Lab orders, returned results and trends | Partial | `database/028_labs_and_attachments.sql`, `server/labs.ts`, `web/labs.tsx`, `test/labs-attachments.test.mjs`: orders for in-house and reference destinations, manual result entry, abnormal flags, and chart trends. Automated order transmission and result import from lab devices/vendors are not wired. |
-| LB-2 | Doctor results queue and client communication | Partial | `server/labs.ts`, `web/labs.tsx`, `server/chart.ts`, `test/labs-attachments.test.mjs`: doctor-scoped review queue, DVM/admin sign-off, and attributed client follow-up log in the chart timeline. Client communication is documented here rather than sent directly from the queue. |
+| LB-2 | Doctor results queue and client communication | Done | `server/labs.ts`, `web/labs.tsx`, `server/chart.ts`, `test/labs-attachments.test.mjs`: doctor-scoped review queue, DVM/admin sign-off, and attributed manual follow-up logging. After review, doctors and admins can also send opted-in email or SMS from the queue; delivery attempts are logged automatically to the chart timeline. |
 | LB-3 | DICOM worklist and PACS integration | Missing | No imaging module or viewer in `server/` or `web/`. |
 | LB-4 | Printer, scanner, terminal and scale integration | Missing | `web/visit.tsx` displays receipts, manually records external card payments and takes typed weights; no device integration. |
 

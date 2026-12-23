@@ -1,9 +1,13 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { computeLabFlag, followupChannels, labDestinations, labFlags, type LabFlag } from '../shared/labs.js';
 import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
+import { deliveryChannel, ownerBlock, ownerDeliveryEligibility, recordCommunication } from './communications.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
+import { clinicalEmailProvider, clinicalSmsProvider, reminderProviders } from './reminder-providers.js';
+import type { DeliveryMessage } from './reminder-worker.js';
 import { found, id, parse, required, text } from './validation.js';
 
 const links = { appointment_id: id.nullish(), visit_id: id.nullish() };
@@ -29,6 +33,11 @@ const queueInput = z.object({
   scope: z.enum(['mine', 'all']).default('mine'), status: z.enum(['pending_review', 'needs_followup', 'all']).default('pending_review'),
   abnormal_only: z.enum(['true', 'false']).default('false'),
 });
+
+function providerConfigured(provider: typeof clinicalEmailProvider | typeof clinicalSmsProvider) {
+  try { return Boolean(provider(process.env)); }
+  catch { return false; }
+}
 
 export async function labPatient(db: PoolClient, patientId: string) {
   return found((await db.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2', [tenant, patientId])).rows[0], 'Patient');
@@ -56,7 +65,8 @@ type LabOrderRow = { id: string; results: LabResult[] };
 async function orders(db: PoolClient, filter: string, args: unknown[], limit = '') {
   const { rows } = await db.query<LabOrderRow>(`SELECT o.*, a.name AS ordered_by_name, d.name AS assigned_doctor_name,
     rv.name AS reviewed_by_name, n.name AS client_notified_by_name,
-    p.name AS patient_name, p.species, c.name AS client_name, c.phone AS client_phone, c.email AS client_email,
+    p.name AS patient_name, p.species, p.deceased AS patient_deceased,
+    c.name AS client_name, c.id AS client_id, c.phone AS client_phone, c.email AS client_email, ${ownerDeliveryEligibility},
     r.results, r.result_count, r.abnormal_count, r.critical_count
     FROM clinical.lab_order o
     JOIN identity.staff a ON (a.tenant_id,a.location_id,a.id)=(o.tenant_id,o.location_id,o.ordered_by)
@@ -104,6 +114,25 @@ async function lockOrder(db: PoolClient, orderId: string, patientId: string | nu
     WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND ($4::uuid IS NULL OR patient_id=$4) FOR UPDATE`,
   [...scope, orderId, patientId])).rows[0], 'Lab order');
 }
+
+async function recordLabFollowup(db: PoolClient, orderId: string, staffId: string, channel: string, summary: string,
+  communicationId: string | null = null) {
+  const { rows: [row] } = await db.query(`UPDATE clinical.lab_order
+    SET client_notified_by=$4,client_notified_at=now(),client_notification_channel=$5,
+      client_notification_summary=$6,updated_at=now()
+    WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING *`, [...scope, orderId, staffId, channel, summary]);
+  await db.query(`INSERT INTO clinical.lab_followup (tenant_id,location_id,order_id,staff_id,channel,summary,logged_at,communication_id)
+    VALUES ($1,$2,$3,$4,$5,$6,now(),$7)`, [...scope, orderId, staffId, channel, summary, communicationId]);
+  await audit(db, staffId, communicationId ? 'lab.client_followup.sent' : 'lab.client_followup.logged', orderId, {
+    subjectType: 'lab_order', metadata: { channel, ...(communicationId ? { communication_id: communicationId } : {}) },
+  });
+  return row;
+}
+
+type LabFollowupContact = Pick<DeliveryMessage, 'clinic' | 'logo' | 'primary' | 'sidebar' | 'accent'> & {
+  patient_id: string; client_id: string; appointment_id: string | null; visit_id: string | null; panel_name: string;
+  deceased: boolean; email: string; phone: string; email_allowed: boolean; sms_allowed: boolean;
+};
 
 @Controller()
 export class LabsController {
@@ -201,7 +230,9 @@ export class LabsController {
         AND (NOT $5::boolean OR r.abnormal_count>0)`,
       [...scope, filter.scope === 'mine' ? user.id : null, filter.status, filter.abnormal_only === 'true']);
       await audit(db, user.id, 'lab.queue.viewed', user.id);
-      return rows;
+      const email_configured = providerConfigured(clinicalEmailProvider);
+      const sms_configured = providerConfigured(clinicalSmsProvider);
+      return rows.map(row => ({ ...row, email_configured, sms_configured }));
     });
   }
 
@@ -243,14 +274,53 @@ export class LabsController {
     return transaction(async db => {
       const order = await lockOrder(db, orderId);
       if (order.status !== 'reviewed') throw new ConflictException('Review the results before logging client follow-up.');
-      const { rows: [row] } = await db.query(`UPDATE clinical.lab_order
-        SET client_notified_by=$4,client_notified_at=now(),client_notification_channel=$5,
-          client_notification_summary=$6,updated_at=now()
-        WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING *`, [...scope, orderId, user.id, channel, summary]);
-      await db.query(`INSERT INTO clinical.lab_followup (tenant_id,location_id,order_id,staff_id,channel,summary,logged_at)
-        VALUES ($1,$2,$3,$4,$5,$6,now())`, [...scope, orderId, user.id, channel, summary]);
-      await audit(db, user.id, 'lab.client_followup.logged', orderId, { subjectType: 'lab_order', metadata: { channel } });
-      return row;
+      return recordLabFollowup(db, orderId, user.id, channel, summary);
+    });
+  }
+
+  @RequirePermission('clinical.write')
+  @Post('labs/orders/:orderId/send-followup')
+  async sendFollowup(@CurrentUser() user: AuthUser, @Param('orderId') rawOrder: string, @Body() raw: unknown, @Req() req: AuthedRequest) {
+    if (user.role !== 'veterinarian' && user.role !== 'admin') {
+      await auditPermissionDenied(user, 'clinical.write', req.method, req.path);
+      throw new ForbiddenException('Only a veterinarian or administrator can send a lab result follow-up.');
+    }
+    const orderId = parse(id, rawOrder);
+    const { channel, body, expected_client_id } = parse(z.object({
+      channel: deliveryChannel, body: required(600), expected_client_id: id.optional(),
+    }), raw);
+    return transaction(async db => {
+      const order = await lockOrder(db, orderId);
+      if (order.status !== 'reviewed') throw new ConflictException('Review the results before sending client follow-up.');
+      const { rows: [contact] } = await db.query<LabFollowupContact>(`SELECT o.patient_id,o.panel_name,o.appointment_id,o.visit_id,
+        p.deceased,c.id AS client_id,c.email,c.phone,${ownerDeliveryEligibility},
+        t.name AS clinic,b.logo_data_url AS logo,b.primary_color AS primary,b.sidebar_color AS sidebar,b.accent_color AS accent
+        FROM clinical.lab_order o
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(o.tenant_id,o.patient_id)
+        JOIN registry.client c ON (c.tenant_id,c.id)=(p.tenant_id,p.client_id)
+        JOIN identity.tenant t ON t.id=o.tenant_id
+        LEFT JOIN identity.branding b ON b.tenant_id=t.id
+        WHERE (o.tenant_id,o.location_id,o.id)=($1,$2,$3) FOR SHARE OF p,c`, [...scope, orderId]);
+      if (expected_client_id && expected_client_id.toLowerCase() !== contact.client_id) {
+        throw new ConflictException('The patient owner has changed. Refresh the queue before sending.');
+      }
+      const blocked = ownerBlock({ ...contact, current_owner: true }, channel);
+      if (blocked) throw new ConflictException(blocked);
+      const communicationId = randomUUID();
+      const to = channel === 'email' ? contact.email : contact.phone;
+      const subject = 'Lab result follow-up: ' + contact.panel_name;
+      let delivery_error: string | undefined;
+      try {
+        await reminderProviders(process.env, false)[channel]({ ...contact, id: communicationId, to, body, subject, kind: 'lab_followup' });
+      } catch {
+        delivery_error = 'Delivery could not be confirmed. Check with the owner before retrying.';
+      }
+      const communication = await recordCommunication(db, user.id, {
+        ...contact, channel, subject, body, category: 'clinical_follow_up', direction: 'outbound',
+        contact_value: to, delivery_status: delivery_error ? 'failed' : 'sent', delivery_error,
+      }, communicationId);
+      if (!delivery_error) await recordLabFollowup(db, orderId, user.id, channel, body, communicationId);
+      return communication;
     });
   }
 }

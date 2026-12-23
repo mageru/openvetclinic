@@ -38,6 +38,7 @@ import { LabsController } from './labs.js';
 import { MarketingController, marketingUnsubscribePath } from './marketing.js';
 import { PaymentsController } from './payments.js';
 import { PortalAppointmentsController } from './portal-appointments.js';
+import { StaffPortalMessagesController } from './portal-messages.js';
 import { PortalController } from './portal.js';
 import { OnlineBookingController } from './online-booking.js';
 import { RefillsController } from './refills.js';
@@ -76,7 +77,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     CoverageRulesController, MyRosterController, OnCallRotaController, StaffRotationsController,
     CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
     SpeciesController, GroomingController, ComplianceController, OnboardingController, BackupsController,
-    PortalController, PortalAppointmentsController, RefillsController, OnlineBookingController,
+    PortalController, PortalAppointmentsController, StaffPortalMessagesController, RefillsController, OnlineBookingController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
     IntegrationsController, PublicApiController, VisitActionsController, ClinicalAlertsController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

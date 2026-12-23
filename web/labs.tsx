@@ -10,7 +10,8 @@ type Result = {
 };
 export type LabOrder = {
   id: string; patient_id: string; patient_name: string; species: string;
-  client_name: string; client_phone: string; client_email: string;
+  client_id: string; client_name: string; client_phone: string; client_email: string;
+  patient_deceased: boolean; email_allowed: boolean; sms_allowed: boolean;
   status: keyof typeof labStatuses; destination_type: keyof typeof labProviders; provider_name: string;
   panel_code: string; panel_name: string; ordered_at: string; resulted_at: string | null;
   accession_number: string; specimen: string; notes: string;
@@ -24,7 +25,9 @@ type Series = {
   analyte_code: string; analyte_name: string; unit: string; ref_low: number | null; ref_high: number | null;
   points: (Pick<Result, 'order_id' | 'observed_at' | 'value_text' | 'flag' | 'ref_low' | 'ref_high'> & { value_numeric: number })[];
 };
-type Action = { order: LabOrder; kind: 'results' | 'review' | 'followup' | 'cancel' };
+type ChartAction = { order: LabOrder; kind: 'results' | 'review' | 'followup' | 'cancel' };
+type Action = ChartAction | { order: LabOrder; kind: 'send_followup'; channel: 'email' | 'sms' };
+type QueuedLabOrder = LabOrder & { email_configured: boolean; sms_configured: boolean };
 const stamp = (date: string, clinic: Clinic) => formatDay(date, clinic.time_zone) + ', ' + formatTime(date, clinic);
 const canReview = (user: AuthUser) => can(user, 'clinical.sign') && (user.role === 'veterinarian' || user.role === 'admin');
 const needsFollowup = (order: LabOrder) => order.status === 'reviewed' && !order.client_notified_at;
@@ -61,7 +64,7 @@ export function PatientLabs({ id, patient, user, clinic, onChange }: {
   const path = 'patients/' + id + '/labs';
   const [data, setData] = useState<{ orders: LabOrder[]; trends: Series[] }>();
   const [revision, setRevision] = useState(0);
-  const [action, setAction] = useState<Action | 'order'>();
+  const [action, setAction] = useState<ChartAction | 'order'>();
   const [error, setError] = useState('');
   const [statusError, setStatusError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -227,7 +230,7 @@ function ReviewSummary({ order, clinic }: { order: LabOrder; clinic: Clinic }) {
   </>;
 }
 
-function ReviewActions({ order, user, open }: { order: LabOrder; user: AuthUser; open: (action: Action) => void }) {
+function ReviewActions({ order, user, open }: { order: LabOrder; user: AuthUser; open: (action: ChartAction) => void }) {
   return <>
     {order.status === 'resulted' && canReview(user) && <button className="btn primary compact"
       onClick={() => open({ order, kind: 'review' })}>Review &amp; sign off</button>}
@@ -236,7 +239,8 @@ function ReviewActions({ order, user, open }: { order: LabOrder; user: AuthUser;
   </>;
 }
 
-function LabAction({ action: { order, kind }, clinic, close, saved }: { action: Action; clinic: Clinic; close: () => void; saved: () => void }) {
+function LabAction({ action, clinic, close, saved }: { action: Action; clinic: Clinic; close: () => void; saved: () => void }) {
+  const { order, kind } = action;
   const orderPath = `patients/${order.patient_id}/labs/orders/${order.id}`;
   const queuePath = 'labs/orders/' + order.id;
   const hint = order.patient_name + ' · ' + order.panel_name + ' · ' + order.provider_name;
@@ -255,6 +259,22 @@ function LabAction({ action: { order, kind }, clinic, close, saved }: { action: 
       <option key={value} value={value}>{name}</option>)}</select></label>
     <label>Communication summary<textarea name="summary" maxLength={4000} required /></label>
   </SaveDialog>;
+  if (kind === 'send_followup') {
+    const { channel } = action;
+    const destination = channel === 'email' ? order.client_email : order.client_phone;
+    const subject = 'Lab result follow-up: ' + order.panel_name;
+    return <SaveDialog title={`Send ${followupChannels[channel]} follow-up`} hint={hint} label={`Send ${followupChannels[channel]}`}
+      close={close} saved={saved} submit={async event => {
+        const delivered = await api<{ delivery_status: string; delivery_error?: string }>(queuePath + '/send-followup', 'POST', {
+          body: formValues(event).body, channel, expected_client_id: order.client_id,
+        });
+        if (delivered.delivery_status !== 'sent') throw new Error(delivered.delivery_error || 'Delivery could not be confirmed.');
+      }}>
+      <p><strong>To:</strong> {order.client_name} · {destination}</p>
+      {channel === 'email' && <p><strong>Subject:</strong> {subject}</p>}
+      <label>Message<textarea name="body" maxLength={600} required /></label>
+    </SaveDialog>;
+  }
   if (kind === 'cancel') return <SaveDialog title="Cancel lab order?" hint={hint} label="Cancel order" cancelLabel="Keep order" close={close} saved={saved}
     submit={event => { formValues(event); return api(orderPath + '/status', 'PATCH', { status: 'cancelled' }); }} />;
   return <SaveDialog title="Enter lab results" hint={hint} label="Save results" close={close} saved={saved}
@@ -321,13 +341,16 @@ export function LabQueueScreen({ user, clinic }: { user: AuthUser; clinic: Clini
   const [scope, setScope] = useState(canReview(user) ? 'mine' : 'all');
   const [status, setStatus] = useState('pending_review');
   const [abnormalOnly, setAbnormalOnly] = useState(false);
-  const [data, setData] = useState<{ scope: string; orders: LabOrder[] }>();
+  const [data, setData] = useState<{ scope: string; orders: QueuedLabOrder[] }>();
   const [error, setError] = useState('');
   const [action, setAction] = useState<Action>();
   const [revision, setRevision] = useState(0);
+  const [notice, setNotice] = useState('');
+  const sendAllowed = can(user, 'clinical.write') && (user.role === 'veterinarian' || user.role === 'admin');
+  const open = (next: Action) => { setNotice(''); setAction(next); };
   useEffect(() => {
     let active = true;
-    api<LabOrder[]>(`labs/queue?scope=${scope}&status=all`).then(orders => { if (active) { setData({ scope, orders }); setError(''); } })
+    api<QueuedLabOrder[]>(`labs/queue?scope=${scope}&status=all`).then(orders => { if (active) { setData({ scope, orders }); setError(''); } })
       .catch(e => { if (active) setError(errorText(e)); });
     return () => { active = false; };
   }, [scope, revision]);
@@ -338,7 +361,7 @@ export function LabQueueScreen({ user, clinic }: { user: AuthUser; clinic: Clini
     ?.filter(o => !abnormalOnly || o.abnormal_count > 0);
   return <>
     <header className="page-head"><div><div className="eyebrow">CLINICAL WORKSPACE</div><h1>Lab results queue</h1>
-      <p>Review returned results and log follow-up with clients.</p></div></header>
+      <p>Review returned results and send or log follow-up with clients.</p></div></header>
     <section className="panel chart-card">
       <div className="lab-queue-summary">
         <div><strong>{pending?.length ?? '—'}</strong> Pending review</div>
@@ -354,6 +377,7 @@ export function LabQueueScreen({ user, clinic }: { user: AuthUser; clinic: Clini
         <label className="lab-checkbox"><input type="checkbox" checked={abnormalOnly} onChange={e => setAbnormalOnly(e.target.checked)} /> Abnormal only</label>
       </div>
       <Alert error={error} />
+      {notice && <p role="status">{notice}</p>}
       {!orders && !error && <p role="status">Loading lab results…</p>}
       {visible?.length === 0 && <Empty>No lab results match these filters.</Empty>}
       {!!visible?.length && <ul className="chart-items">{visible.map(order => <li key={order.id}>
@@ -363,10 +387,23 @@ export function LabQueueScreen({ user, clinic }: { user: AuthUser; clinic: Clini
         <p>Client: {order.client_name}{order.client_phone && ' · ' + order.client_phone}{order.client_email && ' · ' + order.client_email}</p>
         {order.abnormal_count > 0 && <Results results={order.results.filter(r => r.flag !== 'normal')} clinic={clinic} />}
         <ReviewSummary order={order} clinic={clinic} />
-        <div className="chart-entry-actions"><ReviewActions order={order} user={user} open={setAction} /></div>
+        {order.status === 'reviewed' && sendAllowed && <p>
+          {order.patient_deceased ? 'Direct messages are suppressed for deceased patients.' :
+            `Direct follow-up: Email ${!order.email_configured ? 'provider not configured' : order.email_allowed ? 'available' : 'not available'} · SMS ${!order.sms_configured ? 'provider not configured' : order.sms_allowed ? 'available' : 'not available'}`}
+        </p>}
+        <div className="chart-entry-actions">
+          <ReviewActions order={order} user={user} open={open} />
+          {order.status === 'reviewed' && sendAllowed && !order.patient_deceased && <>
+            {order.email_configured && order.email_allowed && <button className="btn compact"
+              onClick={() => open({ order, kind: 'send_followup', channel: 'email' })}>Send email</button>}
+            {order.sms_configured && order.sms_allowed && <button className="btn compact"
+              onClick={() => open({ order, kind: 'send_followup', channel: 'sms' })}>Send SMS</button>}
+          </>}
+        </div>
       </li>)}</ul>}
     </section>
     {action && <LabAction action={action} clinic={clinic} close={() => setAction(undefined)} saved={() => {
+      if (action.kind === 'send_followup') setNotice(`${followupChannels[action.channel]} follow-up sent to ${action.order.client_name}.`);
       setAction(undefined); setRevision(value => value + 1);
     }} />}
   </>;

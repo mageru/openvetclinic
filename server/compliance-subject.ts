@@ -58,6 +58,8 @@ export async function buildSubjectExport(db: PoolClient, clientId: string) {
       ORDER BY v.administered_on,v.id`,
     communications: `SELECT id,patient_id,channel,direction,subject,body,contact_value,delivery_status,occurred_at
       FROM clinical.patient_communications WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY occurred_at,id`,
+    portal_messages: `SELECT id,patient_id,sender_type,sender_name,body,created_at FROM portal.message
+      WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY created_at,id`,
     invoices: `SELECT i.id,i.invoice_number,i.visit_id,i.posted_at,i.currency,i.total_minor,
       (SELECT jsonb_agg(jsonb_build_object('description',l.description,'quantity',l.quantity,
         'unit_price_minor',l.unit_price_minor,'total_minor',l.total_minor) ORDER BY l.position)
@@ -174,6 +176,11 @@ export async function anonymizeSubject(db: PoolClient, clientId: string) {
     tax_exempt_reason=NULL,version=version+1 WHERE (tenant_id,id)=($1,$2) RETURNING id`, args)).rows[0], 'Client');
   for (const sql of [
     'DELETE FROM portal.magic_link WHERE (tenant_id,client_id)=($1,$2)',
+    `UPDATE portal.session SET revoked_at=now() WHERE (tenant_id,client_id)=($1,$2) AND revoked_at IS NULL`,
+    `UPDATE portal.message SET sender_name='Anonymized client'
+      WHERE (tenant_id,client_id)=($1,$2) AND sender_type='client'`,
+    `UPDATE clinical.attachment SET uploaded_by_name='Anonymized client'
+      WHERE (tenant_id,portal_client_id)=($1,$2)`,
     'DELETE FROM portal.session WHERE (tenant_id,client_id)=($1,$2)',
     'DELETE FROM registry.household_member WHERE (tenant_id,client_id)=($1,$2)',
     `UPDATE portal.appointment_request SET reason='Redacted',notes='',review_notes='',
