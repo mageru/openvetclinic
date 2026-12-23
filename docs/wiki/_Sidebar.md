@@ -19,6 +19,7 @@
 - [Species and breeds](Clients-and-Pets#species-and-breeds)
 - [CSV clinic import](Clients-and-Pets#csv-clinic-import)
 - [Schedule](Schedule)
+- [Offline schedule and check-in](Offline-Check-In)
 - [Clinic settings](Schedule#clinic-settings)
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)

@@ -324,7 +324,7 @@ This section summarizes published research and guidance on clinical software usa
 | UX-7 | Done: [One-step visit actions](../docs/wiki/Visit-Notes.md#record-one-step-clinical-actions) record treatment, vaccination, or prescription, update the note or signed addendum, and save applicable draft charges and stock usage together. |
 | UX-8 | Autosave drafts continuously. No work is ever lost on timeout, network loss or tab close. |
 | UX-9 | Design for speech: dictation into any text field, and an optional AI scribe (MR-14) that produces a draft the clinician must review. AI-generated content is visually marked until accepted. |
-| UX-10 | Target 3 clicks or fewer for the top 10 tasks. Measure clicks and time on task for each release (see 5.3). |
+| UX-10 | Target 3 clicks or fewer for the top 10 tasks. Measure clicks and time on task for each release (see 5.3). The [local browser benchmark](../docs/wiki/Development.md#performance-and-workflow-benchmarks) enforces the click budget for ten scripted workflows. |
 
 The demo implements UX-8 for SOAP drafts when browser storage is available. Unsynced changes can be recovered in the same browser by the same staff account after reconnecting; this is not the read-only offline mode in NF-3.
 
@@ -351,7 +351,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 |---|---|
 | UX-18 | A global search and command palette (header Search, Ctrl+K, or Cmd+K) finds permitted clients, pets, invoices, screens and actions. Match partial names, phone digits, microchips and other supported fields, and exact invoice numbers. Arrow keys move the selection, Enter opens it, and Escape closes the palette and restores focus. |
 | UX-19 | Keyboard shortcuts for all front-desk and charting actions, shown in tooltips. Expert speed and novice discoverability can coexist. |
-| UX-20 | Interactions feel instant: optimistic UI updates and skeleton loaders. Keep to the performance budgets in NF-2. |
+| UX-20 | Interactions feel instant: optimistic UI updates and skeleton loaders. Keep to the performance budgets in NF-2. Shipped: optimistic check-in and workspace, schedule, board, and chart loading skeletons; broader optimistic writes are not covered. |
 
 **Context of use**
 
@@ -401,8 +401,8 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | ID | Requirement |
 |---|---|
 | NF-1 | **Platform:** web app, responsive for tablet use in exam rooms and treatment area; current Chrome, Edge, Safari |
-| NF-2 | **Performance:** search results < 300 ms p95; page loads < 1.5 s p95; calendar for 15 providers renders < 1 s |
-| NF-3 | **Availability:** 99.9% uptime; read-only offline mode for schedule and patient summaries during internet outages, with queued check-in |
+| NF-2 | **Performance:** search results < 300 ms p95; page loads < 1.5 s p95; calendar for 15 providers renders < 1 s p95. The [local benchmark](../docs/wiki/Development.md#performance-and-workflow-benchmarks) enforces these budgets for a single user with 120 appointments on the measured day; it does not verify concurrent-user targets. |
+| NF-3 | **Availability:** 99.9% uptime; read-only offline mode for schedule and patient summaries during internet outages, with queued check-in. [Offline reads and queued arrivals](../docs/wiki/Offline-Check-In.md) are shipped; the uptime target still requires deployment monitoring. |
 | NF-4 | **Security:** TLS everywhere, encryption at rest, MFA, SSO (Google/Microsoft) optional, session timeout, least-privilege roles |
 | NF-5 | **Payments:** PCI DSS scope minimized by using a processor's hosted fields/terminals; never store raw card data |
 | NF-6 | **Data retention — Done:** [Location policies](../docs/wiki/Compliance-and-Privacy.md#retention-policies) configure medical and billing retention (3–25 years) and controlled-drug retention (2–25 years, enforcing the US DEA minimum). Policies inform deletion review; expiry does not trigger automatic purges. |
