@@ -16,7 +16,7 @@ const invoiceRevenue = `(i.total_minor - COALESCE((SELECT sum(l.tax_minor)
   - i.credit_note_minor + i.credit_tax_minor)`;
 
 export async function dailyMetrics(db: PoolClient, scope: string[], ctx: ReportContext,
-  access: { appointments: boolean; revenue: boolean }): Promise<ReportSection[]> {
+  access: { appointments: boolean; revenue: boolean; tasks: boolean }): Promise<ReportSection[]> {
   const sections: ReportSection[] = [];
   if (access.appointments) {
     const { rows: [counts] } = await db.query(`
@@ -46,7 +46,11 @@ export async function dailyMetrics(db: PoolClient, scope: string[], ctx: ReportC
     sections.push({ title: 'Revenue', description: 'Posted invoices net of credits, excluding tax and voids.',
       columns: [metricColumn, money('value', 'Revenue')], rows });
   }
-  sections.push(metrics('Work queue', [metric('Overdue tasks', notTracked)]));
+  if (access.tasks && ctx.from === ctx.today) {
+    const { rows: [{ count }] } = await db.query(`SELECT count(*)::int FROM clinical.staff_task
+      WHERE (tenant_id,location_id)=($1,$2) AND completed_at IS NULL AND due_on < $3::date`, [...scope, ctx.today]);
+    sections.push(metrics('Work queue', [metric('Overdue tasks', count)], 'Current open tasks past their clinic-local due date.'));
+  }
   return sections;
 }
 

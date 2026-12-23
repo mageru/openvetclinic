@@ -1,3 +1,32 @@
+import { createRequire } from 'node:module';
+import PDFDocument from 'pdfkit';
+
+const clinicalFont = createRequire(import.meta.url).resolve('@fontpkg/unifont/unifont-15.0.01.ttf');
+
+function clinicalPdfText(value: string) {
+  return value.replace(/[\v\f\u0085\u2028\u2029]/g, '\n')
+    .replace(/\p{Cc}/gu, char => char === '\n' ? char : char === '\t' ? ' ' : '');
+}
+
+export function clinicalPdf(title: string, lines: string[]) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const heading = clinicalPdfText(title);
+    const pdf = new PDFDocument({ size: 'LETTER', margin: 50, font: clinicalFont, info: { Title: heading } });
+    const chunks: Buffer[] = [];
+    pdf.on('data', chunk => chunks.push(chunk));
+    pdf.on('error', reject);
+    pdf.on('end', () => resolve(Buffer.concat(chunks)));
+    pdf.fontSize(19).text(heading).moveDown();
+    pdf.fontSize(11);
+    for (const line of lines) {
+      const text = clinicalPdfText(line);
+      if (text) pdf.text(text, { lineGap: 3 });
+      else pdf.moveDown();
+    }
+    pdf.end();
+  });
+}
+
 function literal(value: string) {
   const winAnsi = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
   const codes = [128, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 142, 145, 146, 147, 148,

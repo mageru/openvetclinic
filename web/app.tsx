@@ -9,6 +9,7 @@ import { AuditScreen } from './audit.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { ChartScreen } from './chart.js';
+import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
 import { LoginScreen, TokenScreen } from './login.js';
@@ -27,6 +28,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['overview', 'Overview', 'home'],
   ['schedule', 'Schedule', 'calendar', 'appointments.read'],
   ['board', 'Status board', 'board', 'appointments.read'],
+  ['tasks', 'Staff tasks', 'clock', 'clinical.tasks'],
   ['roster', 'Staff roster', 'clock', 'schedules.read'],
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
@@ -37,6 +39,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['team', 'Team & roles', 'shield', 'staff.read'],
   ['audit', 'Audit log', 'shield', 'audit.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
+  ['clinical-templates', 'Clinical templates', 'receipt', 'clinical.templates.manage'],
   ['reminders', 'Reminders & Recalls', 'clock', 'reminders.manage'],
 ];
 const route = () => (location.hash.slice(1) || 'overview').split('/', 2);
@@ -281,6 +284,8 @@ function App() {
             ? <Board clinic={clinic} user={user} rows={rows} onChange={refresh} connection={connection}
                 pending={appointments?.path !== appointmentPath && !error} showSnapshot={appointments?.path === appointmentPath} />
             : <AccessDenied />)}
+          {page === 'tasks' && (can(user, 'clinical.tasks')
+            ? <TaskWorkspace key={id ?? 'queue'} appointmentId={id} standalone today={clinic.today} user={user} onChange={refresh} /> : <AccessDenied />)}
           {page === 'roster' && (can(user, 'schedules.read')
             ? <RosterScreen clinic={clinic} user={user} />
             : <AccessDenied />)}
@@ -312,6 +317,7 @@ function App() {
               }} />
             : <AccessDenied />)}
           {page === 'reminders' && (can(user, 'reminders.manage') ? <ReminderSettings clinicName={clinicDisplayName} /> : <AccessDenied />)}
+          {page === 'clinical-templates' && (can(user, 'clinical.templates.manage') ? <DocumentTemplatesScreen /> : <AccessDenied />)}
           {(page === 'visit' || page === 'checkout') && id && (
             (page === 'visit' ? can(user, 'clinical.read') : can(user, 'billing.read') || can(user, 'billing.write'))
               ? <VisitScreen key={page + id} id={id} clinic={clinic} user={user} branding={branding} mode={page}

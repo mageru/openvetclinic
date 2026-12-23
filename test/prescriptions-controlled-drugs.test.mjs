@@ -27,7 +27,7 @@ test('issuing prescriptions, dose checks and witnessed controlled drug ledger', 
   try {
     await admin.query('CREATE DATABASE ' + dbName);
     url.pathname = '/' + dbName;
-    const port = Number(process.env.TEST_PORT ?? '3001') + 8;
+    const port = Number(process.env.TEST_PORT ?? '3001') + 12;
     const env = { ...process.env, DATABASE_URL: url.href, PORT: String(port), HOST: '127.0.0.1' };
     execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
     db = new pg.Client({ connectionString: url.href });

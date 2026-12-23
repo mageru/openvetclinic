@@ -222,6 +222,8 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .chart-card { padding: 15px; min-width: 0; overflow-wrap: anywhere; }
 .chart-card header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 10px; }
 .chart-card h2 { font-size: 16px; }
+.clinical-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.clinical-overdue { color: #912f21; }
 .chart-items, .timeline { list-style: none; margin: 0; padding: 0; }
 .chart-items li + li, .timeline li + li { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
 .chart-items small, .timeline h3 small, .timeline-meta time { color: var(--muted); font-size: 12px; }

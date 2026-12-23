@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **14 Done**, **48 Partial**, **73 Missing**, **30 In open PR**.
+**Summary:** 165 requirements — **14 Done**, **48 Partial**, **69 Missing**, **34 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -87,14 +87,14 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-5 | Signed locked notes and addenda | In open PR | `database/019_soap_legal_notes.sql`, `server/visits.ts`, `web/soap-note.tsx`: shows the signer/time and allows append-only signed corrections with their own author/time and audit event; `test/workflow.test.mjs`. |
 | MR-6 | Clinical attachments and tablet camera capture | Missing | No attachment model or file routes in `server/visits.ts`; branding upload is unrelated. |
 | MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: ranges, revisions, expiry, signature and charge conversion; no remote decision flow, clinical orders or multi-item bundle expansion. |
-| MR-8 | Consent form templates and e-signatures | Missing | `server/billing.ts` captures estimate decisions only, not clinical consent forms. |
+| MR-8 | Consent form templates and e-signatures | In open PR | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: editable anesthesia, surgery and euthanasia templates; witnessed in-clinic e-signature on an exact form snapshot; immutable signed PDF archive. |
 | MR-9 | Species-specific dental chart | Missing | `web/visit.tsx` has no tooth chart. |
 | MR-10 | Anesthesia and timed monitoring record | Missing | `server/visits.ts` has no anesthetic dosing/monitoring workflow. |
-| MR-11 | Templated discharge instructions with delivery | Missing | `server/reminder-settings.ts` configures appointment reminders only; no discharge or portal workflow. |
+| MR-11 | Templated discharge instructions with delivery | In open PR | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: patient-specific instructions from a clinic template, SMTP email and an optional expiring client link. No SMS or integration with a household portal. |
 | MR-12 | Patient/visit communication log | Partial | `server/scheduling.ts`, `web/reminders.tsx`: appointment reminder history, not a log of calls and other correspondence. |
-| MR-13 | Internal notes and assigned tasks with due dates | Missing | `web/visit.tsx` has SOAP text only; no task workflow. |
+| MR-13 | Internal notes and assigned tasks with due dates | In open PR | `server/clinical-tasks.ts`, `web/clinical-tools.tsx`: visit-linked internal task notes, active staff assignment, clinic-local due dates, completion and a staff queue. |
 | MR-14 | Clinician-reviewed AI note drafting | Missing | `web/visit.tsx` has manual note entry only. |
-| MR-15 | PDF and structured clinical record sharing | Missing | No patient-history export or sharing routes in `server/visits.ts`. |
+| MR-15 | PDF and structured clinical record sharing | In open PR | `server/clinical-export.ts`, `web/clinical-tools.tsx`: date-filtered PDF and structured JSON downloads for manual sharing. Direct transmission and attachment files are not included. |
 
 ### 4.6 Patient tracking and inpatient care
 
@@ -176,7 +176,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` and `server/report-metrics.ts` show clinic-local revenue, appointments, no-shows and current on-site patients. Overdue tasks are “Not yet tracked” pending MR-13. |
+| RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` and `server/report-metrics.ts` show clinic-local revenue, appointments, no-shows and current on-site patients. The current PR adds an overdue task count linking to the staff queue. |
 | RP-2 | Financial reports and AR aging | Done | `server/report-metrics.ts` reports net invoiced revenue by day, category and provider, average transaction value, discounts, payments by method and current AR aging. |
 | RP-3 | Appointment, client and patient operational metrics | Done | `server/report-metrics.ts` reports provider utilization, booking lead time, no-show rates, new versus returning clients and patients seen in the last 18 months. |
 | RP-4 | Clinical and compliance reporting | Partial | `server/report-metrics.ts` reports reminder responses and records unsigned for more than 24 hours. Controlled-drug totals and vaccine compliance are “Not yet tracked” pending RX-4 and structured vaccine due dates. |
