@@ -28,3 +28,13 @@ For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and i
 | Download a clinical record from the patient chart | `clinical.read` and `clinical.export` | Admin, Practice Manager, Veterinarian |
 
 Witnessing a client's consent signature is not signing a SOAP note and does not require `clinical.sign`. Task access does not grant chart access: staff without `clinical.read` use the task-only visit screen. The **Overdue tasks** card requires task access and access to daily metrics (`appointments.read` or `reports.financial`). See [Clinical workflows](Clinical-Workflows).
+
+### Labs and attachments
+
+For [labs and attachments](Labs-and-Attachments), the existing clinical permissions also apply:
+
+| Permission | Actions | Default roles |
+| --- | --- | --- |
+| `clinical.read` | View lab orders, analyte results, trends, doctor list, and results queue; list, preview, and download attachments | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| `clinical.write` | Create lab orders, update their status, enter results, and log client follow-up after sign-off; upload or delete attachments | Admin, Veterinarian, Veterinary Technician |
+| `clinical.sign` and Admin or Veterinarian role | Sign off on a resulted lab order; granting the permission to another role does not allow sign-off | Admin, Veterinarian |

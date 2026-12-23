@@ -24,4 +24,6 @@ To correct a signed note, select **Add addendum** under **Legal addenda**, enter
 
 Checkout displays an advisory if a note is unsigned. See [Checkout](Checkout).
 
+Use the visit's **Attachments** tab to add photos, lab reports, PDFs, and other supported files without editing the SOAP note. Use the **Patient chart** link to place lab orders, enter results, or view trends. See [Labs and attachments](Labs-and-Attachments).
+
 ![Signed and locked SOAP note with an attributed Legal addendum and visit navigation for consent, discharge, and staff tasks](images/visit-notes.jpg)

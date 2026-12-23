@@ -11,6 +11,7 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
 - **Clinical Documents & Follow-up** — Witnessed in-clinic consent with immutable signed PDFs, emailed discharge instructions with optional expiring client links, assignable staff tasks with an overdue count on **Overview**, and date-filtered PDF or JSON record export for manual sharing.
+- **Labs & Clinical Attachments** — Record in-house and reference lab orders, flag abnormal and critical analytes, and view numeric trends in the patient chart. Use the **Lab results** queue to review results and log client follow-up after sign-off. Upload, preview, or download images and PDFs up to 4 MB from the chart or visit, with camera capture on supported devices.
 - **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, taxes, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout produces receipts and supports end-of-day reconciliation.
 - **Inventory & Stock Reporting** — Track products by location, lot, and expiry; receive purchase units into dispense units and record reasoned counts, adjustments, and transfers. Catalog entries support barcodes and cost-plus pricing. Review stock value, turnover, expiry, and shrinkage in the [inventory guide](docs/wiki/Inventory.md).
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
@@ -34,6 +35,13 @@ Filter visits by doctors or technicians, switch between list and provider-column
 Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a template or quick text, then review the exam defaults before signing. See the [visit-notes guide](docs/wiki/Visit-Notes.md) for draft recovery and signed addenda.
 
 ![SOAP draft with a body-system exam, quick text, and visit navigation to consent, discharge, and staff tasks](docs/screenshots/visit-notes.png)
+
+### Lab Results & Attachments
+Review returned results with the assigned doctor's queue, compare individual analyte values over time, and add clinical files to the chart or visit.
+
+![Lab results queue showing assigned orders, pending review and follow-up counts, and high and critical analyte flags](docs/wiki/images/lab-results-queue.png)
+
+The [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) also shows the [trend chart](docs/wiki/images/lab-trends.png) and [attachment upload dialog](docs/wiki/images/clinical-attachments.png).
 
 ### Checkout & Billing
 Record completed catalog work with frozen fee snapshots, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
@@ -109,6 +117,8 @@ Without provider configuration, each channel logs only a simulation and message 
 
 Open **Visit notes** after check-in and use **Consent forms**, **Discharge instructions**, or **Staff tasks**. Admins can edit generic document language in **Clinical templates** without opening a visit. Review example consent language with your clinic before use. The **Overdue tasks** card opens the staff queue; reception staff can also open a visit's tasks from **Schedule** without opening the clinical record. See [Clinical workflows](docs/wiki/Clinical-Workflows.md) for the steps and [Roles and permissions](docs/wiki/Roles-and-Permissions.md) for access, including **Export record** from the patient chart.
 
+Exports include structured lab orders and analyte results. Date filters use each result's observation date in the clinic's time zone.
+
 Discharge email is sent from the API using the same SMTP configuration as reminders. For the local Mailpit demo:
 
 ```sh
@@ -116,6 +126,12 @@ REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=care@example.test AP
 ```
 
 Without SMTP, staff can save instructions but cannot email them. Without `APPOINTMENT_MESSAGE_ORIGIN`, the email still contains the instructions but omits the link. The optional link is valid for 30 days, needs no sign-in, and grants access to that set of instructions only; keep it out of logs and share it only with the intended recipient. Discharge links do not require `APPOINTMENT_MESSAGE_KEY`. Each saved copy allows one delivery attempt; if delivery cannot be confirmed, check with the client before saving a fresh copy to send.
+
+### Lab orders, review, and attachments
+
+In **Patient chart → Labs**, place an in-house or reference lab order (IDEXX, Antech, Zoetis, or a custom provider), assign a doctor, and enter analyte results as they come in. Orders and results are recorded manually; the app does not send orders, import results from lab devices or providers, or create charges for lab orders. Open **Lab results** (`#labs`) to review your assigned orders or switch to **All doctors**. Admins and veterinarians can sign off with `clinical.sign`; users with `clinical.write` can log client follow-up after review. This records contact, not message delivery.
+
+The **Attachments** tab in a visit or patient chart accepts JPEG, PNG, WebP, and PDF. Uploads are checked against the declared MIME type and capped at 4 MB decoded; the server accepts JSON bodies up to 6 MB to accommodate base64. See the [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) for the workflow and the [API reference](docs/wiki/API.md#lab-orders-and-results) for permissions and routes.
 
 ## Daily reports
 
@@ -135,7 +151,7 @@ npm run build
 npm test
 ```
 
-The integration tests use temporary PostgreSQL databases and start isolated APIs on ports 3001 and 3002. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` overrides the first port; the second is one higher. Run `npm run db:migrate` separately to apply migrations without seeding.
+The integration tests use temporary PostgreSQL databases and start isolated APIs on separate ports. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` overrides the base port (default 3001); the labs and attachments suite uses the base plus 14. Run `npm run db:migrate` separately to apply migrations without seeding.
 
 ## Scope and safety
 

@@ -28,7 +28,7 @@ npm run build
 npm test
 ```
 
-The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), and authentication, roles, staff, and branding. Integration suites create temporary PostgreSQL databases and launch isolated APIs on ports 3001 and 3002. `TEST_PORT` changes the first port; the second is one higher. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
+The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), authentication, roles, staff, and branding. The labs and attachments suite covers the order lifecycle, review and follow-up permissions, trends, record export, and visit-scoped uploads and validation. Integration suites create temporary PostgreSQL databases and launch isolated APIs on separate ports. `TEST_PORT` changes the base port (default 3001); the labs and attachments suite uses the base plus 14. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
 
 ## Where to work
 

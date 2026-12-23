@@ -15,6 +15,8 @@ Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Adm
 4. Try the [clinical workflows](Clinical-Workflows) for the same visit: prepare and sign a fictional consent, download the archived PDF, save discharge instructions, and assign a **Staff tasks** follow-up. Sending discharge email requires SMTP; use fictional addresses with a local mail catcher.
 5. Back on the board select **Ready for checkout**, then open [Checkout](Checkout). For the demo, record a fictional payment and review the receipt. In **Patient chart**, try **Export record**.
 
+To try [labs and attachments](Labs-and-Attachments), open the same patient's chart, place a fictional lab order, and enter a result. Assign the order to Alex Rivera to find it in **Lab results** under **My queue**. You can also upload a sample file from the chart or checked-in visit.
+
 To try [Inventory](Inventory), enable **Track inventory** on a demo product in **Price catalog**, then receive a fictional lot before recording the product as completed work. Check **Stock on hand** before and after recording the charge.
 
 The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and the clinic's daily activity at a glance. With staff task access, the **Overdue tasks** card opens the clinic task queue. Different [roles](Roles-and-Permissions) see different actions.

@@ -12,6 +12,7 @@
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
 - [Clinical workflows](Clinical-Workflows)
+- [Labs and attachments](Labs-and-Attachments)
 - [Checkout](Checkout)
 - [Inventory](Inventory)
 - [Team & roles](Team-and-Roles)
