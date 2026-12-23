@@ -95,9 +95,24 @@ test('AR aging, statements and collections, accounting exports, and clinical com
       VALUES ($1,$2,$3,$4,$5,50,50,5,'cash','Partial refund')`, target);
     await db.query(`INSERT INTO billing.deposit (tenant_id,location_id,client_id,recorded_by,amount_minor,method)
       VALUES ($1,$2,$3,$4,200,'check')`, [target[0], target[1], target[3], target[4]]);
-    await db.query(`INSERT INTO billing.invoice_void (tenant_id,location_id,invoice_id,reason,recorded_by)
-      SELECT i.tenant_id,i.location_id,i.id,'Void fixture',a.provider_id FROM billing.invoice_account i
-      JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(i.tenant_id,i.location_id,i.appointment_id) WHERE a.reason='92'`);
+    const { rows: [voided] } = await db.query(`
+      WITH fixture AS (
+        SELECT i.*,a.provider_id,l.time_zone
+        FROM billing.invoice_account i
+        JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(i.tenant_id,i.location_id,i.appointment_id)
+        JOIN identity.location l ON (l.tenant_id,l.id)=(i.tenant_id,i.location_id) WHERE a.reason='92'
+      ), credit AS (
+        INSERT INTO billing.credit_note (tenant_id,location_id,invoice_id,client_id,recorded_by,amount_minor,credit_minor,
+          tax_minor,reason,recorded_at)
+        SELECT tenant_id,location_id,id,client_id,provider_id,100,0,10,'Credit before void',posted_at FROM fixture
+      ), reversal AS (
+        INSERT INTO billing.invoice_void (tenant_id,location_id,invoice_id,reason,recorded_by,recorded_at)
+        SELECT tenant_id,location_id,id,'Void fixture',provider_id,
+          ($1::date-1+time '12:00') AT TIME ZONE time_zone FROM fixture
+        RETURNING recorded_at
+      )
+      SELECT invoice_number,(posted_at AT TIME ZONE time_zone)::date::text AS posted_on,
+        (recorded_at AT TIME ZONE time_zone)::date::text AS voided_on FROM fixture CROSS JOIN reversal`, [today]);
 
     const receivables = await age();
     assert.deepEqual(receivables.buckets_minor, ['1650', '2000', '2000', '1000']);
@@ -180,6 +195,16 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     const historical = await request(exportPath + 'xero&from=' + posted + '&to=' + posted, { cookie: writer });
     assert.match(historical.data, /"998","0\.01",,,"0\.02"/);
     assert.match(historical.data, /"1","0\.00",,,"0\.00"/);
+    for (const format of ['quickbooks', 'xero']) {
+      const exportOn = async day => (await request(exportPath + format + '&from=' + day + '&to=' + day, { cookie: writer })).data;
+      const original = await exportOn(voided.posted_on);
+      assert.match(original, new RegExp('"' + voided.invoice_number + '","[^\\r\\n]*"posted","(?:USD",")?Invoice"'));
+      assert.match(original, /"Credit note"/);
+      assert.doesNotMatch(original, /"Void reversal"/);
+      const reversals = await exportOn(voided.voided_on);
+      assert.match(reversals, new RegExp('"VOID-' + voided.invoice_number + '".*"-4\\.5000".*"-1\\.00".*"voided"'));
+      assert.match(reversals, /"VOID-CN-.*"0\.9000".*"0\.10".*"voided"/);
+    }
     const { rows: exportEvents } = await db.query(`SELECT metadata FROM audit.event
       WHERE action='report.exported' AND metadata->>'kind'='accounting' ORDER BY occurred_at`);
     assert.deepEqual(exportEvents.slice(0, 2).map(row => row.metadata),

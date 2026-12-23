@@ -30,7 +30,6 @@ const headers = {
 };
 
 function exactInvoiceLines(row: AccountingRow): AccountingRow[] {
-  if (row.kind !== 'Invoice') return [row];
   const quantity = BigInt(row.quantity);
   const amount = BigInt(row.amount);
   const extended = BigInt(row.unit_rate.replace('.', '')) * quantity;
@@ -40,7 +39,10 @@ function exactInvoiceLines(row: AccountingRow): AccountingRow[] {
   const remainder = amount % quantity;
   const adjusted = remainder < 0n ? -remainder : remainder;
   const other = quantity - adjusted;
-  const prorate = (minor: string) => (BigInt(minor) * adjusted + quantity / 2n) / quantity;
+  const prorate = (minor: string) => {
+    const scaled = BigInt(minor) * adjusted;
+    return (scaled + (scaled < 0n ? -1n : 1n) * (quantity / 2n)) / quantity;
+  };
   const tax = prorate(row.tax);
   const discount = prorate(row.discount);
   const adjustedRate = base + (remainder < 0n ? -1n : 1n);
@@ -58,22 +60,30 @@ export async function accountingCsv(db: PoolClient, scope: string[], format: Acc
     WITH bounds AS (
       SELECT $3::date::timestamp AT TIME ZONE $5 AS start_at,($4::date + 1)::timestamp AT TIME ZONE $5 AS end_at
     ), entries AS (
-      SELECT 'Invoice' AS kind,i.invoice_number::text AS number,i.client_id,i.posted_at AS occurred_at,
+      SELECT e.kind,e.number,i.client_id,e.occurred_at,
         COALESCE(l.position,1) AS position,COALESCE(c.description,'Veterinary services') AS item,
         COALESCE(l.description,'Veterinary services') AS description,COALESCE(l.quantity,1) AS quantity,
-        COALESCE(l.amount_minor-l.tax_minor,i.total_minor) AS amount,COALESCE(l.tax_minor,0) AS tax,
-        COALESCE(l.discount_minor,0) AS discount,'' AS method,'' AS reference,i.status,i.currency
+        e.direction*COALESCE(l.amount_minor-l.tax_minor,i.total_minor) AS amount,e.direction*COALESCE(l.tax_minor,0) AS tax,
+        e.direction*COALESCE(l.discount_minor,0) AS discount,'' AS method,e.reference,e.status,i.currency
       FROM billing.invoice_account i CROSS JOIN bounds b
       LEFT JOIN billing.invoice_line l ON (l.tenant_id,l.location_id,l.invoice_id)=(i.tenant_id,i.location_id,i.id)
       LEFT JOIN billing.charge ch ON (ch.tenant_id,ch.location_id,ch.id)=(l.tenant_id,l.location_id,l.charge_id)
       LEFT JOIN billing.catalog_item c ON (c.tenant_id,c.location_id,c.id)=(ch.tenant_id,ch.location_id,ch.item_id)
-      WHERE (i.tenant_id,i.location_id)=($1,$2) AND i.voided_at IS NULL AND i.posted_at>=b.start_at AND i.posted_at<b.end_at
+      CROSS JOIN LATERAL (VALUES
+        ('Invoice',i.invoice_number::text,i.posted_at,1,'',CASE WHEN i.voided_at IS NULL THEN i.status ELSE 'posted' END),
+        ('Void reversal','VOID-'||i.invoice_number,i.voided_at,-1,i.invoice_number::text,'voided')
+      ) e(kind,number,occurred_at,direction,reference,status)
+      WHERE (i.tenant_id,i.location_id)=($1,$2) AND e.occurred_at>=b.start_at AND e.occurred_at<b.end_at
       UNION ALL
-      SELECT 'Credit note','CN-'||n.id,n.client_id,n.recorded_at,1,'Invoice credit',n.reason,1,
-        -(n.amount_minor-n.tax_minor),-n.tax_minor,0,'',i.invoice_number::text,'posted',i.currency
+      SELECT e.kind,e.number,n.client_id,e.occurred_at,1,'Invoice credit',n.reason,1,
+        e.direction*(n.amount_minor-n.tax_minor),e.direction*n.tax_minor,0,'',i.invoice_number::text,e.status,i.currency
       FROM billing.credit_note n CROSS JOIN bounds b
       JOIN billing.invoice_account i ON (i.tenant_id,i.location_id,i.id)=(n.tenant_id,n.location_id,n.invoice_id)
-      WHERE (n.tenant_id,n.location_id)=($1,$2) AND i.voided_at IS NULL AND n.recorded_at>=b.start_at AND n.recorded_at<b.end_at
+      CROSS JOIN LATERAL (VALUES
+        ('Credit note','CN-'||n.id,n.recorded_at,-1,'posted'),
+        ('Void reversal','VOID-CN-'||n.id,i.voided_at,1,'voided')
+      ) e(kind,number,occurred_at,direction,status)
+      WHERE (n.tenant_id,n.location_id)=($1,$2) AND e.occurred_at>=b.start_at AND e.occurred_at<b.end_at
       UNION ALL
       SELECT 'Payment','PMT-'||p.id,i.client_id,p.recorded_at,1,'','Invoice payment',1,
         p.amount_minor,0,0,p.method,COALESCE(p.processor_ref,i.invoice_number::text),'recorded',i.currency
