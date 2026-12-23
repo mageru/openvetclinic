@@ -8,4 +8,6 @@ Choose **Clients & pets** in the sidebar. Search by client or pet name, client p
 
 A nonempty microchip cannot be shared by two active patients. If a chip is already in use or was cleared for review in an older database, verify the chip against the patient before making corrections.
 
+With clinical read access, open a patient's **Chart** to see recent labs, the **Labs** and **Attachments** tabs, and attachments in the timeline. See [Labs and attachments](Labs-and-Attachments).
+
 ![The client registry with pet records and booking actions](images/clients-and-pets.jpg)

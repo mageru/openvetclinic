@@ -149,7 +149,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | MR-3 | Vitals capture: weight, temperature, heart rate, respiratory rate, mucous membranes, CRT, pain score, body condition score | P0 |
 | MR-4 | Problem list and diagnoses with standard coding (VeNom codes; SNOMED-CT veterinary extension optional) | P1 |
 | MR-5 | Signing locks the clinical record and records the signer and time. Corrections are separate, append-only addenda with their own author and signing time; neither a signed note nor a signed addendum can be edited or deleted (legal medical record requirement) | P0 |
-| MR-6 | Attachments: photos, PDFs, lab reports, radiographs (via integration), consent forms; capture from tablet camera | P0 |
+| MR-6 | Upload, preview and download patient chart and visit attachments: photos, PDFs, lab reports, radiographs in supported formats, consent forms and other records. Accept JPEG, PNG, WebP and PDF up to 4 MB decoded; validate the declared MIME type against the file signature. Offer camera capture on supported tablets. Direct radiograph integration is separate (LB-3). | P0 |
 | MR-7 | Draft an itemized treatment estimate from catalog services, products and bundles. Display quantities, low/high lines and totals, applicable tax and discounts, optional items and expiry. Share in clinic or remotely; record approved, declined or expired status. Capture authorized approver, signature, time and exact approved version; edits create a revision and require fresh approval before treating it as approved. Convert approved lines to orders and actual charges (BL-4) | P0 |
 | MR-8 | Consent forms (anesthesia, euthanasia, surgery) with templates and e-signature | P1 |
 | MR-9 | Dental chart (tooth-by-tooth, species-specific) | P2 |
@@ -231,8 +231,8 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 
 | ID | Requirement | Pri |
 |---|---|---|
-| LB-1 | Lab orders to in-house analyzers and reference labs (IDEXX, Antech, Zoetis) with results returned into the chart, abnormal values flagged, trend charts | P1 |
-| LB-2 | Pending results queue per doctor; results to client communication | P1 |
+| LB-1 | Record in-house and reference lab orders (IDEXX, Antech, Zoetis or a custom provider), assign a doctor, track order status, and enter analyte results in the patient chart with reference ranges, abnormal/critical flags, and numeric trends. Direct analyzer/provider order transmission and result import remain integration work. | P1 |
+| LB-2 | Provide a pending results queue by assigned doctor, with clinic-wide, abnormal-only, and client follow-up views. Require `clinical.sign` and an Admin or Veterinarian role for sign-off. After review, allow staff with `clinical.write` to log client communication with channel, summary, author and time; logging does not send messages. | P1 |
 | LB-3 | Imaging: DICOM modality worklist and links/viewer into PACS for radiographs and ultrasound | P2 |
 | LB-4 | Hardware: receipt and label printers, barcode scanners, card terminals, scales (weight auto-capture) | P1 |
 
@@ -317,7 +317,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | ID | Requirement |
 |---|---|
 | UX-14 | The patient chart opens to a summary: problems, active meds, alerts, last visit, due reminders, recent labs and weight trend. Details are one click away (progressive disclosure). |
-| UX-15 | Show lab results with reference ranges, flag abnormal values with an icon and text (not colour alone), and show trend charts for repeated values. |
+| UX-15 | Show analyte values and reference ranges; distinguish Low, High, Critical low, Critical high, and Abnormal with icons and text, not colour alone. Show inline SVG trends for repeated numeric results of the same analyte code and unit, with a readable list of individual observations. |
 | UX-16 | Use one date/time format throughout (e.g. 22 Dec 2026 14:30) and show relative times where it helps ("3 h ago"). Avoid ambiguous formats like 03/04. |
 | UX-17 | Status colours are consistent app-wide and always paired with an icon or label: red = critical/overdue, amber = attention, green = done. They meet WCAG AA contrast. |
 
@@ -392,7 +392,13 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 ## 7. Core data model (summary)
 
 `Tenant` → `Location` → `Room`/`Resource`, `Staff` (account, role grants, credentials, shifts)
-`Client` (household members) → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, lab, treatment) / `Attachment`
+
+`Client` (household members) → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, treatment)
+
+`Patient` → `LabOrder` → `LabResult` / `LabFollowup`
+
+`Patient` → `Attachment`; lab orders and attachments may also link to an appointment or visit, and an attachment may link to a lab order.
+
 `Appointment` (patients, DVM and/or technician, resources, type, status, transitions)
 `Hospitalization` → `TreatmentSheetItem`
 `BoardingReservation` → `RunAssignment` / `CareLog`
@@ -405,7 +411,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 1. **Wellness visit:** client books online → confirmation SMS → reminder 24h before → client completes pre-visit form → CSR checks in (status board updates) → tech records vitals and history → DVM exam and SOAP note; vaccines given with lot numbers → charges added automatically → checkout: invoice, payment, receipt, vaccine certificate emailed → next reminders created.
 2. **Surgery day:** estimate approved and deposit taken → consent signed → admit with kennel assignment → anesthesia and surgery notes → treatment sheet for recovery → owner SMS updates → discharge instructions → invoice compared to estimate → pick-up and payment.
-3. **Sick walk-in:** added to triage queue → seen by available DVM → labs ordered to in-house analyzer → results flow into chart → diagnosis and Rx with dose calculator → label printed, inventory decremented → follow-up recheck booked.
+3. **Sick walk-in:** added to triage queue → seen by available DVM → staff record an in-house or reference lab order and assign a doctor → staff enter returned analytes in the chart, with any abnormal or critical flags and supporting report attachment → doctor reviews and signs off → staff log client contact → diagnosis and Rx with dose calculator → label printed, inventory decremented → follow-up recheck booked.
 4. **Staff week:** manager builds roster from templates → coverage warnings resolved → provider availability opens booking slots → staff view schedules on phone → time-off request approved and blocks bookings.
 5. **End of day:** reconcile payments and cash drawer → unsigned records report → pending lab results reviewed → AR follow-ups.
 6. **Euthanasia / deceased:** consent signed → patient marked deceased → all reminders and future appointments cancelled → optional sympathy card and cremation tracking.
@@ -419,7 +425,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 | Phase | Scope |
 |---|---|
-| **MVP (P0)** | Staff login, RBAC, audit log and clinic branding; clients and patients, calendar and appointment types, DVM/tech rosters and availability, status board with drag-and-drop; SOAP with templates and signing, vitals, Rx basics; catalog, charge capture, stock decrement, estimates, invoicing, payments, deposits, taxes and EOD reconciliation; appointment and service reminders, core dashboard and pilot readiness |
+| **MVP (P0)** | Staff login, RBAC, audit log and clinic branding; clients and patients, calendar and appointment types, DVM/tech rosters and availability, status board with drag-and-drop; SOAP with templates and signing, vitals, Rx basics, chart and visit attachments; catalog, charge capture, stock decrement, estimates, invoicing, payments, deposits, taxes and EOD reconciliation; appointment and service reminders, core dashboard and pilot readiness |
 | **v1 (P1)** | Online booking, waitlist, time-off approvals and roster coverage, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
 | **Later (P2)** | Telemedicine, insurance claims, financing, dental and anesthesia charts, grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
 
@@ -431,7 +437,7 @@ The **built** column describes the current local demo, not production readiness.
 |---|---|---|
 | 1. Secure the workspace | Seeded single clinic and fixed demo actor; basic write audit events | Staff sign-in, MFA and account lifecycle; default roles and server-side checks (including live board feeds); audit review and export; clinic logo and theme. Verify deactivation, denied actions and branding contrast (R-ROLE-1, R-ROLE-3, AD-4, AD-7) |
 | 2. Book and coordinate care | Client/pet registry and search, single-patient booking with overlap checks, day schedule and live board transitions | DVM/tech shifts, resource booking, multi-patient booking and calendar rescheduling; status-board drag-and-drop plus keyboard control. Verify conflict and concurrent-move handling (AP-1–AP-5, ST-2–ST-3, PS-8) |
-| 3. Document care and capture charges | Versioned SOAP notes with location/visit-type templates, quick text, default-normal body-system exam, continuous autosave and same-browser draft recovery; note signing and locking with attributed, append-only addenda | Patient chart, remaining vitals, attachments and vaccine certificates; catalog and fee schedules, Rx, inventory and charge capture. Verify that a completed action records one charge and one applicable stock movement (PT-6, MR-1–MR-6, RX-1, IN-1–IN-2, BL-16) |
+| 3. Document care and capture charges | Versioned SOAP notes with location/visit-type templates, quick text, default-normal body-system exam, continuous autosave and same-browser draft recovery; note signing and locking with attributed, append-only addenda; chart and visit file attachments; manually recorded lab orders and results, trends, doctor sign-off and client follow-up | Patient chart, remaining vitals and vaccine certificates; catalog and fee schedules, Rx, inventory and charge capture; lab provider and imaging integrations. Verify that a completed billable action records one charge and one applicable stock movement (PT-6, MR-1–MR-6, LB-1–LB-3, RX-1, IN-1–IN-2, BL-16) |
 | 4. Approve, collect and reconcile | Manual invoice lines, single full payment recorded and receipt; no funds moved by the app | Versioned, client-approved estimates and variance review; taxes, discounts, deposits, split payments, refunds and reconciliation. Verify approved prices survive catalog changes and totals reconcile across payment methods (MR-7, BL-1–BL-7, BL-13) |
 | 5. Automate follow-up | No automated reminders | Appointment and service reminders with templates, consent, retry and delivery visibility. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-1–CM-2, CM-9–CM-11) |
 | 6. Validate pilot readiness | Local fictional-data demo and registry-to-checkout integration test | Core dashboard, accessibility, broader offline mode and pilot verification of clinical draft recovery, timed restore, compliance and end-to-end sign-off before using live clinic data. Rehearse imports and reconciliation before migrating an existing clinic; full PIMS import support is P1 (RP-1–RP-2, AD-3, AD-8, NF-3, NF-8–NF-9) |
