@@ -15,7 +15,7 @@ import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
 import { VisitActions } from './visit-actions.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
-import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
+import { invoiceDraftKey, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 import { useOfferUndo } from './undo.js';
 
 const visitSections = [['notes', 'SOAP note'], ['consent', 'Consent forms'], ['discharge', 'Discharge instructions'],
@@ -174,8 +174,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const canOverride = can(user, 'billing.override');
   const { draft: recorded, error: chargeError, refresh } = useCharges(appointment.id, revision);
   const { charges, approved, providers } = recorded ?? emptyCharges;
-  const draftKey = 'ovc:invoice:' + user.id + ':' + appointment.id;
-  const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods }>(draftKey)
+  const draftKey = invoiceDraftKey(user.id, appointment.id);
+  const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods; payments?: Tender[] | null }>(draftKey)
     ?? { lines: [], method: 'cash' as const });
   const draftRef = useRef(draft);
   const undoLine = useRef<() => void>(undefined);
@@ -183,7 +183,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const lines = canOverride ? draft.lines : [];
   const { method } = draft;
   const [receipt, setReceipt] = useState<Receipt | null>();
-  const [payments, setPayments] = useState<Tender[] | null>(null);
+  const payments = draft.payments ?? null;
   const [availableCredit, setAvailableCredit] = useState(0);
   const [taxExempt, setTaxExempt] = useState(false);
   const [wellness, setWellness] = useState<WellnessContext | null>(null);
@@ -199,7 +199,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const [missedRevision, setMissedRevision] = useState(0);
   const [acceptedMissed, setAcceptedMissed] = useState('');
   const path = 'appointments/' + appointment.id + '/checkout';
-  useNavigationWarning(storageError && !receipt, 'Your invoice lines could not be kept in this tab. Leave and lose them?');
+  useNavigationWarning(storageError && !receipt, 'Your checkout draft could not be kept in this tab. Leave and lose it?');
   useEffect(() => () => undoLine.current?.(), []);
   useEffect(() => { if (receipt || busy || !canOverride) undoLine.current?.(); }, [receipt, busy, canOverride]);
   useEffect(() => {
@@ -226,6 +226,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     setStorageError(!writeDraft(draftKey, next));
   }
   function setLines(next: Line[]) { updateDraft({ ...draft, lines: next }); }
+  function setPayments(next: Tender[]) { updateDraft({ ...draft, payments: next }); }
   function removeLine(line: Line, index: number) {
     setLines(lines.filter(item => item.id !== line.id));
     undoLine.current = offerUndo({ label: 'Removed ' + (line.description.trim() || 'draft invoice line') + '.', run: () => {

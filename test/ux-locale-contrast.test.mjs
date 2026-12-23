@@ -59,6 +59,42 @@ test('parked tasks are separated by account and support empty storage and write 
   assert.deepEqual(readParkedTasks('first'), []);
 });
 
+test('checkout tenders and estimate lines stay scoped to the account and appointment', async t => {
+  const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false } });
+  t.after(() => vite.close());
+  const { clearUserDrafts, estimateDraftKey, hasUserDrafts, invoiceDraftKey, readDraft, writeDraft } = await vite.ssrLoadModule('/web/drafts.ts');
+  const storage = {
+    getItem(key) { return this[key] ?? null; },
+    setItem(key, value) { this[key] = value; },
+    removeItem(key) { delete this[key]; },
+  };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: storage });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'sessionStorage', previous);
+    else delete globalThis.sessionStorage;
+  });
+  const estimate = { version: 0, lines: [{ key: 1, item_id: 'item', low_quantity: 1, high_quantity: 2 }], level: 'standard', expiry: '2026-07-23' };
+  const checkout = { lines: [], method: 'cash', payments: [{ id: 1, method: 'cash', amount: '7.25' }] };
+  const estimateKey = estimateDraftKey('first', 'visit');
+  const checkoutKey = invoiceDraftKey('first', 'visit');
+  assert.equal(readDraft(estimateKey), undefined);
+  assert.equal(hasUserDrafts('first'), false);
+  assert.equal(writeDraft(estimateKey, estimate), true);
+  assert.equal(writeDraft(checkoutKey, checkout), true);
+  assert.deepEqual(readDraft(estimateKey), estimate);
+  assert.deepEqual(readDraft(checkoutKey), checkout);
+  assert.equal(readDraft(invoiceDraftKey('second', 'visit')), undefined);
+  assert.equal(readDraft(estimateDraftKey('first', 'other')), undefined);
+  assert.equal(hasUserDrafts('first'), true);
+  assert.equal(hasUserDrafts('second'), false);
+  clearUserDrafts('first');
+  assert.equal(readDraft(estimateKey), undefined);
+  assert.equal(readDraft(checkoutKey), undefined);
+  t.mock.method(storage, 'setItem', () => { throw new Error('Storage quota exceeded'); });
+  assert.equal(writeDraft(estimateKey, estimate), false);
+});
+
 test('clinic branding, location preferences and reversible board moves via HTTP', { timeout: 50000 }, async t => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
   const dbName = 'ovc_ux_locale_' + randomBytes(8).toString('hex');
