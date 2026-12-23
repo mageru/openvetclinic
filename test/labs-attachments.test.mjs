@@ -159,25 +159,41 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.ok(followups.some(row => row.detail.includes('Sent a written summary.')));
     });
 
-    await t.test('clinical exports include structured lab results by result date', async () => {
+    await t.test('clinical exports filter each lab batch by its clinic-local observation date', async () => {
+      const batches = await create({ ...base, panel_name: 'Serial chemistry panel' });
+      const pending = await create({ ...base, panel_name: 'Pending lab panel' });
+      await record(batches, [{ ...glucose, value_numeric: 145, observed_at: '2026-02-04T02:00:00Z' }]);
+      await record(batches, [{ ...glucose, value_numeric: 97, observed_at: '2026-02-10T18:00:00Z' }]);
       await db.query(`UPDATE clinical.lab_order SET ordered_at='2026-01-18T18:00:00Z',
-        resulted_at='2026-02-03T18:00:00Z' WHERE id=$1`, [first.id]);
+        resulted_at='2026-02-10T18:00:00Z' WHERE id=$1`, [batches.id]);
+      await db.query("UPDATE clinical.lab_order SET ordered_at='2026-02-04T02:00:00Z' WHERE id=$1", [pending.id]);
       const path = root + '/record-export/';
       const day = '?from=2026-02-03&to=2026-02-03';
       const { data: json } = await request(path + 'json' + day, vet);
       const labs = json.records.filter(row => row.title.startsWith('Lab order:'));
-      assert.deepEqual(labs.map(({ date, title }) => [date, title]), [['2026-02-03', 'Lab order: Chemistry 10']]);
-      assert.equal(labs[0].fields.provider, 'In-House Analyzer');
-      const result = labs[0].fields.results.find(row => row.analyte_code === 'GLU');
+      assert.deepEqual(labs.map(({ date, title }) => [date, title]),
+        [['2026-02-03', 'Lab order: Pending lab panel'], ['2026-02-03', 'Lab order: Serial chemistry panel']]);
+      assert.deepEqual(labs[0].fields.results, []);
+      assert.equal(labs[1].fields.provider, 'In-House Analyzer');
+      assert.equal(labs[1].fields.results.length, 1);
+      const result = labs[1].fields.results.find(row => row.analyte_code === 'GLU');
       assert.deepEqual([result.value_numeric, result.unit, result.ref_low, result.ref_high, result.flag],
         [145, 'mg/dL', 70, 120, 'high']);
       const { data: before } = await request(path + 'json?to=2026-02-02', vet);
-      assert.ok(!before.records.some(row => row.title === 'Lab order: Chemistry 10'));
+      assert.ok(!before.records.some(row => row.title === 'Lab order: Serial chemistry panel'));
+      const { data: after } = await request(path + 'json?from=2026-02-10', vet);
+      const afterLabs = after.records.find(row => row.title === 'Lab order: Serial chemistry panel');
+      assert.equal(afterLabs.date, '2026-02-10');
+      assert.deepEqual(afterLabs.fields.results.map(row => row.value_numeric), [97]);
+      const { data: all } = await request(path + 'json', vet);
+      assert.deepEqual(all.records.find(row => row.title === 'Lab order: Serial chemistry panel')
+        .fields.results.map(row => row.value_numeric), [145, 97]);
       const { data: pdf, res } = await request(path + 'pdf' + day, vet);
       assert.equal(res.headers.get('content-type'), 'application/pdf');
       const { text } = await extractText(Uint8Array.from(pdf), { mergePages: true });
-      assert.match(text, /Lab order: Chemistry 10/);
+      assert.match(text, /Lab order: Serial chemistry panel/);
       assert.match(text, /Value numeric: 145/);
+      assert.doesNotMatch(text, /Value numeric: 97/);
     });
 
     await t.test('chart summary surfaces recently returned results ahead of newer pending orders', async () => {

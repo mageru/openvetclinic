@@ -69,19 +69,26 @@ export class ClinicalExportController {
               'duration',duration_days::text || CASE WHEN duration_days=1 THEN ' day' ELSE ' days' END,
               'quantity',trim_scale(quantity)::text || ' ' || quantity_unit,'refills',refills,'prescriber',prescriber_name)
           FROM clinical.prescription WHERE (tenant_id,location_id,patient_id)=($1,$2,$3)
-          UNION ALL SELECT (COALESCE(o.resulted_at,o.ordered_at) AT TIME ZONE $6)::date,'Lab order: ' || o.panel_name,o.id,
+          UNION ALL SELECT COALESCE(r.latest_day,(o.ordered_at AT TIME ZONE $6)::date),'Lab order: ' || o.panel_name,o.id,
             jsonb_build_object('panel_code',o.panel_code,'destination',o.destination_type,'provider',o.provider_name,
               'accession_number',o.accession_number,'specimen',o.specimen,'status',o.status,'notes',o.notes,
               'ordered_at',o.ordered_at,'collected_at',o.collected_at,'resulted_at',o.resulted_at,'reviewed_at',o.reviewed_at,
               'review_notes',o.review_notes,'results',COALESCE(r.results,'[]'::jsonb))
           FROM clinical.lab_order o
           CROSS JOIN LATERAL (
-            SELECT jsonb_agg(jsonb_build_object('analyte_code',x.analyte_code,'analyte',x.analyte_name,
+            SELECT max(d.day) AS latest_day,
+              jsonb_agg(jsonb_build_object('analyte_code',x.analyte_code,'analyte',x.analyte_name,
               'value_numeric',x.value_numeric,'value_text',x.value_text,'unit',x.unit,'ref_low',x.ref_low,
               'ref_high',x.ref_high,'ref_text',x.ref_text,'flag',x.flag,'observed_at',x.observed_at)
               ORDER BY x.observed_at,x.id) AS results
-            FROM clinical.lab_result x WHERE (x.tenant_id,x.location_id,x.order_id)=(o.tenant_id,o.location_id,o.id)
+            FROM clinical.lab_result x
+            CROSS JOIN LATERAL (SELECT (x.observed_at AT TIME ZONE $6)::date AS day) d
+            WHERE (x.tenant_id,x.location_id,x.order_id)=(o.tenant_id,o.location_id,o.id)
+              AND ($4::date IS NULL OR d.day >= $4) AND ($5::date IS NULL OR d.day <= $5)
           ) r WHERE (o.tenant_id,o.location_id,o.patient_id)=($1,$2,$3)
+            AND (r.latest_day IS NOT NULL OR NOT EXISTS (
+              SELECT 1 FROM clinical.lab_result x WHERE (x.tenant_id,x.location_id,x.order_id)=(o.tenant_id,o.location_id,o.id)
+            ))
           UNION ALL SELECT occurred_on,title,id,
             jsonb_build_object('category',kind,'detail',detail,'venom',venom_code,'resolved_at',resolved_at)
           FROM clinical.chart_entry WHERE (tenant_id,location_id,patient_id)=($1,$2,$3) AND kind <> 'communication'
