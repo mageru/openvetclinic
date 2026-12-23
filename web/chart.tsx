@@ -4,6 +4,7 @@ import { kgToLb } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
 import { ExportRecord } from './clinical-tools.js';
+import { useNavigationWarning } from './drafts.js';
 import { PatientLabs, RecentLabOrders, type LabOrder } from './labs.js';
 import { useConfirmPatient } from './patient-context.js';
 import { photoTypes, readPhoto } from './photo.js';
@@ -239,11 +240,13 @@ function EntryEditor({ initial, chart, clinic, user, path, onClose, onSave }: {
   const [kind, setKind] = useState(kindChoices.includes(initial) ? initial : kindChoices[0]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  useNavigationWarning(dirty, 'Leave this chart and discard the unsaved chart entry?');
   const confirmPatient = useConfirmPatient(chart.patient.id, chart.patient.name);
   const coded = kind === 'problem' || kind === 'diagnosis';
   return <Dialog title={`Add chart entry for ${chart.patient.name}`} hint="The entry becomes part of the patient’s clinical history."
     onClose={() => { if (!busy) onClose(); }}>
-    <form onSubmit={async e => {
+    <form onChange={() => setDirty(true)} onSubmit={async e => {
       const data = new FormData(e.currentTarget);
       const values = formValues(e);
       if (busy || (kind === 'prescription' && !confirmPatient('record a prescription'))) return;

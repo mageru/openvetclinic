@@ -4,6 +4,7 @@ import type { Exam, Vitals } from '../shared/clinical.js';
 import type { Permission, PermissionGrant, Role } from '../shared/rbac.js';
 
 export type { ClinicBranding, Permission, Role };
+export type ThemePreference = 'light' | 'dark';
 
 export interface AuthUser {
   id: string;
@@ -12,6 +13,7 @@ export interface AuthUser {
   name: string;
   email: string;
   role: Role;
+  themePreference: ThemePreference;
   permissions: readonly Permission[];
 }
 
@@ -389,15 +391,13 @@ function mixHex(hexA: string, hexB: string, weightB: number): string {
 export function applyBranding(branding: ClinicBranding) {
   if (typeof document === 'undefined') return;
   const root = document.documentElement.style;
-  root.setProperty('--green', branding.primary_color);
-  root.setProperty('--green-hover', mixHex(branding.primary_color, '#000000', 0.18));
-  root.setProperty('--forest', branding.sidebar_color);
-  root.setProperty('--forest-active', mixHex(branding.sidebar_color, '#ffffff', 0.15));
-  root.setProperty('--accent', branding.accent_color);
-  root.setProperty('--soft', mixHex(branding.primary_color, '#ffffff', 0.88));
-  root.setProperty('--hero-start', branding.sidebar_color);
-  root.setProperty('--hero-mid', branding.primary_color);
-  root.setProperty('--hero-end', mixHex(branding.primary_color, '#ffffff', 0.16));
+  root.setProperty('--brand-primary', branding.primary_color);
+  root.setProperty('--brand-primary-hover', mixHex(branding.primary_color, '#000000', 0.18));
+  root.setProperty('--brand-sidebar', branding.sidebar_color);
+  root.setProperty('--brand-sidebar-active', mixHex(branding.sidebar_color, '#ffffff', 0.15));
+  root.setProperty('--brand-accent', branding.accent_color);
+  root.setProperty('--brand-soft', mixHex(branding.primary_color, '#ffffff', 0.88));
+  root.setProperty('--brand-hero-end', mixHex(branding.primary_color, '#ffffff', 0.16));
   document.title = `${branding.clinic_name} · Practice workspace`;
   const themeMeta = document.querySelector('meta[name="theme-color"]');
   if (themeMeta) themeMeta.setAttribute('content', branding.sidebar_color);

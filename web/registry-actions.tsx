@@ -10,7 +10,9 @@ type History = {
   sympathy_cards: { id: string; method: 'logged' | 'email'; message: string; occurred_at: string }[];
 };
 
-export function RegistryActionDialog({ action, close, saved }: { action: RegistryAction; close: () => void; saved: (name: string) => void }) {
+export function RegistryActionDialog({ action, close, saved }: {
+  action: RegistryAction; close: () => void; saved: (name: string, destinationId: string) => void;
+}) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState('');
@@ -52,7 +54,7 @@ export function RegistryActionDialog({ action, close, saved }: { action: Registr
       } else {
         await api(path + '/' + (action.kind === 'transfer' ? 'transfer' : 'merge'), 'POST',
           { target_id: target, reason: values.reason });
-        saved(eligibleOptions?.find(client => client.id === target)?.name ?? action.owner.name);
+        saved(eligibleOptions?.find(client => client.id === target)?.name ?? action.owner.name, target);
       }
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
