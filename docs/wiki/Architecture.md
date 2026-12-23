@@ -57,6 +57,14 @@ flowchart LR
 
 The API sends owner updates and intake invitations directly, rechecking the current owner, deceased status, contact and channel consent before sending. Send attempts record a communication outcome; they do not enqueue reminder jobs. The public intake endpoint verifies an expiring HMAC-SHA256 token and locks the active request on submission so it can be used only once. A submitted form is readable in the chart before check-in; the timeline links to the visit only after attachment. See [API](API#patient-communications-and-owner-status-updates) and [deployment configuration](Admin-Deployment#owner-updates-and-intake-links).
 
+## Wellness, insurance, and registry import
+
+- **Wellness (`038_wellness_plans.sql`):** Location-scoped tiers define catalog service quantities. Enrollments tie the patient, consenting client, and date range to a tier. Plan payments and refunds are a separate ledger included in tender reconciliation. Checkout locks the eligible enrollment and writes redemptions per invoice line in the invoice transaction. Remaining quantities exclude redemptions from voided invoices.
+- **Insurance (`039_pet_insurance.sql`):** Policies belong to patients; a claim links a policy to an invoice and snapshots insurer, policy number, and holder. The API serializes claim creation per invoice and rejects duplicate policy IDs or matching insurer/policy-number snapshots. A policy edit refreshes eligible drafts only if it does not create a duplicate. The PDF reads invoice lines and signed visit content; claim status writes do not update payment or invoice balance.
+- **CSV import (`040_csv_registry_import.sql`):** Preview classifies rows in a read-only, repeatable-read transaction. Apply locks the registry tables, revalidates, and commits new clients, pets, provenance records, and audit together. Source IDs are scoped by tenant, normalized source name, and record kind. Registry merges relink provenance to retained records.
+
+See the API reference for [wellness tiers and enrollments](API#wellness-plan-tiers-and-enrollments), [insurance claims](API#pet-insurance-policies-and-claims), and [CSV import](API#client-and-pet-csv-import).
+
 ## Inventory purchasing
 
 Migration `033_vendors_purchase_orders.sql` adds clinic-wide `inventory.vendor` records and `vendor_item` mappings from the active clinic catalog to supplier SKUs and purchase costs. A `reorder_rule` ties a catalog item to its stock location; the API derives suggestions from unexpired on-hand stock and outstanding ordered quantities.

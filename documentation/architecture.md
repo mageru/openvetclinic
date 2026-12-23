@@ -139,7 +139,8 @@ flowchart LR
 | Payments | Send the local attempt ID, amount and currency. Map the external ID back to the attempt; permissions, invoices and allocations remain in Billing. |
 | Communications | Send the minimum contact and message content needed. Store provider delivery IDs and inbound events; keep patient linkage and consent in the clinic system. |
 | Labs and imaging | Planned: link imported results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. The demo records orders and results manually. Keep DICOM storage/viewing in PACS (LB-3). |
-| Accounting and import | Send summarized sales, tax and payment mappings to accounting, not medical records. Stage imported PIMS data for validation, duplicate review and reconciliation before applying it (AD-3, BL-15). |
+| Accounting and import | Send summarized sales, tax and payment mappings to accounting, not medical records. Client and pet CSVs can be previewed and validated before a registry-only apply; broader PIMS migration still needs mapping and reconciliation (AD-3, BL-15). |
+| Pet insurance | Authorized staff download a claim form and share it outside the app. There is no insurer submission or direct-pay adapter. Claim state stays separate from the invoice ledger (BL-10). |
 
 Keep each adapter behind a typed interface. Develop against a simulator or a provider sandbox; contract-test payloads, retries and callbacks before enabling a provider in the pilot.
 
@@ -260,6 +261,42 @@ erDiagram
 - `registry.ownership_event` stores from/to owner IDs and name snapshots, the reason, and an audit reference. Transfer moves booked or confirmed appointments and reserved boarding stays with a check-in date of today or later. It cancels eligibility of old estimate approvals on moved appointments without removing those approvals from history. Prior visits, billing, and other stays keep their previous owner.
 - `registry.record_merge` is append-only. It stores the source ID and snapshot, destination ID, record kind, and audit reference. Merges take locks on both records and relink dependents before removing the source in one transaction. Patient merge requires a common owner and agreement on deceased status and any nonempty microchips on both records. Deferrable constraints let related visit, lab and clinical rows be relinked together. Guards on posted records permit only a source-to-target ID relink backed by the merge history, not edits to the posted content.
 - `registry.patient.status` is `active`, `inactive`, `deceased`, or `transferred`; the legacy `deceased` flag must agree, and `deceased_on` and `deceased_cause` are only recorded for deceased patients. `registry.sympathy_card` stores the method (`logged` or `email`), message and audit reference.
+
+### Implemented wellness plans and pet insurance
+
+Migrations `038_wellness_plans.sql` and `039_pet_insurance.sql` add these location-scoped billing tables:
+
+```mermaid
+erDiagram
+    WELLNESS_PLAN ||--o{ WELLNESS_PLAN_SERVICE : includes
+    CATALOG_ITEM ||--o{ WELLNESS_PLAN_SERVICE : defines
+    WELLNESS_PLAN ||--o{ WELLNESS_ENROLLMENT : governs
+    PATIENT ||--o{ WELLNESS_ENROLLMENT : enrolls
+    CLIENT ||--o{ WELLNESS_ENROLLMENT : consents
+    WELLNESS_ENROLLMENT ||--o{ WELLNESS_TRANSACTION : records
+    WELLNESS_ENROLLMENT ||--o{ WELLNESS_REDEMPTION : uses
+    CATALOG_ITEM ||--o{ WELLNESS_REDEMPTION : identifies
+    INVOICE_LINE ||--o| WELLNESS_REDEMPTION : tracks
+    PATIENT ||--o{ INSURANCE_POLICY : holds
+    INSURANCE_POLICY ||--o{ INSURANCE_CLAIM : covers
+    INVOICE ||--o{ INSURANCE_CLAIM : documents
+```
+
+`billing.wellness_enrollment` records consent and a half-open date range. An exclusion constraint prevents overlapping uncancelled enrollments for the same patient and client at a location. `billing.wellness_transaction` records plan payments and refunds independently of invoices. `billing.wellness_redemption` records the covered catalog item, quantity and savings for an invoice line; remaining benefits count only redemptions from non-void invoices.
+
+`billing.insurance_policy` stores patient coverage dates and a version. The migration copies complete legacy insurer/number pairs to a policy at the tenant's first location by ID. `billing.insurance_claim` stores the policy ID and a snapshot of insurer, number, and holder. The schema makes the invoice/policy ID pair unique; the API also serializes claim creation per invoice and blocks equivalent insurer/number snapshots. Submitted claims keep their snapshot after policy edits; eligible drafts refresh only if coverage still applies and the snapshot would remain unique.
+
+### Implemented CSV registry import
+
+`040_csv_registry_import.sql` adds batch and provenance tables. Each provenance row holds a client or patient ID selected by record kind rather than a foreign key to both tables.
+
+```mermaid
+erDiagram
+    STAFF ||--o{ CSV_IMPORT_BATCH : applies
+    CSV_IMPORT_BATCH ||--|{ CSV_IMPORT_RECORD : records
+```
+
+`registry.csv_import_record` keys reruns by tenant, normalized source name, record kind, and source ID. `registry.csv_import_batch` stores the staff actor and client and pet counts. Preview is a repeatable-read, read-only transaction; apply takes registry locks, revalidates, then commits only new registry rows with provenance and an audit event in one transaction. A duplicate or rejected row blocks the whole apply. Registry merges relink existing source-ID references to the retained record. See the [CSV import runbook](clinic-csv-import.md) for cutover and recovery.
 
 ### Shipped inpatient relationships
 
@@ -450,7 +487,10 @@ sequenceDiagram
     end
     Staff->>API: Post invoice after discharge if inpatient (zero or more payments)
     API->>PG: Lock appointment and client, then validate balance and credit
-    API->>PG: Commit invoice lines, payments, applicable recalls, checkout status, and audit
+    opt Staff selected wellness benefits
+        API->>PG: Lock enrollment and recheck remaining units and selected lines
+    end
+    API->>PG: Commit invoice lines, redemptions, payments, applicable recalls, checkout status, and audit
     API-->>Staff: Receipt and balance due
     opt Authorized follow-up on posted invoice
         Staff->>API: Record payment, refund, credit note, or void
@@ -459,7 +499,9 @@ sequenceDiagram
     end
 ```
 
-The `billing.invoice_account` view derives invoice balances from the posted invoice and its ledger. Audited client merges may relink ledger rows to the surviving account without changing their amounts or history. Refunds reverse payment entries; credit notes reduce the adjusted amount due and apply any excess to client credit. A void closes the invoice after any remaining net payment is returned, without removing history. End-of-day reconciliation groups payments, client deposits, and refunds by method and clinic-local business date.
+The `billing.invoice_account` view derives invoice balances from the posted invoice and its ledger. Audited client merges may relink ledger rows to the surviving account without changing their amounts or history. Refunds reverse payment entries; credit notes reduce the adjusted amount due and apply any excess to client credit. A void closes the invoice after any remaining net payment is returned and restores wellness units without removing redemption history. End-of-day reconciliation groups invoice and plan payments, client deposits, and refunds by method and clinic-local business date.
+
+After posting, billing staff can create and track external insurance claims. Claim forms combine invoice lines with any signed SOAP text, recorded exam findings, and signed addenda. A paid claim is a workflow status, not an invoice payment.
 
 ### Implemented receivables, statements and collections
 
@@ -695,8 +737,10 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | Phase | Architectural scope |
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
-| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, boarding, telemedicine, insurance, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
+| **v1 / P1** | Online booking/portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and public REST/webhooks. |
+| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, boarding, telemedicine, insurer integrations, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
+
+Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and registry-only CSV import are already in the demo (PT-8, BL-10, AD-3).
 
 Adult canine/feline dental charts, anesthesia records and monitoring, structured missed-charge flags, and provider production reporting are already in the demo (MR-9, MR-10, BL-12, BL-14).
 

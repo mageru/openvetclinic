@@ -9,6 +9,7 @@ For preventive care, use [Vaccines and recalls](Vaccines-and-Recalls) to review 
 - **Owner communication:** [Patient communication log](Clients-and-Pets#communication-log), [Status board updates](Status-Board#send-an-owner-update), [Inpatient updates](Inpatient#send-an-owner-update), and [pre-visit intake forms](Schedule#pre-visit-intake-forms).
 - **Procedures:** [Dental and Anesthesia](Dental-and-Anesthesia) covers tooth charting, anesthesia records, and timed monitoring.
 - **Billing and reporting:** [Accounts Receivable](Accounts-Receivable) covers aging, client statements, and collections; [Reports](Reports) covers accounting CSV exports and clinical compliance metrics.
+- **Plans, insurance, and importing records:** [Wellness plan enrollment](Clients-and-Pets#wellness-plans), [benefits at checkout](Checkout#apply-wellness-benefits), [pet insurance claims](Checkout#pet-insurance-claims), and [CSV clinic import](Clients-and-Pets#csv-clinic-import).
 - **Inventory and purchasing:** [Inventory](Inventory) covers lot balances, [reorder and par levels](Inventory#reorder-and-par-levels), [vendor catalogs](Inventory#vendors-and-vendor-catalogs), and [purchase orders and receipts](Inventory#purchase-orders).
 - **Staff operations:** [Credentials and skills](Team-and-Roles#credentials-and-skills), [time-off and shift swap requests](Schedule#staff-roster), and the [time clock and payroll export](Schedule#use-the-time-clock-and-export-payroll).
 - **Administrators:** [Admin deployment and configuration](Admin-Deployment).

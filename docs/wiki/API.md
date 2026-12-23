@@ -375,7 +375,7 @@ Categories are `photo`, `pdf`, `lab_report`, `radiograph`, `consent` and `other`
 
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
-| `GET /patients/:patientId/chart` | `clinical.read` | Includes up to three `recent_labs`, prioritizing returned results. |
+| `GET /patients/:patientId/chart` | `clinical.read` | Includes up to three `recent_labs`, prioritizing returned results, and an `insurance_policies` list with policy IDs, insurers, and policy numbers. |
 | `GET /patients/:patientId/chart/timeline` | `clinical.read` | Filter by `kind`, including `prescription`, `attachment`, or `communication`. Submitted intake summaries have `kind: "note"` and include an appointment link only once attached to a visit. Use the attachment content route for file bytes. |
 | `GET /patients/:patientId/record-export/:format` | `clinical.read` and `clinical.export` | PDF or JSON includes issued prescriptions and structured lab orders and analytes. Optional inclusive `from` and `to` dates (YYYY-MM-DD) use clinic-local issue dates for prescriptions and observation dates for lab results; lab orders with no results use the order date. |
 
@@ -433,6 +433,45 @@ All routes below require `catalog.manage`, including reads. A stock location can
 
 Receipts update order lines and append linked lot movements in one transaction. Invalid transitions, duplicate active vendor names or vendor SKUs, changed conversions at ordering, and over-receipts return 409. The reorder calculation uses only open quantities on ordered or partially received POs and does not reserve stock. See [Inventory](Inventory#reorder-and-par-levels) for an example.
 
+## Wellness plan tiers and enrollments
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /wellness-plans` | Any of `billing.read`, `billing.write`, `catalog.manage` | Lists active and archived tiers with included services. |
+| `POST /wellness-plans` | `catalog.manage` | Creates and returns a tier. Send `name`, integer `price_minor`, `term_days` (1–3,650), optional `species`, `renewal_terms`, `cancellation_terms`, and 1–50 distinct `services` entries with `item_id` and integer `quantity` (1–999). Items must be active catalog services. |
+| `PUT /wellness-plans/:planId/archive` | `catalog.manage` | Archives the tier for new enrollments; returns `{ id }`. |
+| `GET /patients/:patientId/wellness-enrollments` | Either `billing.read` or `billing.write` | Lists enrollments with dates, consent, status, plan, remaining service quantities, and transactions. |
+| `POST /patients/:patientId/wellness-enrollments` | `billing.write` | Send `plan_id`, `owner_id`, `consent_name`, and `owner_consented: true`. Requires an active patient, current owner, and eligible active plan; returns `{ id }`. |
+| `PUT /patients/:patientId/wellness-enrollments/:enrollmentId/cancel` | `billing.write` | Send `reason` to cancel an active enrollment. Returns `{ id }`; does not refund. |
+| `POST /patients/:patientId/wellness-enrollments/:enrollmentId/transactions` | `billing.write`; also `billing.refund` for refunds | Send `kind` (`payment` or `refund`), positive integer `amount_minor`, `method` (`cash`, `check`, `external_card`, `card_not_present`, or `gift_card`), and `reference` (no card details). Returns `{ id }`. |
+
+The enrollment starts on the current clinic-local date and ends at the exclusive term end date. The API returns 409 for overlapping terms for the same patient and owner, payments beyond the remaining plan price, or refunds beyond the net recorded payments.
+
+## Pet insurance policies and claims
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /patients/:patientId/insurance-policies` | Either `billing.read` or `billing.write` | Lists the patient's policies and versions. |
+| `POST /patients/:patientId/insurance-policies` | `billing.write` | Send `insurer`, `policy_number`, optional `holder` and optional nullable `starts_on` / `ends_on` dates. Returns the saved policy. |
+| `PUT /patients/:patientId/insurance-policies/:policyId` | `billing.write` | Send the policy fields and current `version`; returns the updated policy. |
+| `GET /invoices/:invoiceId/insurance-claims` | Either `billing.read` or `billing.write` | Returns `{ patient_id, voided, policies, claims }`; policies are filtered by the patient's clinic-local visit date. |
+| `POST /invoices/:invoiceId/insurance-claims` | `billing.write` | Send an eligible `policy_id` and optional `notes`. Returns the new draft claim. No new claims on voided invoices. |
+| `PUT /invoices/:invoiceId/insurance-claims/:claimId` | `billing.write` | Send `status`, `claim_reference`, `notes`, and current `version`. Returns the saved claim. |
+| `GET /invoices/:invoiceId/insurance-claims/:claimId/form.pdf` | All of `billing.read`, `clinical.read`, `clinical.export` | Downloads `pet-insurance-claim.pdf` with invoice lines and available signed SOAP text, structured exam, and addenda. Unsigned notes are excluded. |
+
+Allowed transitions are draft → submitted, submitted → approved or denied, approved → paid, and denied → submitted. Updating a claim never posts an invoice payment. Stale versions, duplicate claims for the invoice and policy (including matching insurer and policy-number snapshots), and invalid transitions return 409. Policy corrections can refresh a draft snapshot only if it still covers the visit and the update would not duplicate another claim snapshot on the invoice.
+
+## Client and pet CSV import
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `POST /clinic-import/preview` | Both `staff.manage` and `clients.write` | Read-only dry run. |
+| `POST /clinic-import/apply` | Both `staff.manage` and `clients.write` | Revalidates the upload and creates ready rows in one transaction; duplicates or rejections return 409 without writing any records. |
+
+Both accept JSON with `source`, CSV text in `clients` and/or `patients`, and optional `mapping`. The mapping has optional `clients` and `patients` objects, each mapping a canonical field name (such as `source_id`) to an uploaded CSV header. Each file accepts up to 1,000 data rows and 500,000 characters; see the [runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md) for default headers.
+
+Both return `{ clients, patients, can_apply, batch_id, created }`. Each row has `line`, `source_id`, `name`, `status` (`ready`, `duplicate`, `rejected`, or `already imported`), and `messages`. Only an apply that creates records returns a `batch_id`; `created` gives the new client and patient counts. Reruns key on tenant, normalized source name, record kind, and source ID. They do not update existing records.
+
 ## Missed charges and checkout
 
 | Method and path | Permission | Request and response |
@@ -446,6 +485,10 @@ A miss is `{source_action, kind, description, catalog_item_id, provider_id}`, wi
 Checkout rechecks the misses under the appointment lock. If rows remain and `acknowledge_missed_charges` is missing or false, POST returns 409. If posting succeeds with unresolved rows, it audits `invoice.missed_charges_acknowledged` with their `source_actions`. Existing state/version, unsigned note, inpatient discharge, and estimate guards still apply. In both checkout responses, `receipt.lines` include nullable `provider_id` and `provider_name`. Posting carries over the draft charge's provider to each bundle component and defaults any otherwise unattributed line to the appointment provider.
 
 When using `payments`, each entry contains `method`, `amount_minor`, and optional `payer_name` and `processor_ref`. Invalid checkout input, including a custom line provider outside the location, returns 400; checkout on an appointment without a visit returns 404.
+
+With `?include=account`, the checkout GET also returns `wellness` (null unless an eligible enrollment is available before posting and the caller has `billing.write`). The context contains `enrollment_id`, `name`, and services with remaining quantities. To apply benefits, POST checkout with `wellness: { enrollment_id, redemptions }`, where each redemption has `charge_id`, zero-based `component`, and positive integer `quantity`. The API rechecks the selection under lock and returns 409 if it changed. Receipt lines show nullable `wellness_quantity` and `wellness_savings_minor`. Voids restore used units without deleting redemption rows.
+
+`GET /billing/reconciliation?date=YYYY-MM-DD` and `POST /billing/reconciliation` require `billing.reconcile`. Totals include plan payments in the per-method payment fields and plan refunds in `refunds` and `refunds_by_method` for the clinic-local business date. POST returns the saved tally's `id` and these totals in `expected`.
 
 ## Revenue by provider
 

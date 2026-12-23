@@ -42,4 +42,8 @@ After leaving part of a fictional invoice unpaid in [Checkout](Checkout), open [
 
 With a separate fictional patient, choose [Send intake form](Schedule#pre-visit-intake-forms) in Schedule, select **Link only**, and open the copied link to submit sample answers. Check the patient in and review the submission under **Visit notes → Communications & intake**. On the Status board, try [Owner update](Status-Board#send-an-owner-update) using an opted-in fictional contact and an unconfigured delivery channel so no real message is sent. Review the result in the [communication log](Clients-and-Pets#communication-log).
 
+To try [wellness plans](Clients-and-Pets#wellness-plans), create a tier with one catalog service, enroll a fictional active patient with consent, and add that service as completed work. Select **Apply wellness benefits** in checkout and verify the savings on the receipt. Add a fictional policy from the patient's **More…** menu, then create a [draft insurance claim](Checkout#pet-insurance-claims) on the posted invoice and download its form. Nothing is sent to an insurer.
+
+As the demo Admin, open [CSV clinic import](Clients-and-Pets#csv-clinic-import). Preview small fictional client and pet files, apply the clean preview, then preview the same source and IDs again to see them marked **Already imported**.
+
 Press Ctrl+C in the terminal to stop the app and run `docker compose stop` to stop PostgreSQL without deleting the demo data. See [Development](Development) for separate setup and test commands.

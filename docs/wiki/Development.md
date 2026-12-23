@@ -93,6 +93,12 @@ Apply `database/037_communications_status_intake.sql` with `npm run db:migrate`.
 
 After building, run `node --test test/communications-intake.test.mjs` against the disposable PostgreSQL setup above. The suite uses `TEST_PORT + 43` (3044 by default) and unconfigured delivery providers. To manually verify a message with Mailpit, set SMTP on the API process, not just the reminder worker. See [Admin deployment](Admin-Deployment#owner-updates-and-intake-links) for the local signing-key fallback.
 
+## Wellness plans, insurance, and CSV import
+
+Run `npm run db:migrate` to apply `038_wellness_plans.sql`, `039_pet_insurance.sql`, and `040_csv_registry_import.sql`. The controllers are `server/wellness.ts`, `server/insurance.ts`, and `server/clinic-import.ts`; the corresponding workspace screens are in `web/`. Checkout's benefit calculation is shared in `shared/wellness.ts`, and invoice posting and redemption are in `server/visits.ts`. The import parser is `server/import-csv.ts`.
+
+After building, run `node --test test/wellness-insurance-import.test.mjs` against disposable PostgreSQL for benefit redemption and voids, reconciliation, claim status and PDFs, and import validation and reruns. When running it alongside other suites, use a separate `TEST_PORT` base if ports collide; this suite uses `TEST_PORT + 43` (3044 by default). See the [CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md) for input and cutover examples.
+
 ## Editing the wiki
 
 Change pages and images in `docs/wiki/` through a pull request. The **Publish wiki** workflow mirrors that directory into GitHub's wiki repository after the changes reach `main`, including deletions. Direct wiki edits are overwritten on the next sync.
