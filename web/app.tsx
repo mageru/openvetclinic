@@ -31,6 +31,8 @@ import { Alert, Icon, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
 import { WellnessPlansScreen } from './wellness.js';
+import { PortalScreen } from './portal.js';
+import { RefillQueueScreen } from './refills.js';
 import './style.css';
 
 const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | 'kennel' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
@@ -39,6 +41,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['board', 'Status board', 'board', 'appointments.read'],
   ['tasks', 'Staff tasks', 'clock', 'clinical.tasks'],
   ['labs', 'Lab results', 'board', 'clinical.read'],
+  ['refills', 'Refill queue', 'receipt', 'clinical.read'],
   ['roster', 'Staff roster', 'clock'],
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
   ['inpatient', 'Inpatient', 'kennel', 'clinical.read'],
@@ -60,6 +63,7 @@ const route = () => (location.hash.slice(1) || 'overview').split('/', 3);
 
 function App() {
   const [[page, id, detail], setRoute] = useState(route);
+  const isPortal = page === 'portal';
   const [branding, setBranding] = useState<ClinicBranding>();
   const [user, setUser] = useState<AuthUser | null>();
   const [clinic, setClinic] = useState<Clinic>();
@@ -91,7 +95,7 @@ function App() {
   const needsClinicSettings = !!user && (can(user, 'appointments.read') || can(user, 'schedules.read') || can(user, 'branding.manage')) &&
     (['schedule', 'overview'].includes(page) || Boolean(booking));
   const canReadBoard = user && can(user, 'appointments.read');
-  const workspaceReady = !!user && page !== 'token';
+  const workspaceReady = !!user && page !== 'token' && !isPortal;
   const ownTheme = user && themeOverride?.staffId === user.id ? themeOverride : undefined;
   const theme = workspaceReady ? ownTheme?.value ?? user?.themePreference ?? 'light' : 'light';
 
@@ -160,15 +164,21 @@ function App() {
     api<ClinicBranding>('branding').then(info => {
       if (current) { setBranding(info); applyBranding(info); }
     }).catch(() => {});
-    if (route()[0] === 'token') { setUser(null); return; }
-    api<{ user: AuthUser }>('auth/me').then(({ user: me }) => {
-      if (current) setUser(me);
-    }).catch(() => { if (current) setUser(null); });
     return () => { current = false; };
   }, []);
 
   useEffect(() => {
-    if (!user || page === 'token') return;
+    if (isPortal) return;
+    if (page === 'token') { setUser(null); return; }
+    let current = true;
+    api<{ user: AuthUser }>('auth/me').then(({ user: me }) => {
+      if (current) setUser(me);
+    }).catch(() => { if (current) setUser(null); });
+    return () => { current = false; };
+  }, [isPortal, page === 'token']);
+
+  useEffect(() => {
+    if (!workspaceReady || !user) return;
     let current = true;
     const refreshAuth = (passive: boolean) => api<{ user: AuthUser }>('auth/me', 'GET', undefined, { passive })
       .then(({ user: me }) => {
@@ -189,10 +199,10 @@ function App() {
       window.removeEventListener('pointerdown', recordActivity);
       window.removeEventListener('keydown', recordActivity);
     };
-  }, [user?.id, page]);
+  }, [user?.id, workspaceReady, page]);
 
   useEffect(() => {
-    if (!canReadBoard || page === 'token') return;
+    if (!canReadBoard || !workspaceReady) return;
     let active = true;
     let checkingAuth = false;
     const events = new EventSource('/api/v1/board/events');
@@ -214,7 +224,7 @@ function App() {
       }).finally(() => { checkingAuth = false; });
     };
     return () => { active = false; events.close(); };
-  }, [user?.id, canReadBoard, page === 'token']);
+  }, [user?.id, canReadBoard, workspaceReady]);
 
   useEffect(() => {
     if (page !== 'inpatient' || !user) return;
@@ -223,7 +233,7 @@ function App() {
   }, [page, user?.id]);
 
   useEffect(() => {
-    if (!user) { setClinic(undefined); setAppointments(undefined); return; }
+    if (!user || isPortal) { setClinic(undefined); setAppointments(undefined); return; }
     let current = true;
     api<Clinic>('clinic', 'GET', undefined, { passive: true }).then(info => {
       if (current) { setClinic(info); setClinicError(''); }
@@ -233,17 +243,17 @@ function App() {
       setClinicError(errorText(e));
     });
     return () => { current = false; };
-  }, [user, revision]);
+  }, [user, isPortal, revision]);
 
   useEffect(() => {
     if (!user) { setClinicSettings(undefined); setSettingsError(''); return; }
-    if (!needsClinicSettings) return;
+    if (!needsClinicSettings || isPortal) return;
     let current = true;
     clinicSettingsApi.get(true).then(data => {
       if (current) { setClinicSettings(data); setSettingsError(''); }
     }).catch(e => { if (current) setSettingsError(errorText(e)); });
     return () => { current = false; };
-  }, [user?.id, needsClinicSettings, page, revision]);
+  }, [user?.id, needsClinicSettings, page, isPortal, revision]);
 
   useEffect(() => {
     if (!appointmentPath) return;
@@ -278,6 +288,9 @@ function App() {
     setAppointments(undefined);
   }
 
+  if (isPortal) return <PortalScreen key={id === 'verify' ? detail : 'portal'}
+    token={id === 'verify' ? detail : undefined} branding={branding} />;
+
   if (page === 'token') return <TokenScreen key={id} token={id ?? ''} branding={branding}
     onCompleted={() => { setUser(null); setSignInMessage('Password saved. Sign in with your new password.'); location.hash = 'overview'; }} />;
 
@@ -298,6 +311,7 @@ function App() {
   const canViewWellness = can(user, 'billing.read') || can(user, 'billing.write') || can(user, 'catalog.manage');
   const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 || canViewReceivables
     : key === 'clinic-settings' ? canManageClinic : key === 'clinic-import' ? canImportClinic
+      : key === 'refills' ? can(user, 'clinical.read') || can(user, 'appointments.read')
       : key === 'wellness-plans' ? canViewWellness : !perm || can(user, perm));
   const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
@@ -424,6 +438,8 @@ function App() {
           {page === 'tasks' && (can(user, 'clinical.tasks')
             ? <TaskWorkspace key={id ?? 'queue'} appointmentId={id} standalone today={clinic.today} user={user} onChange={refresh} /> : <AccessDenied />)}
           {page === 'labs' && (can(user, 'clinical.read') ? <LabQueueScreen user={user} clinic={clinic} /> : <AccessDenied />)}
+          {page === 'refills' && (can(user, 'clinical.read') || can(user, 'appointments.read')
+            ? <RefillQueueScreen user={user} clinic={clinic} revision={revision} /> : <AccessDenied />)}
           {page === 'roster' && <RosterScreen clinic={clinic} user={user} />}
           {page === 'boarding' && (can(user, 'boarding.read')
             ? <BoardingScreen clinic={clinic} user={user} />
