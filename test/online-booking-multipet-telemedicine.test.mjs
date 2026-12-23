@@ -296,6 +296,26 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       }
       assert.equal((await staff('appointments/' + solo.id)).status, 'cancelled');
     });
+    await t.test('clinic-wide verification quota caps concurrent requests across different destinations', async () => {
+      const recentRequests = async () => (await db.query(`SELECT count(*)::integer AS total FROM portal.booking_verification
+        WHERE created_at>now()-interval '15 minutes'`)).rows[0].total;
+      const remaining = 50 - await recentRequests();
+      assert.ok(remaining > 0);
+      const statuses = await Promise.all(Array.from({ length: remaining + 5 }, async (_, i) => {
+        const body = i % 2 === 0 ? { channel: 'email', contact: `clinic-quota-${i}@example.test` }
+          : { channel: 'sms', contact: '+13125559' + String(i).padStart(3, '0') };
+        const response = await request('online-booking/request-code', { method: 'POST', body });
+        await response.json();
+        return response.status;
+      }));
+      assert.deepEqual(statuses.sort(), [...Array(remaining).fill(200), ...Array(5).fill(429)]);
+      assert.equal(await recentRequests(), 50);
+      await requestCode('over-clinic-quota@example.test', 'email', 429);
+      await db.query(`UPDATE portal.booking_verification SET created_at=now()-interval '16 minutes'
+        WHERE id=(SELECT id FROM portal.booking_verification ORDER BY created_at,id LIMIT 1)`);
+      await requestCode('over-clinic-quota@example.test');
+      assert.equal(await recentRequests(), 50);
+    });
   } finally {
     if (db) await db.end();
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }

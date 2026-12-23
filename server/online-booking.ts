@@ -223,13 +223,15 @@ export class OnlineBookingController {
     const verificationId = randomUUID();
     const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
     await transaction(async db => {
-      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['online-code-contact:' + contact]);
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['online-code-clinic:' + scope.join(':')]);
       const { rowCount } = await db.query(`INSERT INTO portal.booking_verification
-        (tenant_id,location_id,id,contact_channel,contact_value,requester_ip,code_hash,expires_at)
-        SELECT $1,$2,$3,$4,$5,$6,$7,now()+interval '15 minutes'
-        WHERE (SELECT count(*) FROM portal.booking_verification
-          WHERE (tenant_id,location_id,contact_channel,contact_value)=($1,$2,$4,$5)
-            AND created_at>now()-interval '15 minutes')<4`,
+        (tenant_id,location_id,id,contact_channel,contact_value,requester_ip,code_hash,expires_at,created_at)
+        SELECT $1,$2,$3,$4,$5,$6,$7,statement_timestamp()+interval '15 minutes',statement_timestamp()
+        FROM (SELECT count(*) AS clinic_count,
+          count(*) FILTER (WHERE (contact_channel,contact_value)=($4,$5)) AS contact_count
+          FROM portal.booking_verification WHERE (tenant_id,location_id)=($1,$2)
+            AND created_at>statement_timestamp()-interval '15 minutes') limits
+        WHERE clinic_count<50 AND contact_count<4`,
       [...scope, verificationId, channel, contact, ip, codeHash(verificationId, code)]);
       if (!rowCount) throw new HttpException('Too many codes requested. Please wait 15 minutes and try again.', 429);
     });
