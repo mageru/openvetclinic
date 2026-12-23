@@ -260,7 +260,7 @@ function App() {
       .then(session => {
         if (!current || localSignOut.current) return;
         const { user: me } = session;
-        if (!passive || offline || staffScope(me) !== scope) rememberStaffSession(session);
+        rememberStaffSession(session, passive);
         if (staffScope(me) !== scope) {
           setClinic(undefined); setAppointments(undefined); setClinicSettings(undefined);
           setBooking(undefined); setPasswordModal(false); setSessionsModal(false);

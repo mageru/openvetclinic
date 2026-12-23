@@ -22,7 +22,7 @@ test('offline reads and check-ins persist within their staff scope and recover s
       queueOfflineCheckIn, readOfflineSnapshot, rememberStaffSession, saveOfflineSnapshot, sendCheckIn, staffScope,
       signedOutLocally, signOutOffline, resumeStaffSession,
     } = await vite.ssrLoadModule('/web/offline.ts');
-    const user = { id: 'alex', tenant_id: 'tenant', location_id: 'clinic' };
+    const user = { id: 'alex', tenant_id: 'tenant', location_id: 'clinic', permissions: ['clinical.read'] };
     const scope = staffScope(user);
     const otherScope = staffScope({ ...user, id: 'jamie' });
     const item = (id, version = 2) => ({ id, version, acknowledgeFuture: false });
@@ -76,6 +76,26 @@ test('offline reads and check-ins persist within their staff scope and recover s
         delete globalThis.localStorage;
         delete globalThis.sessionStorage;
       }
+    });
+
+    await t.test('passive permission refresh purges charts without extending offline access or clearing the schedule', () => {
+      Object.defineProperty(globalThis, 'sessionStorage', { value: new MemoryStorage(), configurable: true });
+      try {
+        const session = { expires_at: new Date(Date.now() + 60_000).toISOString(), idle_timeout_seconds: 10 };
+        const path = 'patients/maple/chart';
+        rememberStaffSession({ user, session });
+        saveOfflineSnapshot(scope, path, { name: 'Maple' });
+        saveOfflineSnapshot(scope, 'board', []);
+        const { validUntil } = offlineSession();
+        rememberStaffSession({ user: { ...user, permissions: [] }, session }, true);
+        assert.deepEqual(offlineSession().user.permissions, []);
+        assert.equal(offlineSession().validUntil, validUntil);
+        assert.deepEqual(readOfflineSnapshot(scope, 'board'), []);
+        assert.equal(readOfflineSnapshot(scope, path), undefined);
+        saveOfflineSnapshot(scope, path, { name: 'Maple' });
+        rememberStaffSession({ user, session }, true);
+        assert.equal(readOfflineSnapshot(scope, path), undefined);
+      } finally { delete globalThis.sessionStorage; }
     });
 
     await t.test('queue deduplicates without overwriting the acknowledged version, and only reads the signed-in staff scope', () => {

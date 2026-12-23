@@ -31,11 +31,21 @@ export function offlineSession(now = Date.now()): OfflineSession | undefined {
   } catch { /* Browser storage may be unavailable. */ }
 }
 
-export function rememberStaffSession({ user, session }: StaffSession) {
+export function rememberStaffSession({ user, session }: StaffSession, passive = false) {
   try {
     const current = read<OfflineSession>(sessionStorage, sessionKey);
-    if (current && staffScope(current.user) !== staffScope(user)) clearOfflineReads(staffScope(current.user));
-    const validUntil = Math.min(Date.parse(session.expires_at), Date.now() + session.idle_timeout_seconds * 1000);
+    const scope = staffScope(user);
+    const sameAccount = current && staffScope(current.user) === scope;
+    if (current && !sameAccount) clearOfflineReads(staffScope(current.user));
+    if (!user.permissions.includes('clinical.read')) {
+      const prefix = snapshotPrefix(scope);
+      for (const key of storageKeys(sessionStorage, prefix)) {
+        if (isPatientChart(key.slice(prefix.length))) sessionStorage.removeItem(key);
+      }
+    }
+    if (passive && !sameAccount) return;
+    const idleExpiry = passive && current ? current.validUntil : Date.now() + session.idle_timeout_seconds * 1000;
+    const validUntil = Math.min(Date.parse(session.expires_at), idleExpiry);
     sessionStorage.setItem(sessionKey, JSON.stringify({ user, validUntil }));
   } catch { /* The live workspace works without browser storage. */ }
 }
@@ -76,21 +86,23 @@ function storageKeys(storage: Storage, prefix: string) {
   return Array.from({ length: storage.length }, (_, i) => storage.key(i) ?? '').filter(key => key.startsWith(prefix));
 }
 
+const isPatientChart = (path: string) => /^patients\/[^/]+\/chart$/.test(path);
+
 export function readOfflineSnapshot<T>(scope: string, path: string): T | undefined {
   try {
-    if (!ownsCache(scope)) return;
+    if (!canUseCache(scope, path)) return;
     return read<{ value: T }>(sessionStorage, snapshotPrefix(scope) + path)?.value;
   } catch { return undefined; }
 }
 
-function ownsCache(scope: string) {
+function canUseCache(scope: string, path: string) {
   const current = offlineSession();
-  return current && staffScope(current.user) === scope;
+  return current && staffScope(current.user) === scope && (!isPatientChart(path) || current.user.permissions.includes('clinical.read'));
 }
 
 export function saveOfflineSnapshot<T>(scope: string, path: string, value: T) {
   try {
-    if (!ownsCache(scope)) return;
+    if (!canUseCache(scope, path)) return;
     const prefix = snapshotPrefix(scope);
     const key = prefix + path;
     const old = storageKeys(sessionStorage, prefix).filter(item => item !== key && item !== prefix + 'clinic')
