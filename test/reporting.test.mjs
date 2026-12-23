@@ -146,11 +146,17 @@ test('daily, financial, operational and clinical reporting, CSV and scheduled de
     }
     const clinical = await report('clinical');
     assert.deepEqual(rows(clinical, 'Reminder response'), [{ sent: 1, responses: 1, rate: 100 }]);
-    assert.deepEqual(rows(clinical, 'Compliance summary').map(row => row.value), ['Not yet tracked', 'Not yet tracked', 1]);
+    assert.deepEqual(rows(clinical, 'Compliance summary'), [{ metric: 'Records unsigned > 24h', value: 1 }]);
+    assert.deepEqual(rows(clinical, 'Vaccine compliance'), [{ up_to_date: 1, overdue: 0, unknown: 0, rate: 100 }]);
+    assert.deepEqual(rows(clinical, 'Controlled-drug totals'), [
+      { metric: 'Received', value: 0 }, { metric: 'Dispensed', value: 0 },
+      { metric: 'Wasted', value: 0 }, { metric: 'Open discrepancies', value: 0 },
+    ]);
+    assert.deepEqual(rows(clinical, 'Controlled-drug quantities'), []);
     assert.equal(rows(clinical, 'Records unsigned > 24h').length, 1);
     const clinicalCsv = await csv('clinical');
-    assert.match(clinicalCsv, /"Vaccine compliance","Vaccine compliance","Not yet tracked"/);
-    assert.match(clinicalCsv, /"Controlled-drug totals","Controlled-drug totals","Not yet tracked"/);
+    assert.match(clinicalCsv, /"Vaccine compliance","1","Compliance rate","100","%"/);
+    assert.match(clinicalCsv, /"Controlled-drug totals","Open discrepancies","Open discrepancies","0"/);
     assert.match(clinicalCsv, /"Appointment ID","[\da-f-]{36}"/);
 
     await db.query('DELETE FROM reporting.reminder_response WHERE appointment_id=$1', [reminder.appointment_id]);
@@ -184,7 +190,7 @@ test('daily, financial, operational and clinical reporting, CSV and scheduled de
     assert.equal(await deliver(), false);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].to, 'admin@willowcreek.vet');
-    assert.match(sent[0].csv, /"Controlled-drug totals","Controlled-drug totals","Not yet tracked"/);
+    assert.match(sent[0].csv, /"Controlled-drug totals","Open discrepancies","Open discrepancies","0"/);
     assert.doesNotMatch(sent[0].csv, /"Appointment ID"/);
     assert.deepEqual((await db.query(`SELECT kind,last_status FROM reporting.subscription ORDER BY kind`)).rows, [
       { kind: 'clinical', last_status: 'sent' }, { kind: 'financial', last_status: 'skipped' },

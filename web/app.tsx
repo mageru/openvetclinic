@@ -20,6 +20,7 @@ import { OpenCharts, PatientWorkspace } from './patient-context.js';
 import { Registry } from './registry.js';
 import { ReminderSettings } from './reminders.js';
 import { DashboardMetrics, ReportsScreen } from './reports.js';
+import { ReceivablesScreen } from './ar.js';
 import { InventoryScreen, StockReportScreen } from './inventory.js';
 import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
@@ -269,7 +270,8 @@ function App() {
 
   const allowedReports = reportKinds.filter(kind => canViewReport(user.permissions, kind));
   const reportKind = id === undefined ? allowedReports[0] : allowedReports.find(kind => kind === id);
-  const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 : !perm || can(user, perm));
+  const canViewReceivables = can(user, 'billing.read') || can(user, 'reports.financial');
+  const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 || canViewReceivables : !perm || can(user, perm));
   const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
@@ -288,6 +290,9 @@ function App() {
     ({ id: target, label, run: () => navigateFromPalette(target) }));
   for (const kind of allowedReports) commands.push({
     id: 'report-' + kind, label: `${kind[0].toUpperCase()}${kind.slice(1)} reports`, run: () => navigateFromPalette('reports/' + kind),
+  });
+  if (canViewReceivables) commands.push({
+    id: 'accounts-receivable', label: 'Accounts Receivable', run: () => navigateFromPalette('reports/ar'),
   });
   if (can(user, 'reports.financial')) commands.push({
     id: 'stock-report', label: 'Stock report', run: () => navigateFromPalette('reports/inventory'),
@@ -406,7 +411,9 @@ function App() {
           {page === 'inventory' && (can(user, 'catalog.manage') ? <InventoryScreen showReport={can(user, 'reports.financial')} /> : <AccessDenied />)}
           {page === 'reports' && (id === 'inventory' && can(user, 'reports.financial')
             ? <StockReportScreen clinic={clinic} showStock={can(user, 'catalog.manage')} />
-            : reportKind ? <ReportsScreen key={reportKind} kind={reportKind} clinic={clinic} user={user} /> : <AccessDenied />)}
+            : canViewReceivables && (id === 'ar' || (id === undefined && !reportKind))
+              ? <ReceivablesScreen clinic={clinic} user={user} />
+              : reportKind ? <ReportsScreen key={reportKind} kind={reportKind} clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'reconciliation' && (can(user, 'billing.reconcile') ? <ReconciliationScreen clinic={clinic} /> : <AccessDenied />)}
           {page === 'estimate' && id && (can(user, 'estimate.read')
             ? <EstimateScreen key={id + (detail ?? '')} id={id} initialVersion={detail?.match(/^v\d+$/) ? Number(detail.slice(1)) : undefined}

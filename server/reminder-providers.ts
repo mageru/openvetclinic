@@ -32,6 +32,17 @@ export function clinicalEmailProvider(env: NodeJS.ProcessEnv) {
   };
 }
 
+export function statementEmailProvider(env: NodeJS.ProcessEnv) {
+  const email = configuredEmail(env);
+  if (!email) return;
+  return async ({ to, clinic, filename, pdf }: { to: string; clinic: string; filename: string; pdf: Buffer }) => {
+    const result = await email.smtp.sendMail({ from: { name: clinic, address: email.sender }, to: { name: '', address: to },
+      subject: 'Your account statement', text: 'Your account statement is attached. Please contact the clinic with any questions.',
+      attachments: [{ filename, content: pdf, contentType: 'application/pdf' }] });
+    if (!result.accepted.length) throw new Error('Email provider did not accept the statement');
+  };
+}
+
 export function reportEmailProvider(env: NodeJS.ProcessEnv): ReportEmail | undefined {
   const email = configuredEmail(env);
   if (!email) return;

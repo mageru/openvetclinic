@@ -6,6 +6,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { Request, Response, NextFunction } from 'express';
 import { fileURLToPath } from 'node:url';
 import { AdminController } from './admin.js';
+import { AccountsReceivableController } from './ar.js';
 import { AttachmentsController } from './attachments.js';
 import { messagePath } from './appointment-message-links.js';
 import { AppointmentMessagesController } from './appointment-messages.js';
@@ -41,7 +42,7 @@ import { WaitlistController } from './waitlist.js';
 
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
-    AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController,
+    AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController, AccountsReceivableController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, PurchasingController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
