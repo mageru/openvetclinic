@@ -112,4 +112,17 @@ test('staff theme preferences and permission-scoped workspace search', { timeout
     assert.deepEqual((await registry(admin, { client: client.id })).map(row => row.id), [client.id]);
     await call('clients?client=not-a-uuid', { cookie: admin.cookie, status: 400 });
   });
+
+  await t.test('registry ranks an exact invoice match above more than 100 phone matches', async () => {
+    await db.query(`INSERT INTO registry.client (tenant_id,name,phone)
+      SELECT tenant_id, 'Aaa phone match ' || n, $1
+      FROM registry.client CROSS JOIN generate_series(1, 105) n WHERE name='Sofia Patel'`, [invoice.invoice_number]);
+    for (const staff of [admin, accountant]) {
+      const matches = await registry(staff, { q: invoice.invoice_number });
+      assert.equal(matches.length, 100);
+      assert.equal(matches[0].name, 'Sofia Patel');
+      assert.match(matches[1].name, /^Aaa phone match /);
+    }
+    assert.match((await registry(tech, { q: invoice.invoice_number }))[0].name, /^Aaa phone match /);
+  });
 });

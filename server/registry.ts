@@ -52,13 +52,15 @@ export class RegistryController {
     const { pattern, phone, invoice } = searchTerms(raw);
     const tag = parse(text(40).default(''), rawTag).toLowerCase();
     const clientId = parse(id.optional(), rawClient) ?? null;
-    const invoiceMatch = `OR ($5::bigint IS NOT NULL AND EXISTS (SELECT ${invoiceAppointmentJoin}
-      WHERE i.tenant_id=c.tenant_id AND i.location_id=$6 AND i.invoice_number=$5 AND a.client_id=c.id))`;
+    const invoiceMatch = `LEFT JOIN (SELECT a.client_id ${invoiceAppointmentJoin}
+      WHERE i.tenant_id=$1 AND i.location_id=$6 AND i.invoice_number=$5::bigint
+    ) matched_invoice ON matched_invoice.client_id=c.id`;
     const params = [tenant, pattern, phone, clientId, user.permissions.includes('billing.read') ? invoice : null, scope[1]];
     if (billingContactsOnly(user)) {
       return (await pool.query(`SELECT c.id, c.name, c.email, c.phone, '[]'::json AS patients
-        FROM registry.client c WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4)
-        AND (${contactMatch} ${invoiceMatch}) ORDER BY c.name, c.id LIMIT 100`, params)).rows;
+        FROM registry.client c ${invoiceMatch} WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4)
+        AND (${contactMatch} OR matched_invoice.client_id IS NOT NULL)
+        ORDER BY (matched_invoice.client_id IS NOT NULL) DESC, c.name, c.id LIMIT 100`, params)).rows;
     }
     return (await pool.query(`
       SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms, c.appointment_contact, c.version,
@@ -66,11 +68,12 @@ export class RegistryController {
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
           (SELECT ${user.role === 'kennel' ? patientDemographics : patientFields}
            FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
-      FROM registry.client c WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4) AND ($7='' OR $7=ANY(c.tags)) AND (
-        ${clientMatch} ${invoiceMatch}
+      FROM registry.client c ${invoiceMatch}
+      WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4) AND ($7='' OR $7=ANY(c.tags)) AND (
+        ${clientMatch} OR matched_invoice.client_id IS NOT NULL
         OR EXISTS (SELECT FROM registry.patient p WHERE p.tenant_id=c.tenant_id AND p.client_id=c.id
           AND (p.name ILIKE $2 OR p.microchip ILIKE $2)))
-      ORDER BY c.name, c.id LIMIT 100`, [...params, tag])).rows;
+      ORDER BY (matched_invoice.client_id IS NOT NULL) DESC, c.name, c.id LIMIT 100`, [...params, tag])).rows;
   }
 
   @RequirePermission('clients.write')
