@@ -26,7 +26,7 @@ const patientLinks = [
   'clinical.visit_action', 'clinical.alert_event',
   'registry.ownership_event', 'registry.sympathy_card',
   'billing.insurance_policy', 'billing.wellness_enrollment',
-  'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.sms_threads', 'clinical.record_share',
+  'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.sms_threads',
   'portal.appointment_request', 'portal.message', 'clinical.prescription_refill_request',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
   'compliance.legal_hold',
@@ -266,6 +266,7 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await db.query('UPDATE grooming.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query(`UPDATE clinical.record_share SET revoked_at=now(),revoked_by=$4
         WHERE tenant_id=$1 AND patient_id IN ($2,$3) AND revoked_at IS NULL`, [...ids, actor]);
+      await db.query('UPDATE clinical.record_share SET patient_id=$3 WHERE (tenant_id,patient_id)=($1,$2)', ids);
       for (const table of patientLinks) {
         await db.query(`UPDATE ${table} SET patient_id=$3 WHERE (tenant_id,patient_id)=($1,$2)`, ids);
       }

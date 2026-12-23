@@ -7,7 +7,7 @@ import { entryKinds, type EntryKind } from '../shared/clinical.js';
 import { publicMessageOrigin } from './appointment-message-links.js';
 import { CurrentUser, hashToken, Public, RequirePermission, type AuthUser } from './auth.js';
 import { recordCommunication } from './communications.js';
-import { audit, scope, transaction } from './db.js';
+import { audit, pool, scope, transaction } from './db.js';
 import { escapeHtml } from './message-presentation.js';
 import { clinicalPdf } from './pdf.js';
 import { clinicalEmailProvider } from './reminder-providers.js';
@@ -130,6 +130,13 @@ async function patientContact(db: PoolClient, patientId: string, lock = false) {
     ${lock ? 'FOR SHARE OF p' : ''}`, [scope[0], patientId])).rows[0], 'Patient');
 }
 
+async function shareDeliveryContact(db: PoolClient, shareId: string) {
+  return (await db.query<{ patient_id: string; client_id: string; recipient_email: string }>(`
+    SELECT s.patient_id,p.client_id,s.recipient_email FROM clinical.record_share s
+    JOIN registry.patient p ON (p.tenant_id,p.id)=(s.tenant_id,s.patient_id)
+    WHERE (s.tenant_id,s.location_id,s.id)=($1,$2,$3)`, [...scope, shareId])).rows[0]!;
+}
+
 @Controller('patients/:patientId/record-export')
 @RequirePermission('clinical.read', 'clinical.export')
 export class ClinicalExportController {
@@ -181,18 +188,27 @@ export class ClinicalExportController {
         status = 'unconfirmed';
       }
     }
-    return transaction(async db => {
-      const { rows: [updated] } = await db.query(`UPDATE clinical.record_share SET status=$4,sent_at=CASE WHEN $4='sent' THEN now() END
-        WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING ${shareFields}`, [...scope, share.id, status]);
-      await recordCommunication(db, user.id, {
-        patient_id: patientId, client_id: patient.client_id, channel: 'email', direction: 'outbound', category: 'record_share',
-        subject, body: status === 'link_only' ? 'Clinical record link created for manual sharing (no email sent).' :
-          'Shared a date-filtered clinical record via an expiring link, with ' + input.attachment_ids.length + ' selected attachment(s).',
-        contact_value: input.recipient_email, delivery_status: status === 'unconfirmed' ? 'failed' : status === 'sent' ? 'sent' : 'logged',
-        delivery_error: status === 'unconfirmed' ? 'Email delivery could not be confirmed.' : undefined,
+    await pool.query(`UPDATE clinical.record_share SET status=$4,sent_at=CASE WHEN $4='sent' THEN now() END
+      WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, share.id, status]);
+    for (;;) {
+      const completed = await transaction(async db => {
+        const before = await shareDeliveryContact(db, share.id);
+        await db.query('SELECT id FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE', [scope[0], before.client_id]);
+        await db.query('SELECT id FROM registry.patient WHERE (tenant_id,id)=($1,$2) FOR SHARE', [scope[0], before.patient_id]);
+        const contact = await shareDeliveryContact(db, share.id);
+        if (contact.patient_id !== before.patient_id || contact.client_id !== before.client_id) return;
+        await recordCommunication(db, user.id, {
+          patient_id: contact.patient_id, client_id: contact.client_id, channel: 'email', direction: 'outbound', category: 'record_share',
+          subject, body: status === 'link_only' ? 'Clinical record link created for manual sharing (no email sent).' :
+            'Shared a date-filtered clinical record via an expiring link, with ' + input.attachment_ids.length + ' selected attachment(s).',
+          contact_value: contact.recipient_email || null, delivery_status: status === 'unconfirmed' ? 'failed' : status === 'sent' ? 'sent' : 'logged',
+          delivery_error: status === 'unconfirmed' && contact.recipient_email ? 'Email delivery could not be confirmed.' : undefined,
+        });
+        return (await db.query(`SELECT ${shareFields} FROM clinical.record_share
+          WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, share.id])).rows[0];
       });
-      return { ...updated, share_url, email_sent: status === 'sent' };
-    });
+      if (completed) return { ...completed, share_url, email_sent: status === 'sent' };
+    }
   }
 
   @Post('shares/:shareId/revoke')

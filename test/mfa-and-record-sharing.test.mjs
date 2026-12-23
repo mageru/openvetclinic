@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
@@ -276,6 +277,39 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
     assert.ok(history.revoked_at);
     await request(path, { status: 404 });
     await request(path + '/summary.pdf', { status: 404 });
+  });
+
+  await t.test('patient merge during delivery preserves share status and logs to the survivor', async () => {
+    const smtp = createServer();
+    await new Promise(resolve => smtp.listen(0, '127.0.0.1', resolve));
+    try {
+      await stopServer();
+      await startServer({ REMINDER_SMTP_URL: 'smtp://127.0.0.1:' + smtp.address().port });
+      const owner = (await mutate('clients', admin, { name: 'Merge test owner' }, 201)).data;
+      const pets = 'clients/' + owner.id + '/patients';
+      const source = (await mutate(pets, admin, { name: 'Duplicate pet', species: 'Dog' }, 201)).data;
+      const target = (await mutate(pets, admin, { name: 'Surviving pet', species: 'Dog' }, 201)).data;
+      const pending = once(smtp, 'connection');
+      const completed = mutate('patients/' + source.id + '/record-export/share', admin, { recipient_email: recipient }, 201);
+      const [socket] = await Promise.race([pending, completed.then(() => assert.fail('Expected SMTP connection'))]);
+      try {
+        const { rows: [share] } = await db.query('SELECT status FROM clinical.record_share WHERE patient_id=$1', [source.id]);
+        assert.equal(share.status, 'pending');
+        await mutate(pets + '/' + source.id + '/merge', admin, { target_id: target.id, reason: 'Verified duplicate patient' }, 201);
+      } finally {
+        socket.end('421 Delivery not accepted\r\n');
+      }
+      const { data: share } = await completed;
+      assert.equal(share.status, 'unconfirmed');
+      assert.equal(share.patient_id, target.id);
+      assert.ok(share.revoked_at);
+      const { rows } = await db.query(`SELECT patient_id,client_id,delivery_status FROM clinical.patient_communications
+        WHERE patient_id=$1 AND category='record_share'`, [target.id]);
+      assert.deepEqual(rows, [{ patient_id: target.id, client_id: owner.id, delivery_status: 'failed' }]);
+      await request(new URL(share.share_url).pathname, { status: 404 });
+    } finally {
+      await new Promise(resolve => smtp.close(resolve));
+    }
   });
 
   await t.test('link-only delivery with no attachments and empty date range', async () => {
