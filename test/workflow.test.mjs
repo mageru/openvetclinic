@@ -559,7 +559,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, status: 'confirmed', arrived_at: arrivedAt });
     const earlyArrival = await request(earlyPath + '/status', 200, 'POST', { ...checkEarly, acknowledge_future: true, arrived_at: arrivedAt });
     assert.equal((await request(earlyPath)).status_at, arrivedAt);
-    const skewed = await request('appointments', 201, 'POST', { ...booking, date: nextDay, time: '17:00' });
+    const skewed = await request('appointments', 201, 'POST', { ...booking, patient_id: checkedIn.patient_id, date: nextDay, time: '17:00' });
     const skewedPath = 'appointments/' + skewed.id;
     const beforeReplay = Date.now();
     await request(skewedPath + '/status', 200, 'POST', {
