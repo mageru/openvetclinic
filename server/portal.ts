@@ -67,11 +67,12 @@ async function requirePortalSession(db: PoolClient, req: Request, touch = false)
   const token = readPortalToken(req);
   if (!token) throw new UnauthorizedException('Sign in to the client portal to continue.');
   const { rows: [session] } = await db.query<PortalSession>(`
-    ${touch ? 'UPDATE portal.session s SET last_activity_at=clock_timestamp()' : 'SELECT ' + sessionFields + ' FROM portal.session s'}
+    SELECT s.id,s.client_id,contact.household_member_id,s.email,contact.display_name,s.expires_at
+    FROM portal.session s CROSS JOIN LATERAL (${validContact('s')}) contact
     WHERE (s.tenant_id,s.location_id,s.token_hash)=($1,$2,$3) AND s.revoked_at IS NULL AND s.expires_at>now()
-      AND EXISTS (${validContact('s')})
-    ${touch ? 'RETURNING ' + sessionFields : ''}`, [...scope, hashToken(token)]);
+    ${touch ? 'FOR NO KEY UPDATE OF s' : ''}`, [...scope, hashToken(token)]);
   if (!session) throw new UnauthorizedException('Your portal sign-in has expired. Request a new link.');
+  if (touch) await db.query('UPDATE portal.session SET last_activity_at=clock_timestamp() WHERE id=$1', [session.id]);
   return session;
 }
 
