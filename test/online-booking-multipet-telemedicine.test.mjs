@@ -311,6 +311,7 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       assert.equal(submission.status, 201);
       await submission.json();
 
+      await db.query('UPDATE registry.client SET reminder_email=true WHERE id=$1', [household.id]);
       await staff(`clients/${household.id}/patients/${dying.id}`, 200, { name: 'Pine', species: 'Dog', deceased: true }, 'PUT');
       for (const booking of [sharedPrimary, sharedAdditional]) {
         const updated = await staff('appointments/' + booking.id);
@@ -329,9 +330,14 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       assert.equal(promoted.scheduling_review_note, 'Primary pet changed; review procedure instructions, estimates, and intake forms.');
       assert.equal((await staff('appointments/' + sharedAdditional.id)).needs_scheduling_review, false);
       const { rows: jobs } = await db.query(`SELECT kind,status FROM scheduling.reminder
-        WHERE appointment_id=$1 AND channel='email'`, [sharedPrimary.id]);
+        WHERE appointment_id=$1 AND channel='email' AND booking_version=$2`, [sharedPrimary.id, sharedPrimary.version]);
       assert.deepEqual(Object.fromEntries(jobs.map(job => [job.kind, job.status])),
         { confirmation: 'sent', fasting: 'suppressed', pre_op: 'suppressed' });
+      const { rows: freshJobs } = await db.query(`SELECT r.status FROM scheduling.reminder r
+        JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
+        WHERE a.id=$1 AND r.kind='reminder' AND r.channel='email'
+          AND r.booking_version=a.version AND r.message_revision=a.message_revision`, [sharedPrimary.id]);
+      assert.deepEqual(freshJobs, [{ status: 'queued' }]);
       assert.equal((await staff(path + '/charges')).approved, null);
       assert.equal((await staff(path + '/estimates'))[0].superseded_by_transfer, true);
       assert.deepEqual(await staff('intake-forms?appointmentId=' + sharedPrimary.id), []);
