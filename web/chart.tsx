@@ -5,6 +5,7 @@ import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic,
 import { ExportRecord } from './clinical-tools.js';
 import { useConfirmPatient } from './patient-context.js';
 import { photoTypes, readPhoto } from './photo.js';
+import { Prescriptions } from './prescriptions.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues, type WeightReading } from './ui.js';
 import { VaccinesAndRecalls } from './vaccines.js';
 
@@ -25,9 +26,10 @@ type Chart = {
   vaccinations: Vaccination[];
   recalls: Recall[];
 };
-type ChartSection = 'summary' | 'timeline' | 'vaccines' | 'weights' | 'reminders' | 'identity';
+type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'weights' | 'reminders' | 'identity';
 const sections: Record<ChartSection, string> = {
-  summary: 'Summary', timeline: 'Timeline', vaccines: 'Vaccines & Recalls', weights: 'Weight history', reminders: 'Reminders', identity: 'Demographics',
+  summary: 'Summary', timeline: 'Timeline', prescriptions: 'Prescriptions', vaccines: 'Vaccines & Recalls',
+  weights: 'Weight history', reminders: 'Reminders', identity: 'Demographics',
 };
 const categories = [
   ['allergy', 'Allergies'], ['problem', 'Active problems'], ['medication', 'Current medications'], ['alert', 'Safety alerts'],
@@ -147,6 +149,8 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
           </li>)} </ol> : <p className="muted">No timeline entries for this filter.</p> : !timelineError && <p role="status">Loading timeline…</p>}
       </section>}
       {section === 'weights' && <section className="panel chart-card"><h2>Weight history</h2><WeightHistory weights={chart.weights} detail /></section>}
+      {section === 'prescriptions' && <Prescriptions key={id} id={id} patient={chart.patient.name} species={chart.patient.species}
+        latestWeight={chart.weights[0]?.weight_kg} user={user} clinic={clinic} onChange={() => setRevision(value => value + 1)} />}
       {section === 'vaccines' && <VaccinesAndRecalls id={id} user={user} today={clinic.today} vaccinations={chart.vaccinations}
         recalls={chart.recalls} onChange={() => setRevision(value => value + 1)} />}
       {section === 'reminders' && <section className="panel chart-card"><h2>Due reminders</h2><Reminders rows={chart.reminders} instant={instant} /></section>}

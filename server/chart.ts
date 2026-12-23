@@ -123,6 +123,10 @@ export class PatientChartController {
         UNION ALL SELECT id,'vaccine',vaccine_name,CASE WHEN signed_at IS NULL THEN 'Unsigned vaccination' ELSE 'Signed vaccination' END,
           NULL,administered_on,appointment_id,NULL,created_at
           FROM clinical.vaccination WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3
+        UNION ALL SELECT r.id,'prescription',r.drug,'Issued prescription',NULL,
+          (r.created_at AT TIME ZONE l.time_zone)::date,NULL,NULL,r.created_at FROM clinical.prescription r
+          JOIN identity.location l ON (l.tenant_id,l.id)=(r.tenant_id,r.location_id)
+          WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.patient_id=$3
         UNION ALL SELECT id,'recall',title,'Preventive care due',NULL,due_on,NULL,NULL,created_at
           FROM scheduling.patient_recall WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND status='open'
         UNION ALL SELECT id,'visit',reason,'',NULL,occurred_on,appointment_id,NULL,starts_at FROM encounters
@@ -161,7 +165,8 @@ export class PatientChartController {
     }
     return transaction(async db => {
       const args = [...scope, patientId];
-      found((await db.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2', [args[0], patientId])).rows[0], 'Patient');
+      found((await db.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2'
+        + (entry.kind === 'allergy' ? ' FOR UPDATE' : ''), [args[0], patientId])).rows[0], 'Patient');
       if (entry.appointment_id) {
         found((await db.query(`SELECT id FROM clinical.visit
           WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND appointment_id=$4`, [...args, entry.appointment_id])).rows[0], 'Patient visit');

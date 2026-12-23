@@ -275,6 +275,7 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .error, .success, .reconnecting { padding: 9px; margin: 8px 0; border: 1px solid #ebcec6; border-radius: 7px; color: #802d22; background: #fff2ee; font-size: 13px; overflow-wrap: anywhere; }
 .success { color: #225c3a; background: #edf6ec; border-color: #c7e1ca; }
 .reconnecting { color: #654c19; background: #fff6df; border-color: #eedcb2; }
+.controlled-discrepancy { width: fit-content; padding: 3px 6px; margin: 4px 0; }
 
 /* Login screen */
 .login-shell { min-height: 100vh; display: grid; place-items: center; padding: 28px 18px; background: linear-gradient(155deg, #f6f7f3 0%, var(--soft) 100%); }
