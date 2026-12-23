@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **69 Done**, **60 Partial**, **36 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **70 Done**, **60 Partial**, **35 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -122,7 +122,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | IN-1 | Shared service/product catalog | Done | `server/billing.ts`, `web/billing.tsx`: stable codes, barcodes, purchase-to-dispense conversion, cost-plus standard price fallback, dated fees and retirement. |
 | IN-2 | Per-location inventory and automatic decrement | Done | `database/024_inventory.sql`, `server/inventory.ts`: location balances from immutable movements; tracked products decrement on completed work or vaccine administration, not again at checkout. |
 | IN-3 | Lots, expiry and recall traceability | Done | `web/inventory.tsx`, `server/vaccines.ts`: lot receipts, expired and 30-day expiry alerts, earliest-expiry picking, and actual stock lot recorded on vaccination. |
-| IN-4 | Reordering, purchasing and vendors | Missing | No purchase or receiving module in `server/`. |
+| IN-4 | Reordering, purchasing and vendors | Done | Vendor catalogs, location-specific reorder points/par levels and suggestions, and draft-to-receipt purchase orders linked to stock lots. |
 | IN-5 | Stock counts, adjustments and transfers | Done | `server/inventory.ts`, `web/inventory.tsx`: count reconciliation, reasoned adjustments and paired transfers between configured stock locations; multi-location staff/scheduling remains deferred. |
 | IN-6 | Expandable bundles and kits | Done | `server/billing.ts`, `server/visits.ts`: flat kits with component price and quantity snapshots in estimates and charges; component lines on posted invoices. |
 

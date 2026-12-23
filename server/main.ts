@@ -21,6 +21,7 @@ import { ClinicalTasksController } from './clinical-tasks.js';
 import { ControlledDrugsController } from './controlled-drugs.js';
 import { DentalAnesthesiaController } from './dental-anesthesia.js';
 import { InventoryController } from './inventory.js';
+import { PurchasingController } from './purchasing.js';
 import { InpatientController } from './inpatient.js';
 import { LabsController } from './labs.js';
 import { PaymentsController } from './payments.js';
@@ -41,7 +42,7 @@ import { WaitlistController } from './waitlist.js';
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
     AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController, AccountsReceivableController,
-    VaccinesController, RecallRulesController, RecallsController, InventoryController, DocumentTemplatesController, ClinicalDocumentsController,
+    VaccinesController, RecallRulesController, RecallsController, InventoryController, PurchasingController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],

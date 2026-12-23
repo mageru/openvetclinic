@@ -34,15 +34,15 @@ async function lots(db: PoolClient, locationId: string, itemId: string | null, l
 }
 
 type Entry = { location: string; lot: string; kind: string; quantity: number; reason: string; actor: string;
-  count?: number; charge?: string; vaccination?: string; transfer?: string };
+  count?: number; charge?: string; vaccination?: string; transfer?: string; purchaseOrderLine?: string };
 
 async function record(db: PoolClient, e: Entry) {
   return (await db.query<{ id: string }>(`
     INSERT INTO inventory.movement (tenant_id,catalog_location_id,location_id,lot_id,kind,quantity,reason,
-      actor_id,counted_quantity,charge_id,vaccination_id,transfer_id)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+      actor_id,counted_quantity,charge_id,vaccination_id,transfer_id,purchase_order_line_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
   [...scope, e.location, e.lot, e.kind, e.quantity, e.reason, e.actor,
-    e.count ?? null, e.charge ?? null, e.vaccination ?? null, e.transfer ?? null])).rows[0];
+    e.count ?? null, e.charge ?? null, e.vaccination ?? null, e.transfer ?? null, e.purchaseOrderLine ?? null])).rows[0];
 }
 
 function validateBalance(balance: number) {
@@ -109,10 +109,27 @@ export async function consumeChargeStock(db: PoolClient, appointment: string, it
   if (remaining) await useStock(db, item, remaining, today, { actor, charge });
 }
 
-function locationRow(db: PoolClient, locationId: string) {
+export function locationRow(db: PoolClient, locationId: string) {
   return db.query<{ id: string; currency: string; today: string }>(`
     SELECT id,currency,(now() AT TIME ZONE time_zone)::date::text AS today FROM identity.location
     WHERE tenant_id=$1 AND id=$2`, [scope[0], locationId]).then(result => found(result.rows[0], 'Stock location'));
+}
+
+export async function receiveLot(db: PoolClient, location: Awaited<ReturnType<typeof locationRow>>, input: {
+  item_id: string; lot_number: string; expires_on?: string | null;
+}, entry: { actor: string; reason: string; quantity: number; purchaseOrderLine?: string }) {
+  const expires = input.expires_on ?? null;
+  if (expires && expires < location.today) throw new BadRequestException('Cannot receive an expired lot.');
+  await db.query(`INSERT INTO inventory.lot (tenant_id,catalog_location_id,item_id,lot_number,expires_on)
+    VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,catalog_location_id,item_id,lot_number) DO NOTHING`,
+  [...scope,input.item_id,input.lot_number,expires]);
+  const { rows: [lot] } = await db.query<Lot>(`SELECT id,expires_on::text FROM inventory.lot
+    WHERE (tenant_id,catalog_location_id,item_id,lot_number)=($1,$2,$3,$4)`, [...scope,input.item_id,input.lot_number]);
+  if (lot.expires_on !== expires) throw new ConflictException('That lot was received with a different expiry date.');
+  const [balance] = await lots(db, location.id, input.item_id, lot.id);
+  validateBalance((balance?.on_hand ?? 0) + entry.quantity);
+  const movement = await record(db, { ...entry, location: location.id, lot: lot.id, kind: 'receive' });
+  return { movement, lotId: lot.id };
 }
 
 @Controller('inventory')
@@ -138,7 +155,7 @@ export class InventoryController {
       const stock = await lots(db, location, null);
       const products = await db.query(`SELECT id,code,description,unit,purchase_unit,units_per_purchase,active FROM billing.catalog_item
         WHERE (tenant_id,location_id)=($1,$2) AND track_stock ORDER BY code`, scope);
-      const movements = await db.query(`SELECT m.id,m.kind,m.quantity,m.counted_quantity,m.reason,l.item_id,l.lot_number
+      const movements = await db.query(`SELECT m.id,m.kind,m.quantity,m.counted_quantity,m.reason,m.purchase_order_line_id,l.item_id,l.lot_number
         FROM inventory.movement m JOIN inventory.lot l ON (l.tenant_id,l.id)=(m.tenant_id,m.lot_id)
         WHERE (m.tenant_id,m.catalog_location_id,m.location_id)=($1,$2,$3)
         ORDER BY m.recorded_at DESC,m.id LIMIT 50`, [...scope,location]);
@@ -153,41 +170,34 @@ export class InventoryController {
     return transaction(async db => {
       await lockStock(db);
       const location = await locationRow(db, input.location_id);
-      let entry: Entry = { location: location.id, lot: '', kind: input.kind, quantity: input.quantity,
+      const startingEntry = { location: location.id, kind: input.kind, quantity: input.quantity,
         reason: input.reason, actor: user.id };
       if (input.kind === 'receive') {
         const product = await stockProduct(db, input.item_id);
         if (!product.track_stock || !product.active) throw new BadRequestException('Select an active stock-tracked product.');
-        const expires = input.expires_on ?? null;
-        if (expires && expires < location.today) throw new BadRequestException('Cannot receive an expired lot.');
-        await db.query(`INSERT INTO inventory.lot (tenant_id,catalog_location_id,item_id,lot_number,expires_on)
-          VALUES ($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,catalog_location_id,item_id,lot_number) DO NOTHING`,
-        [...scope,input.item_id,input.lot_number,expires]);
-        const { rows: [lot] } = await db.query<Lot>(`SELECT id,expires_on::text FROM inventory.lot
-          WHERE (tenant_id,catalog_location_id,item_id,lot_number)=($1,$2,$3,$4)`, [...scope,input.item_id,input.lot_number]);
-        if (lot.expires_on !== expires) throw new ConflictException('That lot was received with a different expiry date.');
-        const [balance] = await lots(db, location.id, input.item_id, lot.id);
-        entry = { ...entry, lot: lot.id, quantity: input.quantity * product.units_per_purchase };
-        validateBalance((balance?.on_hand ?? 0) + entry.quantity);
-      } else {
-        const lot = found((await lots(db, location.id, null, input.lot_id))[0], 'Stock lot at this location');
-        entry.lot = lot.id;
-        if (input.kind === 'count') {
-          entry.count = input.quantity;
-          entry.quantity = input.quantity - lot.on_hand;
-        }
-        if (input.kind === 'transfer') {
-          if (input.destination_id === location.id) throw new BadRequestException('Select a different destination.');
-          const destination = await locationRow(db, input.destination_id);
-          if (destination.currency !== location.currency) throw new BadRequestException('Transfers require matching location currencies.');
-          const [balance] = await lots(db, destination.id, null, lot.id);
-          validateBalance((balance?.on_hand ?? 0) + input.quantity);
-          const { rows: [{ id: transfer }] } = await db.query('SELECT gen_random_uuid() AS id');
-          await record(db, { ...entry, location: destination.id, kind: 'transfer_in', transfer });
-          entry = { ...entry, kind: 'transfer_out', quantity: -input.quantity, transfer };
-        }
-        validateBalance(lot.on_hand + entry.quantity);
+        const quantity = input.quantity * product.units_per_purchase;
+        const { movement, lotId } = await receiveLot(db, location, input, { ...startingEntry, quantity });
+        await audit(db, user.id, 'inventory.receive', movement.id, { reason: input.reason,
+          metadata: { location_id: location.id, lot_id: lotId, quantity } });
+        return movement;
       }
+      const lot = found((await lots(db, location.id, null, input.lot_id))[0], 'Stock lot at this location');
+      let entry: Entry = { ...startingEntry, lot: lot.id };
+      if (input.kind === 'count') {
+        entry.count = input.quantity;
+        entry.quantity = input.quantity - lot.on_hand;
+      }
+      if (input.kind === 'transfer') {
+        if (input.destination_id === location.id) throw new BadRequestException('Select a different destination.');
+        const destination = await locationRow(db, input.destination_id);
+        if (destination.currency !== location.currency) throw new BadRequestException('Transfers require matching location currencies.');
+        const [balance] = await lots(db, destination.id, null, lot.id);
+        validateBalance((balance?.on_hand ?? 0) + input.quantity);
+        const { rows: [{ id: transfer }] } = await db.query('SELECT gen_random_uuid() AS id');
+        await record(db, { ...entry, location: destination.id, kind: 'transfer_in', transfer });
+        entry = { ...entry, kind: 'transfer_out', quantity: -input.quantity, transfer };
+      }
+      validateBalance(lot.on_hand + entry.quantity);
       const row = await record(db, entry);
       await audit(db, user.id, 'inventory.' + input.kind, row.id, { reason: input.reason,
         metadata: { location_id: location.id, lot_id: entry.lot, quantity: entry.quantity, transfer_id: entry.transfer } });
