@@ -547,8 +547,12 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const earlyPath = 'appointments/' + early.id;
     const checkEarly = { version: early.version, status: 'checked_in' };
     assert.match((await request(earlyPath + '/status', 409, 'POST', checkEarly)).message, /Confirm early check-in/);
-    const arrivedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    const arrivedAt = new Date().toISOString();
     await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, acknowledge_future: true, arrived_at: 'bad-date' });
+    const impossibleArrival = await request(earlyPath + '/status', 400, 'POST', {
+      ...checkEarly, acknowledge_future: true, arrived_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+    });
+    assert.match(impossibleArrival.message, /before this appointment/);
     await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, acknowledge_future: true,
       arrived_at: new Date(Date.now() + 60_000).toISOString() });
     await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, status: 'confirmed', arrived_at: arrivedAt });

@@ -860,10 +860,15 @@ export class SchedulingController {
     }
     return transaction(async (db) => {
       const values = [...scope, appointmentId];
-      const { rows: [result] } = await db.query<{ status: Status; version: number; patient_id: string; future: boolean }>(`
+      const { rows: [result] } = await db.query<{ status: Status; version: number; patient_id: string; future: boolean; arrival_too_early: boolean }>(`
         SELECT a.status, a.version, a.patient_id,
           (a.starts_at AT TIME ZONE l.time_zone)::date >
-            (COALESCE($4::timestamptz,now()) AT TIME ZONE l.time_zone)::date AS future
+            (COALESCE($4::timestamptz,now()) AT TIME ZONE l.time_zone)::date AS future,
+          $4::timestamptz < COALESCE(
+            (SELECT t.occurred_at FROM scheduling.transition t
+              WHERE (t.tenant_id,t.location_id,t.appointment_id)=(a.tenant_id,a.location_id,a.id)
+                AND t.version=1 AND t.status='booked'),
+            a.starts_at - interval '24 hours') AS arrival_too_early
         FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
         WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3 FOR UPDATE OF a`, [...values, next.arrived_at]);
       const row = found(result, 'Appointment');
@@ -871,6 +876,7 @@ export class SchedulingController {
       if (!(transitions[row.status] as readonly Status[]).includes(next.status)) {
         throw new ConflictException('This move is not available from the current status.');
       }
+      if (row.arrival_too_early) throw new BadRequestException('Arrival time is before this appointment could be checked in.');
       if (next.status === 'checked_in' && row.future && !next.acknowledge_future) {
         throw new ConflictException('This appointment is scheduled for a future date. Confirm early check-in to continue.');
       }
