@@ -117,6 +117,8 @@ test('park and undo shortcut letters match macOS Option keys and ordinary keyboa
   assert.equal(matchesLetter({ key: 'Ω', code: 'KeyZ' }, 'z'), true);
   assert.equal(matchesLetter({ key: 'P', code: '' }, 'p'), true);
   assert.equal(matchesLetter({ key: 'z', code: '' }, 'z'), true);
+  assert.equal(matchesLetter({ key: 'y', code: 'KeyZ' }, 'z'), false);
+  assert.equal(matchesLetter({ key: 'z', code: 'KeyY' }, 'z'), true);
   assert.equal(matchesLetter({ key: 'π', code: 'KeyP' }, 'z'), false);
   assert.equal(matchesLetter({ key: '', code: '' }, 'p'), false);
 });

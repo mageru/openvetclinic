@@ -32,7 +32,7 @@ export function isTypingTarget(target: EventTarget | null) {
 }
 
 export function matchesLetter(event: Pick<KeyboardEvent, 'key' | 'code'>, letter: string) {
-  return event.key.toLowerCase() === letter || event.code === 'Key' + letter.toUpperCase();
+  return event.key.toLowerCase() === letter || (!/^[a-z]$/i.test(event.key) && event.code === 'Key' + letter.toUpperCase());
 }
 
 export function localShortcut(key: string, label: string) {
