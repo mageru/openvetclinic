@@ -59,6 +59,9 @@ The [online booking flow](Online-Booking) does not grant staff scheduling permis
 | View the location's credentials, skills, and alerts; open Team & roles | `staff.read` | Admin, Practice Manager |
 | Add, edit, or remove credentials and replace skill tags | `staff.manage` | Admin, Practice Manager |
 | Open the weekly roster, submit your own time-off and swap requests, and view or cancel requests where permitted | `schedules.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| View the location's rotation templates, coverage rules and on-call rota | `schedules.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Manage or apply rotation templates, configure coverage rules, and create, generate or hand off on-call duties | `schedules.manage` (the roster management tabs also require `schedules.read`) | Admin, Practice Manager |
+| View My roster, read your own shift-change notices and acknowledge a duty assigned to you | Signed-in staff, for self; no `schedules.read` required | All staff roles |
 | View all location requests, submit time off for another staff member, or cancel another staff member's pending request | `schedules.read` and `schedules.manage` | Admin, Practice Manager |
 | Approve or deny pending time-off requests and shift swaps | `schedules.manage` (the roster tabs also require `schedules.read`) | Admin, Practice Manager |
 | Clock in/out, record breaks, and view your own time entries | Signed-in staff | All staff roles |

@@ -34,7 +34,9 @@ For inpatient care, open [Inpatient](Inpatient) and choose **Open flowsheet** fo
 
 To try [labs and attachments](Labs-and-Attachments), open the same patient's chart, place a fictional lab order, and enter a result. Assign the order to Alex Rivera to find it in **Lab results** under **My queue**. You can also upload a sample file from the chart or checked-in visit.
 
-To try [Inventory](Inventory), enable **Track inventory** on a demo product in **Price catalog**, then receive a fictional lot before recording the product as completed work. Check **Stock on hand** before and after recording the charge.
+To try [Inventory](Inventory), open a demo product's **Item details** in [Price catalog](Price-Catalog) and enable **Track inventory**, then receive a fictional lot before recording the product as completed work. Check **Stock on hand** before and after recording the charge.
+
+In **Staff roster**, open [My roster](Schedule#view-your-personal-roster) to see your own upcoming shifts and unread schedule changes. As the demo Admin, try a [multi-week rotation](Schedule#apply-a-multi-week-rotation) or [on-call assignment](Schedule#plan-and-hand-off-on-call-duty) for a demo staff member, then view the notice from that staff member's account.
 
 Use separate fictional records to try [duplicate merges, ownership transfers, and bereavement](Clients-and-Pets#merge-duplicate-records). Merges remove the source record, and marking a pet deceased cancels upcoming booked or confirmed appointments. To try a sympathy card without SMTP, choose **Log a card sent outside the app** under **More… → Ownership & bereavement**.
 

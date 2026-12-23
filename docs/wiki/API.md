@@ -152,7 +152,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) and [species and breeds](#species-and-breeds) |
 | Clinic and scheduling | See [Clinic settings](#clinic-settings), [appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
-| Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), and [time clock](#time-clock-and-payroll) |
+| Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), [rotations and coverage](#staff-rotations-and-coverage-rules), [on-call and personal roster](#on-call-rota-and-personal-roster), and [time clock](#time-clock-and-payroll) |
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [one-step visit actions](#one-step-visit-actions), [clinical alerts](#clinical-alerts), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
 | Controlled drugs | See [controlled-drug log](#controlled-drug-log) |
 | Vaccination history | `GET /patients/:patientId/chart` includes `vaccinations` and open `recalls`; `GET /patients/:patientId/chart/timeline` includes vaccine and open recall entries (filter by `kind=vaccine` or `kind=recall`) |
@@ -163,7 +163,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Recall notices | `POST /recalls/process` processes due email/SMS notices and returns counts for `sent`, `failed`, and `suppressed`; `GET /recalls/postcards.csv` downloads a CSV **and marks the rows exported**, once per recall and stage |
 | Inpatient and TV board | See [Inpatient admissions, treatments, and wall view](#inpatient-admissions-treatments-and-wall-view) |
 | Boarding and grooming | See [Boarding and kennel matching](#boarding-and-kennel-matching) and [Grooming](#grooming) |
-| Price catalog | `GET /catalog`, `POST /catalog`, `PUT /catalog/:itemId`, `POST /catalog/:itemId/fees` |
+| Price catalog | See [Price catalog and fees](#price-catalog-and-fees) |
 | Checkout | `GET /appointments/:appointmentId/checkout?include=account`, `POST /appointments/:appointmentId/checkout`; see [Missed charges and checkout](#missed-charges-and-checkout) |
 | Client accounts | `GET /clients/:clientId/account`, `POST /clients/:clientId/deposits`, `PUT /clients/:clientId/tax-exemption` |
 | Invoice ledger | `POST /invoices/:invoiceId/payments`, `POST /invoices/:invoiceId/refunds`, `POST /invoices/:invoiceId/credit-notes`, `POST /invoices/:invoiceId/void` |
@@ -309,7 +309,7 @@ Qualifying staff, series, and client-link cancellations use the same late-cancel
 
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
-| `GET /staff-shifts` | `schedules.read` | Pass `all_staff=true` to include active staff from all roles in the roster's staff list, subject to other filters. The default staff list is limited to veterinarians, technicians, and kennel staff. |
+| `GET /staff-shifts` | `schedules.read` | Returns the roster and daily `coverage`: `doctors`, `technicians`, `kennel`, `skills`, `warnings`, and `rule_alerts` (`{rule_id, rule_name, message}`). Coverage is location-wide even when staff or role filters are applied. Pass `all_staff=true` to include all active roles in the staff list; the default list includes veterinarians, technicians, and kennel staff. |
 | `GET /time-off-requests` | `schedules.read` | Returns `{requests}`: your own, or all at the location with `schedules.manage`. |
 | `POST /time-off-requests` | `schedules.read`; `schedules.manage` to request for another staff member | Send `start_date` and `end_date` (inclusive, at most 366 days), optional clinic-local `start_time` and `end_time` (defaults 08:00–18:00), and optional `reason` and `staff_id` (defaults to you). |
 | `POST /time-off-requests/:requestId/cancel` | `schedules.read` and requester or `schedules.manage` | Cancels a pending request. |
@@ -320,6 +320,35 @@ Qualifying staff, series, and client-link cancellations use the same late-cancel
 | `POST /shift-swaps/:swapId/decide` | `schedules.manage` | Send `decision` (`approved` or `denied`) and optional `review_note`. Approval reassigns the shifts and returns any `flagged_appointments`. |
 
 Time-off and swap decisions apply only to pending requests. Conflicting approvals return 409 without making partial roster changes. Swap approval checks ownership, the originally requested date and hours, approved time off, and working-shift overlap.
+
+## Staff rotations and coverage rules
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /staff-rotations` | `schedules.read` | Returns `{templates}` with slots, including inactive templates. |
+| `POST /staff-rotations` | `schedules.manage` | Creates a template. Send `name`, `cycle_weeks` (1–8), and `slots`; `notes` and `active` are optional. Each slot requires `week_index` (zero-based within the cycle), `weekday` (0=Monday, 6=Sunday), and clinic-local `start_time` and `end_time` on the same day. Optional `kind` is `shift` (default) or `on_call`; optional `notes` overrides the template notes when nonempty. |
+| `PATCH /staff-rotations/:id`, `DELETE /staff-rotations/:id` | `schedules.manage` | Update template fields or delete the template. Sending `slots` replaces the slot list. Existing shifts are not rewritten. |
+| `POST /staff-rotations/:id/apply` | `schedules.manage` | Send `staff_id`, `start_date`, and `weeks` (1–12). Applies the active template in repeating seven-day periods, skipping overlaps with working shifts, on-call blocks, or time off. Returns `{created, skipped, flagged_appointments}`. |
+| `GET /coverage-rules` | `schedules.read` | Returns `{rules}`, including inactive rules. |
+| `POST /coverage-rules` | `schedules.manage` | Send `name` and `weekdays` (0=Monday, 6=Sunday). Optional fields: `min_doctors`, `min_technicians`, `min_kennel` (nonnegative integers), `skill_requirements` (entries of `{skill, min_count}` with a positive minimum), and `active` (defaults to true). |
+| `PATCH /coverage-rules/:id`, `DELETE /coverage-rules/:id` | `schedules.manage` | Update supplied rule fields or delete the rule. |
+
+## On-call rota and personal roster
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /on-call-rota` | `schedules.read` | Returns `{start, end, today, rotations, assignments}`. Assignments include tier, staff and shift IDs, escalation notes, acknowledgement, and any availability warning. |
+| `POST /on-call-rota/rotations` | `schedules.manage` | Send `name`, `tier` (`primary` or `backup`), ordered distinct `staff_ids`, same-day `start_time` and `end_time`, and `rotation_days` (1–14 per member); `notes` and `active` are optional. |
+| `DELETE /on-call-rota/rotations/:id` | `schedules.manage` | Deletes the rotation without deleting duties already generated. |
+| `POST /on-call-rota/rotations/:id/generate` | `schedules.manage` | Send inclusive `start_date` and `end_date` (up to 93 days). Starts with the first rotation member and skips already generated dates and overlaps. Returns `{assignments, created, skipped, flagged_appointments}`. |
+| `POST /on-call-rota/assignments` | `schedules.manage` | Send `staff_id`, `shift_date`, `tier`, same-day `start_time` and `end_time`, and optional `escalation_notes`. Creates a duty and its on-call shift; an overlap returns 409. |
+| `PATCH /on-call-rota/assignments/:id/reassign` | `schedules.manage` | Send a different `staff_id` and optional `escalation_notes` (omit to keep the notes). Transfers the backing shift, clears the acknowledgement, notifies both staff members, and returns the updated assignment and `flagged_appointments`. Conflicts return 409. |
+| `POST /on-call-rota/assignments/:id/acknowledge` | Signed-in assignee; no `schedules.read` required | Acknowledges the duty and returns the assignment. Repeated acknowledgement returns the existing acknowledgement; other staff receive 403. |
+| `GET /my-roster` | Signed-in staff, for self; no `schedules.read` required | Full path: `GET /api/v1/my-roster`. Returns `{start, end, today, shifts, assignments, notifications, unread_count}`. The date range filters shifts and duties, not notifications. |
+| `POST /my-roster/notifications/:id/read` | Signed-in staff, own notice only | Marks one notification read and returns `{id, read_at}`. |
+| `POST /my-roster/notifications/read-all` | Signed-in staff, own notices only | Marks all the caller's notifications read and returns `{unread_count: 0}`. |
+
+The on-call and personal roster reads accept optional `start` and `end` dates (`YYYY-MM-DD`) for an inclusive range of at most 93 days. They default to clinic-local today through 14 days after the start. Notice and acknowledgement writes do not require a request body. See [Staff roster](Schedule#staff-roster) for the workspace flow.
 
 ## Time clock and payroll
 
@@ -613,6 +642,40 @@ Categories are `photo`, `pdf`, `lab_report`, `radiograph`, `consent` and `other`
 
 An omitted date bound is open-ended. Visit dates use clinic time. The API returns an attachment; JSON includes `version`, `generated_at`, `range`, `patient`, and `records`. See [Clinical workflows](Clinical-Workflows#export-a-patient-record) for exclusions.
 
+## Price catalog and fees
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /catalog` | `catalog.read` | Returns catalog items, fees, inventory fields, and bundle components for the active location. |
+| `POST /catalog` | `catalog.manage` | Creates an item and optionally its first fee. Send `code`, `description`, `kind` (`service`, `product`, or `bundle`), `category`, and `unit`. Returns the item `{ "id": "…" }` (201). |
+| `PUT /catalog/:itemId` | `catalog.manage` | Updates item details and active status. Send `description`, `kind`, `category`, `unit`, and `active`; the code does not change. |
+| `POST /catalog/:itemId/fees` | `catalog.manage` | Adds an effective-dated fee to an existing item. Send the fee object described below as the request body. Returns the fee ID (201), or 409 if the level and date already have a fee. |
+
+Item writes also accept `tax_category`, `barcode`, `track_stock`, `purchase_unit`, `units_per_purchase`, `purchase_cost_minor`, `markup_bps`, and `components` (entries of `item_id` and `quantity`). Only products can track stock; components belong to bundles.
+
+On creation (`POST /api/v1/catalog`), omit `initial_fee` to create the item without a fixed fee, or send one fee object in `initial_fee`. The item, bundle components if supplied, and initial fee are saved in one transaction; if the fee is invalid or cannot be saved, the item is not created. The response still returns only the item ID. The [Price catalog UI](Price-Catalog#create-an-item) uses the Standard level for inline pricing, but the API accepts any of its four fee levels.
+
+```json
+{
+  "code": "WELLNESS-EXAM",
+  "description": "Wellness exam",
+  "kind": "service",
+  "category": "Exams",
+  "unit": "visit",
+  "initial_fee": {
+    "level": "standard",
+    "effective_on": "2027-01-01",
+    "unit_price_minor": 6500,
+    "minimum_minor": 0,
+    "dispensing_minor": 0,
+    "discount_bps": 0,
+    "tax_bps": 0
+  }
+}
+```
+
+All fee fields are required when supplying a fee. `level` is `standard`, `after_hours`, `staff`, or `shelter`; `effective_on` is `YYYY-MM-DD`. Money fields are integers from 0 to 10,000,000 in the currency's minor units (for example, cents); discount and tax are integers from 0 to 10,000 basis points (100 basis points = 1%). Send zero for unused adjustments.
+
 ## Inventory, catalog, and stock usage
 
 | Method and path | Permission | Behavior |
@@ -621,8 +684,6 @@ An omitted date bound is open-ended. Visit dates use clinic time. The API return
 | `POST /inventory/movements` | `catalog.manage` | Records a movement using the payload below and returns its `id`. |
 | `GET /inventory/clinical-lots?item_id=…` | `clinical.write` | Lists positive-balance, unexpired lots for that catalog item at the active location. |
 | `GET /inventory/report?from=YYYY-MM-DD&to=YYYY-MM-DD&location_id=…` | `reports.financial` | Returns `location`, `locations`, valuation/turnover/shrinkage `rows`, and `expiring` lots. Location is optional; dates are inclusive and the end date cannot be in the future at the selected location. |
-| `GET /catalog` | `catalog.read` | Returns catalog items, fees, inventory fields, and bundle components. |
-| `POST /catalog`, `PUT /catalog/:itemId` | `catalog.manage` | Accepts `barcode`, `track_stock`, `purchase_unit`, `units_per_purchase`, `purchase_cost_minor`, `markup_bps`, and `components` (entries of `item_id` and `quantity`). Only products can track stock; components belong to bundles. |
 | `GET /appointments/:appointmentId/estimates`, `POST /appointments/:appointmentId/estimates` | `estimate.read` for GET; `estimate.write` for POST | Reads or saves versioned estimates, with component price snapshots for bundles. Estimates alone do not deduct stock. |
 | `GET /appointments/:appointmentId/charges` | Any of `billing.read`, `billing.write`, `charges.write` | Returns `{charges, providers, approved, tax_exempt}` (200). The included charges have `id`, `item_id`, `quantity`, `price` (including frozen bundle components), `estimate_version`, `provider_id`, and `provider_name`. Providers are active location staff (`{id, name}`); `approved` is null without `estimate.read` or a current approved estimate. |
 | `POST /appointments/:appointmentId/charges` | `charges.write`; also `billing.override` for a price override | Send `{item_id, quantity, level, source_action?, provider_id?, override?}`. The override is `{unit_price_minor, reason}` and cannot apply to a bundle with components. Returns the charge without `provider_name` (201). |
