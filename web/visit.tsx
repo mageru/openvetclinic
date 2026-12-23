@@ -3,6 +3,7 @@ import { amount, paymentMethods, variance, type Charge, type Estimate, type Paym
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
+import { ClinicalAttachments } from './attachments.js';
 import { ChargeEditor } from './billing.js';
 import { TaskWorkspace, VisitDocuments } from './clinical-tools.js';
 import { useConfirmPatient } from './patient-context.js';
@@ -10,7 +11,8 @@ import { SoapNote } from './soap-note.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 
-const visitSections = [['notes', 'SOAP note'], ['consent', 'Consent forms'], ['discharge', 'Discharge instructions'], ['tasks', 'Staff tasks']] as const;
+const visitSections = [['notes', 'SOAP note'], ['consent', 'Consent forms'], ['discharge', 'Discharge instructions'],
+  ['tasks', 'Staff tasks'], ['attachments', 'Attachments']] as const;
 type VisitSection = typeof visitSections[number][0];
 
 export function VisitScreen({ id, clinic, user, branding, mode, revision, onChange }: {
@@ -68,6 +70,8 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
         {openedSections.has('tasks') && can(user, 'clinical.tasks') && <div hidden={section !== 'tasks'}>
           <TaskWorkspace appointmentId={appointment.id} today={clinic.today} user={user} onChange={onChange} />
         </div>}
+        {section === 'attachments' && <ClinicalAttachments id={appointment.patient_id} patient={appointment.patient}
+          appointmentId={appointment.id} clinic={clinic} user={user} />}
       </>
         : <Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
           revision={checkoutRevision + focused} onPaid={() => {

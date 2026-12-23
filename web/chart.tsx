@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
 import { kgToLb } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
+import { ClinicalAttachments } from './attachments.js';
 import { ExportRecord } from './clinical-tools.js';
+import { PatientLabs, RecentLabOrders, type LabOrder } from './labs.js';
 import { useConfirmPatient } from './patient-context.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { Prescriptions } from './prescriptions.js';
@@ -10,7 +12,7 @@ import { Alert, Dialog, Icon, PatientBanner, formValues, type WeightReading } fr
 import { VaccinesAndRecalls } from './vaccines.js';
 
 const timelineLabels = {
-  visit: 'Visit', note: 'SOAP note', ...entryKinds, invoice: 'Invoice', recall: 'Preventive care recall',
+  visit: 'Visit', note: 'SOAP note', ...entryKinds, invoice: 'Invoice', recall: 'Preventive care recall', attachment: 'Attachment',
 } as const;
 type TimelineKind = keyof typeof timelineLabels;
 type TimelineEntry = {
@@ -25,10 +27,12 @@ type Chart = {
   weights: WeightReading[];
   vaccinations: Vaccination[];
   recalls: Recall[];
+  recent_labs: LabOrder[];
 };
-type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'weights' | 'reminders' | 'identity';
+type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'labs' | 'attachments' | 'weights' | 'reminders' | 'identity';
 const sections: Record<ChartSection, string> = {
   summary: 'Summary', timeline: 'Timeline', prescriptions: 'Prescriptions', vaccines: 'Vaccines & Recalls',
+  labs: 'Labs', attachments: 'Attachments',
   weights: 'Weight history', reminders: 'Reminders', identity: 'Demographics',
 };
 const categories = [
@@ -117,8 +121,10 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
             <Reminders rows={chart.reminders.slice(0, 3)} instant={instant} />
           </section>
           <section className="panel chart-card">
-            <header><h2>Recent labs</h2><button className="btn compact" onClick={() => drill('lab')}>View lab results</button></header>
-            <ChartItems rows={chart.entries.filter(row => row.kind === 'lab')} empty="No lab results yet." />
+            <header><h2>Recent labs</h2><button className="btn compact" onClick={() => setSection('labs')}>View lab results</button></header>
+            {chart.recent_labs.length > 0 && <RecentLabOrders orders={chart.recent_labs} clinic={clinic} />}
+            {(chart.recent_labs.length === 0 || chart.entries.some(row => row.kind === 'lab')) &&
+              <ChartItems rows={chart.entries.filter(row => row.kind === 'lab')} empty="No lab results yet." />}
           </section>
           <section className="panel chart-card">
             <header><h2>Weight trend</h2><button className="btn compact" onClick={() => setSection('weights')}>View weight history</button></header>
@@ -143,12 +149,17 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
               {row.appointment_id && <a href={`#${row.kind === 'invoice' ? 'checkout' : 'visit'}/${row.appointment_id}`}
                 className="btn compact">{row.kind === 'invoice' ? 'Open invoice' : row.kind === 'note' ? 'Open SOAP note' : 'Open visit'}</a>}
               {row.kind === 'image' && <button className="btn compact" onClick={() => void openImage(row)}>View image</button>}
+              {row.kind === 'attachment' && <button className="btn compact" onClick={() => setSection('attachments')}>View attachments</button>}
               {canWrite && !row.resolved_at && safetyKinds.some(kind => kind === row.kind) &&
                 <button className="btn compact" onClick={() => { setResolve(row); setActionError(''); }}>Mark resolved</button>}
             </div>
           </li>)} </ol> : <p className="muted">No timeline entries for this filter.</p> : !timelineError && <p role="status">Loading timeline…</p>}
       </section>}
       {section === 'weights' && <section className="panel chart-card"><h2>Weight history</h2><WeightHistory weights={chart.weights} detail /></section>}
+      {section === 'labs' && <PatientLabs id={id} patient={chart.patient.name} clinic={clinic} user={user}
+        onChange={() => setRevision(value => value + 1)} />}
+      {section === 'attachments' && <ClinicalAttachments id={id} patient={chart.patient.name} clinic={clinic} user={user}
+        onChange={() => setRevision(value => value + 1)} />}
       {section === 'prescriptions' && <Prescriptions key={id} id={id} patient={chart.patient.name} species={chart.patient.species}
         latestWeight={chart.weights[0]?.weight_kg} user={user} clinic={clinic} onChange={() => setRevision(value => value + 1)} />}
       {section === 'vaccines' && <VaccinesAndRecalls id={id} user={user} today={clinic.today} vaccinations={chart.vaccinations}

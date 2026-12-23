@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **14 Done**, **48 Partial**, **69 Missing**, **34 In open PR**.
+**Summary:** 165 requirements — **24 Done**, **44 Partial**, **55 Missing**, **42 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -85,7 +85,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-3 | Full vitals capture | In open PR | `server/visits.ts`, `web/visit.tsx`: all eight vitals in versioned drafts and signed notes; `test/workflow.test.mjs`. |
 | MR-4 | Diagnoses and coded problem list | In open PR | `server/chart.ts`, `web/chart.tsx`: coded active problems and visit-linked diagnoses; staff enter the VeNom code from their reference list (no local terminology catalog); `test/workflow.test.mjs`. |
 | MR-5 | Signed locked notes and addenda | In open PR | `database/019_soap_legal_notes.sql`, `server/visits.ts`, `web/soap-note.tsx`: shows the signer/time and allows append-only signed corrections with their own author/time and audit event; `test/workflow.test.mjs`. |
-| MR-6 | Clinical attachments and tablet camera capture | Missing | No attachment model or file routes in `server/visits.ts`; branding upload is unrelated. |
+| MR-6 | Clinical attachments and tablet camera capture | In open PR | `server/attachments.ts`, `web/attachments.tsx`, `web/visit.tsx`, `web/chart.tsx`, `test/labs-attachments.test.mjs`: chart/visit file upload, tablet camera input, preview, download, and audited access. Radiographs can be attached as images or PDFs; DICOM/PACS integration remains separate (LB-3). |
 | MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: ranges, revisions, expiry, signature and charge conversion; no remote decision flow, clinical orders or multi-item bundle expansion. |
 | MR-8 | Consent form templates and e-signatures | In open PR | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: editable anesthesia, surgery and euthanasia templates; witnessed in-clinic e-signature on an exact form snapshot; immutable signed PDF archive. |
 | MR-9 | Species-specific dental chart | Missing | `web/visit.tsx` has no tooth chart. |
@@ -167,8 +167,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| LB-1 | Lab orders, returned results and trends | Missing | No lab model, routes or analyzer adapters in `server/`. |
-| LB-2 | Doctor results queue and client communication | Missing | No pending lab results workflow in `web/app.tsx`. |
+| LB-1 | Lab orders, returned results and trends | In open PR | `database/028_labs_and_attachments.sql`, `server/labs.ts`, `web/labs.tsx`, `test/labs-attachments.test.mjs`: orders for in-house and reference destinations, manual result entry, abnormal flags, and chart trends. Automated order transmission and result import from lab devices/vendors are not wired. |
+| LB-2 | Doctor results queue and client communication | In open PR | `server/labs.ts`, `web/labs.tsx`, `server/chart.ts`, `test/labs-attachments.test.mjs`: doctor-scoped review queue, DVM/admin sign-off, and attributed client follow-up log in the chart timeline. |
 | LB-3 | DICOM worklist and PACS integration | Missing | No imaging module or viewer in `server/` or `web/`. |
 | LB-4 | Printer, scanner, terminal and scale integration | Missing | `web/visit.tsx` displays receipts, manually records external card payments and takes typed weights; no device integration. |
 
@@ -231,7 +231,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | UX-14 | Patient summary with one-click drill-down | In open PR | `web/chart.tsx`: summary opens by default with active lists, last visit, due reminders, recent labs and weight trend; one-click details; `test/workflow.test.mjs` covers the summary payload. |
-| UX-15 | Lab reference ranges, flags and trends | Missing | No lab results UI in `web/`. |
+| UX-15 | Lab reference ranges, flags and trends | In open PR | `shared/labs.ts`, `web/labs.tsx`, `test/labs-attachments.test.mjs`: reported reference ranges, abnormal icons with text, and numeric trend charts for repeated compatible-unit results. |
 | UX-16 | Consistent unambiguous dates and relative times | Partial | `web/api.ts` formats clinic times and `web/schedule.tsx` shows elapsed status; other screens use separate formats. |
 | UX-17 | Consistent accessible statuses and non-color cues | Partial | `web/ui.tsx`, `web/style.css` pair badges and labels; no app-wide semantic/contrast audit shown. |
 
