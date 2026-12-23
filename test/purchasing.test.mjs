@@ -117,7 +117,9 @@ test('vendor catalogs, location reorder suggestions and purchase order receiving
   assert.equal((await request(orderPath + '/order', 201, 'POST')).status, 'ordered');
   await request(orderPath, 409, 'PATCH', { notes: 'No longer a draft' });
   await request('catalog/' + item, 409, 'PUT', { ...product, active: true, track_stock: false });
-  await request('catalog/' + item, 200, 'PUT', { ...product, active: true, units_per_purchase: 12 });
+  await request('catalog/' + item, 200, 'PUT', { ...product, active: true, purchase_unit: 'case', units_per_purchase: 12 });
+  const [outstanding] = await request(purchase + '?location_id=' + annex);
+  assert.deepEqual([outstanding.lines[0].purchase_unit, outstanding.lines[0].units_per_purchase], ['box', 10]);
   assert.deepEqual(await levels(annex), [0, 20, true, 2]);
   await receive([first], 403, vet);
   await receive([], 400);
@@ -129,6 +131,7 @@ test('vendor catalogs, location reorder suggestions and purchase order receiving
   const partial = await receive([first]);
   assert.equal(partial.status, 'partially_received');
   assert.equal(partial.lines[0].received_quantity, 1);
+  assert.deepEqual([partial.lines[0].purchase_unit, partial.lines[0].units_per_purchase], ['box', 10]);
   assert.deepEqual(await levels(annex), [10, 10, true, 2]);
   await receive([{ ...first, expires_on: today }], 409);
   const full = await receive([{ ...first, lot_number: 'SECOND', expires_on: today }]);
@@ -144,6 +147,7 @@ test('vendor catalogs, location reorder suggestions and purchase order receiving
 
   const cancelled = await request(purchase, 201, 'POST', { ...orderInput, location_id: main });
   assert.notEqual(cancelled.order_number, draft.order_number);
+  assert.deepEqual([cancelled.lines[0].purchase_unit, cancelled.lines[0].units_per_purchase], ['case', 12]);
   const cancelPath = purchase + '/' + cancelled.id;
   await request(cancelPath + '/order', 201, 'POST');
   assert.equal((await getReorder()).on_order, 24);

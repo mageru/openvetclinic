@@ -52,8 +52,7 @@ async function activeProduct(db: PoolClient, itemId: string) {
 async function orders(db: PoolClient, locationId: string | null, orderId: string | null = null) {
   return (await db.query(`
     SELECT o.*,o.expected_on::text AS expected_on,v.name AS vendor_name,COALESCE((
-      SELECT jsonb_agg(to_jsonb(l) || jsonb_build_object('code',i.code,'description',i.description,
-        'purchase_unit',COALESCE(i.purchase_unit,i.unit),'unit',i.unit) ORDER BY i.code,l.id)
+      SELECT jsonb_agg(to_jsonb(l) || jsonb_build_object('code',i.code,'description',i.description,'unit',i.unit) ORDER BY i.code,l.id)
       FROM inventory.purchase_order_line l JOIN billing.catalog_item i
         ON (i.tenant_id,i.location_id,i.id)=(l.tenant_id,l.catalog_location_id,l.item_id)
       WHERE (l.tenant_id,l.purchase_order_id)=(o.tenant_id,o.id)
@@ -78,8 +77,8 @@ async function saveLines(db: PoolClient, orderId: string, input: z.infer<typeof 
   for (const line of input.lines) {
     const product = await activeProduct(db, line.item_id);
     await db.query(`INSERT INTO inventory.purchase_order_line
-      (tenant_id,catalog_location_id,purchase_order_id,item_id,vendor_sku,ordered_quantity,unit_cost_minor,units_per_purchase)
-      SELECT $1,$2,$3,i.id,COALESCE($5,v.vendor_sku),$6,COALESCE($7,v.unit_cost_minor,i.purchase_cost_minor),$8
+      (tenant_id,catalog_location_id,purchase_order_id,item_id,vendor_sku,ordered_quantity,unit_cost_minor,purchase_unit,units_per_purchase)
+      SELECT $1,$2,$3,i.id,COALESCE($5,v.vendor_sku),$6,COALESCE($7,v.unit_cost_minor,i.purchase_cost_minor),i.purchase_unit,$8
       FROM billing.catalog_item i LEFT JOIN inventory.vendor_item v
         ON (v.tenant_id,v.catalog_location_id,v.item_id,v.vendor_id)=(i.tenant_id,i.location_id,i.id,$9)
       WHERE (i.tenant_id,i.location_id,i.id)=($1,$2,$4)`,

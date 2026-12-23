@@ -83,6 +83,7 @@ CREATE TABLE inventory.purchase_order_line (
   ordered_quantity integer NOT NULL CHECK (ordered_quantity BETWEEN 1 AND 10000),
   received_quantity integer NOT NULL DEFAULT 0 CHECK (received_quantity BETWEEN 0 AND ordered_quantity),
   unit_cost_minor integer NOT NULL CHECK (unit_cost_minor >= 0),
+  purchase_unit text,
   units_per_purchase integer NOT NULL CHECK (units_per_purchase BETWEEN 1 AND 10000),
   PRIMARY KEY (tenant_id, id),
   FOREIGN KEY (tenant_id, catalog_location_id, purchase_order_id) REFERENCES inventory.purchase_order (tenant_id, catalog_location_id, id),

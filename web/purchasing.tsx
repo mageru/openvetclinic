@@ -11,7 +11,7 @@ type Reorder = { item_id: string; code: string; description: string; unit: strin
   on_hand: number; on_order: number; reorder_point: number | null; par_level: number | null; preferred_vendor_id: string | null;
   vendor_sku: string | null; effective_vendor_sku: string | null; unit_cost_minor: number; low_stock: boolean;
   suggested_order_quantity: number };
-type OrderLine = { id: string; item_id: string; code: string; description: string; purchase_unit: string; unit: string;
+type OrderLine = { id: string; item_id: string; code: string; description: string; purchase_unit: string | null; unit: string;
   vendor_sku: string | null; ordered_quantity: number; received_quantity: number; unit_cost_minor: number; units_per_purchase: number };
 type Order = { id: string; order_number: string; vendor_id: string; vendor_name: string; expected_on: string | null;
   notes: string | null; cancel_reason: string | null; status: keyof typeof statuses; lines: OrderLine[] };
@@ -200,7 +200,7 @@ function ReceiveEditor({ order, today, busy, onSave }: { order: Order; today: st
         <label>Expiry date<input name={'expiry' + key} type="date" min={today} /></label>
         <label>Received purchase quantity<input name={'quantity' + key} type="number" min="1"
           max={line ? line.ordered_quantity - line.received_quantity : 0} required />
-          {line && <small>{line.ordered_quantity - line.received_quantity} outstanding · 1 {line.purchase_unit} = {line.units_per_purchase} {line.unit}</small>}</label>
+          {line && <small>{line.ordered_quantity - line.received_quantity} outstanding · 1 {line.purchase_unit ?? line.unit} = {line.units_per_purchase} {line.unit}</small>}</label>
         {parts.length > 1 && <button className="btn" type="button" disabled={busy}
           onClick={() => setParts(keys => keys.filter(part => part !== key))}>Remove lot {index + 1}</button>}
       </div></fieldset>;
@@ -341,7 +341,7 @@ export function PurchasingPanel({ tab, location, products, refreshStock, onShowO
         <div className="table-scroll"><table>
           <thead><tr><th>Product</th><th>Vendor SKU</th><th>Ordered</th><th>Received</th><th>Purchase cost</th></tr></thead>
           <tbody>{order.lines.map(line => <tr key={line.id}><td>{line.code} · {line.description}</td><td>{line.vendor_sku ?? '—'}</td>
-            <td>{line.ordered_quantity} × {line.purchase_unit}</td><td>{line.received_quantity} × {line.purchase_unit}</td>
+            <td>{line.ordered_quantity} × {line.purchase_unit ?? line.unit}</td><td>{line.received_quantity} × {line.purchase_unit ?? line.unit}</td>
             <td>{money(line.unit_cost_minor, currency)}</td></tr>)}</tbody>
         </table></div>
         {editor === 'cancel' && <form className="detail-form" onSubmit={e => {
