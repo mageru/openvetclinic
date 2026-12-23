@@ -161,15 +161,18 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
     const { rows: intakeForms } = await db.query(`INSERT INTO clinical.intake_form_requests
       (tenant_id,location_id,appointment_id,patient_id,client_id,form_type,title,status,expires_at,sent_channel,
         sent_to,created_by,submitted_at,submitted_by_name,responses,summary)
-      SELECT a.tenant_id,a.location_id,a.id,a.patient_id,a.client_id,f.form_type,'Intake test','submitted',now(),
+      SELECT a.tenant_id,a.location_id,a.id,a.patient_id,a.client_id,f.form_type,f.title,'submitted',now(),
         'email',c.email,a.provider_id,now(),c.name,f.responses,f.summary
       FROM scheduling.appointment a JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
       CROSS JOIN (VALUES
-        ('new_client','{"phone":"555-0199","email":"intake@example.test","address":"Private address",
-          "emergency_contact":"Another Person","visit_reason":"Callback: 555-0199"}'::jsonb,
-          E'Phone: 555-0199\\nEmail: intake@example.test\\nAddress: Private address'),
-        ('history_questionnaire','{"concerns":"Reduced appetite"}'::jsonb,'Concerns: Reduced appetite')
-      ) f(form_type,responses,summary) WHERE a.id=$1 RETURNING id,form_type`, [visit.appointment_id]);
+        ('new_client','Clinical intake','{"submitted_by_name":"Olivia Bennett","phone":"555-0199",
+          "email":"intake@example.test","address":"Private address","emergency_contact":"Another Person",
+          "visit_reason":"Limping since yesterday"}'::jsonb,
+          E'Phone number: 555-0199\\nEmail address: intake@example.test\\nMailing address: Private address\\nEmergency contact and phone: Another Person\\nReason for this visit: Limping since yesterday'),
+        ('new_client','Contact-only intake','{"phone":"555-0199","visit_reason":""}'::jsonb,'Phone number: 555-0199'),
+        ('history_questionnaire','Medical history','{"concerns":"Reduced appetite","medications":"Prescribed antiemetic"}'::jsonb,
+          E'Concerns: Reduced appetite\\nCurrent medications or supplements: Prescribed antiemetic')
+      ) f(form_type,title,responses,summary) WHERE a.id=$1 RETURNING id,title`, [visit.appointment_id]);
 
     await t.test('subject export is audited, non-cacheable and excludes other clients and portal credentials', async () => {
       const { rows: [addendum] } = await db.query(`INSERT INTO clinical.note_addendum
@@ -243,12 +246,16 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       assert.equal((await db.query('SELECT id FROM portal.magic_link WHERE client_id=$1', [client.id])).rowCount, 0);
       const intakeAfter = (await db.query(`SELECT id,status,sent_to,submitted_by_name,responses,summary
         FROM clinical.intake_form_requests WHERE client_id=$1`, [client.id])).rows;
-      const savedIntake = form => intakeAfter.find(row => row.id === intakeForms.find(r => r.form_type === form).id);
-      const contactForm = savedIntake('new_client');
-      assert.equal(contactForm.status, 'submitted');
-      for (const field of ['sent_to', 'submitted_by_name', 'responses', 'summary']) assert.equal(contactForm[field], null);
-      assert.deepEqual(savedIntake('history_questionnaire').responses, { concerns: 'Reduced appetite' });
-      assert.equal(savedIntake('history_questionnaire').summary, 'Concerns: Reduced appetite');
+      const savedIntake = title => intakeAfter.find(row => row.id === intakeForms.find(r => r.title === title).id);
+      const clinicalForm = savedIntake('Clinical intake');
+      assert.equal(clinicalForm.status, 'submitted');
+      for (const field of ['sent_to', 'submitted_by_name']) assert.equal(clinicalForm[field], null);
+      assert.deepEqual(clinicalForm.responses, { visit_reason: 'Limping since yesterday' });
+      assert.equal(clinicalForm.summary, 'Reason for this visit: Limping since yesterday');
+      assert.deepEqual(savedIntake('Contact-only intake').responses, { visit_reason: '' });
+      assert.equal(savedIntake('Contact-only intake').summary, null);
+      assert.deepEqual(savedIntake('Medical history').responses, { concerns: 'Reduced appetite', medications: 'Prescribed antiemetic' });
+      assert.equal(savedIntake('Medical history').summary, 'Concerns: Reduced appetite\nCurrent medications or supplements: Prescribed antiemetic');
       await call(portalCookie, 'portal/summary', 401);
       assert.equal((await db.query('SELECT subjective FROM clinical.note WHERE visit_id=$1', [visit.id])).rows[0].subjective, 'Clinical follow-up');
       assert.equal((await db.query('SELECT client_address FROM clinical.controlled_entry WHERE patient_id=$1',
