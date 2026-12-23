@@ -95,6 +95,16 @@ test('checkout tenders and estimate lines stay scoped to the account and appoint
   assert.equal(writeDraft(estimateKey, estimate), false);
 });
 
+test('an estimate revision link takes precedence over a local draft until editing is requested', async t => {
+  const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false } });
+  t.after(() => vite.close());
+  const { estimateDraftState } = await vite.ssrLoadModule('/web/billing.tsx');
+  assert.equal(estimateDraftState(2, 1, false), 'linked');
+  assert.equal(estimateDraftState(2, 1, true), 'edit');
+  assert.equal(estimateDraftState(2, undefined, false), 'edit');
+  assert.equal(estimateDraftState(undefined, 1, false), 'none');
+});
+
 test('park and undo shortcut letters match macOS Option keys and ordinary keyboard input', async t => {
   const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false } });
   t.after(() => vite.close());

@@ -398,6 +398,11 @@ function UpdateCatalogPrice({ item, items, level, clinic, busy, onSchedule }: {
 const emptyLine = (key: number) => ({ key, item_id: '', low_quantity: 1, high_quantity: 1, optional: false });
 type EstimateDraft = { version: number; lines: ReturnType<typeof emptyLine>[]; level: FeeLevel; expiry: string };
 
+export function estimateDraftState(draftVersion: number | undefined, linkedVersion: number | undefined, openedDraft: boolean) {
+  if (draftVersion === undefined) return 'none';
+  return linkedVersion !== undefined && !openedDraft ? 'linked' : 'edit';
+}
+
 export function EstimateScreen({ id, clinic, user, initialVersion }: { id: string; clinic: Clinic; user: AuthUser; initialVersion?: number }) {
   const path = 'appointments/' + id;
   const [appointment, setAppointment] = useState<Appointment>();
@@ -406,6 +411,7 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
   const [selected, setSelected] = useState(initialVersion);
   const draftKey = estimateDraftKey(user.id, id);
   const [draft, setDraft] = useState(() => readDraft<EstimateDraft>(draftKey));
+  const [openedDraft, setOpenedDraft] = useState(false);
   const [storageError, setStorageError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -413,7 +419,8 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
   const show = history.find(row => row.version === selected) ?? latest;
   const closed = !appointment || ['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
   const ready = !closed && can(user, 'estimate.write');
-  const editable = draft && ready;
+  const draftState = estimateDraftState(draft?.version, initialVersion, openedDraft);
+  const editable = ready && draftState === 'edit';
   const { lines, level, expiry } = draft ?? { lines: [], level: 'standard' as const, expiry: clinic.today };
   useNavigationWarning(storageError && !!draft, 'Your estimate draft could not be kept in this tab. Leave and lose it?');
   const preview = lines.flatMap(line => {
@@ -434,6 +441,8 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
     setStorageError(!saved);
   }
   function edit() {
+    setOpenedDraft(true);
+    if (draft) return;
     updateDraft({
       version: latest?.version ?? 0,
       lines: latest?.lines.map(({ item_id, low_quantity, high_quantity, optional }, i) =>
@@ -461,7 +470,8 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
     <a className="back-link" href="#board">← Back to status board</a>
     <header className="page-head"><div><div className="eyebrow">BILLING</div><h1>Treatment estimate</h1>
       <p>Build an itemized range and record the client’s decision on that exact version.</p></div>
-      {ready && !editable && <button className="btn primary" onClick={edit}>{latest ? 'Create revision' : 'Build estimate'}</button>}</header>
+      {ready && !editable && <button className="btn primary" onClick={edit}>
+        {draftState === 'linked' ? 'Resume estimate draft' : latest ? 'Create revision' : 'Build estimate'}</button>}</header>
     <Alert error={error} />
     <Alert error={storageError ? 'This browser could not update the estimate draft in this tab.' : ''} />
     {appointment && <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species}
