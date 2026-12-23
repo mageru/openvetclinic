@@ -10,14 +10,14 @@ import { queueReminders } from './reminders.js';
 import { found } from './validation.js';
 
 const clientLinks = [
-  'registry.patient', 'boarding.reservation', 'inpatient.admission',
+  'registry.patient', 'boarding.reservation', 'inpatient.admission', 'grooming.appointment',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
   'billing.wellness_enrollment',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
   'clinical.patient_communications', 'clinical.intake_form_requests',
 ];
 const patientLinks = [
-  'scheduling.appointment', 'boarding.reservation', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
+  'scheduling.appointment', 'boarding.reservation', 'grooming.appointment', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
   'inpatient.admission', 'clinical.lab_order', 'clinical.lab_result', 'clinical.attachment',
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
   'registry.ownership_event', 'registry.sympathy_card',
@@ -70,6 +70,11 @@ async function suppressAppointmentJobs(db: PoolClient, field: 'patient_id' | 'cl
 }
 
 export async function applyBereavement(db: PoolClient, actor: string, patientId: string) {
+  const { rows: grooming } = await db.query(`UPDATE grooming.appointment SET status='cancelled',cancel_reason=$3,version=version+1
+    WHERE tenant_id=$1 AND patient_id=$2 AND status='scheduled' AND starts_at>now() RETURNING id`, [tenant, patientId, deceasedReason]);
+  for (const row of grooming) await audit(db, actor, 'grooming.cancelled', row.id, {
+    subjectType: 'grooming_appointment', reason: deceasedReason,
+  });
   const { rows: cancelled } = await db.query<{ id: string; location_id: string; version: number }>(`
     UPDATE scheduling.appointment SET status='cancelled',status_at=now(),version=version+1,message_revision=message_revision+1
     WHERE tenant_id=$1 AND patient_id=$2 AND starts_at>now() AND status IN ('booked','confirmed')
@@ -143,6 +148,7 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await suppressAppointmentJobs(db, 'client_id', sourceId, 'Client record merged');
       await db.query('UPDATE scheduling.appointment SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
       await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
+      await db.query('UPDATE grooming.appointment SET version=version+1 WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
       const { rows: patients } = await db.query<{ id: string }>(
         'SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR UPDATE', ids.slice(0, 2));
       for (const patient of patients) await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.owner_merged');
@@ -168,6 +174,7 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await db.query('SET CONSTRAINTS ALL DEFERRED');
       await db.query('UPDATE scheduling.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
+      await db.query('UPDATE grooming.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       for (const table of patientLinks) {
         await db.query(`UPDATE ${table} SET patient_id=$3 WHERE (tenant_id,patient_id)=($1,$2)`, ids);
       }
@@ -223,6 +230,8 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
     }
     await db.query(`UPDATE boarding.reservation SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
       AND status='reserved' AND check_in_date>=CURRENT_DATE`, [tenant, patient.id, target.id]);
+    await db.query(`UPDATE grooming.appointment SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
+      AND status='scheduled' AND starts_at>now()`, [tenant, patient.id, target.id]);
     await suppressAppointmentJobs(db, 'patient_id', patient.id, 'Patient transferred to a different owner');
     for (const booking of bookings) await queueReminders(db, booking.id, booking.location_id);
     await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.transferred');
