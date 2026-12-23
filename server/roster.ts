@@ -2,8 +2,10 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import { evaluateCoverage, loadCoverageRules } from './coverage-rules.js';
 import { audit, pool, scope, transaction } from './db.js';
 import { findStaffShiftConflict, publishBoardChange } from './scheduling.js';
+import { notifyShift } from './shift-notifications.js';
 import { date, found, id, parse, text } from './validation.js';
 
 const shiftKind = z.enum(['shift', 'break', 'time_off', 'on_call']);
@@ -36,17 +38,25 @@ const templateSchema = z.object({
   notes: text(300).default(''),
 }).refine(v => v.end_time > v.start_time, { message: 'End time must be after start time.' });
 
-function shiftConflict(error: unknown): never {
+export function shiftConflict(error: unknown): never {
   if ((error as { code?: string }).code === '23P01') {
     throw new ConflictException('This staff member already has an overlapping shift or block during that time.');
   }
   throw error;
 }
 
-function addDays(isoDate: string, days: number): string {
+export function addDays(isoDate: string, days: number): string {
   const d = new Date(isoDate + 'T00:00:00Z');
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+export async function clinicToday() {
+  const { rows: [loc] } = await pool.query<{ today: string }>(
+    'SELECT (now() AT TIME ZONE time_zone)::date::text AS today FROM identity.location WHERE tenant_id=$1 AND id=$2',
+    scope,
+  );
+  return found(loc, 'Clinic location').today;
 }
 
 function dateRange(start: string, end: string): string[] {
@@ -132,18 +142,14 @@ export class RosterController {
     const role = parse(roleQuery, rawRole);
     const allStaff = parse(z.enum(['true', 'false']).optional(), rawAllStaff) === 'true';
 
-    const { rows: [loc] } = await pool.query<{ today: string }>(
-      'SELECT (now() AT TIME ZONE time_zone)::date::text AS today FROM identity.location WHERE tenant_id=$1 AND id=$2',
-      scope,
-    );
-    const today = found(loc, 'Clinic location').today;
+    const today = await clinicToday();
     const start = startInput ?? today;
     const end = endInput ?? addDays(start, 6);
     if (end < start) throw new BadRequestException('End date must be on or after start date.');
     const days = dateRange(start, end);
     if (days.length > 31) throw new BadRequestException('Roster range cannot exceed 31 days.');
 
-    const [{ rows: staff }, { rows: allShifts }] = await Promise.all([
+    const [{ rows: staff }, { rows: allShifts }, { rows: rules }, { rows: staffSkills }] = await Promise.all([
       pool.query<{ id: string; name: string; role: string }>(
         `SELECT id, name, role FROM identity.staff
          WHERE tenant_id=$1 AND location_id=$2 AND active=true
@@ -163,12 +169,13 @@ export class RosterController {
         end_time: string;
         kind: string;
         notes: string;
+        staff_active: boolean;
       }>(
         `SELECT sh.id, sh.staff_id, s.name AS staff_name, s.role AS staff_role,
            sh.shift_date::text AS shift_date,
            to_char(sh.start_time, 'HH24:MI') AS start_time,
            to_char(sh.end_time, 'HH24:MI') AS end_time,
-           sh.kind, sh.notes
+           sh.kind, sh.notes, s.active AS staff_active
          FROM scheduling.staff_shift sh
          JOIN identity.staff s ON (s.tenant_id, s.location_id, s.id) = (sh.tenant_id, sh.location_id, sh.staff_id)
          WHERE sh.tenant_id=$1 AND sh.location_id=$2
@@ -176,23 +183,34 @@ export class RosterController {
          ORDER BY sh.shift_date, sh.start_time, s.name`,
         [...scope, start, end],
       ),
+      loadCoverageRules(true),
+      pool.query<{ staff_id: string; skill: string }>(
+        `SELECT sk.staff_id, sk.skill FROM identity.staff_skill sk
+         WHERE (sk.tenant_id,sk.location_id)=($1,$2) AND EXISTS (
+           SELECT 1 FROM scheduling.staff_shift sh
+           WHERE (sh.tenant_id,sh.location_id,sh.staff_id)=(sk.tenant_id,sk.location_id,sk.staff_id)
+             AND sh.shift_date BETWEEN $3::date AND $4::date AND sh.kind IN ('shift','on_call')
+         )`, [...scope, start, end]),
     ]);
 
     const coverage = days.map(day => {
-      const activeForDay = allShifts.filter(s => s.shift_date === day && (s.kind === 'shift' || s.kind === 'on_call'));
+      const activeForDay = allShifts.filter(s => s.staff_active && s.shift_date === day && (s.kind === 'shift' || s.kind === 'on_call'));
       const doctors = new Set(activeForDay.filter(s => s.staff_role === 'veterinarian').map(s => s.staff_id)).size;
       const technicians = new Set(activeForDay.filter(s => s.staff_role === 'technician').map(s => s.staff_id)).size;
       const kennel = new Set(activeForDay.filter(s => s.staff_role === 'kennel').map(s => s.staff_id)).size;
-      const warnings: string[] = [];
-      if (doctors === 0) warnings.push('No veterinarian scheduled');
-      if (technicians === 0) warnings.push('No technician scheduled');
-      return { date: day, doctors, technicians, kennel, warnings };
+      const staffIds = new Set(activeForDay.map(s => s.staff_id));
+      const skills = new Map<string, number>();
+      for (const { staff_id, skill } of staffSkills) {
+        if (staffIds.has(staff_id)) skills.set(skill, (skills.get(skill) ?? 0) + 1);
+      }
+      return { date: day, doctors, technicians, kennel, skills: Object.fromEntries(skills),
+        ...evaluateCoverage(day, rules, { doctors, technicians, kennel, skills }) };
     });
 
     const shifts = allShifts.filter(s =>
       (!staffId || s.staff_id === staffId) &&
       (!role || s.staff_role === role),
-    );
+    ).map(({ staff_active, ...shift }) => shift);
 
     return { start, end, today, staff, shifts, coverage };
   }
@@ -217,6 +235,8 @@ export class RosterController {
           to_char(end_time, 'HH24:MI') AS end_time, kind, notes`,
         [...scope, staff.id, input.shift_date, input.start_time, input.end_time, input.kind, input.notes]);
       await audit(db, user.id, 'staff_shift.created', shift.id);
+      await notifyShift(db, user.id, staff.id, shift.id, input.shift_date, 'shift_created', 'Roster entry added',
+        `${input.kind.replaceAll('_', ' ')} on ${input.shift_date}, ${input.start_time}–${input.end_time}.`);
       const flagged_appointments = await flagAffectedAppointments(db, staff.id, staff.name, input.shift_date, user.id);
       return { ...shift, staff_name: staff.name, staff_role: staff.role, flagged_appointments };
     }).catch(shiftConflict);
@@ -236,6 +256,11 @@ export class RosterController {
         [...scope, shiftId],
       );
       const current = found(existing, 'Shift');
+      const { rows: [assignment] } = await db.query(`SELECT 1 FROM scheduling.on_call_assignment
+        WHERE (tenant_id,location_id,shift_id)=($1,$2,$3)`, [...scope, shiftId]);
+      if (assignment && input.kind !== 'on_call') {
+        throw new ConflictException('A dedicated on-call assignment must remain an on-call shift.');
+      }
       const { rows: [updated] } = await db.query(`
         UPDATE scheduling.staff_shift
         SET shift_date=$4::date, start_time=$5::time, end_time=$6::time, kind=$7, notes=$8
@@ -245,6 +270,12 @@ export class RosterController {
           to_char(end_time, 'HH24:MI') AS end_time, kind, notes`,
         [...scope, shiftId, input.shift_date, input.start_time, input.end_time, input.kind, input.notes]);
       await audit(db, user.id, 'staff_shift.updated', shiftId);
+      if (assignment) {
+        await db.query(`UPDATE scheduling.on_call_assignment SET acknowledged_at=NULL, acknowledged_by=NULL
+          WHERE (tenant_id,location_id,shift_id)=($1,$2,$3)`, [...scope, shiftId]);
+      }
+      await notifyShift(db, user.id, current.staff_id, shiftId, input.shift_date, 'shift_updated', 'Roster entry changed',
+        `Entry for ${current.shift_date} is now ${input.kind.replaceAll('_', ' ')} on ${input.shift_date}, ${input.start_time}–${input.end_time}.`);
       const wasWorkingShift = current.kind === 'shift' || current.kind === 'on_call';
       const movedOrNonWorking = input.shift_date !== current.shift_date || (input.kind !== 'shift' && input.kind !== 'on_call');
       const datesToCheck = new Set([current.shift_date, input.shift_date]);
@@ -280,6 +311,8 @@ export class RosterController {
       const current = found(existing, 'Shift');
       await db.query('DELETE FROM scheduling.staff_shift WHERE tenant_id=$1 AND location_id=$2 AND id=$3', [...scope, shiftId]);
       await audit(db, user.id, 'staff_shift.deleted', shiftId);
+      await notifyShift(db, user.id, current.staff_id, null, current.shift_date, 'shift_deleted', 'Roster entry removed',
+        `${current.kind.replaceAll('_', ' ')} on ${current.shift_date} was removed.`);
       const fallback = (current.kind === 'shift' || current.kind === 'on_call')
         ? `${current.name}'s shift on ${current.shift_date} was removed; verify coverage.`
         : undefined;
@@ -319,6 +352,8 @@ export class RosterController {
         if (inserted) {
           created++;
           await audit(db, user.id, 'staff_shift.created', inserted.id);
+          await notifyShift(db, user.id, staff.id, inserted.id, shiftDate, 'shift_created', 'Roster entry added',
+            `Shift on ${shiftDate}, ${input.start_time}–${input.end_time}, was added from a weekly template.`);
           flagged_appointments.push(...await flagAffectedAppointments(db, staff.id, staff.name, shiftDate, user.id));
         } else {
           skipped++;
