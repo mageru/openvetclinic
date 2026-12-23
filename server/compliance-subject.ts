@@ -38,6 +38,10 @@ export async function buildSubjectExport(db: PoolClient, clientId: string) {
       FROM clinical.visit v JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
       LEFT JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(v.tenant_id,v.location_id,v.id)
       WHERE (a.tenant_id,a.location_id,a.client_id)=($1,$2,$3) ORDER BY v.opened_at,v.id`,
+    note_addenda: `SELECT n.id,n.visit_id,n.author_name,n.body,n.signed_at
+      FROM clinical.note_addendum n JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(n.tenant_id,n.location_id,n.visit_id)
+      JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+      WHERE (a.tenant_id,a.location_id,a.client_id)=($1,$2,$3) ORDER BY n.signed_at,n.id`,
     prescriptions: `SELECT r.id,r.patient_id,r.drug,r.ingredients,r.strength,r.strength_unit,r.dose,r.dose_unit,
       r.route,r.frequency,r.duration_days,r.quantity,r.quantity_unit,r.refills,r.created_at
       FROM clinical.prescription r JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.patient_id)
@@ -60,6 +64,8 @@ export async function buildSubjectExport(db: PoolClient, clientId: string) {
     payments: `SELECT p.id,p.invoice_id,p.amount_minor,p.method,p.payer_name,p.recorded_at FROM billing.payment p
       JOIN billing.invoice_account i ON (i.tenant_id,i.location_id,i.id)=(p.tenant_id,p.location_id,p.invoice_id)
       WHERE (p.tenant_id,p.location_id,COALESCE(p.client_id,i.client_id))=($1,$2,$3) ORDER BY p.recorded_at,p.id`,
+    deposits: `SELECT id,amount_minor,method,payer_name,processor_ref,note,recorded_at FROM billing.deposit
+      WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY recorded_at,id`,
     consents: `SELECT c.id,c.visit_id,c.kind,c.title,c.body,c.signer_name,c.signer_capacity,c.signed_at,c.created_at
       FROM clinical.consent_form c JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(c.tenant_id,c.location_id,c.visit_id)
       JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)

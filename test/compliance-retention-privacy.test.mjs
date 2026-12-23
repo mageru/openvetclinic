@@ -172,6 +172,12 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       ) f(form_type,responses,summary) WHERE a.id=$1 RETURNING id,form_type`, [visit.appointment_id]);
 
     await t.test('subject export is audited, non-cacheable and excludes other clients and portal credentials', async () => {
+      const { rows: [addendum] } = await db.query(`INSERT INTO clinical.note_addendum
+        (tenant_id,location_id,visit_id,author_id,author_name,body)
+        VALUES ($1,$2,$3,$4,'Attending veterinarian','Signed follow-up') RETURNING id`, [args[0], args[1], args[2], vet.id]);
+      const { rows: [deposit] } = await db.query(`INSERT INTO billing.deposit
+        (tenant_id,location_id,client_id,amount_minor,method,payer_name,recorded_by)
+        VALUES ($1,$2,$3,1000,'cash','Olivia Bennett',$4) RETURNING id`, [args[0], args[1], client.id, vet.id]);
       await call(manager, privacy, 404, 'POST', { client_id: randomUUID(), request_type: 'export', regulation: 'gdpr' });
       const record = await call(manager, privacy, 201, 'POST', { client_id: client.id, request_type: 'export', regulation: 'gdpr' });
       const path = privacy + '/' + record.id + '/export';
@@ -187,6 +193,8 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       assert.deepEqual(exported.patients.map(patient => patient.name), ['Maple']);
       assert.ok(exported.appointments.every(appointment => appointment.patient_id === visit.patient_id));
       assert.equal(exported.visits[0].note.subjective, 'Clinical follow-up');
+      assert.deepEqual(exported.note_addenda.map(({ id, body }) => [id, body]), [[addendum.id, 'Signed follow-up']]);
+      assert.deepEqual(exported.deposits.map(({ id, amount_minor }) => [id, amount_minor]), [[deposit.id, '1000']]);
       assert.equal(exported.prescriptions[0].drug, 'Hydromorphone');
       assert.equal(exported.invoices[0].id, invoice.id);
       assert.equal(exported.payments[0].payer_name, 'Olivia Bennett');
@@ -222,7 +230,7 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       const done = await call(admin, action, 200, 'POST');
       assert.equal(done.status, 'partially_fulfilled');
       assert.deepEqual(done.retained_exceptions.map(({ category, count }) => [category, count]),
-        [['billing_ledger', 2], ['controlled_drug_logs', 1], ['medical_records', 4]]);
+        [['billing_ledger', 3], ['controlled_drug_logs', 1], ['medical_records', 4]]);
       assert.ok(done.retained_exceptions.every(entry => new Date(entry.retain_until) > new Date()));
       assert.equal(done.requester_email, '');
       assert.equal(done.requester_name, '');
@@ -281,6 +289,8 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
         const req = await call(manager, privacy, 201, 'POST', { client_id: owner.id, request_type: 'export', regulation: 'gdpr' });
         const data = await call(manager, privacy + '/' + req.id + '/export');
         assert.deepEqual(data.vaccines.map(row => row.id), expected);
+        assert.deepEqual(data.note_addenda, []);
+        assert.deepEqual(data.deposits, []);
       }
     });
 
