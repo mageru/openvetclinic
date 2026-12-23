@@ -639,7 +639,9 @@ export class SchedulingController {
         SELECT a.id,p.id AS patient_id,p.name AS patient,'appointment' AS kind,a.status::text,a.status_at,
           a.id AS appointment_id,${displayLocation} AS physical_location,
           s.name AS provider,tech.name AS technician,a.location_updated_at,
-          CASE WHEN a.physical_location IS NOT NULL OR a.status IN ('in_room','with_doctor') THEN 1 ELSE 3 END AS location_priority
+          CASE WHEN a.physical_location IS NOT NULL OR a.status IN ('in_room','with_doctor') THEN 1 ELSE 2 END AS location_priority,
+          GREATEST(CASE WHEN a.physical_location IS NOT NULL THEN a.location_updated_at END,
+            CASE WHEN a.status IN ('in_room','with_doctor') THEN a.status_at END) AS location_observed_at
         FROM scheduling.appointment a
         JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(a.tenant_id,a.type_id)
         JOIN scheduling.appointment_patient ap
@@ -652,7 +654,7 @@ export class SchedulingController {
           AND (NOT t.is_telemedicine OR a.physical_location IS NOT NULL)
         UNION ALL
         SELECT b.id,p.id,p.name,'boarding',b.status,b.checked_in_at,NULL,
-          'Kennel ' || k.code || ' · ' || k.name,NULL,staff.name,NULL,2
+          'Kennel ' || k.code || ' · ' || k.name,NULL,staff.name,NULL,1,b.checked_in_at
         FROM boarding.reservation b
         JOIN boarding.kennel k ON (k.tenant_id,k.location_id,k.id)=(b.tenant_id,b.location_id,b.kennel_id)
         JOIN registry.patient p ON (p.tenant_id,p.id)=(b.tenant_id,b.patient_id)
@@ -660,7 +662,7 @@ export class SchedulingController {
         WHERE (b.tenant_id,b.location_id)=($1,$2) AND b.status='checked_in'
         UNION ALL
         SELECT i.id,p.id,p.name,'inpatient',i.status,i.admitted_at,i.appointment_id,
-          i.ward || ' · Kennel ' || k.code,s.name,tech.name,NULL,0
+          i.ward || ' · Kennel ' || k.code,s.name,tech.name,NULL,0,i.admitted_at
         FROM inpatient.admission i
         JOIN boarding.kennel k ON (k.tenant_id,k.location_id,k.id)=(i.tenant_id,i.location_id,i.kennel_id)
         JOIN registry.patient p ON (p.tenant_id,p.id)=(i.tenant_id,i.patient_id)
@@ -669,7 +671,7 @@ export class SchedulingController {
         WHERE (i.tenant_id,i.location_id)=($1,$2) AND i.status='admitted'
       ), unique_patients AS (
         SELECT DISTINCT ON (patient_id) * FROM on_site ORDER BY patient_id,
-          location_priority,status_at DESC,id
+          location_priority,location_observed_at DESC NULLS LAST,status_at DESC,id
       )
       SELECT COALESCE((SELECT json_agg(o ORDER BY name) FROM options o),'[]') AS locations,
         COALESCE((SELECT json_agg(r ORDER BY r.status_at,r.patient,r.id) FROM (

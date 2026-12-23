@@ -137,15 +137,17 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
       ...boardDates, patient_id: boarder.id, kennel_id: thirdKennel,
     });
     const transfer = 'boarding/reservations/' + reservation.id;
-    const boarded = await call(transfer + '/status', 200, 'POST', { version: reservation.version, status: 'checked_in' });
-    const onSiteBoarder = await findOnSite(boarder.id);
-    assert.equal(onSiteBoarder.kind, 'boarding');
-    assert.match(onSiteBoarder.physical_location, /TEST-BOARD/);
     const { rows: [boarderVisit] } = await db.query(`INSERT INTO scheduling.appointment
       (tenant_id,location_id,client_id,patient_id,provider_id,type_id,starts_at,ends_at,reason,status)
       SELECT tenant_id,location_id,client_id,$2,provider_id,type_id,ends_at,ends_at+interval '30 minutes','Boarding exam','checked_in'
       FROM scheduling.appointment WHERE id=$1 RETURNING id,version`, [appt.id, boarder.id]);
     const boarderAppointment = 'appointments/' + boarderVisit.id;
+    await call(boarderAppointment + '/location', 200, 'PATCH', { physical_location: 'Exam room' });
+    assert.equal((await findOnSite(boarder.id)).physical_location, 'Exam room');
+    const boarded = await call(transfer + '/status', 200, 'POST', { version: reservation.version, status: 'checked_in' });
+    const onSiteBoarder = await findOnSite(boarder.id);
+    assert.equal(onSiteBoarder.kind, 'boarding');
+    assert.match(onSiteBoarder.physical_location, /TEST-BOARD/);
     assert.equal((await findOnSite(boarder.id)).kind, 'boarding');
     await call(boarderAppointment + '/location', 200, 'PATCH', { physical_location: 'Treatment' });
     assert.equal((await findOnSite(boarder.id)).physical_location, 'Treatment');
