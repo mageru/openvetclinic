@@ -67,6 +67,8 @@ CREATE TABLE portal.appointment_request (
 
 CREATE INDEX portal_appointment_household ON portal.appointment_request (tenant_id,location_id,client_id,created_at DESC);
 CREATE INDEX portal_appointment_queue ON portal.appointment_request (tenant_id,location_id,created_at) WHERE status='pending';
+CREATE UNIQUE INDEX portal_appointment_fulfillment ON portal.appointment_request
+  (tenant_id,location_id,appointment_id) WHERE appointment_id IS NOT NULL;
 
 CREATE TABLE clinical.prescription_refill_request (
   tenant_id uuid NOT NULL,

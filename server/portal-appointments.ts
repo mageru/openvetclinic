@@ -28,6 +28,8 @@ export class PortalAppointmentsController {
         WHERE (a.tenant_id,a.location_id,a.patient_id,a.client_id)=(r.tenant_id,r.location_id,r.patient_id,r.client_id)
           AND a.type_id=r.appointment_type AND p.client_id=r.client_id AND NOT p.deceased
           AND a.starts_at>=now() AND a.status IN ('booked','confirmed')
+          AND NOT EXISTS (SELECT 1 FROM portal.appointment_request linked
+            WHERE (linked.tenant_id,linked.location_id,linked.appointment_id)=(a.tenant_id,a.location_id,a.id))
       ) booking ON true
       WHERE (r.tenant_id,r.location_id)=($1,$2) AND r.status='pending'
       ORDER BY r.created_at,r.id`, scope)).rows;
@@ -63,6 +65,11 @@ export class PortalAppointmentsController {
         subjectType: 'appointment_request', metadata: { appointment_id: appointmentId },
       });
       return updated;
+    }).catch((error: { code?: string; constraint?: string }) => {
+      if (error.code === '23505' && error.constraint === 'portal_appointment_fulfillment') {
+        throw new ConflictException('This booking already fulfills another appointment request.');
+      }
+      throw error;
     });
   }
 }

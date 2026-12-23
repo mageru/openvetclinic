@@ -154,13 +154,20 @@ test('household portal sign-in, records and staff decision queues', { timeout: 4
       const pending = await json(queue, 200, reception);
       assert.deepEqual(pending.map(row => row.id), [second.id]);
       assert.equal(pending[0].bookings[0].id, booking.id);
-      await json(queue + '/' + second.id + '/decide', 201, reception, { status: 'scheduled', appointment_id: booking.id });
       const third = await json(path, 201, mapleCookie, payload);
-      await json(queue + '/' + third.id + '/decide', 201, reception, { status: 'declined', review_notes: 'Please call us.' });
+      const choices = await Promise.all([second, third].map(row =>
+        request(queue + '/' + row.id + '/decide', reception, { status: 'scheduled', appointment_id: booking.id })));
+      assert.deepEqual(choices.map(response => response.status).sort(), [201, 409]);
+      const booked = choices[0].status === 201 ? second : third;
+      const remaining = booked === second ? third : second;
+      assert.match((await choices.find(response => response.status === 409).json()).message, /already fulfills/);
+      const unfulfilled = await json(queue, 200, reception);
+      assert.deepEqual(unfulfilled.map(row => [row.id, row.bookings]), [[remaining.id, []]]);
+      await json(queue + '/' + remaining.id + '/decide', 201, reception, { status: 'declined', review_notes: 'Please call us.' });
       const data = await summary(mapleCookie);
       assert.equal(data.appointment_requests.find(row => row.id === first.id).status, 'cancelled');
-      assert.equal(data.appointment_requests.find(row => row.id === second.id).appointment_id, booking.id);
-      assert.equal(data.appointment_requests.find(row => row.id === third.id).review_notes, 'Please call us.');
+      assert.equal(data.appointment_requests.find(row => row.id === booked.id).appointment_id, booking.id);
+      assert.equal(data.appointment_requests.find(row => row.id === remaining.id).review_notes, 'Please call us.');
       assert.ok(data.appointments.some(row => row.id === booking.id));
     });
 
