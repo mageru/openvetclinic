@@ -3,8 +3,10 @@ import type { FormEvent } from 'react';
 import { depositMethods } from '../shared/billing.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, ledgerLabels, methods, money, positiveMinor } from './api.js';
-import type { AuthUser, Client, ClientAccount, Patient } from './api.js';
+import type { AuthUser, Client, ClientAccount, Patient, PatientStatus } from './api.js';
+import { ClientProfileDetails, ClientProfileFields, profileValues } from './client-profile.js';
 import { photoTypes, readPhoto } from './photo.js';
+import { RegistryActionDialog, type RegistryAction } from './registry-actions.js';
 import { Alert, Dialog, Empty, Icon, PatientBanner, PetIcon, formValues } from './ui.js';
 
 type Editor = { kind: 'client'; client?: Client } | { kind: 'patient'; owner: Client; patient?: Patient };
@@ -17,11 +19,14 @@ export function clientEditorPayload(values: ReturnType<typeof formValues>, clien
 
 export function Registry({ book, user }: { book: (patient: Patient) => void; user?: AuthUser }) {
   const [query, setQuery] = useState('');
+  const [tag, setTag] = useState('');
   const [clients, setClients] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<Editor>();
   const [account, setAccount] = useState<Client>();
+  const [details, setDetails] = useState<Client>();
+  const [action, setAction] = useState<RegistryAction>();
   const [revision, setRevision] = useState(0);
   const canWrite = can(user, 'clients.write');
   const canBook = can(user, 'appointments.book');
@@ -29,20 +34,23 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
   useEffect(() => {
     let current = true;
     const timer = window.setTimeout(() => {
-      api<Client[]>('clients?q=' + encodeURIComponent(query)).then(rows => {
+      api<Client[]>('clients?' + new URLSearchParams({ q: query, tag })).then(rows => {
         if (current) { setClients(rows); setError(''); setLoading(false); }
       }).catch(e => { if (current) { setError(errorText(e)); setLoading(false); } });
     }, 150);
     return () => { current = false; window.clearTimeout(timer); };
-  }, [query, revision, contactsOnly]);
+  }, [query, tag, revision, contactsOnly]);
   return <>
     <header className="page-head"><div><div className="eyebrow">PATIENT REGISTRY</div><h1>Clients &amp; pets</h1>
       <p>{contactsOnly ? 'Look up client billing contacts.' : 'Find a client, manage their contact information, or add a patient.'}</p></div>
       {canWrite && <button className="btn primary" onClick={() => setEditor({ kind: 'client' })}><Icon name="plus" /> New client</button>}</header>
-    <label className="search"><Icon name="search" />
+    <div className="registry-filters"><label className="search"><Icon name="search" />
       <input aria-label={contactsOnly ? 'Search client contacts' : 'Search clients and pets'}
         placeholder={contactsOnly ? 'Search by name, email or phone…' : 'Search by name, phone or microchip…'} value={query}
-        onChange={e => { setQuery(e.target.value); setLoading(true); }} /></label>
+        maxLength={100} onChange={e => { setQuery(e.target.value); setLoading(true); }} /></label>
+      {!contactsOnly && <label><input aria-label="Filter by client tag" placeholder="Filter by tag…" value={tag} maxLength={40}
+        onChange={e => { setTag(e.target.value); setLoading(true); }} /></label>}
+    </div>
     <Alert error={error} />
     {loading && <p className="muted" role="status">Searching…</p>}
     {!loading && !clients.length && !error && <Empty>No clients found. Try another search or add a new client.</Empty>}
@@ -51,15 +59,37 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
         <div><h2>{client.name}</h2><p>{[client.phone, client.email].filter(Boolean).join(' · ') || 'No contact details yet'}</p></div>
         {canWrite && <button className="btn compact" onClick={() => setEditor({ kind: 'client', client })}>Edit client<span className="sr-only"> {client.name}</span></button>}
       </div>
+      {!contactsOnly && <div className="registry-client-profile">
+        {!!client.tags.length && <div className="registry-tags">{client.tags.map(value => <button className="badge" type="button" key={value}
+          onClick={() => setTag(tag === value ? '' : value)} aria-pressed={tag === value}>{value}</button>)}</div>}
+        {client.alerts && <p className="patient-alert">{client.alerts}</p>}
+        <div className="actions">
+          <button className="btn compact" onClick={() => setDetails(client)}>Client details<span className="sr-only"> for {client.name}</span></button>
+          {canWrite && can(user, 'billing.override') && <button className="btn compact" onClick={() => setAction({ kind: 'client-merge', owner: client })}>Merge client
+            <span className="sr-only"> {client.name}</span></button>}
+        </div>
+      </div>}
       {!contactsOnly && <div className="client-pets"><div className="eyebrow">PATIENTS</div>
         {!client.patients.length && <p className="muted">No patients yet.</p>}
         {client.patients.map(p => <div className="pet-row" key={p.id}><PetIcon species={p.species} />
           <div><strong>{p.name}</strong><small>{p.species}{p.breed && ' · ' + p.breed}</small>
+            {p.status !== 'active' && <small className={p.deceased ? 'patient-alert' : 'muted'}>{patientStatuses[p.status]}
+              {p.deceased_on && ' · ' + p.deceased_on}</small>}
             {p.alerts && <small className="patient-alert">{p.alerts}</small>}</div>
           <div className="actions">
             {can(user, 'clinical.read') && <a className="btn compact" href={'#chart/' + p.id}>Chart<span className="sr-only"> for {p.name}</span></a>}
             {canWrite && <button className="btn compact" onClick={() => setEditor({ kind: 'patient', owner: client, patient: p })}>Edit<span className="sr-only"> {p.name}</span></button>}
-            {canBook && <button className="btn compact soft" onClick={() => book(p)}>Book<span className="sr-only"> {p.name}</span></button>}
+            {canBook && !p.deceased && <button className="btn compact soft" onClick={() => book(p)}>Book<span className="sr-only"> {p.name}</span></button>}
+            {canWrite && <select className="action-select" aria-label={'More actions for ' + p.name} value=""
+              onChange={e => {
+                const kind = e.target.value;
+                if (kind === 'history' || kind === 'transfer' || kind === 'patient-merge') setAction({ kind, owner: client, patient: p });
+              }}>
+              <option value="">More…</option>
+              <option value="history">Ownership &amp; bereavement</option>
+              {!p.deceased && <option value="transfer">Transfer ownership</option>}
+              <option value="patient-merge">Merge patient</option>
+            </select>}
           </div>
         </div>)}
         {canWrite && <button className="btn link-btn" onClick={() => setEditor({ kind: 'patient', owner: client })}><Icon name="plus" size={16} /> Add pet<span className="sr-only"> for {client.name}</span></button>}
@@ -72,6 +102,10 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
       setEditor(undefined); setRevision(v => v + 1);
     }} />}
     {account && <AccountLedger key={account.id} client={account} user={user} onClose={() => setAccount(undefined)} />}
+    {details && <Dialog title="Client details" hint={details.name} onClose={() => setDetails(undefined)}><ClientProfileDetails client={details} /></Dialog>}
+    {action && <RegistryActionDialog action={action} close={() => setAction(undefined)} saved={name => {
+      setAction(undefined); setQuery(name); setTag(''); setLoading(true); setRevision(v => v + 1);
+    }} />}
   </>;
 }
 
@@ -166,11 +200,15 @@ function AccountLedger({ client, user, onClose }: { client: Client; user?: AuthU
   </Dialog>;
 }
 
+const patientStatuses = { active: 'Active', inactive: 'Inactive', deceased: 'Deceased', transferred: 'Transferred' } satisfies Record<PatientStatus, string>;
+
 function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose: () => void; onSaved: () => void }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const client = editor.kind === 'client' ? editor.client : undefined;
   const patient = editor.kind === 'patient' ? editor.patient : undefined;
+  const [household, setHousehold] = useState(client?.household ?? []);
+  const [status, setStatus] = useState<PatientStatus>(patient?.status ?? 'active');
   const [email, setEmail] = useState(client?.email ?? '');
   const [phone, setPhone] = useState(client?.phone ?? '');
   const [emailEdit, setEmailEdit] = useState<boolean>();
@@ -184,13 +222,13 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
     try {
       if (editor.kind === 'client') {
         await api(client ? 'clients/' + client.id : 'clients', client ? 'PUT' : 'POST',
-          clientEditorPayload(values, client, { reminder_email: emailEdit, reminder_sms: smsEdit }));
+          { ...clientEditorPayload(values, client, { reminder_email: emailEdit, reminder_sms: smsEdit }), ...profileValues(values, household) });
       } else {
         const photo = data.get('photo');
         const photo_data_url = photo instanceof File && photo.size ? await readPhoto(photo)
           : values.remove_photo === 'on' ? null : undefined;
         await api('clients/' + editor.owner.id + '/patients' + (patient ? '/' + patient.id : ''),
-          patient ? 'PUT' : 'POST', { ...values, birth_date: values.birth_date || null, deceased: values.deceased === 'on',
+          patient ? 'PUT' : 'POST', { ...values, birth_date: values.birth_date || null, status, deceased_on: values.deceased_on || null,
             estimated_age_months: values.estimated_age_months ? Number(values.estimated_age_months) : null, photo_data_url });
       }
       onSaved();
@@ -220,6 +258,7 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
             <option value="any">Any opted-in channel</option><option value="email">Prefer email</option><option value="sms">Prefer SMS</option>
           </select></label>
         </fieldset>
+        <ClientProfileFields client={client} household={household} setHousehold={setHousehold} />
       </> : <>
         <div className="form-grid">
           <label>Species<input name="species" list="species" required maxLength={50} defaultValue={patient?.species} />
@@ -241,9 +280,16 @@ function RegistryEditor({ editor, onClose, onSaved }: { editor: Editor; onClose:
         </div>
         {patient && <label className="billing-check"><input name="remove_photo" type="checkbox" /> Remove existing photo</label>}
         <label>Patient alerts<textarea name="alerts" rows={2} maxLength={500} defaultValue={patient?.alerts} /></label>
-        {patient && <fieldset className="reminder-options"><legend>Patient status</legend>
-          <label><input name="deceased" type="checkbox" defaultChecked={patient.deceased} /> Patient is deceased (suppress reminders and recalls)</label>
-        </fieldset>}
+        <fieldset className="registry-status"><legend>Patient lifecycle</legend>
+          <label>Status<select value={status} onChange={e => setStatus(e.target.value as PatientStatus)}>
+            {Object.entries(patientStatuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select></label>
+          {status === 'deceased' && <>
+            <p className="muted">Saving suppresses reminders and recalls and cancels upcoming appointments. You can log or email a sympathy card afterwards.</p>
+            <label>Date of death<input name="deceased_on" type="date" defaultValue={patient?.deceased_on ?? ''} /></label>
+            <label>Cause of death<input name="deceased_cause" maxLength={500} defaultValue={patient?.deceased_cause} /></label>
+          </>}
+        </fieldset>
       </>}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose}>Cancel</button>
         <button className="btn primary" disabled={saving}>{saving ? 'Saving…' : editor.kind === 'patient' ? 'Save pet' : 'Save client'}</button></div>

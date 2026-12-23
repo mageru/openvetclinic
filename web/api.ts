@@ -79,17 +79,25 @@ export interface Clinic {
   kennel_staff: ClinicStaffOption[];
   types: AppointmentTypeOption[];
 }
+export type PatientStatus = 'active' | 'inactive' | 'deceased' | 'transferred';
 export interface Patient {
   id: string; client_id: string; name: string; species: string; breed: string;
   sex: string; birth_date: string | null; microchip: string; alerts: string; deceased: boolean;
+  status: PatientStatus; deceased_on: string | null; deceased_cause: string;
   reproductive_status: string; estimated_age_months: number | null; estimated_age_on: string | null;
   markings: string; rabies_tag: string; insurer: string; insurance_policy: string;
 }
+export type HouseholdRole = 'primary' | 'authorized_treatment' | 'authorized_pickup';
+export interface HouseholdMember { name: string; phone: string; email: string; roles: HouseholdRole[] }
 export interface Client {
   id: string; name: string; phone: string; email: string; patients: Patient[];
   version: number;
   reminder_email: boolean; reminder_sms: boolean;
   appointment_contact: 'any' | 'email' | 'sms';
+  additional_phones: string[]; additional_emails: string[]; addresses: string[];
+  preferred_contact: 'none' | 'phone' | 'email' | 'sms' | 'mail'; marketing_consent: boolean;
+  notes: string; alerts: string; referral_source: string; referring_clinic: string; referring_vet: string;
+  tags: string[]; household: HouseholdMember[];
 }
 export type Status = 'booked' | 'confirmed' | 'checked_in' | 'in_room' | 'with_doctor' | 'ready_for_checkout' | 'checked_out' | 'no_show' | 'cancelled';
 export const labels: Record<Status, string> = {

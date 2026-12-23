@@ -13,6 +13,7 @@
 - [Visit notes](Visit-Notes)
 - [Inpatient](Inpatient)
 - [Checkout](Checkout)
+- [Inventory](Inventory)
 - [Team & roles](Team-and-Roles)
 - [Branding](Branding)
 - [Account](Account)

@@ -10,7 +10,8 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
 - **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
-- **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, taxes, and frozen price snapshots; versioned treatment estimates with in-clinic client approval and variance review; visit checkout, receipts, and immutable end-of-day payment reconciliation.
+- **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, taxes, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout produces receipts and supports end-of-day reconciliation.
+- **Inventory & Stock Reporting** — Track products by location, lot, and expiry; receive purchase units into dispense units and record reasoned counts, adjustments, and transfers. Catalog entries support barcodes and cost-plus pricing. Review stock value, turnover, expiry, and shrinkage in the [inventory guide](docs/wiki/Inventory.md).
 - **Inpatient Care & Wall TV View** — Admit a checked-in patient to a ward and available cage, optionally link an estimate revision or deposit, and chart care on a clinic-local 24-hour flowsheet with overdue highlights. Completing a catalog-linked treatment records one draft visit charge per slot. Discharge releases the cage and is required before canceling the visit or posting the final invoice. The read-only `#wall` TV board combines visit lanes and the inpatient census, with SSE and a 15-second polling fallback.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
@@ -45,9 +46,14 @@ Select a date to review overdue, scheduled, and completed treatment slots. The *
 ![Hourly inpatient flowsheet with overdue highlights and a completed fluid therapy slot marked Charged](docs/screenshots/inpatient-flowsheet.png)
 
 ### Checkout & Billing
-Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts.
+Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
 
-![Visit checkout screen with itemized catalog charges](docs/screenshots/checkout.png)
+![Checkout showing a completed bundle charge and its component quantities](docs/screenshots/checkout.png)
+
+### Inventory
+Review lot balances, spot upcoming expiry, and see the reason for each manual movement.
+
+![Inventory showing on-hand lot quantities, an expiry warning, and recent movements](docs/wiki/images/inventory.png)
 
 ### Boarding & Kennels
 View kennel availability across the week, book boarding stays, add cleaning or inpatient blocks, and record daily care logs. Inpatient admission creates its own block through the expected discharge date; discharge releases it.
@@ -84,7 +90,7 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 6. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
 7. In **Inpatient**, open a seeded patient's flowsheet to review hourly care, or admit a checked-in patient before checkout. Open **Wall TV view** from **Status board** or **Inpatient** to see the read-only display.
 
-The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and effective-dated fees, or open **End-of-day reconciliation** from the catalog.
+The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and fees or to open **End-of-day reconciliation**. To try stock tracking, enable **Track inventory** on a product, then receive a lot in **Inventory**.
 
 The REST API is under `/api/v1`; the route reference is at [http://localhost:3000/api/docs](http://localhost:3000/api/docs).
 
@@ -128,6 +134,8 @@ Open **Reports** to switch between the daily dashboard, financial, operational, 
 
 Use **Schedule daily email** on a report to send a CSV to your staff account at a clinic-local time. The dashboard email covers the day it is sent; other emails cover the previous clinic day. Patient-level clinical details are available only in the signed-in workspace and its on-demand export. Run the same `npm run reminders:work` process with SMTP configured as above to send scheduled reports. The worker checks report access before sending; without SMTP, report schedules are not processed.
 
+**Reports → Stock report** is a separate location- and date-filtered view for valuation at current catalog cost, unit turnover, expired and expiring stock, and shrinkage.
+
 ## Tests
 
 ```sh
@@ -144,7 +152,7 @@ The integration tests use temporary PostgreSQL databases and start isolated APIs
 
 Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
 
-Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Staff record completed work directly; prescriptions, order fulfillment, and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 

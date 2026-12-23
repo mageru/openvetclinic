@@ -6,7 +6,7 @@ Open **Inpatient** (`#inpatient`) for the current census. Each admission shows t
 
 1. Check the patient in from the [Status board](Status-Board) or [Schedule](Schedule), then choose **Admit patient** in **Inpatient**.
 2. Select the active appointment and expected discharge date. Enter the ward and admission reason, select an available cage compatible with the patient's species and an attending veterinarian, and optionally assign a technician.
-3. Optionally select an estimate revision from that visit. Depending on your [permissions](Roles-and-Permissions#inpatient-and-wall-tv-view), you can link an existing deposit for the client or record a new deposit. Linking does not approve the estimate or apply the deposit to the invoice.
+3. Optionally select an estimate revision from that visit. After an ownership transfer, use an appointment for the current owner and an estimate issued after the transfer. Depending on your [permissions](Roles-and-Permissions#inpatient-and-wall-tv-view), you can link an existing deposit for the client or record a new deposit. Linking does not approve the estimate or apply the deposit to the invoice.
 4. Select **Admit patient** to open the flowsheet. Admission blocks the kennel on the boarding calendar through the expected discharge date, inclusive. A patient or cage cannot have two active admissions, and a conflicting boarding reservation or kennel block prevents admission. Boarding cannot check in an active inpatient or put another patient in their cage, even if the stay runs past the expected discharge date. Staff can still edit future boarding reservations outside the blocked dates.
 
 ## Chart hourly care

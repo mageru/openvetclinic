@@ -13,6 +13,7 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda) |
 | Inpatient and TV board | See [Inpatient admissions, treatments, and wall view](#inpatient-admissions-treatments-and-wall-view) |
 | Checkout | `GET /appointments/:appointmentId/checkout`, `POST /appointments/:appointmentId/checkout` |
+| Inventory and billing stock | See [Inventory, catalog, and stock usage](#inventory-catalog-and-stock-usage) |
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
@@ -37,7 +38,7 @@ Signing requires SOAP text or an exam exception. Stale note versions, edits to s
 | --- | --- | --- |
 | `GET /inpatient/admissions?status=admitted` | `clinical.read` | Lists the current census (default); use `status=all` to include discharged patients. |
 | `GET /inpatient/admission-options?expected_discharge_on=YYYY-MM-DD` | `clinical.write` | Lists eligible checked-in appointments and kennels available through the requested date (defaults to clinic-local today). |
-| `GET /inpatient/admission-options/:appointmentId` | `clinical.write` | Lists visit estimate revisions and, with `billing.read`, the client's existing deposits. |
+| `GET /inpatient/admission-options/:appointmentId` | `clinical.write` | Lists visit estimate revisions (excluding those predating an ownership transfer) and, with `billing.read`, the appointment client's existing deposits. |
 | `POST /inpatient/admissions` | `clinical.write`; also `billing.write` for a new deposit | Send `patient_id`, `appointment_id`, `kennel_id`, `ward`, `reason`, `attending_vet_id` and `expected_discharge_on`. Optional: `assigned_tech_id`, `estimate_version`, and either `deposit_id` or a new `deposit` with `amount_minor`, `method` and optional `note`. Creates the admission and kennel block together. |
 | `GET /inpatient/admissions/:admissionId/flowsheet?date=YYYY-MM-DD` | `clinical.read` | Returns `admission`, `orders`, and hourly `entries` for the clinic-local date, including status, overdue flag, and any charge ID. |
 | `POST /inpatient/admissions/:admissionId/orders` | `clinical.write` | Creates a recurring order with `category`, `title`, and distinct `scheduled_hours` (0–23). Supports optional `instructions`, `catalog_item_id`, and `quantity`. A catalog-linked order requires a valid standard price. |
@@ -48,6 +49,32 @@ Signing requires SOAP text or an exam exception. Stale note versions, edits to s
 
 The TV view fetches both `GET /board` and `GET /inpatient/wall` after `board` events from `GET /board/events` and on a 15-second timer. All three endpoints require `appointments.read`.
 
-An admission conflict, editing a discharged admission, or marking an already charged slot skipped can return 409. Attempting to cancel a visit through `POST /appointments/:appointmentId/status` or post its final invoice through `POST /appointments/:appointmentId/checkout` while it has an active admission also returns 409. Discharge first.
+An admission conflict, editing a discharged admission, or marking an already charged slot skipped can return 409. Admission also returns 409 if the appointment belongs to a former owner or the selected estimate revision predates the transfer. Attempting to cancel a visit through `POST /appointments/:appointmentId/status` or post its final invoice through `POST /appointments/:appointmentId/checkout` while it has an active admission also returns 409. Discharge first.
 
 The boarding status route (`POST /boarding/reservations/:reservationId/status`, `boarding.manage`) rejects check-in if the patient or kennel has an active admission. `DELETE /boarding/blocks/:blockId` (`boarding.manage`) cannot remove a block linked to an admission; discharge releases it.
+
+## Inventory, catalog, and stock usage
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /inventory?location_id=…` | `catalog.manage` | Defaults to the active location. Returns `location`, `locations`, `lots`, tracked `products`, and up to 50 recent `movements`. |
+| `POST /inventory/movements` | `catalog.manage` | Records a movement using the payload below and returns its `id`. |
+| `GET /inventory/clinical-lots?item_id=…` | `clinical.write` | Lists positive-balance, unexpired lots for that catalog item at the active location. |
+| `GET /inventory/report?from=YYYY-MM-DD&to=YYYY-MM-DD&location_id=…` | `reports.financial` | Returns `location`, `locations`, valuation/turnover/shrinkage `rows`, and `expiring` lots. Location is optional; dates are inclusive and the end date cannot be in the future at the selected location. |
+| `GET /catalog` | `catalog.read` | Returns catalog items, fees, inventory fields, and bundle components. |
+| `POST /catalog`, `PUT /catalog/:itemId` | `catalog.manage` | Accepts `barcode`, `track_stock`, `purchase_unit`, `units_per_purchase`, `purchase_cost_minor`, `markup_bps`, and `components` (entries of `item_id` and `quantity`). Only products can track stock; components belong to bundles. |
+| `GET /appointments/:appointmentId/estimates`, `POST /appointments/:appointmentId/estimates` | `estimate.read` for GET; `estimate.write` for POST | Reads or saves versioned estimates, with component price snapshots for bundles. Estimates alone do not deduct stock. |
+| `POST /appointments/:appointmentId/charges`, `POST /appointments/:appointmentId/charges/convert` | `charges.write` | Records completed work directly or from an approved estimate, deducting tracked stock where applicable. |
+| `GET /appointments/:appointmentId/charges` | Any of `billing.read`, `billing.write`, `charges.write` | Lists completed charges with their frozen prices and bundle component snapshots. |
+| `POST /appointments/:appointmentId/charges/:chargeId/exclude` | `charges.write` | Requires a `reason`; reverses charge-linked usage, but not vaccination usage. |
+| `GET /patients/:patientId/vaccines`, `POST /patients/:patientId/vaccines` | `clinical.read` for GET; `clinical.write` for POST | Reads vaccination history with `stock_lot_id`. For a tracked `catalog_item_id`, POST requires `stock_lot_id` and deducts one dispense unit from that lot. |
+| `GET /recall-rules/catalog-items` | Either `clinical.read` or `reminders.manage` | Returns lightweight catalog data, including `track_stock`, for the vaccination item selector. |
+
+Send `kind`, `location_id`, a nonempty `reason`, and an integer `quantity` for each movement:
+
+- `receive`: add `item_id`, `lot_number`, and optional `expires_on` (YYYY-MM-DD). Quantity is in purchase units.
+- `count`: add `lot_id`. Quantity is the actual dispense-unit balance, including zero.
+- `adjust`: add `lot_id`. Quantity is a nonzero signed change in dispense units.
+- `transfer`: add `lot_id` and `destination_id`. Quantity is positive dispense units; both locations must belong to the clinic and use the same currency.
+
+Stock conflicts, including insufficient stock and an inconsistent expiry on a previously received lot, return 409. Checkout limits custom lines to 50; draft charges do not count toward that limit. Checkout then expands bundle snapshots into invoice lines without another stock deduction. See [Inventory](Inventory) for the lot selection rules and report formulas.

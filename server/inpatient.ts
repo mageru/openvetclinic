@@ -101,7 +101,7 @@ export class InpatientController {
         JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)
         JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
         JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
-        WHERE (a.tenant_id,a.location_id)=($1,$2) AND ${openVisit} AND NOT EXISTS (
+        WHERE (a.tenant_id,a.location_id)=($1,$2) AND a.client_id=p.client_id AND ${openVisit} AND NOT EXISTS (
           SELECT FROM inpatient.admission i WHERE (i.tenant_id,i.location_id,i.patient_id)=(a.tenant_id,a.location_id,a.patient_id)
             AND i.status='admitted') ORDER BY a.starts_at DESC,a.id`, scope),
       pool.query(`SELECT k.id,k.code,k.name,k.species_allowed
@@ -123,12 +123,14 @@ export class InpatientController {
   @Get('admission-options/:appointmentId')
   async links(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
-    const { client_id } = found((await pool.query<{ client_id: string }>(`
-      SELECT a.client_id FROM scheduling.appointment a WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3) AND ${openVisit}`,
+    const { client_id, transferred_estimate_version } = found((await pool.query<{ client_id: string; transferred_estimate_version: number }>(`
+      SELECT a.client_id,a.transferred_estimate_version FROM scheduling.appointment a
+      WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3) AND ${openVisit}`,
     [...scope, appointmentId])).rows[0], 'Open appointment');
     const [{ rows: estimates }, { rows: deposits }] = await Promise.all([
       pool.query(`SELECT version,expires_on::text FROM billing.estimate_revision
-        WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) ORDER BY version DESC`, [...scope, appointmentId]),
+        WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) AND version>$4 ORDER BY version DESC`,
+      [...scope, appointmentId, transferred_estimate_version]),
       user.permissions.includes('billing.read')
         ? pool.query(`SELECT id,amount_minor,method,recorded_at FROM billing.deposit
           WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY recorded_at DESC`, [...scope, client_id])
@@ -146,8 +148,8 @@ export class InpatientController {
       throw new ForbiddenException('Recording a new deposit requires billing write permission.');
     }
     return transaction(async db => {
-      const appt = found((await db.query<{ client_id: string; species: string; today: string }>(`
-        SELECT a.client_id,p.species,(now() AT TIME ZONE l.time_zone)::date::text AS today
+      const appt = found((await db.query<{ client_id: string; transferred_estimate_version: number; species: string; today: string }>(`
+        SELECT a.client_id,a.transferred_estimate_version,p.species,(now() AT TIME ZONE l.time_zone)::date::text AS today
         FROM scheduling.appointment a
         JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)
         JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
@@ -159,7 +161,12 @@ export class InpatientController {
         SELECT code,species_allowed FROM boarding.kennel WHERE (tenant_id,location_id,id)=($1,$2,$3) AND active FOR UPDATE`,
       [...scope, input.kennel_id])).rows[0], 'Active kennel');
       checkSpeciesCompatible(kennel.code, kennel.species_allowed, appt.species);
-      await db.query('SELECT id FROM registry.patient WHERE (tenant_id,id)=($1,$2) FOR NO KEY UPDATE', [scope[0], input.patient_id]);
+      const { client_id: currentOwner } = found((await db.query<{ client_id: string }>(`
+        SELECT client_id FROM registry.patient WHERE (tenant_id,id)=($1,$2) FOR NO KEY UPDATE`,
+      [scope[0], input.patient_id])).rows[0], 'Patient');
+      if (appt.client_id !== currentOwner) {
+        throw new ConflictException('This appointment belongs to a former owner. Use an appointment for the current owner to admit this patient.');
+      }
       const staff = (await db.query<{ id: string; role: string }>(`
         SELECT id,role FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND active AND id=ANY($3::uuid[])`,
       [...scope, [input.attending_vet_id, ...(input.assigned_tech_id ? [input.assigned_tech_id] : [])]])).rows;
@@ -167,9 +174,14 @@ export class InpatientController {
           (input.assigned_tech_id && !staff.some(row => row.id === input.assigned_tech_id && row.role === 'technician'))) {
         throw new BadRequestException('Select an active veterinarian and, if assigned, an active technician.');
       }
-      if (input.estimate_version != null) found((await db.query(`
-        SELECT version FROM billing.estimate_revision WHERE (tenant_id,location_id,appointment_id,version)=($1,$2,$3,$4)`,
-      [...scope, input.appointment_id, input.estimate_version])).rows[0], 'Estimate revision for this appointment');
+      if (input.estimate_version != null) {
+        if (input.estimate_version <= appt.transferred_estimate_version) {
+          throw new ConflictException('Select an estimate for the current owner before admitting the patient.');
+        }
+        found((await db.query(`
+          SELECT version FROM billing.estimate_revision WHERE (tenant_id,location_id,appointment_id,version)=($1,$2,$3,$4)`,
+        [...scope, input.appointment_id, input.estimate_version])).rows[0], 'Estimate revision for this appointment');
+      }
       let depositId = input.deposit_id ?? null;
       if (depositId) found((await db.query(`
         SELECT id FROM billing.deposit WHERE (tenant_id,location_id,id,client_id)=($1,$2,$3,$4)`,
