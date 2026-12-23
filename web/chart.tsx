@@ -121,7 +121,10 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
             <Reminders rows={chart.reminders.slice(0, 3)} instant={instant} />
           </section>
           <section className="panel chart-card">
-            <header><h2>Recent labs</h2><button className="btn compact" onClick={() => setSection('labs')}>View lab results</button></header>
+            <header><h2>Recent labs</h2><button className="btn compact" onClick={() => {
+              if (!chart.recent_labs.length && chart.entries.some(row => row.kind === 'lab')) drill('lab');
+              else setSection('labs');
+            }}>View lab results</button></header>
             {chart.recent_labs.length > 0 && <RecentLabOrders orders={chart.recent_labs} clinic={clinic} />}
             {(chart.recent_labs.length === 0 || chart.entries.some(row => row.kind === 'lab')) &&
               <ChartItems rows={chart.entries.filter(row => row.kind === 'lab')} empty="No lab results yet." />}
