@@ -165,6 +165,25 @@ test('offline reads and check-ins persist within their staff scope and recover s
       await assert.rejects(sendCheckIn(user, item('one')), { status: 409 });
       assert.equal(fetch.mock.callCount(), 4);
     });
+
+    await t.test('cancelled and no-show appointments stay queued as conflicts even if a visit exists', async sub => {
+      const storage = new MemoryStorage();
+      queue(storage, scope, item('cancelled'));
+      queue(storage, scope, item('no-show'));
+      sub.mock.method(globalThis, 'fetch', async path => {
+        if (path.endsWith('/status')) return Response.json({ message: 'Appointment changed.' }, { status: 409 });
+        const id = path.split('/').at(-1);
+        return Response.json({ id, status: id === 'cancelled' ? 'cancelled' : 'no_show', version: 3, has_visit: true });
+      });
+      await flushOfflineCheckInQueue(storage, scope, {
+        send: request => sendCheckIn(user, request), active: () => true,
+        confirmed: () => assert.fail('terminal appointment must not be confirmed'),
+      });
+      assert.deepEqual(listQueuedCheckIns(storage, scope), [
+        { ...queuedItem('cancelled'), error: 'This appointment was cancelled. The queued check-in was not applied.' },
+        { ...queuedItem('no-show'), error: 'This appointment was marked as a no-show. The queued check-in was not applied.' },
+      ]);
+    });
   } finally {
     await vite.close();
   }

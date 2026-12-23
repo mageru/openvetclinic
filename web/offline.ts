@@ -158,6 +158,10 @@ export async function sendCheckIn(user: AuthUser, request: CheckInRequest): Prom
   } catch (e) {
     if (e instanceof ApiError && e.status === 409) {
       const appointment = await api<Appointment>(path, 'GET', undefined, { passive: true, expectedStaff: user.id });
+      if (appointment.status === 'cancelled' || appointment.status === 'no_show') {
+        const disposition = appointment.status === 'cancelled' ? 'cancelled' : 'marked as a no-show';
+        throw new ApiError('This appointment was ' + disposition + '. The queued check-in was not applied.', 409);
+      }
       if (appointment.has_visit) return appointment;
     }
     throw e;
