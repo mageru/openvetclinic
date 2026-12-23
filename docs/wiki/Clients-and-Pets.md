@@ -66,6 +66,8 @@ Admins and practice managers can open **CSV clinic import** from the sidebar. En
 
 See the [client and pet CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md) for headers, how pet rows identify their owners, and cutover and recovery steps.
 
+Bulk import does not emit `client.created` or `patient.created` [webhooks](Integrations#set-up-webhooks) for imported rows.
+
 ## Merge duplicate records
 
 Start from the duplicate you want to remove: choose **Merge client** on its client card or **More… → Merge patient** on its pet row. Select the record to keep and enter a reason. A merge moves linked records, removes the source, and keeps an audit trail. It cannot be undone. See [Roles and permissions](Roles-and-Permissions) for who can merge.

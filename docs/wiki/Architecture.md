@@ -15,6 +15,27 @@ flowchart LR
 - **Workspace search:** The palette filters commands in the browser and debounces nonblank record searches by 180 ms, canceling superseded requests. The API uses tenant-scoped registry queries and location-scoped invoices; each group contains at most eight results. Registry search also uses the invoice → visit → appointment relationship to find the billed client by exact invoice number when permitted. See [API](API#workspace-search).
 - **Appearance:** Migration `032_staff_theme_preference.sql` persists the light/dark preference on the staff record. Login and session reads return it. React sets `data-theme` on the root element; dark surface styles preserve the separate clinic branding variables set by `applyBranding()`.
 
+## Public API and outbound webhooks
+
+AD-5 separates staff management from integration traffic. **Administration → Integrations** calls `/api/v1/integrations/*` using a staff session with `integrations.manage`. The `/api/v1/public/*` routes require a scoped key instead; the API looks up its SHA-256 hash and records authorized and denied decisions for recognized keys in the audit log.
+
+```mermaid
+flowchart LR
+    Staff["Administration → Integrations"] -->|"Staff session and integrations.manage"| Admin["Integration management API"]
+    Caller["External API caller"] -->|"Scoped API key"| Public["Public API"]
+    Admin --> Store[("PostgreSQL integrations schema")]
+    Public -->|"Check hash, expiry and scopes"| Store
+    Public --> Audit[("Audit events")]
+    Domain["Registry, scheduling and billing actions"] -->|"Enqueue before commit"| Store
+    Store -->|"LISTEN/NOTIFY and periodic polling"| Dispatch["Webhook dispatch in the API process"]
+    Dispatch -->|"HMAC-SHA256 signed HTTPS POST"| Receiver["External receiver"]
+    Dispatch -->|"Record outcome and next attempt"| Store
+```
+
+Migration `database/048_public_api_webhooks.sql` adds `integrations.api_key`, `integrations.webhook_subscription`, and `integrations.webhook_delivery`. The API records one delivery per matching subscription and event, then sends outside the domain transaction. Automatic retries use exponential backoff; authorized staff can make failed or scheduled retries due immediately from **Delivery logs**. The separate reminder worker does not send integration webhooks.
+
+See [Integrations](Integrations) for staff setup, [API](API#public-integrations) for routes and signature details, and the [architecture proposal](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-integration-relationships) for the ER diagram.
+
 ## Patient services and registry lists
 
 ```mermaid

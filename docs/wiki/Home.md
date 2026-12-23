@@ -15,7 +15,7 @@ For preventive care, use [Vaccines and recalls](Vaccines-and-Recalls) to review 
 - **Plans, insurance, and importing records:** [Wellness plan enrollment](Clients-and-Pets#wellness-plans), [benefits at checkout](Checkout#apply-wellness-benefits), [pet insurance claims](Checkout#pet-insurance-claims), and [CSV clinic import](Clients-and-Pets#csv-clinic-import).
 - **Inventory and purchasing:** [Inventory](Inventory) covers lot balances, [reorder and par levels](Inventory#reorder-and-par-levels), [vendor catalogs](Inventory#vendors-and-vendor-catalogs), and [purchase orders and receipts](Inventory#purchase-orders).
 - **Staff operations:** [Credentials and skills](Team-and-Roles#credentials-and-skills), [time-off and shift swap requests](Schedule#staff-roster), and the [time clock and payroll export](Schedule#use-the-time-clock-and-export-payroll).
-- **Administrators:** [Admin deployment and configuration](Admin-Deployment).
+- **Administrators:** [Admin deployment and configuration](Admin-Deployment) and [Integrations](Integrations) for scoped API keys and signed webhooks.
 - **Developers:** [Development](Development), [architecture](Architecture), and [API reference](API).
 - **Source:** [mageru/openvetclinic](https://github.com/mageru/openvetclinic)
 

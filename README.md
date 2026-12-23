@@ -32,6 +32,7 @@ For the reporting dashboard and Reports screens, see the [reporting screenshots]
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
 - **Vaccines & Preventive Care Recalls** — Patient vaccination history and veterinarian-signed vaccine or rabies PDF certificates; catalog-linked follow-up rules, staged email/SMS notices with consent checks, delivery history, and deduplicated postcard CSV exports.
 - **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across seven roles, including read-only Accounting and separate permissions for payment recording, billing overrides, refunds, and reconciliation; staff account management and customizable clinic branding.
+- **Public API & Webhooks** — In **Administration → Integrations**, admins issue, rotate, and revoke scoped API keys for `/api/v1/public/*`, and manage HMAC-SHA256-signed event webhooks with delivery logs and automatic or manual retries. See the [API reference](docs/wiki/API.md#public-integrations).
 
 ## Screenshots
 
@@ -280,6 +281,7 @@ Eligible inpatient treatments can add draft charges automatically. Invoiced cata
 |---|---|
 | [GitHub Wiki](https://github.com/mageru/openvetclinic/wiki) · [Source pages](docs/wiki/Home.md) | Current user and developer guides |
 | [Admin deployment and configuration](documentation/admin-deployment.md) | Packaging, deployment, PostgreSQL, email, and monitoring |
+| [Integrations guide](https://github.com/mageru/openvetclinic/wiki/Integrations) | Set up API keys and webhook subscriptions; inspect and retry deliveries |
 | [Client and pet CSV import runbook](documentation/clinic-csv-import.md) | File mapping, dry run, cutover, and recovery |
 | [Product requirements](documentation/requirements.md) | Draft product requirements and release priorities |
 | [Requirements progress](documentation/progress.md) | Implementation status against each requirement |

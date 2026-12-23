@@ -8,7 +8,7 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 
 In **Administration → Integrations**, a staff member with `integrations.manage` can create, rotate, and revoke scoped API keys and manage webhook subscriptions. Copy the raw key or signing secret when it is issued: it is not shown again. Rotating or revoking an API key invalidates the previous value immediately.
 
-Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTTPS. These routes do not accept staff sessions as credentials. Missing, invalid, expired, and revoked keys return 401; valid keys without the requested scope return 403. Authorization decisions for recognized keys are audited.
+The public routes are under `/api/v1/public/*`. Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTTPS; if both headers are present, `Authorization` takes precedence. Staff sessions do not authorize these routes. Missing, invalid, expired, and revoked keys return 401; valid keys without the requested scope return 403. An allowed decision records `public_api.request` and updates the key's last-used timestamp. Denials for recognized keys record `public_api.denied`; missing or unrecognized keys do not create an audit row. The audit records identify the key and endpoint, not the raw credential.
 
 | Route | Required scope | Behavior |
 | --- | --- | --- |
@@ -21,13 +21,40 @@ Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTT
 
 List routes return a JSON array sorted by ID, with at most `limit` rows (1–100, default 100). To read the next page, pass the last row's ID as `after`.
 
+Client and patient data is tenant-scoped; appointments and invoices are scoped to the tenant and clinic location. Public API keys are issued for that tenant and location.
+
+### Integration management routes
+
+`/api/v1/integrations/*` is a staff API: it requires a staff session with `integrations.manage`, not a public API key. Paths in the table are relative to `/api/v1`.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /integrations/meta` | Lists supported scopes and events. |
+| `GET /integrations/api-keys` | Lists key metadata, including prefix, expiry, last use, and revocation; no raw key or hash. |
+| `POST /integrations/api-keys` | Accepts `name`, optional `description`, nonempty `scopes`, and optional future `expires_at` (ISO timestamp). Returns the raw value in `key` once; storage keeps its SHA-256 hash and display prefix. |
+| `POST /integrations/api-keys/:id/rotate` | Replaces an active key, preserving its name, description, scopes, and expiry. Returns the new `key` once and revokes the old key in the same transaction. |
+| `POST /integrations/api-keys/:id/revoke` | Revokes a key, with an optional JSON `reason`. |
+| `GET /integrations/webhooks` | Lists subscriptions without signing secrets. |
+| `POST /integrations/webhooks` | Creates a subscription with `name`, `target_url`, and nonempty `events`. Optional `active` defaults to true; optional `max_retries` ranges from 0 to 10 and defaults to 3. Returns `signing_secret` once. |
+| `PATCH /integrations/webhooks/:id` | Changes subscription settings; set `active` to false to pause or true to resume. |
+| `POST /integrations/webhooks/:id/rotate-secret` | Replaces and returns the signing secret once. Configure the receiver to use the new value. |
+| `POST /integrations/webhooks/:id/test` | Queues a test event for the selected subscription, even if paused. |
+| `DELETE /integrations/webhooks/:id` | Deletes the subscription and its delivery logs. |
+| `GET /integrations/webhooks/deliveries` | Returns the latest 100 delivery records for the location, including status, attempt counts, next attempt, and the latest HTTP status, response excerpt, or error when available. |
+| `POST /integrations/webhooks/deliveries/:id/retry` | Makes a failed or scheduled retry due immediately, unless an attempt is in flight. A failed delivery gets a fresh attempt budget; an already scheduled retry retains its attempt count. |
+| `POST /integrations/webhooks/deliveries/process` | Requests a pass over due deliveries and returns the number processed. Automatic delivery does not require calling this route. |
+
+Key lifecycle actions and webhook administration actions are audited.
+
 ### Webhook receivers
 
 Subscriptions send JSON POSTs to HTTPS destinations that resolve to public IP addresses. Redirects are not followed. An event has `id`, `type`, `occurred_at`, and `data`. The headers `X-OVC-Event` and `X-OVC-Event-Id` repeat the type and event ID. Supported operational events are `client.created`, `patient.created`, `appointment.booked`, `appointment.status_changed`, `invoice.created`, and `payment.recorded`. The **Test** action sends a `webhook.test` event to the selected subscription, including a paused one.
 
 `X-OVC-Signature` has the format `t=<Unix seconds>,v1=<hex digest>`. Verify the HMAC-SHA256 over the timestamp, a literal period, and the exact request body bytes (not re-serialized JSON), using the issued signing secret as the key. Compare signatures in constant time and reject stale timestamps. Deduplicate by event ID: retries keep the same ID and body, with a fresh timestamp and signature for each attempt.
 
-A 2xx response completes delivery. Other responses and network failures retry with exponential backoff starting at 30 seconds, up to the subscription's configured retry count. Staff can inspect and retry deliveries in **Delivery logs**; pausing a subscription stops its operational deliveries until it is re-enabled.
+A 2xx response completes delivery. Other responses and network failures retry with exponential backoff (30 seconds, 60 seconds, 120 seconds, and so on), up to the retry count captured when the event was queued. Staff can inspect and retry deliveries in **Delivery logs**. Paused subscriptions do not queue new operational events and do not attempt already queued operational deliveries until resumed. Bulk client and pet CSV imports do not emit per-record webhooks.
+
+See [Integrations](Integrations) for setup and recovery in the staff workspace.
 
 ## Reporting
 

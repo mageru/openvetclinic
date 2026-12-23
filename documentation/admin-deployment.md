@@ -4,7 +4,7 @@ This guide is for operators running OpenVetClinic outside the local demo. Use fi
 
 ## Overview and runtime architecture
 
-- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`.
+- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`. The API process also sends outbound integration webhooks; the separate reminder worker is not involved.
 - **Worker:** Run `npm run reminders:work` separately for appointment messages, preventive care recalls, and scheduled report email. The worker has no HTTP listener.
 - **Database:** Both processes use PostgreSQL. PostgreSQL 17 is the repository's reference version.
 - **Ingress:** Put a TLS-terminating reverse proxy in front of the web and API listener.
@@ -108,7 +108,7 @@ Ordinary migrations skip provisioning if an active admin already has a password.
 
 ### Backups and upgrades
 
-Take an encrypted PostgreSQL backup before upgrading and keep regular backups. Clinical attachment contents are stored in PostgreSQL with their records, not in the release directory. Test restores in an isolated database and verify sign-in and attachment downloads. Keep the delivery worker stopped on the restored copy so it cannot process copied queues.
+Take an encrypted PostgreSQL backup before upgrading and keep regular backups. Clinical attachment contents are stored in PostgreSQL with their records, not in the release directory. Test restores in an isolated database and verify sign-in and attachment downloads. Keep the reminder worker stopped and block outbound webhook traffic from the restored API before starting it: a restored database can contain signing secrets and pending deliveries.
 
 ## Configure email (SMTP)
 
@@ -138,6 +138,15 @@ In **Reminders & Recalls → Appointment reminders**, check that email is enable
 ### Optional Twilio SMS
 
 Set all three `TWILIO_*` variables on the API and worker for live SMS; if all are unset, SMS is simulated. Configure the Twilio number to POST incoming messages to `<origin>/api/v1/appointment-messages/twilio/inbound`. With the public origin set, the worker supplies the appointment status callback URL. Preserve the exact public URL and form parameters so the API can verify Twilio's signature. Verify sender registration, client consent, and opt-out handling before connecting a live number.
+
+## Configure public API and webhooks
+
+Apply [`database/048_public_api_webhooks.sql`](../database/048_public_api_webhooks.sql) through `npm run db:migrate` before starting the upgraded API. Configure keys and subscriptions in [Administration → Integrations](https://github.com/mageru/openvetclinic/wiki/Integrations) with a staff account that has `integrations.manage`.
+
+- Serve the public API over HTTPS. Preserve the caller's `Authorization` or `X-API-Key` header through the proxy and redact both from logs. Do not log credential issuance responses.
+- Allow the API process to resolve and reach approved public HTTPS webhook destinations. Redirects are not followed. Keep the loopback-only test override `OVC_WEBHOOK_ALLOW_LOOPBACK` unset in deployment.
+- Limit access to database backups: API keys are stored as SHA-256 hashes, but webhook signing secrets must be available to the sender. Delivery logs can contain a receiver's response excerpt; receivers should not return secrets in response bodies.
+- Verify a least-privilege API key and a test webhook with fictional data. Review **Delivery logs** for failed or delayed events separately from reminder delivery.
 
 ## Set up monitoring
 

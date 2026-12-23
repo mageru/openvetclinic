@@ -4,6 +4,7 @@
 - [Getting started](Getting-Started)
 - [Roles and permissions](Roles-and-Permissions)
 - [Admin deployment and configuration](Admin-Deployment)
+- [Integrations](Integrations)
 
 **User guide**
 

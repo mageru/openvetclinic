@@ -124,6 +124,10 @@ Booking access by itself does not expose intake answers or the communication log
 
 Owners submit feedback or unsubscribe from marketing email using a signed link without staff or portal access. Staff access does not bypass contact, consent, or deceased-patient checks.
 
+## Integration management
+
+The [Integrations](Integrations) screen and `/api/v1/integrations/*` require `integrations.manage` (**Manage API keys & webhooks**). Admin has it by default; the default Practice Manager role does not. This permission allows staff to issue, rotate, and revoke API keys and to manage webhook subscriptions, signing secrets, and delivery retries. It does not substitute for a scoped API key on [public integration routes](API#public-integrations).
+
 ## Wellness plans, insurance, and CSV import
 
 | Action | Permission | Default roles |

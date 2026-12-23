@@ -26,6 +26,8 @@ flowchart LR
     Owners["Pet owners"] --> Portal["Mobile portal and requests (demo)"]
     StaffWeb -->|"HTTPS REST / SSE"| API["NestJS API"]
     Portal -->|"HTTPS REST"| API
+    IntegrationClient["External integration client"] -->|"Scoped API key over HTTPS"| API
+    API -->|"Signed outbound event POST"| IntegrationReceiver["External webhook receiver"]
     Owners -->|"Expiring discharge link (demo)"| API
     API <-->|"OIDC"| IdP["Staff identity provider"]
     API <-->|"SQL and LISTEN/NOTIFY"| DB[("PostgreSQL")]
@@ -79,7 +81,7 @@ flowchart LR
 | Billing / `billing` | Catalog and bundle components, price levels, estimates, provider-attributed draft charges and invoice lines, invoices, taxes, payments, credits, refunds, statements and collections history | Component price snapshots; estimate, charge, checkout, allocation and reconciliation commands; missed-charge detection and line attribution for financial reporting; receivables aging and collections |
 | Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
 | Client outreach / `clinical` and `registry` | SMS threads and templates, visit surveys, marketing campaigns and channel consent | Staff inbox, signed feedback and unsubscribe forms, and resumable sends with recipient outcomes |
-| Integrations / `integrations` | Provider adapters, external IDs, inbound receipt/dedupe, import staging | Payment, messaging, lab and accounting adapters; provider events normalized into domain commands |
+| Integrations / `integrations` | Implemented: scoped key metadata, webhook subscriptions and delivery queue. Broader adapter boundary: external IDs and inbound receipt/dedupe. | Versioned public REST, staff management, and signed outbound domain events (AD-5); provider adapters are separate. |
 | Reporting / `reporting` | Read models and export jobs | Clinic dashboards and authorized reports; no transactional writes |
 | Audit / `audit` | Access, clinical, financial, inventory and permission history | Append and authorized read/export; no edit/delete API |
 
@@ -134,7 +136,7 @@ flowchart LR
 - Modules own their writes. Call typed in-process commands for synchronous work, passing a shared transaction context when consistency is required. Do not write another module's tables directly; chart composition and reporting can use explicitly published read contracts.
 - Keep an infrastructure outbox alongside authoritative writes. Commit event ID, tenant scope, schema version, aggregate ID and minimal payload in the same transaction. A worker dispatcher enqueues handlers, tracks delivery and retries with backoff; handlers deduplicate by event ID and use provider idempotency keys where supported. Persist failed jobs for review and replay; delivery is at least once, not exactly once.
 - The shipped inpatient commands use the same PostgreSQL `LISTEN/NOTIFY` board feed as appointment changes. `GET /board/events` sends a `board` event with connection health, not patient data. The read-only `#wall` view fetches `GET /board` and `GET /inpatient/wall` when events arrive and on a 15-second timer, so the display refreshes even without SSE. These routes all require a staff session with `appointments.read`; the ward endpoint omits client, financial and detailed clinical fields (PS-1, PS-7, UX-22).
-- Publish scoped, versioned API endpoints and signed outbound webhooks in v1 (AD-5). Use pagination, rate limits, idempotency keys for retriable commands and explicit error/conflict responses. External contracts do not expose storage schemas.
+- AD-5 is implemented: [public integration routes](../docs/wiki/API.md#public-integrations) use scoped keys, cursor pagination on lists, and signed outbound webhooks. Staff manage keys and subscriptions under `/api/v1/integrations/*` with `integrations.manage`. Rate limits and request idempotency keys are not part of this implementation.
 
 ### Integration boundary
 
@@ -145,6 +147,38 @@ flowchart LR
 | Labs and imaging | Planned: link imported results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. The demo records orders and results manually. Keep DICOM storage/viewing in PACS (LB-3). |
 | Accounting and import | Send summarized sales, tax and payment mappings to accounting, not medical records. Client and pet CSVs can be previewed and validated before a registry-only apply; broader PIMS migration still needs mapping and reconciliation (AD-3, BL-15). |
 | Pet insurance | Authorized staff download a claim form and share it outside the app. There is no insurer submission or direct-pay adapter. Claim state stays separate from the invoice ledger (BL-10). |
+| Public integrations | Scoped keys authorize selected versioned REST operations. Outbound webhooks send event and record IDs plus event-specific fields, not full patient or payment records. Bulk CSV import does not emit per-row events. |
+
+### Implemented public API authorization and webhook delivery
+
+Staff issue, rotate, and revoke keys in **Administration → Integrations**. An API key is bound to a tenant and location; PostgreSQL stores its SHA-256 hash, display prefix, scopes, and optional expiry. On public routes the API looks up the hash within that scope, checks expiry and revocation, then checks the route scope. It audits allowed and denied decisions for recognized keys without storing the supplied credential.
+
+Registry creation, appointment transitions, invoice posting, and payment recording can enqueue a delivery per matching active subscription in their domain transaction. Enqueuing is best effort: a subscription locked by a concurrent change can be skipped, and an enqueue error rolls back to a savepoint rather than failing the clinic action. The API process listens for `ovc_webhooks` and also polls PostgreSQL every second; the reminder worker does not handle these deliveries.
+
+```mermaid
+sequenceDiagram
+    participant Caller as Staff or scoped API caller
+    participant API as Domain API
+    participant DB as PostgreSQL
+    participant Sender as Webhook dispatcher in API process
+    participant Receiver as External HTTPS receiver
+    Caller->>API: Authorized domain operation
+    API->>DB: Domain write and enqueue matching deliveries
+    DB-->>API: Commit
+    API-->>Caller: Return domain result
+    DB-->>Sender: NOTIFY after commit (polling fallback)
+    loop Due attempt while retry budget remains
+        Sender->>DB: Claim delivery and read current subscription
+        Sender->>Receiver: POST exact JSON bytes with HMAC-SHA256 signature
+        alt 2xx response
+            Sender->>DB: Record delivered
+        else Non-2xx response or network failure
+            Sender->>DB: Record outcome and backoff or mark failed
+        end
+    end
+```
+
+Manual retry makes a failed or scheduled delivery due now without changing its event ID. Each attempt signs the Unix timestamp, a literal period, and the exact body bytes; receivers should verify the signature and deduplicate on event ID. See the [receiver contract](../docs/wiki/API.md#webhook-receivers).
 
 Keep each adapter behind a typed interface. Develop against a simulator or a provider sandbox; contract-test payloads, retries and callbacks before enabling a provider in the pilot.
 
@@ -162,7 +196,54 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Inventory | `inventory.lot` identifies a catalog product's lot number and optional expiry. `inventory.movement` records signed dispense-unit deltas per stock location, with actor, reason and optional count, transfer, charge or vaccination reference. `clinical.vaccination.stock_lot_id` records the administered lot; `inventory.vaccination_charge` links each already-consumed dose to at most one charge. |
 | Billing | `billing.catalog_item` stores barcode, track-stock flag, purchase unit, conversion, cost and markup. `billing.bundle_component` links bundles to quantities of products or services. Estimates and charges snapshot prices; `billing.invoice_line.charge_component` distinguishes lines expanded from the same charge. Charges and invoice lines can each reference a production provider. Payment allocations support splits, credits and deposits; refunds reference the original payment. |
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
+| Integrations | Scoped API keys, webhook subscriptions, and per-subscription delivery logs are stored separately from internal appointments and reminder queues. |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
+
+### Implemented integration relationships
+
+Migration [`048_public_api_webhooks.sql`](../database/048_public_api_webhooks.sql) adds the three `integrations` tables. Composite keys include tenant and location. API keys and subscriptions have no foreign key to one another. Deleting a subscription cascades to its delivery rows; a delivery is unique for its subscription and event ID within the tenant and location.
+
+```mermaid
+erDiagram
+    STAFF ||--o{ API_KEY : creates
+    STAFF o|--o{ API_KEY : revokes
+    API_KEY o|--o{ API_KEY : "is predecessor of"
+    STAFF ||--o{ WEBHOOK_SUBSCRIPTION : creates
+    WEBHOOK_SUBSCRIPTION ||--o{ WEBHOOK_DELIVERY : queues
+    API_KEY {
+        uuid tenant_id PK, FK
+        uuid location_id PK, FK
+        uuid id PK
+        text key_prefix
+        text key_hash UK
+        text_array scopes
+        timestamptz expires_at
+        timestamptz revoked_at
+        uuid rotated_from_id FK
+    }
+    WEBHOOK_SUBSCRIPTION {
+        uuid tenant_id PK, FK
+        uuid location_id PK, FK
+        uuid id PK
+        text target_url
+        text signing_secret
+        text_array events
+        boolean active
+        int max_retries
+    }
+    WEBHOOK_DELIVERY {
+        uuid tenant_id PK, FK
+        uuid location_id PK, FK
+        uuid id PK
+        uuid subscription_id FK
+        uuid event_id
+        jsonb payload
+        text status
+        int attempt_count
+        int max_attempts
+        timestamptz next_attempt_at
+    }
+```
 
 ### Implemented purchasing relationships
 
@@ -830,7 +911,7 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | Phase | Architectural scope |
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and public REST/webhooks. |
+| **v1 / P1** | Online booking/portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and [public REST/webhooks (implemented)](#implemented-public-api-authorization-and-webhook-delivery). |
 | **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, telemedicine, insurer integrations, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
 
 Boarding kennel matching, separate grooming booking and pickup, and configurable species and breed suggestions are in the demo (PS-6, PS-9, PT-7).

@@ -4,7 +4,7 @@ This guide is for operators running OpenVetClinic outside the local demo. Use fi
 
 ## Overview and runtime architecture
 
-- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`.
+- **Web and API:** One Node.js 22.12+ HTTP listener serves the Vite single-page app from `dist/web/` and the NestJS API under `/api/v1`. Swagger is at `/api/docs`. The API process also sends outbound integration webhooks; the separate reminder worker is not involved.
 - **Worker:** Run `npm run reminders:work` separately for appointment messages, preventive care recalls, and scheduled report email. The worker has no HTTP listener.
 - **Database:** Both processes use PostgreSQL. PostgreSQL 17 is the repository's reference version.
 - **Ingress:** Put a TLS-terminating reverse proxy in front of the web and API listener.
@@ -144,6 +144,8 @@ Clinic admins can see outcomes under **Backups & Recovery**; staff with `complia
 3. Review provider logs for reminders and receipts already sent; reconcile appointment messages, recall notices, waitlist offers and other scheduled deliveries. The fence suppresses copied in-flight, previously attempted, or already-due appointment reminders and blocks automatic delivery while active. Unattempted reminders scheduled after the hold began remain queued; review these before releasing the hold and never requeue blindly. Reconcile external terminal receipts and processor references before recording charges or payments again.
 4. After reconciliation and sign-off, have the database operator release the hold with `UPDATE ops.recovery_fence SET released_at=clock_timestamp() WHERE singleton AND released_at IS NULL;`. Enable access and delivery deliberately while monitoring for duplicates. Never release the fence on an abandoned drill copy.
 
+Also block outbound webhook traffic before starting an API on a restored copy: its database can contain signing secrets and pending deliveries.
+
 For a registry-only cutover from CSV, use the [client and pet CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md). Rehearse a dry run on a restored copy, verify a pre-import backup, and pause registry writes before applying the import.
 
 ## Configure email (SMTP)
@@ -188,6 +190,15 @@ Configure the public origin and signing key on the API for intake, including **L
 The SMS inbox uses the same [Twilio inbound webhook](#optional-twilio-sms) as appointment messages. Incoming messages require a valid Twilio signature; repeated provider message IDs are ignored. Replies, survey invitations and campaigns send from the API, not the reminder worker. Set SMTP or Twilio variables on the API for real delivery.
 
 Survey links and marketing email unsubscribe links use the same `APPOINTMENT_MESSAGE_ORIGIN` and private `APPOINTMENT_MESSAGE_KEY` as intake links. Test with fictional contacts before enabling live providers.
+
+## Configure public API and webhooks
+
+Apply [`database/048_public_api_webhooks.sql`](https://github.com/mageru/openvetclinic/blob/main/database/048_public_api_webhooks.sql) through `npm run db:migrate` before starting the upgraded API. Configure keys and subscriptions in [Administration → Integrations](Integrations) with a staff account that has `integrations.manage`.
+
+- Serve the public API over HTTPS. Preserve the caller's `Authorization` or `X-API-Key` header through the proxy and redact both from logs. Do not log credential issuance responses.
+- Allow the API process to resolve and reach approved public HTTPS webhook destinations. Redirects are not followed. Keep the loopback-only test override `OVC_WEBHOOK_ALLOW_LOOPBACK` unset in deployment.
+- Limit access to database backups: API keys are stored as SHA-256 hashes, but webhook signing secrets must be available to the sender. Delivery logs can contain a receiver's response excerpt; receivers should not return secrets in response bodies.
+- Verify a least-privilege API key and a test webhook with fictional data. Review **Delivery logs** for failed or delayed events separately from reminder delivery.
 
 ## Set up monitoring
 
