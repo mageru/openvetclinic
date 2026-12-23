@@ -8,4 +8,6 @@ Open **Schedule** to see the day view. Use the arrows, the date field, or **Toda
 
 To move a **booked** or **confirmed** visit, select **Reschedule** beside it, set the new date and time, and save the change. Actions on each row reflect your role and the appointment state. The **Change status** menu offers available actions such as confirming, marking a no-show, or canceling with a reason. Checking in a future appointment asks you to confirm the patient is already there.
 
+An active [inpatient admission](Inpatient) blocks cancellation. Discharge the patient first, then cancel from **Change status** if needed.
+
 See [Status board](Status-Board) to follow patients from check-in to checkout.

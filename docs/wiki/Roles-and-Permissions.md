@@ -17,6 +17,19 @@ The role alone does not make a status action available: the current appointment 
 
 For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and its signed addenda, and `clinical.write` permits saving drafts. Signing a note or appending a signed addendum requires both `clinical.write` and `clinical.sign`. Managing location- and visit-type templates requires `clinical.templates.manage` (Admin only by default). No permission allows editing a signed note or addendum.
 
+## Inpatient and wall TV view
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| Open Wall TV view | `appointments.read` | All six clinic roles |
+| View census, admission history, and flowsheets | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| Admit, discharge, add or stop orders, and record treatments | `clinical.write` | Admin, Veterinarian, Veterinary Technician |
+| Complete a catalog-linked slot that does not yet have a charge | `clinical.write` and `charges.write` | Admin, Veterinarian, Veterinary Technician |
+| Find and select an existing client deposit in the admit dialog | `clinical.write` and `billing.read` | Admin, Veterinarian |
+| Record a new client deposit during admission | `clinical.write` and `billing.write` | Admin |
+
+The treatment-order dialog uses `catalog.read` to list catalog items. Opening the linked estimate from the census requires `estimate.read`. Access to the read-only TV view does not grant access to the flowsheet.
+
 For [labs and attachments](Labs-and-Attachments), the existing clinical permissions also apply:
 
 | Permission | Actions | Default roles |

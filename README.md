@@ -1,6 +1,6 @@
 # OpenVetClinic
 
-OpenVetClinic is an open-source, browser-based practice management workspace for a single veterinary clinic. It brings front-desk scheduling, live patient flow, clinical SOAP charting, boarding and kennel occupancy, staff shift planning, appointment reminders, and catalog-backed billing into one self-hosted web application.
+OpenVetClinic is an open-source, browser-based practice management workspace for a single veterinary clinic. It brings front-desk scheduling, live patient flow, clinical SOAP charting, inpatient care, boarding and kennel occupancy, staff shift planning, appointment reminders, and catalog-backed billing into one self-hosted web application.
 
 ![Clinic overview showing daily metrics, navigation sidebar, and today's appointments](docs/screenshots/overview.png)
 
@@ -13,6 +13,7 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Labs & Clinical Attachments** — Record in-house and reference lab orders, flag abnormal and critical analytes, and view numeric trends in the patient chart. Use the **Lab results** queue to review results and log client follow-up after sign-off. Upload, preview, or download images and PDFs up to 4 MB from the chart or visit, with camera capture on supported devices.
 - **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, taxes, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout produces receipts and supports end-of-day reconciliation.
 - **Inventory & Stock Reporting** — Track products by location, lot, and expiry; receive purchase units into dispense units and record reasoned counts, adjustments, and transfers. Catalog entries support barcodes and cost-plus pricing. Review stock value, turnover, expiry, and shrinkage in the [inventory guide](docs/wiki/Inventory.md).
+- **Inpatient Care & Wall TV View** — Admit a checked-in patient to a ward and available cage, optionally link an estimate revision or deposit, and chart care on a clinic-local 24-hour flowsheet with overdue highlights. Completing a catalog-linked treatment records one draft visit charge per slot. Discharge releases the cage and is required before canceling the visit or posting the final invoice. The read-only `#wall` TV board combines visit lanes and the inpatient census, with SSE and a 15-second polling fallback.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
@@ -25,6 +26,11 @@ Track arrivals, active exams, and checkouts across the clinic in real time with 
 
 ![Live status board with drag-and-drop workflow lanes](docs/screenshots/status-board.png)
 
+### Wall TV Board
+Display waiting, exam, treatment, and ready-for-checkout lanes alongside the inpatient ward and overdue counts. Open **Wall TV view** from **Status board** or **Inpatient**.
+
+![Read-only wall TV board with visit lanes and a highlighted overdue inpatient](docs/screenshots/wall-board.png)
+
 ### Day Schedule
 Filter visits by doctors or technicians, switch between list and provider-column views, check shift availability, and inspect reminder status.
 
@@ -35,6 +41,11 @@ Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a 
 
 ![Autosaved SOAP draft with a visit-type template, body-system exam, and quick text](docs/screenshots/visit-notes.png)
 
+### Inpatient Flowsheet
+Select a date to review overdue, scheduled, and completed treatment slots. The **Charged** badge identifies a completed slot that added a draft visit charge. See the [inpatient guide](docs/wiki/Inpatient.md).
+
+![Hourly inpatient flowsheet with overdue highlights and a completed fluid therapy slot marked Charged](docs/screenshots/inpatient-flowsheet.png)
+
 ### Lab Results & Attachments
 Review returned results with the assigned doctor's queue, compare individual analyte values over time, and add clinical files to the chart or visit.
 
@@ -43,7 +54,7 @@ Review returned results with the assigned doctor's queue, compare individual ana
 The [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) also shows the [trend chart](docs/wiki/images/lab-trends.png) and [attachment upload dialog](docs/wiki/images/clinical-attachments.png).
 
 ### Checkout & Billing
-Record completed catalog work with frozen fee snapshots, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
+Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
 
 ![Checkout showing a completed bundle charge and its component quantities](docs/screenshots/checkout.png)
 
@@ -53,7 +64,7 @@ Review lot balances, spot upcoming expiry, and see the reason for each manual mo
 ![Inventory showing on-hand lot quantities, an expiry warning, and recent movements](docs/wiki/images/inventory.png)
 
 ### Boarding & Kennels
-View kennel availability across the week, book boarding stays, add cleaning or inpatient blocks, and record daily care logs.
+View kennel availability across the week, book boarding stays, add cleaning or inpatient blocks, and record daily care logs. Inpatient admission creates its own block through the expected discharge date; discharge releases it.
 
 ![Boarding schedule and kennel occupancy calendar](docs/screenshots/boarding.png)
 
@@ -85,6 +96,7 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
 5. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and record a payment already received. The receipt shows the frozen amounts and adjustments.
 6. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
+7. In **Inpatient**, open a seeded patient's flowsheet to review hourly care, or admit a checked-in patient before checkout. Open **Wall TV view** from **Status board** or **Inpatient** to see the read-only display.
 
 The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and fees or to open **End-of-day reconciliation**. To try stock tracking, enable **Track inventory** on a product, then receive a lot in **Inventory**.
 

@@ -42,6 +42,8 @@ The Node test runner covers board rendering, a booking-to-payment workflow (incl
 | `test/` | Node test suites |
 | `docs/wiki/` | Source of these wiki pages |
 
+For inpatient care, start with `server/inpatient.ts`, `web/inpatient.tsx`, and `database/027_inpatient_flowsheet.sql`. The TV view is in `web/wall-board.tsx` and uses the shared board event feed. `test/inpatient-flowsheet.test.mjs` covers admission and boarding conflicts, treatment recording and charge retries, discharge, and permission checks.
+
 Follow the existing controller pattern for [API](API) changes: validate input with Zod and gate protected actions with the shared permission keys. Use a new numbered SQL migration for schema changes rather than altering one already applied. See [Architecture](Architecture) for current implementation boundaries.
 
 ## Editing the wiki

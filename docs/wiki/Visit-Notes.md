@@ -20,7 +20,7 @@ By default, Admins and veterinarians can choose **Sign note**, confirm the patie
 
 To correct a signed note, select **Add addendum** under **Legal addenda**, enter the correction, and choose **Sign addendum**. This requires the same permissions as signing the note. The correction is appended with its own author's name and signing time; neither the original nor a signed addendum can be changed or deleted. A local correction can be reopened with **Resume addendum draft**. Signing either record requires a connection.
 
-Checkout displays an advisory if a note is unsigned. See [Checkout](Checkout).
+Checkout displays an advisory if a note is unsigned. For an admitted patient, record hourly care and discharge in [Inpatient](Inpatient); the discharge action there is separate from visit notes and discharge instructions. See [Checkout](Checkout).
 
 Use the visit's **Attachments** tab to add photos, lab reports, PDFs, and other supported files without editing the SOAP note. Use the **Patient chart** link to place lab orders, enter results, or view trends. See [Labs and attachments](Labs-and-Attachments).
 
