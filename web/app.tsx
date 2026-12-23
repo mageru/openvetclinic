@@ -36,7 +36,7 @@ import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
 import { appointmentQuery, type ScheduleView } from './schedule-calendar.js';
 import { SmsInbox } from './sms-inbox.js';
-import { isTypingTarget, navigationShortcut, navigationShortcuts, workflowShortcuts } from './shortcuts.js';
+import { isTypingTarget, matchesLetter, navigationShortcut, navigationShortcuts, workflowShortcuts } from './shortcuts.js';
 import { Surveys } from './surveys.js';
 import { ParkTaskDialog, ParkedTasksTray } from './task-tray.js';
 import { Alert, Dialog, Icon, LoadingSkeleton, RoleBadge, initials } from './ui.js';
@@ -562,7 +562,7 @@ function App() {
     if (document.querySelector('dialog[open]') || isTypingTarget(event.target) || page === 'wall') { sequenceEnd.current = 0; return; }
     if (event.altKey && !event.shiftKey) {
       sequenceEnd.current = 0;
-      if (key === 'p') { event.preventDefault(); setWorkspaceDialog('park'); }
+      if (matchesLetter(event, 'p')) { event.preventDefault(); setWorkspaceDialog('park'); }
       if (key === 'b' && canBookShortcut) { event.preventDefault(); setBooking({}); }
       if (['t', 'w', 's'].includes(key)) {
         const button = document.querySelector<HTMLButtonElement>(`main button[data-workflow-key="${key}"]:not([disabled])`);

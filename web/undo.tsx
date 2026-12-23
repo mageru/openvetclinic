@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { errorText } from './api.js';
+import { matchesLetter } from './shortcuts.js';
 import { Alert } from './ui.js';
 
 type UndoAction = { label: string; run: () => void | Promise<void> };
@@ -31,7 +32,7 @@ export function UndoWorkspace({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(() => setAction(undefined), 10_000);
     const shortcut = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey ||
-          !event.altKey || event.key.toLowerCase() !== 'z' || document.querySelector('dialog[open]')) return;
+          !event.altKey || !matchesLetter(event, 'z') || document.querySelector('dialog[open]')) return;
       event.preventDefault();
       void undo();
     };

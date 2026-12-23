@@ -31,6 +31,10 @@ export function isTypingTarget(target: EventTarget | null) {
     Boolean(target.closest('input, textarea, select, [role="textbox"]')));
 }
 
+export function matchesLetter(event: Pick<KeyboardEvent, 'key' | 'code'>, letter: string) {
+  return event.key.toLowerCase() === letter || event.code === 'Key' + letter.toUpperCase();
+}
+
 export function localShortcut(key: string, label: string) {
   return { title: `${label} (Alt+${key.toUpperCase()})`, 'aria-keyshortcuts': 'Alt+' + key.toUpperCase(), 'data-workflow-key': key };
 }

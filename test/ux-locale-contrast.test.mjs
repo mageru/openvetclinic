@@ -95,6 +95,18 @@ test('checkout tenders and estimate lines stay scoped to the account and appoint
   assert.equal(writeDraft(estimateKey, estimate), false);
 });
 
+test('park and undo shortcut letters match macOS Option keys and ordinary keyboard input', async t => {
+  const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false } });
+  t.after(() => vite.close());
+  const { matchesLetter } = await vite.ssrLoadModule('/web/shortcuts.ts');
+  assert.equal(matchesLetter({ key: 'π', code: 'KeyP' }, 'p'), true);
+  assert.equal(matchesLetter({ key: 'Ω', code: 'KeyZ' }, 'z'), true);
+  assert.equal(matchesLetter({ key: 'P', code: '' }, 'p'), true);
+  assert.equal(matchesLetter({ key: 'z', code: '' }, 'z'), true);
+  assert.equal(matchesLetter({ key: 'π', code: 'KeyP' }, 'z'), false);
+  assert.equal(matchesLetter({ key: '', code: '' }, 'p'), false);
+});
+
 test('clinic branding, location preferences and reversible board moves via HTTP', { timeout: 50000 }, async t => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
   const dbName = 'ovc_ux_locale_' + randomBytes(8).toString('hex');
