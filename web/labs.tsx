@@ -36,17 +36,21 @@ function Flag({ flag }: { flag: LabFlag }) {
     </span>;
 }
 
-function OrderState({ order }: { order: LabOrder }) {
+type LabStatus = Pick<LabOrder, 'status' | 'abnormal_count' | 'critical_count'>;
+
+function OrderState({ order }: { order: LabStatus }) {
   return <span className="timeline-meta"><span className="note-state">{labStatuses[order.status]}</span>
     {!!order.abnormal_count && <span className="lab-flag"><span aria-hidden="true">⚠</span> {order.abnormal_count} abnormal</span>}
     {!!order.critical_count && <span className="lab-flag lab-critical"><span aria-hidden="true">▲</span> {order.critical_count} critical</span>}
   </span>;
 }
 
-export function RecentLabOrders({ orders, clinic }: { orders: LabOrder[]; clinic: Clinic }) {
+export type LabOrderSummary = LabStatus & Pick<LabOrder, 'id' | 'panel_name' | 'provider_name' | 'resulted_at' | 'ordered_at'> & { resultCount: number };
+
+export function RecentLabOrders({ orders, clinic }: { orders: LabOrderSummary[]; clinic: Clinic }) {
   return <ul className="chart-items">{orders.map(order => <li key={order.id}>
     <strong>{order.panel_name}</strong> · {order.provider_name}
-    <small>{stamp(order.resulted_at ?? order.ordered_at, clinic)} · {order.results.length} {order.results.length === 1 ? 'result' : 'results'}</small>
+    <small>{stamp(order.resulted_at ?? order.ordered_at, clinic)} · {order.resultCount} {order.resultCount === 1 ? 'result' : 'results'}</small>
     <OrderState order={order} />
   </li>)}</ul>;
 }

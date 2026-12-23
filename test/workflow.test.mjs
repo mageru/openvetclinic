@@ -547,7 +547,36 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const earlyPath = 'appointments/' + early.id;
     const checkEarly = { version: early.version, status: 'checked_in' };
     assert.match((await request(earlyPath + '/status', 409, 'POST', checkEarly)).message, /Confirm early check-in/);
-    const earlyArrival = await request(earlyPath + '/status', 200, 'POST', { ...checkEarly, acknowledge_future: true });
+    const arrivedAt = new Date().toISOString();
+    await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, acknowledge_future: true, arrived_at: 'bad-date' });
+    const impossibleArrival = await request(earlyPath + '/status', 400, 'POST', {
+      ...checkEarly, acknowledge_future: true, arrived_at: new Date(Date.now() - 6 * 60_000).toISOString(),
+    });
+    assert.match(impossibleArrival.message, /before this appointment/);
+    const farFuture = await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, acknowledge_future: true,
+      arrived_at: new Date(Date.now() + 6 * 60_000).toISOString() });
+    assert.match(farFuture.message, /five minutes in the future/);
+    await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, status: 'confirmed', arrived_at: arrivedAt });
+    const earlyArrival = await request(earlyPath + '/status', 200, 'POST', { ...checkEarly, acknowledge_future: true, arrived_at: arrivedAt });
+    assert.equal((await request(earlyPath)).status_at, arrivedAt);
+    const skewed = await request('appointments', 201, 'POST', { ...booking, patient_id: checkedIn.patient_id, date: nextDay, time: '17:00' });
+    const skewedPath = 'appointments/' + skewed.id;
+    const beforeReplay = Date.now();
+    await request(skewedPath + '/status', 200, 'POST', {
+      ...checkEarly, version: skewed.version, acknowledge_future: true, arrived_at: new Date(beforeReplay + 4 * 60_000).toISOString(),
+    });
+    const clampedTime = Date.parse((await request(skewedPath)).status_at);
+    assert.ok(clampedTime >= beforeReplay && clampedTime <= Date.now());
+    const slow = await request('appointments', 201, 'POST', { ...booking, patient_id: checkedIn.patient_id, date: nextDay, time: '15:00' });
+    const slowPath = 'appointments/' + slow.id;
+    const bookedAt = (await request(slowPath)).status_at;
+    const slowConfirmed = await request(slowPath + '/status', 200, 'POST', { version: slow.version, status: 'confirmed' });
+    const confirmedAt = (await request(slowPath)).status_at;
+    assert.ok(Date.parse(confirmedAt) > Date.parse(bookedAt));
+    await request(slowPath + '/status', 200, 'POST', {
+      ...checkEarly, version: slowConfirmed.version, acknowledge_future: true, arrived_at: new Date(Date.parse(confirmedAt) - 4 * 60_000).toISOString(),
+    });
+    assert.equal((await request(slowPath)).status_at, confirmedAt);
     const earlyDoctor = await request(earlyPath + '/status', 200, 'POST', { version: earlyArrival.version, status: 'with_doctor' });
     const earlyReady = await request(earlyPath + '/status', 200, 'POST', { version: earlyDoctor.version, status: 'ready_for_checkout' });
     const unsignedPayment = { version: earlyReady.version, method: 'cash', lines: [
@@ -560,6 +589,13 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const status = (version, status, expected = 200) => request(path + '/status', expected, 'POST', { version, status });
     await status(moved.version, 'ready_for_checkout', 409);
     assert.ok(!(await request('board')).some(row => row.id === id));
+    const wrongStaff = await fetch(base + path + '/status', {
+      method: 'POST',
+      headers: { cookie, 'content-type': 'application/json', 'x-ovc-expected-staff': randomUUID() },
+      body: JSON.stringify({ version: moved.version, status: 'checked_in' }),
+    });
+    assert.equal(wrongStaff.status, 401);
+    assert.equal((await request(path)).version, moved.version);
     const arrived = await status(moved.version, 'checked_in');
     assert.ok((await request('board')).some(row => row.id === id && row.status === 'checked_in'));
     assert.ok(!(await request('appointments?date=' + today)).some(row => row.id === id));

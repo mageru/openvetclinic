@@ -42,6 +42,15 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
+.offline-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+.offline-item { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; width: 100%; overflow-wrap: anywhere; }
+.loading-skeleton { padding: 1rem; }
+.loading-skeleton > div { display: grid; gap: .75rem; }
+.loading-skeleton i { display: block; height: 1rem; max-width: 32rem; border-radius: 6px; background: var(--line); animation: loading-pulse 1.4s ease-in-out infinite alternate; }
+.loading-skeleton i:first-child { width: 52%; }
+.loading-skeleton i:last-child { width: 75%; }
+@keyframes loading-pulse { to { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .loading-skeleton i { animation: none; } }
 .portal-sign-in { width: min(100%, 460px); }
 .portal-workspace { width: min(100%, 1120px); margin: auto; padding: clamp(12px, 4vw, 36px); display: grid; gap: 18px; }
 .portal-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; }

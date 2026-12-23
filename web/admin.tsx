@@ -357,28 +357,29 @@ function StaffActionDialog({ member, kind, onClose, onRevoked }: {
   </Dialog>;
 }
 
-export function SessionsDialog({ onClose }: { onClose: () => void }) {
+export function SessionsDialog({ offline, onClose }: { offline: boolean; onClose: () => void }) {
   const [sessions, setSessions] = useState<StaffSession[]>();
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
+    if (offline) return;
     let current = true;
     api<StaffSession[]>('auth/sessions').then(rows => { if (current) setSessions(rows); })
       .catch(err => { if (current) setError(errorText(err)); });
     return () => { current = false; };
-  }, [revision]);
+  }, [offline, revision]);
   return <Dialog title="Your active sessions" hint="Signing out other sessions keeps this device signed in." onClose={onClose}>
     <div className="detail-form billing-stack">
       <Alert error={error} />
-      {!sessions && !error && <p role="status">Loading sessions…</p>}
+      {offline ? <p role="status">Reconnect to manage sessions.</p> : !sessions && !error && <p role="status">Loading sessions…</p>}
       {sessions?.map((session, i) => <div key={i}>
         <strong>{session.current ? 'This session' : 'Other session'}</strong>
         <p className="muted">Last active {new Date(session.last_activity_at).toLocaleString()}</p>
       </div>)}
       {sessions?.length === 0 && <p>No active sessions.</p>}
       <div className="dialog-actions">
-        <button type="button" className="btn primary" disabled={busy || !sessions?.some(session => !session.current)}
+        <button type="button" className="btn primary" disabled={offline || busy || !sessions?.some(session => !session.current)}
           onClick={async () => {
             setBusy(true); setError('');
             try { await api('auth/sessions/revoke-others', 'POST'); setRevision(value => value + 1); }
@@ -590,12 +591,13 @@ export function BrandingScreen({ branding, onUpdated }: {
   </>;
 }
 
-export function PasswordDialog({ onClose }: { onClose: () => void }) {
+export function PasswordDialog({ offline, onClose }: { offline: boolean; onClose: () => void }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     const values = formValues(e);
+    if (offline) return;
     if (values.new_password !== values.confirm_password) {
       setError('New password and confirmation do not match.');
       return;
@@ -624,8 +626,9 @@ export function PasswordDialog({ onClose }: { onClose: () => void }) {
       <Alert error={error} />
       <div className="dialog-actions">
         <button type="button" className="btn" onClick={onClose} disabled={saving}>Cancel</button>
-        <button className="btn primary" disabled={saving}>{saving ? 'Updating…' : 'Update password'}</button>
+        <button className="btn primary" disabled={offline || saving}>{saving ? 'Updating…' : 'Update password'}</button>
       </div>
+      {offline && <p role="status">Reconnect to update your password.</p>}
     </form>
   </Dialog>;
 }

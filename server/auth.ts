@@ -151,6 +151,8 @@ export class AuthGuard implements CanActivate {
     const tokenHash = hashToken(token);
     const { user, expires_at } = await checkSession(tokenHash,
       req.get('x-ovc-passive') !== '1' && !req.get('accept')?.includes('text/event-stream'));
+    const expectedStaff = req.get('x-ovc-expected-staff');
+    if (expectedStaff && expectedStaff !== user.id) throw new UnauthorizedException('The active staff account changed. Sign in again.');
     req.user = user;
     req.sessionTokenHash = tokenHash;
     req.sessionExpiresAt = new Date(expires_at).getTime();

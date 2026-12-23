@@ -270,6 +270,8 @@ npm test
 
 The integration tests, including the payment ledger suite, use temporary PostgreSQL databases and start isolated APIs on suite-specific ports between 3001 and 3016 by default. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` sets the base port; the labs and attachments suite uses the base plus 14. Run `npm run db:migrate` separately to apply migrations without seeding.
 
+The NF-2 and UX-10 tests also need Chrome or Chromium on `PATH` (or set `CHROME_BIN`). After building, run `npm run benchmark` for the Markdown report. The benchmark creates and drops its own seeded PostgreSQL database and picks a free port by default; the standalone command accepts `TEST_PORT` to choose a specific port. It measures a single local user with cold browser caching, using synthetic clinic history and 120 appointments across 15 doctors on the measured day. Workflow timings are scripted elapsed times from a ready workspace; the report counts activation clicks, with form values entered via keyboard-equivalent input, not human typing or thinking time.
+
 ## Scope and safety
 
 **Demo only.** The app is bound to loopback by default. Staff sign in with an email and password, and permissions are enforced by role. The seeded accounts use a shared demo password, so use fictional data and do not expose the app to an untrusted network. Authorized staff record client approval in-clinic, not through a client portal. Use an external processor's terminal or hosted payment interface for card payments and refunds. OpenVetClinic records only the result and an optional processor reference, never raw card data, and does not move money or attest to PCI compliance.

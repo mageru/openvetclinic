@@ -77,7 +77,11 @@ const calendarRange = z.object({ date: date.optional(), from: date.optional(), t
 const change = z.object({
   version, status: z.enum(['confirmed', 'checked_in', 'in_room', 'with_doctor', 'ready_for_checkout', 'no_show', 'cancelled']),
   reason: text(500).optional(), acknowledge_future: z.boolean().default(false), waive_fee: z.boolean().default(false),
-}).refine((value) => value.status !== 'cancelled' || value.reason, { message: 'Enter a cancellation reason.' });
+  arrived_at: z.iso.datetime({ offset: true }).optional(),
+}).refine((value) => value.status !== 'cancelled' || value.reason, { message: 'Enter a cancellation reason.' })
+  .refine(({ arrived_at, status }) => !arrived_at || status === 'checked_in', {
+    message: 'Arrival time is only valid for check-in.',
+  });
 
 const appointmentTaxColumn = ({ permissions }: AuthUser) =>
   permissions.includes('billing.read') || permissions.includes('estimate.read') ? 'c.tax_exempt,' : '';
@@ -321,9 +325,9 @@ export async function publishBoardChange(db: PoolClient) {
   await db.query("SELECT pg_notify('ovc_board', '')");
 }
 
-export async function recordTransition(db: PoolClient, actorId: string | null, appointmentId: string, revision: number, status: Status, reason?: string) {
-  await db.query(`INSERT INTO scheduling.transition (tenant_id, location_id, appointment_id, version, actor_id, status, reason)
-    VALUES ($1,$2,$3,$4,$5,$6,$7)`, [...scope, appointmentId, revision, actorId, status, reason]);
+export async function recordTransition(db: PoolClient, actorId: string | null, appointmentId: string, revision: number, status: Status, reason?: string, occurredAt?: string) {
+  await db.query(`INSERT INTO scheduling.transition (tenant_id, location_id, appointment_id, version, actor_id, status, reason, occurred_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,COALESCE($8::timestamptz,now()))`, [...scope, appointmentId, revision, actorId, status, reason, occurredAt]);
   await audit(db, actorId, 'appointment.' + status +
     (actorId === null ? status === 'booked' ? '_online' : '.client_link' : ''), appointmentId);
   await emitWebhookEvent(status === 'booked' ? 'appointment.booked' : 'appointment.status_changed',
@@ -855,18 +859,43 @@ export class SchedulingController {
     if (next.waive_fee && !user.permissions.includes('billing.override')) {
       throw new ForbiddenException('Waiving attendance fees requires billing override permission.');
     }
+    const receivedAt = Date.now();
+    const reportedArrival = next.arrived_at ? Date.parse(next.arrived_at) : undefined;
+    if (reportedArrival !== undefined && reportedArrival > receivedAt + 5 * 60_000) {
+      throw new BadRequestException('Arrival time cannot be more than five minutes in the future.');
+    }
+    const submittedArrival = reportedArrival !== undefined && reportedArrival > receivedAt
+      ? new Date(receivedAt).toISOString() : next.arrived_at;
     return transaction(async (db) => {
       const values = [...scope, appointmentId];
-      const { rows: [result] } = await db.query<{ status: Status; version: number; patient_id: string; future: boolean }>(`
-        SELECT a.status, a.version, a.patient_id,
-          (a.starts_at AT TIME ZONE l.time_zone)::date > (now() AT TIME ZONE l.time_zone)::date AS future
+      const { rows: [result] } = await db.query<{
+        status: Status; version: number; patient_id: string; future: boolean; arrival_too_early: boolean | null; arrived_at: string | null;
+      }>(`
+        SELECT a.status, a.version, a.patient_id, arrival.checked_in_at::text AS arrived_at,
+          (a.starts_at AT TIME ZONE l.time_zone)::date >
+            (COALESCE(arrival.checked_in_at,now()) AT TIME ZONE l.time_zone)::date AS future,
+          $4::timestamptz < COALESCE(prior.status_at - interval '5 minutes', a.starts_at - interval '24 hours')
+            AS arrival_too_early
         FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
-        WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3 FOR UPDATE OF a`, values);
+        LEFT JOIN LATERAL (
+          SELECT t.occurred_at AS booked_at FROM scheduling.transition t
+          WHERE (t.tenant_id,t.location_id,t.appointment_id)=(a.tenant_id,a.location_id,a.id)
+            AND t.version=1 AND t.status='booked'
+        ) booking ON true
+        CROSS JOIN LATERAL (
+          SELECT GREATEST(booking.booked_at, CASE WHEN a.status='confirmed' THEN a.status_at END) AS status_at
+        ) prior
+        CROSS JOIN LATERAL (
+          SELECT CASE WHEN $4::timestamptz IS NOT NULL THEN GREATEST($4::timestamptz,prior.status_at) END AS checked_in_at
+        ) arrival
+        WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3 FOR UPDATE OF a`, [...values, submittedArrival]);
       const row = found(result, 'Appointment');
       if (row.version !== next.version) throw new ConflictException('Appointment changed. Refresh and try again.');
       if (!(transitions[row.status] as readonly Status[]).includes(next.status)) {
         throw new ConflictException('This move is not available from the current status.');
       }
+      if (row.arrival_too_early) throw new BadRequestException('Arrival time is before this appointment could be checked in.');
+      const arrivedAt = row.arrived_at ?? undefined;
       if (next.status === 'checked_in' && row.future && !next.acknowledge_future) {
         throw new ConflictException('This appointment is scheduled for a future date. Confirm early check-in to continue.');
       }
@@ -875,17 +904,18 @@ export class SchedulingController {
           WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) AND status='admitted'`, values);
         if (inpatient.rowCount) throw new ConflictException('Discharge the inpatient before cancelling this appointment.');
       }
-      const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment SET status=$4,status_at=clock_timestamp(),version=version+1
-        WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id,status,version`, [...values, next.status]);
+      const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment
+        SET status=$4,status_at=COALESCE($5::timestamptz,clock_timestamp()),version=version+1
+        WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id,status,version`, [...values, next.status, arrivedAt]);
       if (next.status === 'checked_in') {
-        const { rows: [visit] } = await db.query(`INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id)
-          VALUES ($1,$2,$3,$4) RETURNING id`,
-          [...values, row.patient_id]);
+        const { rows: [visit] } = await db.query(`INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id,opened_at)
+          VALUES ($1,$2,$3,$4,COALESCE($5::timestamptz,now())) RETURNING id`,
+          [...values, row.patient_id, arrivedAt]);
         await db.query(`UPDATE clinical.intake_form_requests SET visit_id=$4
           WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) AND visit_id IS NULL`, [...values, visit.id]);
       }
       if (next.status !== 'confirmed') await suppressReminders(db, appointmentId, 'Appointment is no longer upcoming');
-      await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason);
+      await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason, arrivedAt);
       if (next.status === 'no_show' || next.status === 'cancelled') {
         await recordAttendance(db, appointmentId, next.status, user.id, next.waive_fee, next.reason || 'Waived by staff');
       }

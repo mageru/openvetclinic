@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **104 Done**, **49 Partial**, **12 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **105 Done**, **51 Partial**, **9 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -216,7 +216,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | UX-7 | One-step notes, charge and stock actions | Done | `web/visit-actions.tsx` and `server/visit-actions.ts` record treatment, vaccination or prescription, append SOAP text or a signed addendum, and create the applicable draft charge and stock movements in one transaction. `test/visit-actions-alerts.test.mjs` covers rollback and single-dose vaccination deductions. |
 | UX-8 | Autosave and lossless draft recovery | Partial | `web/soap-draft.ts`, `web/drafts.ts`: continuous versioned SOAP saves and account-scoped browser recovery after disconnect, timeout or tab closure. Conflicting drafts remain available instead of overwriting the record. Recovery requires browser storage if the server is unreachable. |
 | UX-9 | Dictation and reviewed AI drafts | Missing | No built-in dictation or scribe in `web/visit.tsx`. |
-| UX-10 | Measure top workflows against three clicks | Missing | No click/time measurement artifacts or release checks in `test/`. |
+| UX-10 | Measure top workflows against three clicks | Done | `scripts/benchmark.mjs` and `test/performance-ux-benchmarks.test.mjs`: exercise ten staff workflows in Chrome and assert a three-click limit; report scripted time on task. |
 
 ### Alerts that are trusted
 
@@ -241,7 +241,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | UX-18 | Global keyboard search or command palette | Done | `web/command-palette.tsx`, `web/app.tsx`, `server/search.ts`: Ctrl+K / Cmd+K, keyboard selection, permission-filtered records and commands, and direct navigation. |
 | UX-19 | Discoverable shortcuts across staff actions | Partial | `web/schedule.tsx` has keyboard board moves and the workspace has a discoverable Ctrl+K / Cmd+K shortcut; broader workflow shortcuts and tooltips remain. |
-| UX-20 | Optimistic updates, skeletons and speed budgets | Partial | `web/app.tsx`, `web/schedule.tsx`: loading and live refresh states; no broad optimistic path, skeletons or performance verification. |
+| UX-20 | Optimistic updates, skeletons and speed budgets | Partial | `web/app.tsx`, `web/schedule.tsx`, `web/chart.tsx`: optimistic check-in and workspace, schedule, board, and chart skeletons; `test/performance-ux-benchmarks.test.mjs` checks local budgets. Optimistic updates are limited to check-in. |
 
 ### Context of use
 
@@ -280,8 +280,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | NF-1 | Tablet-friendly web app on current major browsers | Partial | `web/style.css`, `index.html`: responsive web app; no current Chrome/Edge/Safari compatibility matrix verified. |
-| NF-2 | Search, page and calendar performance budgets | Missing | `documentation/architecture.md` proposes benchmarks; no reproducible benchmark results in `test/`. |
-| NF-3 | Availability, offline reading and queued check-in | Missing | `web/app.tsx` reconnects online streams; no service worker/offline schedule or uptime evidence. |
+| NF-2 | Search, page and calendar performance budgets | Partial | `scripts/benchmark.mjs` and `test/performance-ux-benchmarks.test.mjs` enforce p95 budgets for search, workspace bootstrap, and the rendered 15-doctor calendar locally; the architecture’s 50-user load target is unverified. |
+| NF-3 | Availability, offline reading and queued check-in | Partial | `public/sw.js`, `web/offline.ts`, and `test/offline.test.mjs`: cached schedule and patient summaries, persistent check-in queue, and reconnect sync. The 99.9% uptime target requires deployment monitoring. |
 | NF-4 | Secure transport/storage and strong staff identity | Partial | `server/auth.ts`, `shared/rbac.ts`, `test/identity-audit.test.mjs`: absolute and configurable idle session expiry, secure-cookie support and scoped permission controls. Deployed TLS and at-rest encryption are not verified; MFA and SSO are not implemented. |
 | NF-5 | Processor separation and no stored raw card data | Partial | `server/validation.ts`, `server/payments.ts`, `server/visits.ts`: no card fields; payment entry rejects card-number-like strings and accepts external references. Rejection tested in `test/payment-ledger.test.mjs`; no embedded processor integration or PCI attestation. |
 | NF-6 | Configurable medical and controlled-drug retention | Done | `database/050_compliance_retention_privacy.sql` stores location policies with a two-year controlled-drug minimum. `server/compliance-subject.ts` applies the recorded policy during privacy deletion review, using the last visit for medical records. `web/compliance.tsx` edits policy; `test/compliance-retention-privacy.test.mjs` verifies validation and record preservation. Expiration does not trigger automatic purges. |
