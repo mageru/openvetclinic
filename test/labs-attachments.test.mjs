@@ -237,6 +237,32 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.equal(rowCount, 2);
     });
 
+    await t.test('direct follow-up refuses the stale recipient shown before a patient transfer', async () => {
+      const { data: oldOwner } = await request('clients', admin, 201, 'POST', { name: 'Previous lab owner' });
+      const { data: newOwner } = await request('clients', admin, 201, 'POST', {
+        name: 'New lab owner', email: dbName + '-transfer@example.test', reminder_email: true,
+      });
+      const { data: pet } = await request(`clients/${oldOwner.id}/patients`, admin, 201, 'POST', { name: 'Transfer Lab Pet', species: 'Dog' });
+      const petOrders = `patients/${pet.id}/labs/orders`;
+      const { data: order } = await request(petOrders, vet, 201, 'POST', base);
+      const { data: resulted } = await request(`${petOrders}/${order.id}/results`, vet, 201, 'POST', {
+        results: [{ ...glucose, value_numeric: 89 }],
+      });
+      const orderPath = 'labs/orders/' + order.id;
+      await request(orderPath + '/review', vet, 201, 'POST', { expected_result_ids: resulted.results.map(row => row.id) });
+      const { data: pending } = await request(queue + '?status=needs_followup', vet);
+      const expected = pending.find(row => row.id === order.id).client_id;
+      assert.equal(expected, oldOwner.id);
+      await request(`clients/${oldOwner.id}/patients/${pet.id}/transfer`, admin, 201, 'POST', {
+        target_id: newOwner.id, reason: 'Verified ownership transfer',
+      });
+      const { data: rejected } = await request(orderPath + '/send-followup', vet, 409, 'POST', {
+        channel: 'email', body: 'Please call about these results.', expected_client_id: expected,
+      });
+      assert.equal(rejected.message, 'The patient owner has changed. Refresh the queue before sending.');
+      assert.deepEqual((await request(`patients/${pet.id}/communications`, vet)).data, []);
+    });
+
     await t.test('clinical exports filter each lab batch by its clinic-local observation date', async () => {
       const batches = await create({ ...base, panel_name: 'Serial chemistry panel' });
       const pending = await create({ ...base, panel_name: 'Pending lab panel' });

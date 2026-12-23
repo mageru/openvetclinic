@@ -10,7 +10,7 @@ type Result = {
 };
 export type LabOrder = {
   id: string; patient_id: string; patient_name: string; species: string;
-  client_name: string; client_phone: string; client_email: string;
+  client_id: string; client_name: string; client_phone: string; client_email: string;
   patient_deceased: boolean; email_allowed: boolean; sms_allowed: boolean;
   status: keyof typeof labStatuses; destination_type: keyof typeof labProviders; provider_name: string;
   panel_code: string; panel_name: string; ordered_at: string; resulted_at: string | null;
@@ -265,7 +265,7 @@ function LabAction({ action, clinic, close, saved }: { action: Action; clinic: C
     return <SaveDialog title={`Send ${followupChannels[channel]} follow-up`} hint={hint} label={`Send ${followupChannels[channel]}`}
       close={close} saved={saved} submit={async event => {
         const delivered = await api<{ delivery_status: string; delivery_error?: string }>(queuePath + '/send-followup', 'POST', {
-          body: formValues(event).body, channel,
+          body: formValues(event).body, channel, expected_client_id: order.client_id,
         });
         if (delivered.delivery_status !== 'sent') throw new Error(delivered.delivery_error || 'Delivery could not be confirmed.');
       }}>

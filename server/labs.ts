@@ -279,7 +279,9 @@ export class LabsController {
       throw new ForbiddenException('Only a veterinarian or administrator can send a lab result follow-up.');
     }
     const orderId = parse(id, rawOrder);
-    const { channel, body } = parse(z.object({ channel: deliveryChannel, body: required(600) }), raw);
+    const { channel, body, expected_client_id } = parse(z.object({
+      channel: deliveryChannel, body: required(600), expected_client_id: id.optional(),
+    }), raw);
     return transaction(async db => {
       const order = await lockOrder(db, orderId);
       if (order.status !== 'reviewed') throw new ConflictException('Review the results before sending client follow-up.');
@@ -292,6 +294,9 @@ export class LabsController {
         JOIN identity.tenant t ON t.id=o.tenant_id
         LEFT JOIN identity.branding b ON b.tenant_id=t.id
         WHERE (o.tenant_id,o.location_id,o.id)=($1,$2,$3) FOR SHARE OF p,c`, [...scope, orderId]);
+      if (expected_client_id && expected_client_id.toLowerCase() !== contact.client_id) {
+        throw new ConflictException('The patient owner has changed. Refresh the queue before sending.');
+      }
       const blocked = ownerBlock({ ...contact, current_owner: true }, channel);
       if (blocked) throw new ConflictException(blocked);
       const communicationId = randomUUID();
