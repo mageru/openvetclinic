@@ -101,6 +101,7 @@ export function Onboarding({ user, page, detailId, pageTitle, navigate }: {
         <p>{help?.summary ?? 'Use the workspace navigation to find tasks, or open a guided tour.'}</p>
         {help && <ul>{help.actions.map(action => <li key={action}>{action}</li>)}</ul>}
         <h3>Role tours</h3>
+        {!catalog.tours.length && <p className="muted">No tours are available with your current permissions.</p>}
         <ul className="onboarding-tours">{[...catalog.tours].sort((a, b) =>
           Number(b.role === user.role) - Number(a.role === user.role)).map(tour => {
           const progress = catalog.progress.find(p => p.tour_id === tour.id);

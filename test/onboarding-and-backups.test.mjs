@@ -61,6 +61,14 @@ test('onboarding completion and backup recovery evidence', { timeout: 90000 }, a
       const all = await call(adminUser.cookie, listing);
       assert.deepEqual(new Set(all.tours.map(tour => tour.role)),
         new Set(['receptionist', 'veterinarian', 'technician', 'manager', 'admin', 'kennel', 'accounting']));
+      const adminTour = 'admin-practice-administration';
+      const managerTours = (await call(manager.cookie, listing)).tours;
+      assert.equal(managerTours.some(tour => tour.id === adminTour), false);
+      assert.ok(managerTours.some(tour => tour.role === 'manager'));
+      await call(manager.cookie, listing + '/' + adminTour + '/reset', 404, 'POST');
+      await call(adminUser.cookie, 'staff/' + manager.user.id + '/grants', 200, 'PUT', {
+        grants: [{ permission: 'audit.read', effect: 'grant' }],
+      });
       assert.equal((await call(manager.cookie, listing)).tours.length, 7);
       const data = await call(reception.cookie, listing);
       assert.deepEqual(data.progress, []);

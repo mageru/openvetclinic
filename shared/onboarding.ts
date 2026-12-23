@@ -1,4 +1,4 @@
-import type { Role } from './rbac.js';
+import type { Permission, Role } from './rbac.js';
 
 export interface TourStep {
   page: string;
@@ -43,6 +43,28 @@ export interface TeamOnboarding {
 
 const step = (page: string, title: string, instruction: string, tip: string, fallbackPage?: string): TourStep =>
   ({ page, title, instruction, tip, fallbackPage });
+
+const pagePermissions: Readonly<Record<string, readonly Permission[]>> = {
+  schedule: ['appointments.book'],
+  board: ['appointments.read'],
+  clients: ['clients.read'],
+  checkout: ['billing.write'],
+  visit: ['clinical.read'],
+  labs: ['clinical.read'],
+  tasks: ['clinical.tasks'],
+  team: ['staff.read'],
+  compliance: ['compliance.read'],
+  audit: ['audit.read'],
+  backups: ['compliance.read'],
+  boarding: ['boarding.read'],
+  reports: ['billing.read', 'reports.financial'],
+  catalog: ['catalog.read'],
+};
+
+export function canAccessTour(tour: RoleTour, permissions: readonly Permission[]) {
+  const canAccess = (page: string) => page === 'overview' || pagePermissions[page]?.some(permission => permissions.includes(permission));
+  return tour.steps.every(({ page, fallbackPage }) => canAccess(page) && (!fallbackPage || canAccess(fallbackPage)));
+}
 
 export const ROLE_TOURS: readonly RoleTour[] = [
   { id: 'receptionist-front-desk', role: 'receptionist', title: 'Front desk: check-in to checkout', minutes: 25, steps: [

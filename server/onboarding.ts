@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Post, Put } from '@nestjs/common';
 import { z } from 'zod';
-import { CONTEXTUAL_HELP, ROLE_TOURS, type TourProgress } from '../shared/onboarding.js';
+import { canAccessTour, CONTEXTUAL_HELP, ROLE_TOURS, type TourProgress } from '../shared/onboarding.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, pool, transaction } from './db.js';
 import { parse } from './validation.js';
@@ -12,7 +12,8 @@ const update = z.object({
 }).strict();
 const progressColumns = 'tour_id,status,current_step_index,completed_steps,started_at,completed_at,updated_at';
 const userScope = (user: AuthUser) => [user.tenant_id, user.location_id, user.id];
-const availableTours = (user: AuthUser) => ['admin', 'manager'].includes(user.role) ? ROLE_TOURS : ROLE_TOURS.filter(tour => tour.role === user.role);
+const availableTours = (user: AuthUser) => ROLE_TOURS.filter(tour =>
+  (['admin', 'manager'].includes(user.role) || tour.role === user.role) && canAccessTour(tour, user.permissions));
 
 @Controller('onboarding')
 export class OnboardingController {

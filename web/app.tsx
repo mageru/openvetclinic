@@ -433,7 +433,8 @@ function App() {
             aria-haspopup="dialog" onClick={() => setPaletteOpen(true)}>
             <Icon name="search" size={15} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
-          <Onboarding key={user.id + ':' + user.role} user={user} page={page} detailId={id} pageTitle={pageTitle} navigate={navigateWorkspace} />
+          <Onboarding key={[user.id, user.role, ...user.permissions].join(':')} user={user}
+            page={page} detailId={id} pageTitle={pageTitle} navigate={navigateWorkspace} />
           <RoleBadge role={user.role} />
           <button type="button" className="btn compact topbar-password" onClick={() => setSessionsModal(true)}>Sessions</button>
           <button type="button" className="btn compact topbar-password" onClick={() => setPasswordModal(true)}>
