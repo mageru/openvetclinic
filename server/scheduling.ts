@@ -320,6 +320,9 @@ export class SchedulingController {
   async book(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const entry = parse(booking, raw);
     return transaction(async (db) => {
+      const { rows: [patient] } = await db.query<{ deceased: boolean }>(`SELECT deceased FROM registry.patient
+        WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, entry.patient_id]);
+      if (found(patient, 'Patient').deceased) throw new ConflictException('Cannot schedule an appointment for a deceased patient.');
       const start = await localStart(db, entry.date, entry.time);
       const { rows: [typeRow] } = await db.query<{
         id: string;
@@ -400,6 +403,7 @@ export class SchedulingController {
         technician_id: string | null;
         type_id: string;
         duration_ms: string;
+        deceased: boolean;
         status: Status;
         version: number;
         provider_role: string;
@@ -407,13 +411,15 @@ export class SchedulingController {
       }>(`
         SELECT a.id, a.provider_id, a.technician_id, a.type_id,
           (EXTRACT(EPOCH FROM (a.ends_at - a.starts_at)) * 1000)::bigint::text AS duration_ms,
-          a.status, a.version, t.provider_role, t.requires_technician
+          a.status, a.version, t.provider_role, t.requires_technician, p.deceased
         FROM scheduling.appointment a
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
         JOIN scheduling.appointment_type t ON (t.tenant_id, t.id) = (a.tenant_id, a.type_id)
         WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3 FOR UPDATE OF a`, [...scope, appointmentId]);
       if (!existing || existing.version !== input.version || !['booked', 'confirmed'].includes(existing.status)) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
       }
+      if (existing.deceased) throw new ConflictException('Cannot schedule an appointment for a deceased patient.');
       const nextProviderId = input.provider_id ?? existing.provider_id;
       const nextTechId = input.technician_id !== undefined ? input.technician_id : existing.technician_id;
       if (existing.requires_technician && !nextTechId) {

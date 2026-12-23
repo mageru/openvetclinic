@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **29 Done**, **42 Partial**, **52 Missing**, **42 In open PR**.
+**Summary:** 165 requirements — **29 Done**, **39 Partial**, **47 Missing**, **50 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -22,13 +22,13 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| CL-1 | Client contact and communication preferences | Partial | `server/registry.ts`, `web/registry.tsx`: one phone/email and appointment opt-ins; no multi-contact, addresses, notes, preferred method or marketing consent. |
-| CL-2 | Household members and delegated roles | Missing | `database/001_foundation.sql`: single client owner, no household memberships. |
+| CL-1 | Client contact and communication preferences | In open PR | `server/client-profile.ts`, `web/client-profile.tsx`, `test/registry-lifecycle.test.mjs`: multiple phones, emails and mailing addresses, preferred contact, consent, notes and alerts. Automated appointment messages use the opted-in primary contact. |
+| CL-2 | Household members and delegated roles | In open PR | `server/client-profile.ts`, `test/registry-lifecycle.test.mjs`: staff can record household members as primary contacts, authorized treatment approvers and/or authorized for pickup. Portal access is tracked separately under CM-4. |
 | CL-3 | Search clients, pets and invoices | Partial | `server/registry.ts`: name, phone digits, pet and chip; not invoice number. |
 | CL-4 | Client balances, credit, deposits and payment history | In open PR | `web/registry.tsx`, `server/payments.ts`: client account, open balances, available credit, deposits and payment history; `test/payment-ledger.test.mjs`. |
-| CL-5 | Audited merge of duplicate clients and patients | Missing | `server/registry.ts` has create/edit and chip conflict handling, not record merge. |
-| CL-6 | Referral source and referring practice | Missing | No referral fields in `server/registry.ts`. |
-| CL-7 | Client tags and flags | Missing | `server/registry.ts` supports patient alerts, not client tags or flags. |
+| CL-5 | Audited merge of duplicate clients and patients | In open PR | `server/registry-actions.ts`, `test/registry-lifecycle.test.mjs`: staff choose the survivor and give a reason; merge moves linked records transactionally and retains an immutable source snapshot and audit event. |
+| CL-6 | Referral source and referring practice | In open PR | `server/client-profile.ts`, `test/registry-lifecycle.test.mjs`: client profiles record referral source, referring clinic and referring veterinarian. |
+| CL-7 | Client tags and flags | In open PR | `server/registry.ts`, `web/registry.tsx`, `test/registry-lifecycle.test.mjs`: editable tags and flags with text search and exact tag filtering. |
 
 ### 4.2 Patients
 
@@ -37,8 +37,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | PT-1 | Patient demographics and identifiers | In open PR | `server/registry.ts`, `web/registry.tsx`, `web/chart.tsx`: reproductive status, DOB or dated estimated age, markings, rabies tag, photo and policy details; `test/workflow.test.mjs`. |
 | PT-2 | Weight history, chart and kg/lb conversion | In open PR | `server/chart.ts`, `web/chart.tsx`, `shared/weight.ts`: dated encounter weights with a trend graph, history table and kg/lb display; `test/workflow.test.mjs`. |
 | PT-3 | Prominent allergies, problems, medications and alerts | In open PR | `server/chart.ts`, `web/ui.tsx`: structured active lists and legacy alerts in the sticky banner on chart, note, estimate, checkout, patient editing and boarding care details; resolved entries remain in history; `test/workflow.test.mjs`. |
-| PT-4 | Patient lifecycle and deceased suppression | Partial | `database/007_appointment_reminders.sql`, `server/registry.ts`: deceased flag suppresses reminders; no date/cause, inactive/transferred states or marketing workflow. |
-| PT-5 | Transfer ownership and retain history | Missing | `server/registry.ts` has no transfer action or ownership history. |
+| PT-4 | Patient lifecycle and deceased suppression | In open PR | `server/registry.ts`, `test/registry-lifecycle.test.mjs`: active, inactive, deceased and transferred states; death date and cause; deceased patients are excluded from reminders and recalls. The app does not send marketing campaigns. |
+| PT-5 | Transfer ownership and retain history | In open PR | `server/registry-actions.ts`, `test/registry-lifecycle.test.mjs`: transfer moves the patient and open bookings to the new owner, retains original owners on prior visits and stays, and exposes audited ownership history. |
 | PT-6 | Vaccination history and signed certificates | In open PR | `server/vaccines.ts`, `server/pdf.ts`, `web/vaccines.tsx`: chart vaccination history, rabies tags, and a veterinarian-signing workflow with downloadable vaccine/rabies PDFs. Covered in `test/vaccines-recalls.test.mjs`. |
 | PT-7 | Configurable species and breed lists | Partial | `web/registry.tsx`: exotic species suggestions and free text; no managed lists. |
 | PT-8 | Wellness plan enrollment and benefits | Missing | `server/billing.ts` has catalog and fee levels, not memberships or benefit redemption. |
@@ -158,7 +158,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | CM-5 | Pre-visit forms in the clinical record | Missing | No client forms or intake submission routes in `server/`. |
 | CM-6 | Post-visit surveys and review requests | Missing | `server/reminders.ts` only schedules pre-appointment reminders. |
 | CM-7 | Consent-aware segmented marketing | Missing | `server/registry.ts` records appointment opt-ins, not marketing choices or campaigns. |
-| CM-8 | Bereavement suppression and sympathy workflow | Partial | `server/registry.ts` suppresses queued reminders on deceased status; appointments are not cancelled and there is no sympathy action. |
+| CM-8 | Bereavement suppression and sympathy workflow | In open PR | `server/registry-actions.ts`, `test/registry-lifecycle.test.mjs`: marking a patient deceased suppresses queued reminders and recalls and cancels future booked/confirmed visits. Staff can log a card or email one with configured email delivery and client email consent. |
 | CM-9 | Appointment confirmation/reminder templates and preview | Done | `server/reminder-settings.ts`, `web/reminders.tsx`: both message kinds have per-type channel, timing and template controls and previews. |
 | CM-10 | Channel preference, opt-out intake and send-time checks | Done | `server/registry.ts`, `server/appointment-messages.ts`, `server/reminder-worker.ts`: appointment-only channel preference and audited consent, inbound STOP and email unsubscribe, and send-time eligibility checks. |
 | CM-11 | Reminder history, retries and delivery outcomes | Done | `server/reminder-worker.ts`, `server/appointment-messages.ts`, `web/reminders.tsx`: terminal failures and reasons, safe retries and signed Twilio delivery receipts in appointment history. SMTP acceptance is shown as sent. |

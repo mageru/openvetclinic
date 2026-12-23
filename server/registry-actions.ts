@@ -1,0 +1,265 @@
+import { BadRequestException, ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import type { PoolClient } from 'pg';
+import { profileLimits } from './client-profile.js';
+import { audit, location, tenant, transaction } from './db.js';
+import { deceasedReason } from './recall-delivery.js';
+import { suppressPatientRecalls } from './recalls.js';
+import { clinicalEmailProvider } from './reminder-providers.js';
+import { publishBoardChange } from './scheduling.js';
+import { queueReminders } from './reminders.js';
+import { found } from './validation.js';
+
+const clientLinks = [
+  'registry.patient', 'boarding.reservation', 'inpatient.admission',
+  'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note',
+];
+const patientLinks = [
+  'scheduling.appointment', 'boarding.reservation', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
+  'inpatient.admission', 'clinical.lab_order', 'clinical.lab_result', 'clinical.attachment',
+  'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
+  'registry.ownership_event', 'registry.sympathy_card',
+];
+type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string;
+  phone: string; email: string; additional_phones: string[]; additional_emails: string[]; addresses: string[];
+  tags: string[]; notes: string; alerts: string };
+export const patientAlertLimit = 500;
+
+function withinMergeLimit<T extends { length: number }>(value: T, field: string, limit: number, unit: string) {
+  if (value.length > limit) {
+    throw new ConflictException(`Combined ${field} exceed the limit of ${limit} ${unit}. Edit the records before merging.`);
+  }
+  return value;
+}
+
+function combinedText(target: string, source: string, field: string, limit: number) {
+  return withinMergeLimit([target, source].filter(Boolean).join('\n'), field, limit, 'characters');
+}
+
+function combinedList(target: string[], source: string[], field: string, limit: number) {
+  return withinMergeLimit([...new Set([...target, ...source])], field, limit, 'entries');
+}
+
+async function lockPair(db: PoolClient, kind: 'client' | 'patient', sourceId: string, targetId: string) {
+  if (sourceId === targetId) throw new BadRequestException('Choose a different destination record.');
+  const { rows } = await db.query<LockedRecord>(`SELECT * FROM registry.${kind}
+    WHERE tenant_id=$1 AND id IN ($2,$3) ORDER BY id FOR UPDATE`, [tenant, sourceId, targetId]);
+  return [found(rows.find(row => row.id === sourceId), 'Source ' + kind),
+    found(rows.find(row => row.id === targetId), 'Destination ' + kind)] as const;
+}
+
+async function ownershipEvent(db: PoolClient, actor: string, patientId: string,
+  from: Pick<LockedRecord, 'id' | 'name'>, to: Pick<LockedRecord, 'id' | 'name'>, reason: string, action: string) {
+  const auditId = await audit(db, actor, action, patientId, {
+    subjectType: 'patient', reason, metadata: { from_client_id: from.id, to_client_id: to.id },
+  });
+  await db.query(`INSERT INTO registry.ownership_event
+    (tenant_id,patient_id,from_client_id,from_client_name,to_client_id,to_client_name,reason,audit_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [tenant, patientId, from.id, from.name, to.id, to.name, reason, auditId]);
+}
+
+async function suppressAppointmentJobs(db: PoolClient, field: 'patient_id' | 'client_id', record: string, reason: string) {
+  await db.query(`UPDATE scheduling.reminder r SET status='suppressed',last_error=$3
+    FROM scheduling.appointment a WHERE (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
+      AND a.tenant_id=$1 AND a.${field}=$2 AND r.status IN ('queued','sending')`, [tenant, record, reason]);
+}
+
+export async function applyBereavement(db: PoolClient, actor: string, patientId: string) {
+  const { rows: cancelled } = await db.query<{ id: string; location_id: string; version: number }>(`
+    UPDATE scheduling.appointment SET status='cancelled',status_at=now(),version=version+1,message_revision=message_revision+1
+    WHERE tenant_id=$1 AND patient_id=$2 AND starts_at>now() AND status IN ('booked','confirmed')
+    RETURNING id,location_id,version`, [tenant, patientId]);
+  await suppressAppointmentJobs(db, 'patient_id', patientId, deceasedReason);
+  await suppressPatientRecalls(db, patientId);
+  for (const row of cancelled) {
+    await db.query(`INSERT INTO scheduling.transition (tenant_id, location_id, appointment_id, version, actor_id, status, reason)
+      VALUES ($1,$2,$3,$4,$5,'cancelled',$6)`,
+    [tenant, row.location_id, row.id, row.version, row.location_id === location ? actor : null, deceasedReason]);
+    await audit(db, actor, 'appointment.cancelled', row.id, { reason: deceasedReason });
+  }
+  if (cancelled.length) await publishBoardChange(db);
+  await audit(db, actor, 'patient.bereavement', patientId, { metadata: { appointments_cancelled: cancelled.length } });
+}
+
+export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId: string, targetId: string, reason: string, ownerId?: string) {
+  return transaction(async db => {
+    const [source, target] = await lockPair(db, kind, sourceId, targetId);
+    sourceId = source.id;
+    targetId = target.id;
+    if (kind === 'patient' && (source.client_id !== ownerId || source.client_id !== target.client_id)) {
+      throw new ConflictException('Patient records must belong to the same client. Verify ownership before merging.');
+    }
+    if (kind === 'patient' && source.deceased !== target.deceased) {
+      throw new ConflictException('Resolve the two patient records’ deceased status before merging.');
+    }
+    if (kind === 'patient' && source.microchip && target.microchip && source.microchip !== target.microchip) {
+      throw new ConflictException('These patient records have different microchips. Verify the microchips before merging.');
+    }
+    const ids = [tenant, sourceId, targetId];
+    if (kind === 'patient') {
+      const { rowCount } = await db.query(`
+        SELECT 1 FROM inpatient.admission a
+        JOIN boarding.reservation r ON (r.tenant_id,r.location_id)=(a.tenant_id,a.location_id)
+        WHERE a.tenant_id=$1 AND a.status='admitted' AND r.status='checked_in'
+          AND ((a.patient_id,r.patient_id)=($2,$3) OR (a.patient_id,r.patient_id)=($3,$2))
+        LIMIT 1`, ids);
+      if (rowCount) {
+        throw new ConflictException('One patient is hospitalized and the other is checked in to boarding. Resolve the stays before merging.');
+      }
+    }
+    const auditId = await audit(db, actor, kind + '.merged', targetId, {
+      subjectType: kind, reason, metadata: { source_id: sourceId, target_id: targetId },
+    });
+    await db.query(`INSERT INTO registry.record_merge (tenant_id,kind,source_id,target_id,audit_id,source_snapshot)
+      SELECT $1,$4,$2,$3,$5,to_jsonb(r)${kind === 'client' ? ` || jsonb_build_object('household',
+        COALESCE((SELECT jsonb_agg(m) FROM registry.household_member m WHERE (m.tenant_id,m.client_id)=($1,$2)), '[]'))` :
+      ` || jsonb_build_object('microchip_review', (SELECT original_microchip FROM registry.microchip_review
+        WHERE (tenant_id,patient_id)=($1,$2)))`}
+      FROM registry.${kind} r WHERE (r.tenant_id,r.id)=($1,$2)`, [...ids, kind, auditId]);
+
+    if (kind === 'client') {
+      const profile = [
+        combinedList(target.additional_phones, [source.phone, ...source.additional_phones].filter(v => v && v !== target.phone),
+          'additional phones', profileLimits.contacts),
+        combinedList(target.additional_emails, [source.email, ...source.additional_emails].filter(v => v && v.toLowerCase() !== target.email.toLowerCase()),
+          'additional emails', profileLimits.contacts),
+        combinedList(target.addresses, source.addresses, 'addresses', profileLimits.contacts),
+        combinedList(target.tags, source.tags, 'tags', profileLimits.tags),
+        combinedText(target.notes, source.notes, 'client notes', profileLimits.notes),
+        combinedText(target.alerts, source.alerts, 'client alerts', profileLimits.alerts),
+      ];
+      const { rows: [{ count }] } = await db.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM registry.household_member WHERE tenant_id=$1 AND client_id IN ($2,$3)`, ids);
+      withinMergeLimit({ length: count }, 'household members', profileLimits.household, 'entries');
+      const { rows: bookings } = await db.query<{ id: string; location_id: string; upcoming: boolean }>(`
+        UPDATE scheduling.appointment SET version=version+1,message_revision=message_revision+1
+        WHERE (tenant_id,client_id)=($1,$2)
+        RETURNING id,location_id,starts_at>now() AND status IN ('booked','confirmed') AS upcoming`, ids.slice(0, 2));
+      await suppressAppointmentJobs(db, 'client_id', sourceId, 'Client record merged');
+      await db.query('UPDATE scheduling.appointment SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
+      await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
+      const { rows: patients } = await db.query<{ id: string }>(
+        'SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR UPDATE', ids.slice(0, 2));
+      for (const patient of patients) await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.owner_merged');
+      await db.query(`UPDATE registry.client t SET version=t.version+1,
+        additional_phones=$4,additional_emails=$5,addresses=$6,tags=$7,notes=$8,alerts=$9,
+        referral_source=COALESCE(NULLIF(t.referral_source,''),s.referral_source),
+        referring_clinic=COALESCE(NULLIF(t.referring_clinic,''),s.referring_clinic),
+        referring_vet=COALESCE(NULLIF(t.referring_vet,''),s.referring_vet)
+        FROM registry.client s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`, [...ids, ...profile]);
+      await db.query('UPDATE registry.household_member SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
+      for (const table of clientLinks) {
+        await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
+      }
+      for (const booking of bookings) if (booking.upcoming) await queueReminders(db, booking.id, booking.location_id);
+    } else {
+      const alerts = combinedText(target.alerts, source.alerts, 'patient alerts', patientAlertLimit);
+      await db.query('SET CONSTRAINTS ALL DEFERRED');
+      await db.query('UPDATE scheduling.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
+      await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
+      for (const table of patientLinks) {
+        await db.query(`UPDATE ${table} SET patient_id=$3 WHERE (tenant_id,patient_id)=($1,$2)`, ids);
+      }
+      await db.query(`INSERT INTO registry.microchip_review (tenant_id,patient_id,original_microchip)
+        SELECT $1,$3,original_microchip FROM registry.microchip_review WHERE (tenant_id,patient_id)=($1,$2)
+        ON CONFLICT DO NOTHING`, ids);
+      await db.query('DELETE FROM registry.microchip_review WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
+      if (!target.microchip && source.microchip) {
+        await db.query("UPDATE registry.patient SET microchip='' WHERE (tenant_id,id)=($1,$2)", ids.slice(0, 2));
+      }
+      await db.query(`UPDATE registry.patient t SET microchip=COALESCE(NULLIF(t.microchip,''),$4),
+        alerts=$5,
+        deceased_on=COALESCE(t.deceased_on,s.deceased_on),
+        deceased_cause=COALESCE(NULLIF(t.deceased_cause,''),s.deceased_cause)
+        FROM registry.patient s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`,
+      [...ids, source.microchip, alerts]);
+    }
+    await db.query(`DELETE FROM registry.${kind} WHERE (tenant_id,id)=($1,$2)`, ids.slice(0, 2));
+    await publishBoardChange(db);
+    return { source_id: sourceId, target_id: targetId };
+  }).catch((error: { code?: string; constraint?: string }) => {
+    if (error.code === '23P01') throw new ConflictException('These records have overlapping appointments or boarding stays. Resolve the overlap before merging.');
+    if (error.code === '23505' && error.constraint === 'active_inpatient_patient') {
+      throw new ConflictException('Both patients have an active inpatient admission at the same clinic. Resolve the admissions before merging.');
+    }
+    if (error.code === '40P01') throw new ConflictException('Records changed during the merge. Refresh and try again.');
+    throw error;
+  });
+}
+
+export function transferPatient(actor: string, sourceId: string, patientId: string, targetId: string, reason: string) {
+  return transaction(async db => {
+    const [source, target] = await lockPair(db, 'client', sourceId, targetId);
+    const { rows: [patient] } = await db.query<{ id: string; deceased: boolean }>(`SELECT id,deceased FROM registry.patient
+      WHERE (tenant_id,client_id,id)=($1,$2,$3) FOR UPDATE`, [tenant, source.id, patientId]);
+    if (found(patient, 'Patient').deceased) throw new ConflictException('A deceased patient cannot be transferred.');
+    await db.query("UPDATE registry.patient SET client_id=$3,status='transferred' WHERE (tenant_id,id)=($1,$2)", [tenant, patient.id, target.id]);
+    const { rows: bookings } = await db.query<{ id: string; location_id: string }>(`
+      UPDATE scheduling.appointment SET client_id=$3,message_revision=message_revision+1,version=version+1
+      WHERE tenant_id=$1 AND patient_id=$2 AND status IN ('booked','confirmed') RETURNING id,location_id`,
+    [tenant, patient.id, target.id]);
+    for (const booking of bookings) {
+      const invalidated = await db.query(`UPDATE scheduling.appointment a SET transferred_estimate_version=(
+        SELECT max(e.version) FROM billing.estimate_revision e
+        WHERE (e.tenant_id,e.location_id,e.appointment_id)=(a.tenant_id,a.location_id,a.id))
+        WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
+          AND EXISTS (SELECT FROM billing.estimate_revision e
+            WHERE (e.tenant_id,e.location_id,e.appointment_id)=(a.tenant_id,a.location_id,a.id)
+              AND e.version>a.transferred_estimate_version)`, [tenant, booking.location_id, booking.id]);
+      if (invalidated.rowCount) await audit(db, actor, 'estimate.superseded.ownership_transfer', booking.id, { reason });
+    }
+    await db.query(`UPDATE boarding.reservation SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
+      AND status='reserved' AND check_in_date>=CURRENT_DATE`, [tenant, patient.id, target.id]);
+    await suppressAppointmentJobs(db, 'patient_id', patient.id, 'Patient transferred to a different owner');
+    for (const booking of bookings) await queueReminders(db, booking.id, booking.location_id);
+    await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.transferred');
+    await publishBoardChange(db);
+    return { id: patient.id, client_id: target.id, status: 'transferred' };
+  }).catch((error: { code?: string }) => {
+    if (error.code === '40P01') throw new ConflictException('Records changed during the transfer. Refresh and try again.');
+    throw error;
+  });
+}
+
+export async function patientHistory(db: PoolClient, ownerId: string, patientId: string) {
+  found((await db.query('SELECT 1 FROM registry.patient WHERE (tenant_id,client_id,id)=($1,$2,$3)',
+    [tenant, ownerId, patientId])).rows[0], 'Patient');
+  const { rows: ownership } = await db.query(`SELECT h.id, h.from_client_name,h.to_client_name,h.reason,a.occurred_at
+    FROM registry.ownership_event h JOIN audit.event a ON a.id=h.audit_id
+    WHERE (h.tenant_id,h.patient_id)=($1,$2) ORDER BY a.occurred_at DESC,h.id`, [tenant, patientId]);
+  const { rows: sympathy_cards } = await db.query(`SELECT h.id,h.method,h.message,a.occurred_at
+    FROM registry.sympathy_card h JOIN audit.event a ON a.id=h.audit_id
+    WHERE (h.tenant_id,h.patient_id)=($1,$2) ORDER BY a.occurred_at DESC,h.id`, [tenant, patientId]);
+  return { ownership, sympathy_cards };
+}
+
+export function recordSympathyCard(actor: string, ownerId: string, patientId: string, method: 'logged' | 'email', message: string) {
+  return transaction(async db => {
+    const { rows: [client] } = await db.query<{ email: string; reminder_email: boolean; clinic: string }>(`
+      SELECT c.email,c.reminder_email,t.name AS clinic FROM registry.client c JOIN identity.tenant t ON t.id=c.tenant_id
+      WHERE (c.tenant_id,c.id)=($1,$2) FOR SHARE OF c`, [tenant, ownerId]);
+    found(client, 'Client');
+    const { rows: [patient] } = await db.query<{ deceased: boolean }>(`
+      SELECT deceased FROM registry.patient WHERE (tenant_id,client_id,id)=($1,$2,$3) FOR UPDATE`, [tenant, ownerId, patientId]);
+    if (!found(patient, 'Patient').deceased) throw new ConflictException('Only deceased patients can have a sympathy card.');
+    if (method === 'email') {
+      if (!client.email || !client.reminder_email) throw new ConflictException('The client has not opted in to email. You can log a card instead.');
+      const send = clinicalEmailProvider(process.env);
+      if (!send) throw new ServiceUnavailableException('Email delivery is not configured. You can log a card instead.');
+      try {
+        await send({ to: client.email, clinic: client.clinic, subject: 'With sympathy from ' + client.clinic, text: message });
+      } catch {
+        await audit(db, actor, 'patient.sympathy_card.email_failed', patientId,
+          { outcome: 'failure', subjectType: 'patient', reason: 'Email delivery could not be confirmed' });
+        return null;
+      }
+    }
+    const auditId = await audit(db, actor, 'patient.sympathy_card.' + (method === 'email' ? 'sent' : 'logged'), patientId,
+      { subjectType: 'patient' });
+    const { rows: [row] } = await db.query<{ id: string; method: string; message: string }>(`INSERT INTO registry.sympathy_card (tenant_id,patient_id,method,message,audit_id)
+      VALUES ($1,$2,$3,$4,$5) RETURNING id,method,message`, [tenant, patientId, method, message, auditId]);
+    return row;
+  }).then(result => {
+    if (!result) throw new ServiceUnavailableException('Email delivery could not be confirmed. Check with the client before trying again.');
+    return result;
+  });
+}
