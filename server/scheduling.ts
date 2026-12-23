@@ -344,7 +344,7 @@ async function checkClinicSlot(db: PoolClient, start: Date, end: Date, allowOver
   return conflict;
 }
 
-export function generatedVideoLink(roomId = randomUUID()) {
+export function generatedVideoLink(roomId: string = randomUUID()) {
   return `${videoBase.href.replace(/\/$/, '')}/OpenVetClinic-${roomId}`;
 }
 
