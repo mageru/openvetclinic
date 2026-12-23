@@ -2,13 +2,14 @@ import { useEffect, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ROLE_META } from '../shared/rbac.js';
 import { canViewReport, reportKinds } from '../shared/reporting.js';
-import { ApiError, api, applyBranding, can, errorText, formatDay } from './api.js';
-import type { Appointment, AuthUser, Clinic, ClinicBranding, Patient, Permission, ThemePreference } from './api.js';
+import { ApiError, api, applyBranding, can, clinicSettingsApi, errorText, formatDay } from './api.js';
+import type { Appointment, AuthUser, Clinic, ClinicBranding, ClinicSettingsResponse, Patient, Permission, ThemePreference } from './api.js';
 import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
 import { AuditScreen } from './audit.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { ChartScreen } from './chart.js';
+import { ClinicSettingsScreen } from './clinic-settings.js';
 import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
 import { CommandPalette, type PaletteCommand } from './command-palette.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
@@ -24,6 +25,7 @@ import { ReceivablesScreen } from './ar.js';
 import { InventoryScreen, StockReportScreen } from './inventory.js';
 import { RosterScreen } from './roster.js';
 import { AppointmentTable, Board, Booking, Schedule } from './schedule.js';
+import { appointmentQuery, type ScheduleView } from './schedule-calendar.js';
 import { Alert, Icon, RoleBadge, initials } from './ui.js';
 import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
@@ -46,6 +48,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['team', 'Team & roles', 'shield', 'staff.read'],
   ['audit', 'Audit log', 'shield', 'audit.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
+  ['clinic-settings', 'Clinic settings', 'calendar'],
   ['clinical-templates', 'Clinical templates', 'receipt', 'clinical.templates.manage'],
   ['reminders', 'Reminders & Recalls', 'clock', 'reminders.manage'],
 ];
@@ -57,6 +60,9 @@ function App() {
   const [user, setUser] = useState<AuthUser | null>();
   const [clinic, setClinic] = useState<Clinic>();
   const [day, setDay] = useState('');
+  const [scheduleView, setScheduleView] = useState<ScheduleView>('list');
+  const [clinicSettings, setClinicSettings] = useState<ClinicSettingsResponse>();
+  const [settingsError, setSettingsError] = useState('');
   const [appointments, setAppointments] = useState<{ path: string; rows: Appointment[] }>();
   const [booking, setBooking] = useState<{ patient?: Patient }>();
   const [passwordModal, setPasswordModal] = useState(false);
@@ -76,8 +82,10 @@ function App() {
   const visibleDay = page === 'schedule' ? scheduleDay : clinic?.today;
   const appointmentPath = user && can(user, 'appointments.read')
     ? (page === 'board' ? 'board' : visibleDay && ['overview', 'schedule'].includes(page)
-      ? 'appointments?date=' + visibleDay : undefined)
+      ? appointmentQuery(visibleDay, page === 'schedule' ? scheduleView : 'list') : undefined)
     : undefined;
+  const needsClinicSettings = !!user && (can(user, 'appointments.read') || can(user, 'schedules.read') || can(user, 'branding.manage')) &&
+    (['schedule', 'overview'].includes(page) || Boolean(booking));
   const canReadBoard = user && can(user, 'appointments.read');
   const workspaceReady = !!user && page !== 'token';
   const ownTheme = user && themeOverride?.staffId === user.id ? themeOverride : undefined;
@@ -224,6 +232,16 @@ function App() {
   }, [user, revision]);
 
   useEffect(() => {
+    if (!user) { setClinicSettings(undefined); setSettingsError(''); return; }
+    if (!needsClinicSettings) return;
+    let current = true;
+    clinicSettingsApi.get(true).then(data => {
+      if (current) { setClinicSettings(data); setSettingsError(''); }
+    }).catch(e => { if (current) setSettingsError(errorText(e)); });
+    return () => { current = false; };
+  }, [user?.id, needsClinicSettings, page, revision]);
+
+  useEffect(() => {
     if (!appointmentPath) return;
     let current = true;
     api<Appointment[]>(appointmentPath, 'GET', undefined, { passive: true }).then(rows => {
@@ -271,7 +289,9 @@ function App() {
   const allowedReports = reportKinds.filter(kind => canViewReport(user.permissions, kind));
   const reportKind = id === undefined ? allowedReports[0] : allowedReports.find(kind => kind === id);
   const canViewReceivables = can(user, 'billing.read') || can(user, 'reports.financial');
-  const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 || canViewReceivables : !perm || can(user, perm));
+  const canManageClinic = can(user, 'branding.manage') || can(user, 'schedules.manage');
+  const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 || canViewReceivables
+    : key === 'clinic-settings' ? canManageClinic : !perm || can(user, perm));
   const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
@@ -383,9 +403,12 @@ function App() {
           <p className="reconnecting" role="status">Live connection interrupted. Reconnecting…</p>}
         {!clinic && !clinicError && <p role="status">Loading workspace…</p>}
         {clinic && <>
-          {page === 'overview' && <Overview clinic={clinic} user={user} rows={rows} revision={revision} book={() => setBooking({})} onChange={refresh} />}
+          {page === 'overview' && <Overview clinic={clinic} user={user} rows={rows} revision={revision} book={() => setBooking({})} onChange={refresh}
+            settings={clinicSettings} settingsError={settingsError} />}
           {page === 'schedule' && (can(user, 'appointments.read')
-            ? <Schedule clinic={clinic} user={user} rows={rows} day={day || clinic.today} setDay={setDay} book={() => setBooking({})} onChange={refresh} section={id} />
+            ? <Schedule clinic={clinic} user={user} rows={rows} day={day || clinic.today} setDay={setDay} book={() => setBooking({})}
+                onChange={refresh} section={id} view={scheduleView} setView={setScheduleView}
+                settings={clinicSettings} settingsError={settingsError} pending={appointments?.path !== appointmentPath && !error} />
             : <AccessDenied />)}
           {page === 'board' && (can(user, 'appointments.read')
             ? <Board clinic={clinic} user={user} rows={rows} onChange={refresh} connection={connection}
@@ -422,6 +445,7 @@ function App() {
             api<{ user: AuthUser }>('auth/me').then(({ user: me }) => setUser(me)).catch(() => {});
           }} /> : <AccessDenied />)}
           {page === 'audit' && (can(user, 'audit.read') ? <AuditScreen user={user} /> : <AccessDenied />)}
+          {page === 'clinic-settings' && (canManageClinic ? <ClinicSettingsScreen /> : <AccessDenied />)}
           {page === 'branding' && (can(user, 'branding.manage') && branding
             ? <BrandingScreen branding={branding} onUpdated={next => {
                 setBranding(next);
@@ -439,7 +463,8 @@ function App() {
           )}
           {!nav.some(([key]) => key === page) && !((appointmentDetail || page === 'chart') && id) && !['reconciliation', 'wall'].includes(page) &&
             <p>Page not found. <a href="#overview">Back to overview</a></p>}
-          {booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today} patient={booking.patient} onClose={() => setBooking(undefined)}
+          {booking && can(user, 'appointments.book') && <Booking clinic={clinic} day={page === 'schedule' ? day || clinic.today : clinic.today}
+            user={user} settings={clinicSettings} settingsError={settingsError} patient={booking.patient} onClose={() => setBooking(undefined)}
             onSaved={date => { setBooking(undefined); setDay(date); refresh(); location.hash = 'schedule'; }} />}
         </>}
         {passwordModal && <PasswordDialog onClose={() => setPasswordModal(false)} />}
@@ -458,8 +483,9 @@ function AccessDenied() {
   </section>;
 }
 
-function Overview({ clinic, user, rows, revision, book, onChange }: {
+function Overview({ clinic, user, rows, revision, book, onChange, settings, settingsError }: {
   clinic: Clinic; user: AuthUser; rows: Appointment[]; revision: number; book: () => void; onChange: () => void;
+  settings?: ClinicSettingsResponse; settingsError: string;
 }) {
   return <>
     <section className="welcome">
@@ -475,7 +501,7 @@ function Overview({ clinic, user, rows, revision, book, onChange }: {
     <DashboardMetrics user={user} revision={revision} today={clinic.today} />
     {can(user, 'appointments.read') && <section className="panel"><div className="panel-head"><div><h2>Today’s appointments</h2>
       <p>Schedule and visit progress at a glance.</p></div><a className="btn" href="#schedule">View schedule <Icon name="arrow" size={16} /></a></div>
-      <AppointmentTable clinic={clinic} user={user} rows={rows} onChange={onChange} /></section>}
+      <AppointmentTable clinic={clinic} user={user} rows={rows} onChange={onChange} settings={settings} settingsError={settingsError} /></section>}
   </>;
 }
 

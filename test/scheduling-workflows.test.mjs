@@ -164,6 +164,11 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
       patient_id: patient.id, type_id: 'dental', current_appointment_id: procedure.id,
       earliest_date: addDays(day, -3), latest_date: day,
     });
+    const { hours } = await call('clinic-settings');
+    const lateWeekday = new Date(addDays(day, -2)).getUTCDay();
+    await call('clinic-settings/hours', 200, 'PUT', {
+      hours: hours.map(row => row.weekday === lateWeekday ? { ...row, close_time: '23:00' } : row),
+    });
     const dentalSlot = await call('waitlist/' + procedureWait.id + '/offer', 201, 'POST', {
       date: addDays(day, -2), time: '21:30', provider_id: clinic.doctors[1].id, technician_id, channel: 'email',
     });
@@ -173,6 +178,8 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     assert.equal(movedProcedure.provider_id, clinic.doctors[1].id);
     assert.equal(movedProcedure.local_drop_off_time, '19:00');
     assert.equal(movedProcedure.local_pick_up_time, '00:30');
+    assert.equal(movedProcedure.room_id, procedureDetail.room_id);
+    assert.deepEqual(movedProcedure.equipment, procedureDetail.equipment);
     assert.equal(movedProcedure.fasting_hours, 10);
     const { rows: reminderVersions } = await db.query(`SELECT message_revision,status FROM scheduling.reminder
       WHERE appointment_id=$1 AND kind='reminder' ORDER BY message_revision`, [procedure.id]);

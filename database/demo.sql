@@ -79,17 +79,42 @@ FROM (VALUES
 ) d(staff_id, skill)
 JOIN identity.staff s ON s.id=d.staff_id::uuid AND s.location_id='00000000-0000-4000-8000-000000000002'
 ON CONFLICT DO NOTHING;
-INSERT INTO scheduling.appointment_type (tenant_id, id, name, duration_minutes, provider_role, requires_technician, color, is_procedure) VALUES
-  ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30, 'veterinarian', false, '#286348', false),
-  ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45, 'veterinarian', false, '#2e6f95', false),
-  ('00000000-0000-4000-8000-000000000001', 'recheck', 'Recheck', 20, 'veterinarian', false, '#5c6f82', false),
-  ('00000000-0000-4000-8000-000000000001', 'vaccines', 'Vaccination', 20, 'veterinarian', false, '#3a7d5c', false),
-  ('00000000-0000-4000-8000-000000000001', 'tech_visit', 'Technician visit', 20, 'technician', false, '#1c7c72', false),
-  ('00000000-0000-4000-8000-000000000001', 'dental', 'Dental / procedure', 60, 'veterinarian', true, '#7c4d96', true)
+INSERT INTO scheduling.clinic_hours (tenant_id, location_id, weekday, open_time, close_time)
+SELECT tenant_id, id, weekday, time '08:00', CASE WHEN weekday IN (0, 6) THEN time '19:00' ELSE time '20:00' END
+FROM identity.location CROSS JOIN generate_series(0, 6) weekday
+WHERE id='00000000-0000-4000-8000-000000000002' ON CONFLICT DO NOTHING;
+
+INSERT INTO scheduling.clinic_closure (tenant_id, location_id, id, closure_date, reason)
+SELECT tenant_id, id, '00000000-0000-4000-8000-000000000410',
+  (now() AT TIME ZONE time_zone)::date + 120, 'Clinic holiday'
+FROM identity.location WHERE id='00000000-0000-4000-8000-000000000002' ON CONFLICT DO NOTHING;
+
+INSERT INTO scheduling.resource (tenant_id, location_id, id, name, kind, category)
+SELECT l.tenant_id, l.id, ('00000000-0000-4000-8000-00000000040' || r.n)::uuid, r.name, r.kind, r.category
+FROM identity.location l CROSS JOIN (VALUES
+  (1, 'Exam Room 1', 'room', 'exam'), (2, 'Exam Room 2', 'room', 'exam'),
+  (3, 'Surgery Suite', 'room', 'surgery'), (4, 'Dental Suite', 'room', 'dental'),
+  (5, 'Digital X-Ray', 'equipment', 'imaging'), (6, 'Ultrasound', 'equipment', 'imaging'),
+  (7, 'Dental Unit', 'equipment', 'dental')
+) r(n, name, kind, category)
+WHERE l.id='00000000-0000-4000-8000-000000000002' ON CONFLICT DO NOTHING;
+
+INSERT INTO scheduling.appointment_type (tenant_id, id, name, duration_minutes, provider_role, requires_technician, color, is_procedure, required_room_category) VALUES
+  ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30, 'veterinarian', false, '#286348', false, NULL),
+  ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45, 'veterinarian', false, '#2e6f95', false, NULL),
+  ('00000000-0000-4000-8000-000000000001', 'recheck', 'Recheck', 20, 'veterinarian', false, '#5c6f82', false, NULL),
+  ('00000000-0000-4000-8000-000000000001', 'vaccines', 'Vaccination', 20, 'veterinarian', false, '#3a7d5c', false, NULL),
+  ('00000000-0000-4000-8000-000000000001', 'tech_visit', 'Technician visit', 20, 'technician', false, '#1c7c72', false, NULL),
+  ('00000000-0000-4000-8000-000000000001', 'dental', 'Dental / procedure', 60, 'veterinarian', true, '#7c4d96', true, 'dental'),
+  ('00000000-0000-4000-8000-000000000001', 'surgery', 'Surgery', 90, 'veterinarian', true, '#8b4535', true, 'surgery')
 ON CONFLICT (tenant_id, id) DO UPDATE SET
   provider_role = EXCLUDED.provider_role,
   requires_technician = EXCLUDED.requires_technician,
-  color = EXCLUDED.color;
+  color = EXCLUDED.color,
+  required_room_category = EXCLUDED.required_room_category;
+INSERT INTO scheduling.appointment_type_equipment (tenant_id, location_id, type_id, resource_id)
+VALUES ('00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002',
+  'dental', '00000000-0000-4000-8000-000000000407') ON CONFLICT DO NOTHING;
 INSERT INTO registry.client (tenant_id, id, name, email, phone)
 SELECT '00000000-0000-4000-8000-000000000001',
   ('00000000-0000-4000-8000-00000000001' || n)::uuid, name, email, phone
@@ -117,12 +142,12 @@ WITH demo AS (
   SELECT l.*, (now() AT TIME ZONE time_zone)::date AS today
   FROM identity.location l WHERE id='00000000-0000-4000-8000-000000000002'
 ), booked AS (
-  INSERT INTO scheduling.appointment (tenant_id, location_id, id, client_id, patient_id, provider_id, type_id, starts_at, ends_at, reason, status)
+  INSERT INTO scheduling.appointment (tenant_id, location_id, id, client_id, patient_id, provider_id, type_id, starts_at, ends_at, reason, status, room_id)
   SELECT d.tenant_id, d.id, md5(d.today::text || ':ovc-demo:' || n)::uuid, p.client_id, p.id,
     ('00000000-0000-4000-8000-00000000000' || provider)::uuid, a.kind,
     (d.today + a.slot) AT TIME ZONE d.time_zone,
     (d.today + a.slot + make_interval(mins => t.duration_minutes)) AT TIME ZONE d.time_zone,
-    a.reason, a.status::scheduling.status
+    a.reason, a.status::scheduling.status, ('00000000-0000-4000-8000-00000000040' || (provider - 2))::uuid
   FROM demo d CROSS JOIN (VALUES
     (1, 3, 'wellness', time '09:00', 'Annual wellness exam', 'checked_in'),
     (2, 4, 'sick', time '09:30', 'Reduced appetite', 'with_doctor'),

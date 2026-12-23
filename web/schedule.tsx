@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { api, ApiError, can, errorText, formatDay, formatTime, labels, seriesApi } from './api.js';
-import type { Appointment, AuthUser, BookingInput, Client, Clinic, Patient, ProcedureInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
+import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, AuthUser, BookingInput, Client, Clinic, ClinicSettingsResponse, Patient, ProcedureInput, RescheduleInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
 import { AttendanceWorkspace } from './attendance.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
+import { categoryName } from './clinic-settings.js';
 import { ReminderHistory } from './reminders.js';
 import { EmergencyTriage, TriageBoardSummary, Waitlist } from './schedule-operations.js';
+import { clinicDay, equipmentUsage, shiftDate, weekDates, type ScheduleView } from './schedule-calendar.js';
 import { Alert, Badge, Dialog, Empty, Icon, PetIcon, RoleBadge, formValues } from './ui.js';
 
 const locationLabel: Partial<Record<Status, string>> = {
@@ -58,8 +60,69 @@ function procedurePayload(data: Record<string, string>): ProcedureInput {
   };
 }
 
-export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }: {
+function resourcePayload(form: FormData): AppointmentResourceInput {
+  const duration = form.get('duration_minutes');
+  return {
+    duration_minutes: duration ? Number(duration) : undefined,
+    ...(form.has('room_id') ? { room_id: String(form.get('room_id')) || null, equipment_ids: form.getAll('equipment_ids').map(String) } : {}),
+  };
+}
+
+function AppointmentResourceFields({ type, settings, settingsError, appointment }: {
+  type?: AppointmentTypeOption; settings?: ClinicSettingsResponse; settingsError?: string; appointment?: Appointment;
+}) {
+  const category = type?.required_room_category;
+  const requiredEquipment = new Set(type?.required_equipment_ids);
+  const scheduledEquipment = new Set(appointment?.equipment?.map(item => item.id));
+  const rooms = settings?.resources.filter(room => room.kind === 'room' && room.active && (!category || room.category === category)) ?? [];
+  const equipment = settings?.resources.filter(item =>
+    item.kind === 'equipment' && (item.active || requiredEquipment.has(item.id) || scheduledEquipment.has(item.id))) ?? [];
+  const duration = appointment ? Math.round((Date.parse(appointment.ends_at) - Date.parse(appointment.starts_at)) / 60000)
+    : type?.duration_minutes;
+  return <fieldset className="workflow-fields">
+    <legend>Room, equipment &amp; duration</legend>
+    <div className="form-grid">
+      {settings && <label>Room{category ? ` (${categoryName(category)} required)` : ''}
+        <select name="room_id" defaultValue={appointment?.room_id ?? ''}>
+          <option value="">{category ? 'Auto-assign available room' : 'No room'}</option>
+          {appointment?.room_id && !rooms.some(item => item.id === appointment.room_id) &&
+            <option value={appointment.room_id}>{appointment.room_name ?? 'Current room'} (not eligible)</option>}
+          {rooms.map(room => <option key={room.id} value={room.id}>{room.name} · {categoryName(room.category)}</option>)}
+        </select>
+      </label>}
+      <label>Duration (minutes)<input type="number" name="duration_minutes" min={5} max={480} defaultValue={duration}
+        required={Boolean(appointment || type)} /></label>
+    </div>
+    {settings ? <div>
+      <strong>Equipment</strong>
+      {equipment.length ? <div className="clinic-checks">{equipment.map(item => {
+        const required = requiredEquipment.has(item.id);
+        return <label className="workflow-checkbox" key={item.id + String(required)}>
+          <input type="checkbox" name="equipment_ids" value={item.id} disabled={required}
+            defaultChecked={required || scheduledEquipment.has(item.id)} />
+          {item.name}{required ? ' (required)' : ''}{!item.active ? ' (inactive)' : ''}
+        </label>;
+      })}</div> : <p className="muted">No equipment available.</p>}
+    </div> : <p className="muted">{settingsError ? 'Room and equipment choices could not be loaded.' : 'Loading room and equipment choices…'}</p>}
+  </fieldset>;
+}
+
+function OverrideReason() {
+  return <label>Scheduling override reason (audited)
+    <input name="override_reason" maxLength={300} placeholder="Explain why this time is needed" />
+  </label>;
+}
+
+function ResourceBadges({ appointment, roomOnly = false }: { appointment: Appointment; roomOnly?: boolean }) {
+  return <div className="appointment-resources">
+    {appointment.room_name && <span className="badge" title={appointment.room_category ?? undefined}>{appointment.room_name}</span>}
+    {!roomOnly && appointment.equipment?.map(item => <span className="badge" key={item.id} title={item.category}>{item.name}</span>)}
+  </div>;
+}
+
+export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled, settings, settingsError }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
+  settings?: ClinicSettingsResponse; settingsError?: string;
 }) {
   const [reminder, setReminder] = useState<Appointment>();
   if (!rows.length) return <Empty>No appointments for this day.</Empty>;
@@ -72,14 +135,16 @@ export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled }
       <td>
         <strong className="type-title"><i className="type-dot" style={{ background: a.type_color || 'var(--green)' }} />{a.type}</strong>
         <small>{a.provider}{a.technician ? ` + ${a.technician} (Tech)` : ''}</small>
-        {a.needs_scheduling_review && <small className="review-flag">Needs review: {a.scheduling_review_note || 'Staff shift changed'}</small>}
+        <ResourceBadges appointment={a} />
+        {a.needs_scheduling_review && <small className="review-flag">Needs review: {a.scheduling_review_note || 'Availability changed'}</small>}
         <AppointmentDetails appointment={a} clinic={clinic} />
       </td>
       <td><Badge status={a.status} />
         {can(user, 'appointments.read') && <button className="btn compact link-btn" onClick={() => setReminder(a)}>
           Messages<span className="sr-only"> for {a.patient}</span>
         </button>}</td>
-      <td><AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={onRescheduled} /></td>
+      <td><AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={onRescheduled}
+        settings={settings} settingsError={settingsError} /></td>
     </tr>)}</tbody>
   </table></div>{reminder && <ReminderHistory id={reminder.id} patient={reminder.patient}
     timeZone={clinic.time_zone} onClose={() => setReminder(undefined)} />}</>;
@@ -89,12 +154,27 @@ const scheduleSections = [
   ['appointments', 'Appointments'], ['waitlist', 'Waitlist'], ['triage', 'Emergency triage'], ['attendance', 'Attendance & No-shows'],
 ] as const;
 
-export function Schedule({ rows, clinic, user, day, setDay, book, onChange, section }: {
+const scheduleViews = [
+  ['list', 'Day (List)'], ['providers', 'Day (Providers)'], ['rooms', 'Day (Rooms)'], ['week', 'Week'],
+] as const;
+
+function ClinicDayBanner({ settings, day }: { settings?: ClinicSettingsResponse; day: string }) {
+  const { hours, closures } = clinicDay(settings, day);
+  if (!hours?.is_closed && !closures.length) return null;
+  return <aside className="panel workflow-banner clinic-day-banner" aria-label="Clinic hours and closures">
+    <div><strong>{hours?.is_closed || closures.some(row => row.all_day) ? 'Clinic closed' : 'Partial-day clinic closure'}</strong>
+      {hours?.is_closed && <p>Closed regular hours on {formatDay(day)}.</p>}
+      {closures.map(row => <p key={row.id}>{row.all_day ? 'All day' : `${row.start_time}–${row.end_time}`} · {row.reason}</p>)}
+    </div>
+  </aside>;
+}
+
+export function Schedule({ rows, clinic, user, day, setDay, book, onChange, section, view, setView, settings, settingsError, pending }: {
   rows: Appointment[]; clinic: Clinic; user?: AuthUser; day: string; setDay: (date: string) => void; book: () => void; onChange: () => void;
-  section?: string;
+  section?: string; view: ScheduleView; setView: (view: ScheduleView) => void; settings?: ClinicSettingsResponse;
+  settingsError: string; pending: boolean;
 }) {
   const activeSection = scheduleSections.find(([key]) => key === section)?.[0] ?? 'appointments';
-  const [view, setView] = useState<'list' | 'columns'>('list');
   const [roleFilter, setRoleFilter] = useState<'all' | 'veterinarian' | 'technician'>('all');
   const [dayShifts, setDayShifts] = useState<StaffShift[]>([]);
 
@@ -107,12 +187,6 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
     return () => { active = false; };
   }, [activeSection, day, rows.length, user]);
 
-  function shift(offset: number) {
-    const date = new Date(day);
-    date.setUTCDate(date.getUTCDate() + offset);
-    setDay(date.toISOString().slice(0, 10));
-  }
-
   const filtered = rows.filter(a => {
     if (roleFilter === 'veterinarian') return a.provider_role === 'veterinarian';
     if (roleFilter === 'technician') return a.provider_role === 'technician' || Boolean(a.technician_id);
@@ -120,6 +194,11 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
   });
 
   const flaggedCount = rows.filter(a => a.needs_scheduling_review).length;
+  const isWeek = view === 'week';
+  const week = weekDates(day);
+  const step = isWeek ? 7 : 1;
+  const actions = { clinic, user, onChange, onRescheduled: setDay, settings, settingsError };
+  const jumpToDay = (date: string) => { setDay(date); setView('list'); };
   const columnStaff = [
     ...(roleFilter !== 'technician' ? clinic.doctors : []),
     ...(roleFilter !== 'veterinarian' ? clinic.technicians : []),
@@ -140,18 +219,21 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
     {activeSection === 'triage' && <EmergencyTriage clinic={clinic} user={user} />}
     {activeSection === 'attendance' && <AttendanceWorkspace clinic={clinic} user={user} />}
     {activeSection === 'appointments' && <>
+    <Alert error={settingsError && 'Could not load clinic settings: ' + settingsError} />
+    <ClinicDayBanner settings={settings} day={day} />
     {flaggedCount > 0 && (
       <p className="reconnecting" role="status">
-        {flaggedCount} appointment{flaggedCount === 1 ? '' : 's'} on this day need scheduling review due to a staff shift or leave change.
+        {flaggedCount} appointment{flaggedCount === 1 ? '' : 's'} {flaggedCount === 1 ? 'needs' : 'need'} scheduling review {isWeek ? 'this week' : 'on this day'}.
       </p>
     )}
 
     <section className="panel">
-      <div className="panel-head roster-head"><div><h2>{formatDay(day)}</h2><p>{filtered.length} appointments · {clinic.location}</p></div>
+      <div className="panel-head roster-head"><div><h2>{isWeek ? 'Week of ' + formatDay(week[0]) : formatDay(day)}</h2>
+        <p>{pending ? 'Loading appointments…' : `${filtered.length} appointments · ${clinic.location}`}</p></div>
         <div className="date-controls">
-          <button className="btn icon-btn" aria-label="Previous day" onClick={() => shift(-1)}><Icon name="back" /></button>
+          <button className="btn icon-btn" aria-label={isWeek ? 'Previous week' : 'Previous day'} onClick={() => setDay(shiftDate(day, -step))}><Icon name="back" /></button>
           <input aria-label="Schedule date" type="date" value={day} onChange={e => { if (e.target.value) setDay(e.target.value); }} />
-          <button className="btn icon-btn" aria-label="Next day" onClick={() => shift(1)}><Icon name="arrow" /></button>
+          <button className="btn icon-btn" aria-label={isWeek ? 'Next week' : 'Next day'} onClick={() => setDay(shiftDate(day, step))}><Icon name="arrow" /></button>
           <button className="btn" onClick={() => setDay('')}>Today</button>
         </div>
       </div>
@@ -160,17 +242,21 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
         <div className="filter-pills" role="group" aria-label="Filter appointments by staff role">
           {([['all', 'All visits'], ['veterinarian', 'Doctors (DVM)'], ['technician', 'Technicians']] as const).map(([key, label]) => (
             <button key={key} type="button" className={'pill' + (roleFilter === key ? ' active' : '')}
-              onClick={() => setRoleFilter(key)}>{label}</button>
+              aria-pressed={roleFilter === key} onClick={() => setRoleFilter(key)}>{label}</button>
           ))}
         </div>
         <div className="filter-pills" role="group" aria-label="Schedule layout">
-          <button type="button" className={'pill' + (view === 'list' ? ' active' : '')} onClick={() => setView('list')}>List view</button>
-          <button type="button" className={'pill' + (view === 'columns' ? ' active' : '')} onClick={() => setView('columns')}>Provider columns</button>
+          {scheduleViews.map(([key, label]) => <button key={key} type="button" className={'pill' + (view === key ? ' active' : '')}
+            aria-pressed={view === key} onClick={() => setView(key)}>{label}</button>)}
         </div>
       </div>
 
-      {view === 'list' ? (
-        <AppointmentTable rows={filtered} clinic={clinic} user={user} onChange={onChange} onRescheduled={setDay} />
+      {pending ? <p role="status" className="workflow-body muted">Loading calendar…</p> : view === 'list' ? (
+        <AppointmentTable rows={filtered} {...actions} />
+      ) : view === 'rooms' ? (
+        <RoomCalendar rows={filtered} dayRows={rows} {...actions} />
+      ) : view === 'week' ? (
+        <WeekCalendar rows={filtered} week={week} day={day} jumpToDay={jumpToDay} {...actions} />
       ) : (
         <div className="provider-columns">
           {columnStaff.map(member => {
@@ -200,10 +286,11 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
                       <p><strong>{formatTime(a.starts_at, clinic)}</strong> · {a.type}</p>
                       {a.technician_id === member.id && <small>Assisting {a.provider}</small>}
                       {a.provider_id === member.id && a.technician && <small>Tech: {a.technician}</small>}
+                      <ResourceBadges appointment={a} roomOnly />
                       {a.needs_scheduling_review && <p className="review-flag">Needs review: {a.scheduling_review_note}</p>}
                       <p className="board-status"><Badge status={a.status} /></p>
                       <AppointmentDetails appointment={a} clinic={clinic} />
-                      <AppointmentActions appointment={a} clinic={clinic} user={user} onChange={onChange} onRescheduled={setDay} />
+                      <AppointmentActions appointment={a} {...actions} />
                     </article>
                   ))
                 )}
@@ -215,6 +302,89 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
     </section>
     </>}
   </>;
+}
+
+type CalendarActions = {
+  clinic: Clinic; user?: AuthUser; settings?: ClinicSettingsResponse; settingsError?: string;
+  onChange: () => void; onRescheduled: (date: string) => void;
+};
+
+function RoomCalendar({ rows, dayRows, ...actions }: CalendarActions & { rows: Appointment[]; dayRows: Appointment[] }) {
+  const rooms = new Map<string | null, { name: string; description: string }>(
+    actions.settings?.resources.filter(resource => resource.kind === 'room' && resource.active)
+      .map(room => [room.id, { name: room.name, description: categoryName(room.category) }]),
+  );
+  for (const row of rows) {
+    if (!rooms.has(row.room_id)) rooms.set(row.room_id, {
+      name: row.room_name ?? 'Unassigned room',
+      description: row.room_id ? categoryName(row.room_category ?? 'room') : 'No room selected',
+    });
+  }
+  const usage = equipmentUsage(dayRows);
+  return <>
+    <div className="equipment-summary workflow-body"><h3>Equipment usage</h3>
+      {usage.length ? <div className="appointment-resources">{usage.map(([id, item]) =>
+        <span key={id} className="badge">{item.name} · {item.count} visit{item.count === 1 ? '' : 's'}</span>)}</div>
+        : <p className="muted">No equipment assigned for this day.</p>}
+    </div>
+    {rooms.size ? <div className="provider-columns">
+      {[...rooms].map(([id, room]) => {
+        const bookings = rows.filter(row => row.room_id === id);
+        return <section className="provider-col" key={id ?? 'unassigned'}>
+          <div className="provider-col-head"><div><h3>{room.name}</h3><small>{room.description}</small></div></div>
+          {bookings.length ? bookings.map(appointment => <CalendarCard key={appointment.id} appointment={appointment} {...actions} />)
+            : <p className="lane-empty">No bookings</p>}
+        </section>;
+      })}
+    </div> : <Empty>No rooms or appointments to show.</Empty>}
+  </>;
+}
+
+const shortDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+function WeekCalendar({ rows, week, day, jumpToDay, ...actions }: CalendarActions & {
+  rows: Appointment[]; week: string[]; day: string; jumpToDay: (date: string) => void;
+}) {
+  return <div className="week-scroll" role="region" aria-label="Week calendar" tabIndex={0}>
+    <div className="week-calendar">
+      {week.map(date => {
+        const availability = clinicDay(actions.settings, date);
+        const bookings = rows.filter(row => row.local_date === date).sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
+        return <section key={date} className={'provider-col week-day' + (date === day ? ' selected-day' : '')}>
+          <div className="week-day-head">
+            <button type="button" className="btn compact week-day-link" onClick={() => jumpToDay(date)}
+              aria-label={'Open day schedule for ' + formatDay(date)}>{shortDay.format(new Date(date))}</button>
+            <span className="badge">{availability.label}</span>
+            {availability.closures.filter(row => !row.all_day).map(row =>
+              <small key={row.id} className="review-flag" title={row.reason}>Closure {row.start_time}–{row.end_time}</small>)}
+          </div>
+          {bookings.length ? bookings.map(appointment => <CalendarCard key={appointment.id} appointment={appointment} week {...actions} />)
+            : <p className="lane-empty">No bookings</p>}
+        </section>;
+      })}
+    </div>
+  </div>;
+}
+
+function CalendarCard({ appointment, week = false, ...actions }: CalendarActions & { appointment: Appointment; week?: boolean }) {
+  const { clinic } = actions;
+  const details = <>
+    <small>{appointment.client} · {appointment.provider}</small>
+    <Badge status={appointment.status} />
+    <ResourceBadges appointment={appointment} />
+    {appointment.needs_scheduling_review && <small className="review-flag">Needs review: {appointment.scheduling_review_note}</small>}
+    <AppointmentDetails appointment={appointment} clinic={clinic} />
+    <AppointmentActions appointment={appointment} {...actions} />
+  </>;
+  const style = { borderLeft: `4px solid ${appointment.type_color || 'var(--green)'}` };
+  const className = 'panel board-card calendar-card' + (appointment.needs_scheduling_review ? ' card-flagged' : '');
+  if (week) return <details className={className} style={style}>
+    <summary><strong>{appointment.patient}</strong><small>{formatTime(appointment.starts_at, clinic)} · {appointment.type}</small></summary>
+    <div className="calendar-card-detail">{details}</div>
+  </details>;
+  return <article className={className} style={style}>
+    <h3>{appointment.patient}</h3><p>{formatTime(appointment.starts_at, clinic)} · {appointment.type}</p>{details}
+  </article>;
 }
 
 const boardConnection = { connecting: 'Connecting…', live: 'Live board', degraded: 'Delayed updates · reconnecting', reconnecting: 'Reconnecting…' };
@@ -506,9 +676,10 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
   </>;
 }
 
-function AppointmentActions({ appointment: a, clinic, user, onChange, onRescheduled, onConflict, onMoved, disabled = false, primaryAction = false }: {
+function AppointmentActions({ appointment: a, clinic, user, onChange, onRescheduled, onConflict, onMoved, settings, settingsError, disabled = false, primaryAction = false }: {
   appointment: Appointment; clinic: Clinic; user?: AuthUser; onChange: () => void; onRescheduled?: (date: string) => void;
   onConflict?: (message: string) => void; onMoved?: (appointment: Appointment, status: Status) => void; disabled?: boolean; primaryAction?: boolean;
+  settings?: ClinicSettingsResponse; settingsError?: string;
 }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -519,6 +690,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const [reschedule, setReschedule] = useState<Appointment>();
   const [needsOverride, setNeedsOverride] = useState(false);
   const canBook = can(user, 'appointments.book');
+  const canOverride = can(user, 'schedules.manage');
   const canStatus = can(user, 'appointments.status');
   const canVisit = can(user, 'clinical.read');
   const canVisitTasks = !canVisit && can(user, 'clinical.tasks');
@@ -543,23 +715,26 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   }
 
   async function move(event: FormEvent<HTMLFormElement>) {
+    const resources = resourcePayload(new FormData(event.currentTarget));
     const data = formValues(event);
     if (!reschedule) return;
     setBusy(true); setError('');
     try {
-      await api('appointments/' + a.id, 'PATCH', {
+      const input: RescheduleInput = {
         date: data.date,
         time: data.time,
         provider_id: data.provider_id || reschedule.provider_id,
         technician_id: data.technician_id || null,
-        override_reason: data.override_reason || undefined,
+        override_reason: canOverride ? data.override_reason || undefined : undefined,
         version: reschedule.version,
         ...(reschedule.is_procedure ? procedurePayload(data) : {}),
-      });
+        ...resources,
+      };
+      await api('appointments/' + a.id, 'PATCH', input);
       setReschedule(undefined); setNeedsOverride(false); onRescheduled?.(data.date); onChange();
     } catch (e) {
       const msg = errorText(e);
-      if (msg.includes('override reason')) setNeedsOverride(true);
+      if (canOverride && e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
       setError(msg);
     } finally { setBusy(false); }
   }
@@ -587,7 +762,11 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   function closeDialog(close: () => void) {
     if (!busy) { close(); setError(''); setNeedsOverride(false); }
   }
-  const eligibleProviders = reschedule?.provider_role === 'technician' ? clinic.technicians : clinic.doctors;
+  const rescheduleType = reschedule ? settings?.appointment_types.find(type => type.id === reschedule.type_id) ??
+    clinic.types.find(type => type.id === reschedule.type_id) : undefined;
+  const rescheduleRole = rescheduleType?.provider_role ?? reschedule?.provider_role;
+  const rescheduleRequiresTech = rescheduleType?.requires_technician ?? reschedule?.requires_technician;
+  const eligibleProviders = rescheduleRole === 'technician' ? clinic.technicians : clinic.doctors;
   const canCancelSeries = canStatus && !!a.series_id && (a.status === 'booked' || a.status === 'confirmed');
 
   const hasAnyAction = (a.has_visit && (canVisit || canVisitTasks)) || canEstimate
@@ -647,7 +826,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       <form onSubmit={move}><div className="form-grid">
         <label>Date<input name="date" type="date" defaultValue={reschedule.local_date} required /></label>
         <label>Start time<input name="time" type="time" defaultValue={reschedule.local_time} required /></label>
-        <label>{reschedule.provider_role === 'technician' ? 'Technician' : 'Provider'}
+        <label>{rescheduleRole === 'technician' ? 'Technician' : 'Provider'}
           <select name="provider_id" required defaultValue={reschedule.provider_id}>
             {!eligibleProviders.some(p => p.id === reschedule.provider_id) && (
               <option value={reschedule.provider_id}>{a.provider} (inactive)</option>
@@ -655,10 +834,10 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
             {eligibleProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
         </label>
-        {reschedule.provider_role === 'veterinarian' && (
-          <label>Assisting technician{reschedule.requires_technician ? ' (required)' : ' (optional)'}
-            <select name="technician_id" required={reschedule.requires_technician} defaultValue={reschedule.technician_id ?? ''}>
-              <option value="">{reschedule.requires_technician ? 'Select a technician' : 'None'}</option>
+        {(rescheduleRole === 'veterinarian' || rescheduleRequiresTech || reschedule.technician_id) && (
+          <label>Assisting technician{rescheduleRequiresTech ? ' (required)' : ' (optional)'}
+            <select name="technician_id" required={rescheduleRequiresTech} defaultValue={reschedule.technician_id ?? ''}>
+              <option value="">{rescheduleRequiresTech ? 'Select a technician' : 'None'}</option>
               {reschedule.technician_id && !clinic.technicians.some(t => t.id === reschedule.technician_id) && (
                 <option value={reschedule.technician_id}>{a.technician} (inactive)</option>
               )}
@@ -667,15 +846,12 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
           </label>
         )}
       </div>
-      {reschedule.is_procedure && <ProcedureFields appointment={reschedule} />}
-      {needsOverride && (
-        <label>Shift override reason (audited)
-          <input name="override_reason" maxLength={300} placeholder="Explain why booking outside scheduled shift" />
-        </label>
-      )}
+      <AppointmentResourceFields type={rescheduleType} settings={settings} settingsError={settingsError} appointment={reschedule} />
+      {(rescheduleType?.is_procedure ?? reschedule.is_procedure) && <ProcedureFields appointment={reschedule} />}
+      {needsOverride && canOverride && <OverrideReason />}
       <Alert error={error} />
       <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(() => setReschedule(undefined))}>Cancel</button>
-        <button className="btn primary" disabled={busy}>Save new time</button></div></form>
+        <button className="btn primary" disabled={busy}>Save changes</button></div></form>
     </Dialog>}
     {cancel && <Dialog title={'Cancel ' + a.patient + '’s appointment?'} onClose={() => { if (!busy) setCancel(false); }}>
       <form onSubmit={e => { const values = formValues(e); void update('cancelled', values.reason); }}>
@@ -687,8 +863,9 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   </>;
 }
 
-export function Booking({ clinic, day, patient, onClose, onSaved }: {
-  clinic: Clinic; day: string; patient?: Patient; onClose: () => void; onSaved: (date: string) => void;
+export function Booking({ clinic, day, patient, user, settings, settingsError, onClose, onSaved }: {
+  clinic: Clinic; day: string; patient?: Patient; user: AuthUser; settings?: ClinicSettingsResponse; settingsError?: string;
+  onClose: () => void; onSaved: (date: string) => void;
 }) {
   const [clients, setClients] = useState<Client[]>([]);
   const [clientId, setClientId] = useState(patient?.client_id ?? '');
@@ -706,9 +883,11 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
   const [frequency, setFrequency] = useState<SeriesFrequency>('weekly');
   const [occurrences, setOccurrences] = useState('4');
 
-  const selectedType = clinic.types.find(t => t.id === typeId);
+  const types = settings?.appointment_types.filter(t => t.active) ?? clinic.types;
+  const selectedType = types.find(t => t.id === typeId);
   const isTechLead = selectedType?.provider_role === 'technician';
   const primaryOptions = isTechLead ? clinic.technicians : clinic.doctors;
+  const canOverride = can(user, 'schedules.manage');
 
   useEffect(() => {
     let current = true;
@@ -729,26 +908,28 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
   }, [selectedDate]);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
+    const resources = resourcePayload(new FormData(e.currentTarget));
     const data = formValues(e);
     setBusy(true); setError('');
     try {
       const booking: BookingInput = {
         patient_id: patientId,
         provider_id: providerId,
-        technician_id: !isTechLead && technicianId ? technicianId : null,
+        technician_id: technicianId || null,
         type_id: typeId,
         date: data.date,
         time: data.time,
         reason: data.reason,
-        override_reason: data.override_reason || undefined,
+        override_reason: canOverride ? data.override_reason || undefined : undefined,
         ...(selectedType?.is_procedure ? procedurePayload(data) : {}),
+        ...resources,
       };
       if (recurring) await seriesApi.create({ ...booking, frequency, occurrences: Number(occurrences) });
       else await api('appointments', 'POST', booking);
       onSaved(data.date);
     } catch (e) {
       const msg = errorText(e);
-      if (msg.includes('override reason')) setNeedsOverride(true);
+      if (canOverride && e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
       setError(msg);
     } finally { setBusy(false); }
   }
@@ -769,25 +950,29 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
           setTypeId(e.target.value);
           setProviderId('');
           setTechnicianId('');
+          setNeedsOverride(false);
         }}><option value="">Select a type</option>
-          {clinic.types.map(t => (
+          {types.map(t => (
             <option key={t.id} value={t.id}>
               {t.name} ({t.duration_minutes}m · {t.provider_role === 'technician' ? 'Tech' : t.requires_technician ? 'DVM + Tech' : 'DVM'})
             </option>
           ))}</select></label>
         <label>{isTechLead ? 'Technician' : 'Doctor (DVM)'}
-          <select name="provider_id" required value={providerId} onChange={e => setProviderId(e.target.value)}>
+          <select name="provider_id" required value={providerId} onChange={e => {
+            setProviderId(e.target.value);
+            if (technicianId === e.target.value) setTechnicianId('');
+          }}>
             <option value="">Select {isTechLead ? 'a technician' : 'a doctor'}</option>
             {primaryOptions.map(p => (
               <option key={p.id} value={p.id}>{p.name} ({shiftSummaryFor(dayShifts, p.id)})</option>
             ))}
           </select>
         </label>
-        {!isTechLead && (
+        {(!isTechLead || selectedType?.requires_technician) && (
           <label>Assisting technician{selectedType?.requires_technician ? ' (required)' : ' (optional)'}
             <select name="technician_id" required={Boolean(selectedType?.requires_technician)} value={technicianId} onChange={e => setTechnicianId(e.target.value)}>
               <option value="">{selectedType?.requires_technician ? 'Select a technician' : 'None'}</option>
-              {clinic.technicians.map(t => (
+              {clinic.technicians.filter(t => t.id !== providerId).map(t => (
                 <option key={t.id} value={t.id}>{t.name} ({shiftSummaryFor(dayShifts, t.id)})</option>
               ))}
             </select>
@@ -796,6 +981,8 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
         <label>Date<input name="date" type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)} required /></label>
         <label>Start time ({clinic.time_zone.split('/').at(-1)?.replaceAll('_', ' ')})<input name="time" type="time" required /></label>
       </div>
+      <ClinicDayBanner settings={settings} day={selectedDate} />
+      <AppointmentResourceFields key={typeId} type={selectedType} settings={settings} settingsError={settingsError} />
       <fieldset className="workflow-fields">
         <legend>Repeat visits</legend>
         <label className="workflow-checkbox"><input type="checkbox" checked={recurring} onChange={e => setRecurring(e.target.checked)} /> Recurring series</label>
@@ -809,11 +996,7 @@ export function Booking({ clinic, day, patient, onClose, onSaved }: {
       </fieldset>
       {selectedType?.is_procedure && <ProcedureFields key={selectedType.id} />}
       <label>Reason for visit<textarea name="reason" rows={3} required maxLength={500} /></label>
-      {needsOverride && (
-        <label>Shift override reason (audited)
-          <input name="override_reason" maxLength={300} placeholder="Explain why booking outside scheduled shift" />
-        </label>
-      )}
+      {needsOverride && canOverride && <OverrideReason />}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button className="btn primary" disabled={busy || !patientId}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
     </form>
