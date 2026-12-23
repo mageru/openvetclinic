@@ -142,7 +142,7 @@ test('grooming, kennel matching, and managed patient species', { timeout: 60000 
       const past = await call(kennel, 'grooming/appointments', 201, 'POST', { ...booking, date: '2000-01-15' });
       const future = await call(kennel, 'grooming/appointments', 201, 'POST', { ...booking, date: '2099-01-15' });
       await call(receptionist, 'clients/' + dog.client_id + '/patients/' + pet.id + '/transfer', 201, 'POST',
-        { target_client_id: cat.client_id, reason: 'New owner' });
+        { target_id: cat.client_id, reason: 'New owner' });
       await call(receptionist, 'clients/' + cat.client_id + '/patients/' + pet.id, 200, 'PUT', { ...input, status: 'deceased' });
       const { rows } = await db.query('SELECT id,client_id,status,version FROM grooming.appointment WHERE patient_id=$1', [pet.id]);
       assert.deepEqual(rows.find(r => r.id === past.id),
@@ -164,7 +164,8 @@ test('grooming, kennel matching, and managed patient species', { timeout: 60000 
       assert.equal(weighted.weight_kg, 18);
       assert.equal(weighted.size_tier, 'medium');
       assert.equal(weighted.kennels[0].code, 'K-2');
-      assert.ok(!weighted.kennels.some(k => ['K-1', 'CAT-1', 'ICU-1'].includes(k.code)));
+      assert.ok(!weighted.kennels.some(k => ['K-1', 'CAT-1'].includes(k.code)));
+      assert.ok(weighted.kennels.some(k => k.code === 'ICU-1'));
       const feline = await call(kennel, match(cat));
       assert.equal(feline.size_tier, 'cat_condo');
       assert.equal(feline.kennels[0].code, 'CAT-1');
@@ -186,8 +187,15 @@ test('grooming, kennel matching, and managed patient species', { timeout: 60000 
       const unweighed = await call(kennel, match(pets.find(p => p.name === 'Biscuit')));
       assert.equal(unweighed.size_tier, null);
       assert.equal(unweighed.weight_kg, null);
-      assert.ok(!unweighed.kennels.some(k => ['K-2', 'R-1', 'ICU-1'].includes(k.code)));
+      assert.ok(!unweighed.kennels.some(k => ['K-2', 'R-1'].includes(k.code)));
       assert.ok(unweighed.kennels.some(k => k.code === 'R-2'));
+      const icuStay = await call(kennel, 'boarding/reservations', 201, 'POST',
+        { patient_id: rabbit.id, ...dates, kennel_id: id('ICU-1') });
+      assert.ok((await call(kennel, match(rabbit, { reservation_id: icuStay.id }))).kennels.some(k => k.code === 'ICU-1'));
+      const { rows: [clinic] } = await db.query(`SELECT (now() AT TIME ZONE time_zone)::date::text AS today,
+        ((now() AT TIME ZONE time_zone)::date+1)::text AS tomorrow FROM identity.location`);
+      const today = await call(kennel, match(rabbit, { check_in_date: clinic.today, check_out_date: clinic.tomorrow }));
+      assert.ok(!today.kennels.some(k => k.code === 'ICU-1'));
     });
   } finally {
     if (db) await db.end();

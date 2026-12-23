@@ -182,10 +182,12 @@ export class BoardingController {
       const size = patientSize(pet.species, weight);
       const { rows } = await db.query<KennelFit & { name: string }>(`
         WITH current_reservation AS (
-          SELECT id,kennel_id FROM boarding.reservation WHERE (tenant_id,location_id,patient_id,id)=($1,$2,$3,$6)
+          SELECT id,kennel_id,status FROM boarding.reservation WHERE (tenant_id,location_id,patient_id,id)=($1,$2,$3,$6)
             AND status IN ('reserved','checked_in')
         )
         SELECT k.id,k.name,k.code,k.size,k.species_allowed,k.active FROM boarding.kennel k
+        JOIN identity.location l ON (l.tenant_id,l.id)=(k.tenant_id,k.location_id)
+        CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE l.time_zone)::date AS today) clinic
         WHERE (k.tenant_id,k.location_id)=($1,$2)
           AND (k.active OR k.id IN (SELECT kennel_id FROM current_reservation))
           AND NOT EXISTS (
@@ -200,6 +202,8 @@ export class BoardingController {
           ) AND NOT EXISTS (
             SELECT FROM inpatient.admission a WHERE (a.tenant_id,a.location_id,a.kennel_id)=(k.tenant_id,k.location_id,k.id)
               AND a.status='admitted'
+              AND (($4::date<=clinic.today AND $5::date>clinic.today)
+                OR EXISTS (SELECT FROM current_reservation WHERE status='checked_in'))
           ) ORDER BY k.code`, [...scope, input.patient_id, input.check_in_date, input.check_out_date, input.reservation_id ?? null]);
       const kennels = rows.map(kennel => ({ kennel, ...kennelFit(kennel, pet.species, size) }))
         .filter(fit => !fit.error)
