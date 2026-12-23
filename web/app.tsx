@@ -22,7 +22,7 @@ import { InpatientScreen } from './inpatient.js';
 import { LabQueueScreen } from './labs.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { Marketing } from './marketing.js';
-import { clearOfflineReads, completePendingStaffLogout, displayedAppointment, hasQueuedCheckIns, markPendingStaffLogout, offlineAccountKey, offlineLogoutKey,
+import { canResumeOffline, clearOfflineReads, completePendingStaffLogout, displayedAppointment, hasQueuedCheckIns, markPendingStaffLogout, offlineAccountKey, offlineLogoutKey,
   offlineSession, OfflineWorkspace, pendingStaffLogout, pendingStaffLogoutKey, readOfflineSnapshot,
   registerServiceWorker, rememberStaffSession, resumeStaffSession, saveOfflineSnapshot, signedOutLocally, signOutOffline,
   staffScope, useOfflineWorkspace, type StaffSession } from './offline.js';
@@ -543,6 +543,10 @@ function App() {
     return true;
   }
   function resumeTask(task: ParkedTask) {
+    if (offline && !canResumeOffline(user!, task, day, scheduleView)) {
+      setTrayError('Reconnect to resume this task. It will stay parked.');
+      return;
+    }
     if (!navigateWorkspace(task.route)) return;
     if (task.schedule) { setDay(task.schedule.day); setScheduleView(task.schedule.view); }
     if (removeParked(task)) setWorkspaceDialog(undefined);

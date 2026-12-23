@@ -1,6 +1,8 @@
 import { createContext, useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, ApiNetworkError, errorText } from './api.js';
-import type { Appointment, AuthUser, SessionInfo } from './api.js';
+import { api, ApiError, ApiNetworkError, can, errorText } from './api.js';
+import type { Appointment, AuthUser, Clinic, SessionInfo } from './api.js';
+import type { ParkedTask } from './drafts.js';
+import { appointmentQuery, type ScheduleView } from './schedule-calendar.js';
 
 type OfflineSession = { user: AuthUser; validUntil: number };
 export type StaffSession = { user: AuthUser; session: SessionInfo };
@@ -131,6 +133,23 @@ export function readOfflineSnapshot<T>(scope: string, path: string): T | undefin
     if (!canUseCache(scope, path)) return;
     return read<{ value: T }>(sessionStorage, snapshotPrefix(scope) + path)?.value;
   } catch { return undefined; }
+}
+
+export function canResumeOffline(user: AuthUser, task: ParkedTask, scheduleDay: string, scheduleView: ScheduleView) {
+  const scope = staffScope(user);
+  const clinic = readOfflineSnapshot<Clinic>(scope, 'clinic');
+  if (!clinic) return false;
+  const [page, id, detail] = task.route.split('/', 3);
+  if (page === 'chart') {
+    return !!id && (!detail || detail === 'summary') && readOfflineSnapshot(scope, 'patients/' + id + '/chart') !== undefined;
+  }
+  if (!can(user, 'appointments.read')) return false;
+  if (page === 'board') return readOfflineSnapshot(scope, 'board') !== undefined;
+  if (page !== 'schedule' && page !== 'overview') return false;
+  const path = page === 'schedule'
+    ? appointmentQuery(task.schedule?.day ?? (scheduleDay || clinic.today), task.schedule?.view ?? scheduleView)
+    : appointmentQuery(clinic.today, 'list');
+  return readOfflineSnapshot(scope, path) !== undefined;
 }
 
 function canUseCache(scope: string, path: string) {
