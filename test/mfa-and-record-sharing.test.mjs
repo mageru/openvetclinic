@@ -243,6 +243,26 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
     assert.deepEqual(rows.map(row => row.action), ['clinical_record.shared', 'clinical_record.share_revoked']);
   });
 
+  await t.test('anonymization scrubs share history and revokes recipient access', async () => {
+    const owner = (await mutate('clients', admin, { name: 'Privacy test owner', email: 'owner-' + recipient }, 201)).data;
+    const pet = (await mutate('clients/' + owner.id + '/patients', admin, { name: 'Privacy test pet', species: 'Dog' }, 201)).data;
+    const routes = 'patients/' + pet.id + '/record-export/';
+    const share = (await mutate(routes + 'share', admin, { recipient_email: owner.email,
+      recipient_name: owner.name, recipient_type: 'owner', message: owner.name }, 201)).data;
+    const path = new URL(share.share_url).pathname;
+    await request(path);
+    const privacy = 'compliance/privacy-requests';
+    const deletion = (await mutate(privacy, admin, { client_id: owner.id, request_type: 'deletion', regulation: 'gdpr' }, 201)).data;
+    await mutate(privacy + '/' + deletion.id + '/execute-deletion', admin);
+    const { data: [history] } = await request(routes + 'shares', { cookie: admin });
+    assert.equal(history.recipient_name, 'Anonymized');
+    assert.equal(history.recipient_email, '');
+    assert.equal(history.message, '');
+    assert.ok(history.revoked_at);
+    await request(path, { status: 404 });
+    await request(path + '/summary.pdf', { status: 404 });
+  });
+
   await t.test('link-only delivery with no attachments and empty date range', async () => {
     await stopServer();
     await startServer({ REMINDER_SMTP_URL: '', REMINDER_EMAIL_FROM: '', APPOINTMENT_MESSAGE_ORIGIN: '', APPOINTMENT_MESSAGE_KEY: '' });

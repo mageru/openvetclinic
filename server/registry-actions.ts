@@ -209,6 +209,8 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await db.query('UPDATE grooming.appointment SET version=version+1 WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
       const { rows: patients } = await db.query<{ id: string }>(
         'SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR UPDATE', ids.slice(0, 2));
+      await db.query(`UPDATE clinical.record_share SET revoked_at=now(),revoked_by=$3
+        WHERE tenant_id=$1 AND patient_id=ANY($2::uuid[]) AND revoked_at IS NULL`, [tenant, patients.map(patient => patient.id), actor]);
       for (const patient of patients) await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.owner_merged');
       await db.query(`UPDATE registry.client t SET version=t.version+1,
         additional_phones=$4,additional_emails=$5,addresses=$6,tags=$7,notes=$8,alerts=$9,
