@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Explore scheduling, live patient flow, clinical charting, inpatient care, billing, and more in OpenVetClinic.">
+    <meta name="theme-color" content="#f7f5ee">
+    <title>Features — OpenVetClinic</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath fill='%23155346' d='M0 0h30v30H0z'/%3E%3Cpath fill='%23f7f5ee' d='M13 6h4v7h7v4h-7v7h-4v-7H6v-4h7z'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,500;6..72,600&amp;family=Source+Sans+3:wght@400;500;600;700&amp;display=swap">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="masthead">
+      <div class="wrap masthead-inner">
+        <a class="wordmark" href="./">
+          <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true" focusable="false">
+            <path fill="currentColor" d="M0 0h30v30H0z"/>
+            <path fill="#f7f5ee" d="M13 6h4v7h7v4h-7v7h-4v-7H6v-4h7z"/>
+            <path fill="#d8a67d" d="M20 7h3v3h-3z"/>
+          </svg>
+          OpenVetClinic
+        </a>
+        <nav aria-label="Main navigation">
+          <a href="./">Home</a>
+          <a href="./features.html" aria-current="page">Features</a>
+          <a href="./architecture.html">Architecture</a>
+          <a href="./#workflow">Workflow</a>
+          <a href="./#run-locally">Run locally</a>
+          <a href="https://github.com/mageru/openvetclinic">GitHub <span aria-hidden="true">↗</span></a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <header class="wrap section-heading features-intro">
+        <p class="eyebrow">OpenVetClinic features</p>
+        <h1>From the first booking to the final receipt.</h1>
+        <p class="hero-intro">See how OpenVetClinic connects the front desk, care team, and back office in one self-hosted workspace for a single veterinary clinic.</p>
+      </header>
+
+      <div class="wrap">
+        <section class="workflow-row feature-row" aria-labelledby="schedule-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">01</span> Front desk</p>
+            <h2 id="schedule-title">Scheduling &amp; reminders</h2>
+            <p>Book and reschedule visits from the day list or provider columns. Assign doctors and technicians with overlap and shift checks, and send consent-based email or SMS reminders when a provider is configured.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Schedule">Read the schedule guide <span aria-hidden="true">↗</span></a>
+          </div>
+          <a class="snapshot" href="./screenshots/schedule.png" aria-label="View full-size day schedule screenshot">
+            <img src="./screenshots/schedule.png" width="1360" height="900" alt="Day schedule with appointment times, assigned providers, visit statuses, and booking controls.">
+          </a>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="registry-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">02</span> Client records</p>
+            <h2 id="registry-title">Clients &amp; pets</h2>
+            <p>Find households by name, contact details, microchip, or client tag. Record who can approve treatment or pick up a pet, merge duplicate records, and transfer ownership without losing visit history.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Clients-and-Pets">Read the clients and pets guide <span aria-hidden="true">↗</span></a>
+          </div>
+          <a class="snapshot" href="./screenshots/clients-and-pets.png" aria-label="View full-size clients and pets screenshot">
+            <img src="./screenshots/clients-and-pets.png" width="1360" height="900" loading="lazy" alt="Client and pet registry showing search, client tags, and household records.">
+          </a>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="flow-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">03</span> Front desk &amp; care team</p>
+            <h2 id="flow-title">Live patient flow</h2>
+            <p>Follow arrivals, exams, and checkouts on a live status board. Move visits between lanes by dragging them or using the keyboard, or put the read-only wall view on a staff-area TV to see visit lanes alongside the inpatient census.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Status-Board">Read the status board guide <span aria-hidden="true">↗</span></a>
+          </div>
+          <a class="snapshot" href="./screenshots/status-board.png" aria-label="View full-size live status board screenshot">
+            <img src="./screenshots/status-board.png" width="1360" height="900" loading="lazy" alt="Live status board with patients organized in lanes from Expected to Checked out.">
+          </a>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="charting-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">04</span> Exam room</p>
+            <h2 id="charting-title">Clinical charting &amp; labs</h2>
+            <p>Draft SOAP notes with visit templates and an exam checklist. Drafts autosave; signed notes are locked and corrected with attributed addenda. Manually record lab orders and results, review trends, log client follow-up, and attach images or PDFs.</p>
+            <div class="feature-guides">
+              <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Visit-Notes">Visit notes guide <span aria-hidden="true">↗</span></a>
+              <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Labs-and-Attachments">Labs and attachments guide <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+          <a class="snapshot feature-portrait" href="./screenshots/visit-notes.png" aria-label="View full-size SOAP visit notes screenshot">
+            <img src="./screenshots/visit-notes.png" width="1440" height="1652" loading="lazy" alt="SOAP draft with visit templates, quick text, and a body-system exam checklist.">
+          </a>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="inpatient-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">05</span> Treatment ward</p>
+            <h2 id="inpatient-title">Inpatient care &amp; flowsheet</h2>
+            <p>Admit patients to an available cage and use the 24-hour flowsheet to see scheduled, overdue, and completed treatments. Completing a catalog-linked treatment adds a draft visit charge. Discharge releases the cage for reuse.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Inpatient">Read the inpatient guide <span aria-hidden="true">↗</span></a>
+          </div>
+          <a class="snapshot" href="./screenshots/inpatient-flowsheet.png" aria-label="View full-size inpatient flowsheet screenshot">
+            <img src="./screenshots/inpatient-flowsheet.png" width="1600" height="1200" loading="lazy" alt="Hourly inpatient flowsheet highlighting overdue treatments and a completed fluid therapy slot.">
+          </a>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="boarding-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">06</span> Boarding</p>
+            <h2 id="boarding-title">Boarding &amp; kennels</h2>
+            <p>See multi-day occupancy, reserve kennels without double-booking, and block space for cleaning or inpatient use. Check guests in and out and keep a daily log of feeding and medication.</p>
+          </div>
+          <a class="snapshot" href="./screenshots/boarding.png" aria-label="View full-size boarding calendar screenshot">
+            <img src="./screenshots/boarding.png" width="1480" height="900" loading="lazy" alt="Boarding calendar showing kennel occupancy across the week.">
+          </a>
+        </section>
+
+        <section class="workflow-row feature-row" aria-labelledby="billing-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">07</span> Billing desk</p>
+            <h2 id="billing-title">Estimates, billing &amp; checkout</h2>
+            <p>Build versioned estimates for in-clinic approval and compare them with completed services, products, and bundles. Post itemized invoices, record payments received outside the app, issue receipts, and reconcile the day.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Checkout">Read the checkout guide <span aria-hidden="true">↗</span></a>
+          </div>
+          <a class="snapshot" href="./screenshots/checkout.png" aria-label="View full-size checkout screenshot">
+            <img src="./screenshots/checkout.png" width="1360" height="900" loading="lazy" alt="Checkout screen showing a completed bundle and its component quantities.">
+          </a>
+        </section>
+
+        <div class="workflow-row feature-pair">
+          <section class="workflow-copy feature-row" aria-labelledby="inventory-title">
+            <p class="eyebrow"><span class="figure-index">08</span> Stockroom</p>
+            <h2 id="inventory-title">Inventory &amp; catalog</h2>
+            <p>Set fees for services, products, and bundles. Receive and count stock by lot and expiry, track usage from completed charges or vaccinations, and report on stock value, turnover, and shrinkage.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Inventory">Read the inventory guide <span aria-hidden="true">↗</span></a>
+          </section>
+          <section class="workflow-copy feature-row" aria-labelledby="reports-title">
+            <p class="eyebrow"><span class="figure-index">09</span> Back office</p>
+            <h2 id="reports-title">Daily reports</h2>
+            <p>Review the daily dashboard and financial, operational, and clinical reports. Export the current view to CSV or schedule a daily CSV email when SMTP is configured.</p>
+          </section>
+        </div>
+
+        <section class="workflow-row feature-row" aria-labelledby="staff-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">10</span> Clinic administration</p>
+            <h2 id="staff-title">Staff, roles &amp; self-hosting</h2>
+            <p>Plan shifts, breaks, time off, and on-call coverage. Manage staff access across six roles and customize the clinic name, logo, and theme color on your own deployment.</p>
+            <div class="feature-guides">
+              <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Team-and-Roles">Team and roles guide <span aria-hidden="true">↗</span></a>
+              <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Admin-Deployment">Deployment guide <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+          <a class="snapshot" href="./screenshots/staff-roster.png" aria-label="View full-size staff roster screenshot">
+            <img src="./screenshots/staff-roster.png" width="1480" height="900" loading="lazy" alt="Weekly staff roster with shift blocks and coverage warnings.">
+          </a>
+        </section>
+      </div>
+
+      <section class="quickstart features-cta" aria-labelledby="try-title">
+        <div class="wrap quickstart-inner">
+          <div>
+            <p class="eyebrow">Quick start</p>
+            <h2 id="try-title">Try the clinic demo.</h2>
+            <p>Run OpenVetClinic locally with sample appointments and staff accounts.</p>
+          </div>
+          <div class="hero-actions">
+            <a class="button" href="./#run-locally">Run the local demo</a>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic">View on GitHub <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap footer">
+      <div><strong>OpenVetClinic</strong><p>A self-hosted workspace for a single veterinary clinic.</p></div>
+      <nav aria-label="Site and project links">
+        <a href="./">Home</a>
+        <a href="./features.html" aria-current="page">Features</a>
+        <a href="./architecture.html">Architecture</a>
+        <a href="https://github.com/mageru/openvetclinic">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/mageru/openvetclinic/wiki">Wiki <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/mageru/openvetclinic/tree/main/documentation">Documentation <span aria-hidden="true">↗</span></a>
+      </nav>
+    </footer>
+  </body>
+</html>

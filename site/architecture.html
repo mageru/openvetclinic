@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="How OpenVetClinic serves the staff web app, keeps the clinic board live, and runs background work on PostgreSQL.">
+    <meta name="theme-color" content="#f7f5ee">
+    <title>Architecture — OpenVetClinic</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath fill='%23155346' d='M0 0h30v30H0z'/%3E%3Cpath fill='%23f7f5ee' d='M13 6h4v7h7v4h-7v7h-4v-7H6v-4h7z'/%3E%3C/svg%3E">
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&amp;family=Newsreader:opsz,wght@6..72,500;6..72,600&amp;family=Source+Sans+3:wght@400;500;600;700&amp;display=swap">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="masthead">
+      <div class="wrap masthead-inner">
+        <a class="wordmark" href="./">
+          <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true" focusable="false">
+            <path fill="currentColor" d="M0 0h30v30H0z"/>
+            <path fill="#f7f5ee" d="M13 6h4v7h7v4h-7v7h-4v-7H6v-4h7z"/>
+            <path fill="#d8a67d" d="M20 7h3v3h-3z"/>
+          </svg>
+          OpenVetClinic
+        </a>
+        <nav aria-label="Main navigation">
+          <a href="./">Home</a>
+          <a href="./features.html">Features</a>
+          <a href="./architecture.html" aria-current="page">Architecture</a>
+          <a href="./#workflow">Workflow</a>
+          <a href="./#run-locally">Run locally</a>
+          <a href="https://github.com/mageru/openvetclinic">GitHub <span aria-hidden="true">↗</span></a>
+        </nav>
+      </div>
+    </header>
+
+    <main id="main">
+      <section class="wrap hero" aria-labelledby="architecture-title">
+        <div class="hero-copy">
+          <p class="eyebrow">OpenVetClinic architecture</p>
+          <h1 id="architecture-title">One codebase, two Node processes.</h1>
+          <p class="hero-intro">The web service handles the clinic day. A separate worker handles queued messages and scheduled reports. Both use the same PostgreSQL database.</p>
+          <div class="hero-actions">
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Architecture">Read the technical guide <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+        <figure>
+          <ul class="runtime-map" role="list">
+            <li>
+              <p class="eyebrow">Staff browser</p>
+              <strong>React + Vite</strong>
+              <p>The staff workspace calls the same-origin API and listens for live board updates.</p>
+            </li>
+            <li>
+              <p class="eyebrow">Web service</p>
+              <strong>NestJS on Node.js</strong>
+              <p>Serves the built app and versioned REST API, checks staff permissions, and writes to PostgreSQL.</p>
+            </li>
+            <li>
+              <p class="eyebrow">System of record</p>
+              <strong>PostgreSQL 17</strong>
+              <p>Stores clinical records, inventory, billing, attachments, and delivery queues.</p>
+            </li>
+            <li>
+              <p class="eyebrow">Background process</p>
+              <strong>Reminder worker</strong>
+              <p>Reads queued work from PostgreSQL and delivers through configured email or SMS providers.</p>
+            </li>
+          </ul>
+          <figcaption><span><span class="figure-index">01</span> Runtime components</span><span>Single-clinic deployment</span></figcaption>
+        </figure>
+      </section>
+
+      <div class="wrap">
+        <div class="workflow-row feature-pair">
+          <section class="workflow-copy feature-row" aria-labelledby="live-title">
+            <p class="eyebrow"><span class="figure-index">02</span> Live updates</p>
+            <h2 id="live-title">How the board stays current</h2>
+            <p>When a visit or inpatient change commits, PostgreSQL signals the web service through <code>LISTEN/NOTIFY</code>. The API sends a server-sent event (SSE) so connected browsers know to fetch the latest board snapshot. The wall display also refreshes every 15 seconds.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/API">Read the API reference <span aria-hidden="true">↗</span></a>
+          </section>
+          <section class="workflow-copy feature-row" aria-labelledby="records-title">
+            <p class="eyebrow"><span class="figure-index">03</span> Data integrity</p>
+            <h2 id="records-title">Related writes commit together</h2>
+            <p>Completing a catalog-linked inpatient treatment records the treatment, draft charge, and any stock movement in one database transaction. Staff permissions are checked by the API, and database rules protect signed notes from edits.</p>
+          </section>
+        </div>
+
+        <section class="workflow-row feature-row" aria-labelledby="source-title">
+          <div class="workflow-copy">
+            <p class="eyebrow"><span class="figure-index">04</span> Source layout</p>
+            <h2 id="source-title">Where the code lives</h2>
+            <p>OpenVetClinic keeps the browser app, server and worker, shared TypeScript code, and SQL migrations in the same repository.</p>
+          </div>
+          <dl class="source-map">
+            <div>
+              <dt><a class="text-link" href="https://github.com/mageru/openvetclinic/tree/main/web"><code>web/</code> <span aria-hidden="true">↗</span></a></dt>
+              <dd>React workspace, screens, and browser API client.</dd>
+            </div>
+            <div>
+              <dt><a class="text-link" href="https://github.com/mageru/openvetclinic/tree/main/server"><code>server/</code> <span aria-hidden="true">↗</span></a></dt>
+              <dd>NestJS routes, clinic workflows, and worker entry point.</dd>
+            </div>
+            <div>
+              <dt><a class="text-link" href="https://github.com/mageru/openvetclinic/tree/main/shared"><code>shared/</code> <span aria-hidden="true">↗</span></a></dt>
+              <dd>Types and rules reused by the browser and server.</dd>
+            </div>
+            <div>
+              <dt><a class="text-link" href="https://github.com/mageru/openvetclinic/tree/main/database"><code>database/</code> <span aria-hidden="true">↗</span></a></dt>
+              <dd>Numbered SQL migrations and fictional demo data.</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+
+      <section class="quickstart" aria-labelledby="deployment-title">
+        <div class="wrap quickstart-inner">
+          <div>
+            <p class="eyebrow">Deployment</p>
+            <h2 id="deployment-title">From demo to deployment.</h2>
+          </div>
+          <div class="setup">
+            <p>In the demo, Docker Compose starts PostgreSQL and Mailpit; the app and optional worker run separately on Node.js. For a self-hosted installation, configure PostgreSQL, apply migrations, and run the web service behind an HTTPS reverse proxy that preserves event streaming.</p>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Admin-Deployment">Read the deployment guide <span aria-hidden="true">↗</span></a><br>
+            <a class="text-link" href="https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md">See the broader architecture proposal <span aria-hidden="true">↗</span></a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="wrap footer">
+      <div><strong>OpenVetClinic</strong><p>A self-hosted workspace for a single veterinary clinic.</p></div>
+      <nav aria-label="Site and project links">
+        <a href="./">Home</a>
+        <a href="./features.html">Features</a>
+        <a href="./architecture.html" aria-current="page">Architecture</a>
+        <a href="https://github.com/mageru/openvetclinic">GitHub <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/mageru/openvetclinic/wiki">Wiki <span aria-hidden="true">↗</span></a>
+        <a href="https://github.com/mageru/openvetclinic/tree/main/documentation">Documentation <span aria-hidden="true">↗</span></a>
+      </nav>
+    </footer>
+  </body>
+</html>
