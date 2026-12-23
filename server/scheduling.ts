@@ -79,8 +79,9 @@ const change = z.object({
   reason: text(500).optional(), acknowledge_future: z.boolean().default(false), waive_fee: z.boolean().default(false),
   arrived_at: z.iso.datetime({ offset: true }).optional(),
 }).refine((value) => value.status !== 'cancelled' || value.reason, { message: 'Enter a cancellation reason.' })
-  .refine(({ arrived_at, status }) => !arrived_at || (status === 'checked_in' && Date.parse(arrived_at) <= Date.now()),
-    { message: 'Arrival time is only valid for check-in and cannot be in the future.' });
+  .refine(({ arrived_at, status }) => !arrived_at || status === 'checked_in', {
+    message: 'Arrival time is only valid for check-in.',
+  });
 
 const appointmentTaxColumn = ({ permissions }: AuthUser) =>
   permissions.includes('billing.read') || permissions.includes('estimate.read') ? 'c.tax_exempt,' : '';
@@ -858,6 +859,13 @@ export class SchedulingController {
     if (next.waive_fee && !user.permissions.includes('billing.override')) {
       throw new ForbiddenException('Waiving attendance fees requires billing override permission.');
     }
+    const receivedAt = Date.now();
+    const reportedArrival = next.arrived_at ? Date.parse(next.arrived_at) : undefined;
+    if (reportedArrival !== undefined && reportedArrival > receivedAt + 5 * 60_000) {
+      throw new BadRequestException('Arrival time cannot be more than five minutes in the future.');
+    }
+    const arrivedAt = reportedArrival !== undefined && reportedArrival > receivedAt
+      ? new Date(receivedAt).toISOString() : next.arrived_at;
     return transaction(async (db) => {
       const values = [...scope, appointmentId];
       const { rows: [result] } = await db.query<{ status: Status; version: number; patient_id: string; future: boolean; arrival_too_early: boolean }>(`
@@ -870,7 +878,7 @@ export class SchedulingController {
                 AND t.version=1 AND t.status='booked'),
             a.starts_at - interval '24 hours') AS arrival_too_early
         FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
-        WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3 FOR UPDATE OF a`, [...values, next.arrived_at]);
+        WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3 FOR UPDATE OF a`, [...values, arrivedAt]);
       const row = found(result, 'Appointment');
       if (row.version !== next.version) throw new ConflictException('Appointment changed. Refresh and try again.');
       if (!(transitions[row.status] as readonly Status[]).includes(next.status)) {
@@ -887,16 +895,16 @@ export class SchedulingController {
       }
       const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment
         SET status=$4,status_at=COALESCE($5::timestamptz,clock_timestamp()),version=version+1
-        WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id,status,version`, [...values, next.status, next.arrived_at]);
+        WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id,status,version`, [...values, next.status, arrivedAt]);
       if (next.status === 'checked_in') {
         const { rows: [visit] } = await db.query(`INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id,opened_at)
           VALUES ($1,$2,$3,$4,COALESCE($5::timestamptz,now())) RETURNING id`,
-          [...values, row.patient_id, next.arrived_at]);
+          [...values, row.patient_id, arrivedAt]);
         await db.query(`UPDATE clinical.intake_form_requests SET visit_id=$4
           WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) AND visit_id IS NULL`, [...values, visit.id]);
       }
       if (next.status !== 'confirmed') await suppressReminders(db, appointmentId, 'Appointment is no longer upcoming');
-      await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason, next.arrived_at);
+      await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason, arrivedAt);
       if (next.status === 'no_show' || next.status === 'cancelled') {
         await recordAttendance(db, appointmentId, next.status, user.id, next.waive_fee, next.reason || 'Waived by staff');
       }
