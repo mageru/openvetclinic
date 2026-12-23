@@ -6,7 +6,7 @@ import { patientRegistryPermissions } from '../shared/rbac.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { emailField, getClientProfile, householdField, householdSelect, profileColumns, profileFields, saveClientProfile } from './client-profile.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
-import { applyBereavement, mergeRecord, patientHistory, recordSympathyCard, transferPatient } from './registry-actions.js';
+import { applyBereavement, mergeRecord, patientAlertLimit, patientHistory, recordSympathyCard, transferPatient } from './registry-actions.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const client = z.object({
@@ -23,7 +23,7 @@ const client = z.object({
 });
 const patient = z.object({
   name: required(100), species: required(50), breed: text(80).default(''), sex: text(30).default('Unknown'),
-  birth_date: date.nullish(), microchip: text(50).default(''), alerts: text(500).default(''), deceased: z.boolean().optional(),
+  birth_date: date.nullish(), microchip: text(50).default(''), alerts: text(patientAlertLimit).default(''), deceased: z.boolean().optional(),
   status: z.enum(['active', 'inactive', 'deceased', 'transferred']).optional(),
   deceased_on: date.nullish(), deceased_cause: text(500).optional(),
   reproductive_status: z.enum(['Unknown', 'Intact', 'Spayed', 'Neutered']).optional(),

@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import type { PoolClient } from 'pg';
+import { profileLimits } from './client-profile.js';
 import { audit, location, tenant, transaction } from './db.js';
 import { deceasedReason } from './recall-delivery.js';
 import { suppressPatientRecalls } from './recalls.js';
@@ -9,7 +10,7 @@ import { queueReminders } from './reminders.js';
 import { found } from './validation.js';
 
 const clientLinks = [
-  'registry.patient', 'registry.household_member', 'scheduling.appointment', 'boarding.reservation',
+  'registry.patient', 'scheduling.appointment', 'boarding.reservation',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note',
 ];
 const patientLinks = [
@@ -17,7 +18,18 @@ const patientLinks = [
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
   'registry.ownership_event', 'registry.sympathy_card',
 ];
-type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string };
+type LockedRecord = { id: string; name: string; client_id: string; status: string; deceased: boolean; microchip: string;
+  phone: string; email: string; additional_phones: string[]; additional_emails: string[]; addresses: string[];
+  tags: string[]; notes: string; alerts: string };
+export const patientAlertLimit = 500;
+
+function combinedText(target: string, source: string, limit: number) {
+  return [target, source].filter(Boolean).join('\n').slice(0, limit).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+}
+
+function combinedList(target: string[], source: string[], limit: number) {
+  return [...new Set([...target, ...source])].slice(0, limit);
+}
 
 async function lockPair(db: PoolClient, kind: 'client' | 'patient', sourceId: string, targetId: string) {
   if (sourceId === targetId) throw new BadRequestException('Choose a different destination record.');
@@ -93,18 +105,28 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
         'SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR UPDATE', ids.slice(0, 2));
       for (const patient of patients) await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.owner_merged');
       await db.query(`UPDATE registry.client t SET version=t.version+1,
-        additional_phones=ARRAY(SELECT DISTINCT v FROM unnest(t.additional_phones || s.additional_phones || s.phone) v
-          WHERE v<>'' AND v<>t.phone ORDER BY v),
-        additional_emails=ARRAY(SELECT DISTINCT v FROM unnest(t.additional_emails || s.additional_emails || s.email) v
-          WHERE v<>'' AND lower(v)<>lower(t.email) ORDER BY v),
-        addresses=ARRAY(SELECT DISTINCT v FROM unnest(t.addresses || s.addresses) v ORDER BY v),
-        tags=ARRAY(SELECT DISTINCT v FROM unnest(t.tags || s.tags) v ORDER BY v),
-        notes=concat_ws(E'\\n',nullif(t.notes,''),nullif(s.notes,'')),
-        alerts=concat_ws(E'\\n',nullif(t.alerts,''),nullif(s.alerts,'')),
+        additional_phones=$4,additional_emails=$5,addresses=$6,tags=$7,notes=$8,alerts=$9,
         referral_source=COALESCE(NULLIF(t.referral_source,''),s.referral_source),
         referring_clinic=COALESCE(NULLIF(t.referring_clinic,''),s.referring_clinic),
         referring_vet=COALESCE(NULLIF(t.referring_vet,''),s.referring_vet)
-        FROM registry.client s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`, ids);
+        FROM registry.client s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`, [
+        ...ids,
+        combinedList(target.additional_phones, [source.phone, ...source.additional_phones].filter(v => v && v !== target.phone), profileLimits.contacts),
+        combinedList(target.additional_emails, [source.email, ...source.additional_emails].filter(v => v && v.toLowerCase() !== target.email.toLowerCase()), profileLimits.contacts),
+        combinedList(target.addresses, source.addresses, profileLimits.contacts),
+        combinedList(target.tags, source.tags, profileLimits.tags),
+        combinedText(target.notes, source.notes, profileLimits.notes),
+        combinedText(target.alerts, source.alerts, profileLimits.alerts),
+      ]);
+      await db.query(`WITH available AS (
+          SELECT greatest($4-count(*),0) AS slots FROM registry.household_member WHERE (tenant_id,client_id)=($1,$3)
+        ), retained AS (
+          SELECT id FROM registry.household_member WHERE (tenant_id,client_id)=($1,$2)
+          ORDER BY (roles @> ARRAY['primary']) DESC,name,id LIMIT (SELECT slots FROM available)
+        )
+        UPDATE registry.household_member SET client_id=$3
+        WHERE (tenant_id,client_id)=($1,$2) AND id IN (SELECT id FROM retained)`, [...ids, profileLimits.household]);
+      await db.query('DELETE FROM registry.household_member WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
@@ -123,10 +145,11 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
         await db.query("UPDATE registry.patient SET microchip='' WHERE (tenant_id,id)=($1,$2)", ids.slice(0, 2));
       }
       await db.query(`UPDATE registry.patient t SET microchip=COALESCE(NULLIF(t.microchip,''),$4),
-        alerts=concat_ws(E'\\n',nullif(t.alerts,''),nullif(s.alerts,'')),
+        alerts=$5,
         deceased_on=COALESCE(t.deceased_on,s.deceased_on),
         deceased_cause=COALESCE(NULLIF(t.deceased_cause,''),s.deceased_cause)
-        FROM registry.patient s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`, [...ids, source.microchip]);
+        FROM registry.patient s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`,
+      [...ids, source.microchip, combinedText(target.alerts, source.alerts, patientAlertLimit)]);
     }
     await db.query(`DELETE FROM registry.${kind} WHERE (tenant_id,id)=($1,$2)`, ids.slice(0, 2));
     await publishBoardChange(db);

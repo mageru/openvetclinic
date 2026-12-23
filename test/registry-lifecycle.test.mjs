@@ -227,6 +227,34 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
         assert.ok(actions.includes(action), action);
       }
     });
+    await t.test('merged contact fields and patient alerts remain editable at schema limits', async () => {
+      const profile = label => ({
+        name: 'Limits ' + label, notes: label.repeat(3000), alerts: label.repeat(750),
+        additional_phones: Array.from({ length: 20 }, (_, i) => label + '-phone-' + i),
+        additional_emails: Array.from({ length: 20 }, (_, i) => label + i + '@example.test'),
+        addresses: Array.from({ length: 20 }, (_, i) => label + ' Address ' + i),
+        tags: Array.from({ length: 30 }, (_, i) => label + '-tag-' + i),
+        household: Array.from({ length: 20 }, (_, i) => ({ name: label + ' Member ' + i, roles: ['authorized_pickup'] })),
+      });
+      const keep = await json('clients', 201, 'POST', profile('a'));
+      const remove = await json('clients', 201, 'POST', profile('b'));
+      const keepPath = 'clients/' + keep.id;
+      await json('clients/' + remove.id + '/merge', 201, 'POST', body(keep.id));
+      const [merged] = await json('clients?q=Limits%20a');
+      for (const [field, length] of Object.entries({
+        additional_phones: 25, additional_emails: 25, addresses: 25, tags: 40, notes: 4000, alerts: 1000, household: 30,
+      })) assert.equal(merged[field].length, length, field);
+      assert.deepEqual(merged.additional_phones.slice(0, 20), keep.additional_phones);
+      await json(keepPath, 200, 'PUT', merged);
+      const patientPath = keepPath + '/patients';
+      const target = await json(patientPath, 201, 'POST', { name: 'Keep', species: 'Dog', alerts: 'A'.repeat(300) });
+      const duplicate = await json(patientPath, 201, 'POST', { name: 'Merge', species: 'Dog', alerts: 'B'.repeat(300) });
+      await json(patientPath + '/' + duplicate.id + '/merge', 201, 'POST', body(target.id));
+      const { patient: mergedPatient } = await json('patients/' + target.id + '/chart');
+      assert.equal(mergedPatient.alerts.length, 500);
+      assert.ok(mergedPatient.alerts.startsWith(target.alerts));
+      await json(patientPath + '/' + target.id, 200, 'PUT', mergedPatient);
+    });
   } finally {
     if (server?.exitCode === null && server.signalCode === null) {
       server.kill();

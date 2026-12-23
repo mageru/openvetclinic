@@ -4,18 +4,19 @@ import { audit, tenant } from './db.js';
 import { required, text } from './validation.js';
 
 export const emailField = z.union([z.email().max(254), z.literal('')]);
+export const profileLimits = { contacts: 25, tags: 40, notes: 4000, alerts: 1000, household: 30 };
 export const profileFields = z.object({
-  additional_phones: z.array(required(40)).max(25),
-  additional_emails: z.array(z.email().max(254)).max(25),
-  addresses: z.array(required(300)).max(25),
+  additional_phones: z.array(required(40)).max(profileLimits.contacts),
+  additional_emails: z.array(z.email().max(254)).max(profileLimits.contacts),
+  addresses: z.array(required(300)).max(profileLimits.contacts),
   preferred_contact: z.enum(['none', 'phone', 'email', 'sms', 'mail']),
   marketing_consent: z.boolean(),
-  notes: text(4000),
-  alerts: text(1000),
+  notes: text(profileLimits.notes),
+  alerts: text(profileLimits.alerts),
   referral_source: text(160),
   referring_clinic: text(160),
   referring_vet: text(160),
-  tags: z.array(required(40).transform(tag => tag.toLowerCase())).max(40).transform(tags => [...new Set(tags)]),
+  tags: z.array(required(40).transform(tag => tag.toLowerCase())).max(profileLimits.tags).transform(tags => [...new Set(tags)]),
 }).partial();
 
 export const householdField = z.array(z.object({
@@ -24,7 +25,7 @@ export const householdField = z.array(z.object({
   email: emailField.default(''),
   roles: z.array(z.enum(['primary', 'authorized_treatment', 'authorized_pickup'])).min(1).max(3)
     .transform(roles => [...new Set(roles)]),
-})).max(30);
+})).max(profileLimits.household);
 
 export const profileColumns = Object.keys(profileFields.shape);
 export const householdSelect = (client: string) => `COALESCE((SELECT json_agg(json_build_object(
