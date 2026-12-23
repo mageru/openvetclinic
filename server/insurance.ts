@@ -2,6 +2,7 @@ import { Body, ConflictException, Controller, Get, Param, Post, Put, Res } from 
 import type { Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
+import { examSystems, soapSections, type Exam, type ExamStatus, type SoapText } from '../shared/clinical.js';
 import { claimStatuses, claimTransitions, type InsuranceClaim, type InsurancePolicy } from '../shared/insurance.js';
 import { CurrentUser, RequireAnyPermission, RequirePermission, type AuthUser } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
@@ -15,6 +16,7 @@ const validCoverage = (value: z.infer<typeof policySchema>) => !value.starts_on 
 const policyFields = 'id,insurer,policy_number,holder,starts_on::text,ends_on::text,version';
 const claimFields = 'id,policy_id,insurer,policy_number,status,claim_reference,notes,created_at,updated_at,version';
 const claimUpdate = z.object({ status: z.enum(claimStatuses), claim_reference: text(120), notes: text(2000), version });
+const examLabels: Record<ExamStatus, string> = { normal: 'Normal', abnormal: 'Abnormal', not_examined: 'Not examined' };
 
 @Controller('patients/:patientId/insurance-policies')
 export class InsurancePoliciesController {
@@ -161,11 +163,16 @@ export class InsuranceClaimsController {
       const { rows: lines } = await db.query<{ description: string; quantity: number; amount_minor: string }>(`
         SELECT description,quantity,amount_minor FROM billing.invoice_line
         WHERE (tenant_id,location_id,invoice_id)=($1,$2,$3) ORDER BY position`, [...scope, invoiceId]);
-      const { rows: [note] } = await db.query(`SELECT subjective,objective,assessment,plan,signer_name,signed_at::text FROM clinical.note
+      const { rows: [note] } = await db.query<SoapText & { exam: Partial<Exam>; signer_name: string; signed_at: string }>(`
+        SELECT subjective,objective,assessment,plan,exam,signer_name,signed_at::text FROM clinical.note
         WHERE (tenant_id,location_id,visit_id)=($1,$2,$3) AND signed_at IS NOT NULL`, [...scope, bill.visit_id]);
       const { rows: addenda } = note ? await db.query(`SELECT author_name,body,signed_at::text FROM clinical.note_addendum
         WHERE (tenant_id,location_id,visit_id)=($1,$2,$3) ORDER BY signed_at,id`, [...scope, bill.visit_id]) : { rows: [] };
       const money = (minor: string) => (Number(minor) / 100).toFixed(2) + ' ' + bill.currency;
+      const exam = note ? (Object.keys(examSystems) as (keyof Exam)[]).flatMap(key => {
+        const status = note.exam?.[key];
+        return status ? [examSystems[key] + ': ' + examLabels[status]] : [];
+      }) : [];
       const result = await clinicalPdf('Pet insurance claim form', [
         bill.clinic, 'Insurer: ' + claim.insurer, 'Policy number: ' + claim.policy_number,
         'Policyholder: ' + (claim.holder || bill.client), 'Patient: ' + bill.patient + ' (' + bill.species + ')',
@@ -173,8 +180,9 @@ export class InsuranceClaimsController {
         '', 'Invoice #' + bill.invoice_number + (bill.voided_at ? ' (VOIDED)' : ''),
         ...lines.map(line => line.quantity + ' × ' + line.description + ' — ' + money(line.amount_minor)),
         'Invoice total: ' + money(bill.total_minor), '', 'Visit records',
-        ...(note ? ['Signed by: ' + note.signer_name + ' · ' + note.signed_at, 'Subjective: ' + note.subjective,
-          'Objective: ' + note.objective, 'Assessment: ' + note.assessment, 'Plan: ' + note.plan,
+        ...(note ? ['Signed by: ' + note.signer_name + ' · ' + note.signed_at,
+          ...soapSections.filter(section => note[section]).map(section => section[0].toUpperCase() + section.slice(1) + ': ' + note[section]),
+          ...(exam.length ? ['Physical exam', ...exam] : []),
           ...addenda.map(entry => 'Signed addendum — ' + entry.author_name + ' · ' + entry.signed_at + '\n' + entry.body)]
           : ['No signed visit note is available.']),
       ]);

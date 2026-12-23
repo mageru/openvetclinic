@@ -48,7 +48,7 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       FROM scheduling.appointment a WHERE a.reason IN ('Annual wellness exam','Reduced appetite') ORDER BY a.starts_at`);
     const { rows: [{ id: exam }] } = await db.query("SELECT id FROM billing.catalog_item WHERE code='EXAM'");
     const enrollPath = 'patients/' + dog.patient_id + '/wellness-enrollments';
-    let receipt;
+    let receipt, signedClaimText;
 
     await t.test('wellness consent, plan ledger, partial line coverage, conflicting checkout, and void recovery', async () => {
       const plan = { name: 'Essential Dog Wellness', price_minor: 12000, term_days: 365, species: 'Dog',
@@ -89,8 +89,11 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       };
       const first = await prepare(dog), next = await prepare(second);
       await request(next.path + '/visit/note', 'PUT', {
-        version: 0, subjective: 'Here for a routine wellness exam.', objective: '', assessment: '', plan: '', weight_kg: null, sign: true,
+        version: 0, subjective: '', objective: '', assessment: '', plan: '', weight_kg: null, sign: true,
+        exam: { general: 'normal', eyes_ears: 'normal', oral: 'abnormal', cardiovascular: 'normal', respiratory: 'normal',
+          abdomen: 'normal', skin_coat: 'normal', musculoskeletal: 'normal', neurologic: 'normal', urogenital: 'not_examined' },
       });
+      await request(next.path + '/visit/addenda', 'POST', { body: 'Here for a routine wellness exam.' }, 201);
       await request(first.path + '/checkout', 'POST', { ...first.payload, wellness: {
         ...first.payload.wellness, redemptions: [{ ...first.payload.wellness.redemptions[0], quantity: 2 }],
       } }, 409);
@@ -146,7 +149,15 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.match(text, /Invoice #/);
       assert.match(text, /Visit records/);
       assert.match(text, /Here for a routine wellness exam/);
+      signedClaimText = text;
       assert.equal((await db.query('SELECT count(*)::int AS n FROM billing.payment')).rows[0].n, 0);
+    });
+
+    await t.test('claim forms include signed structured exam findings without blank SOAP sections', () => {
+      assert.match(signedClaimText, /Signed by:/);
+      assert.match(signedClaimText, /Oral & dental: Abnormal/);
+      assert.match(signedClaimText, /Urogenital: Not examined/);
+      assert.doesNotMatch(signedClaimText, /(?:Subjective|Objective|Assessment|Plan):/);
     });
 
     await t.test('policy corrections refresh draft claims but do not alter submitted forms', async () => {
