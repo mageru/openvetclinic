@@ -156,11 +156,12 @@ export class ClinicalExportController {
       const attachments = await db.query(`SELECT id FROM clinical.attachment
         WHERE (tenant_id,location_id,patient_id)=($1,$2,$3) AND id=ANY($4::uuid[]) FOR KEY SHARE`, [...scope, patientId, input.attachment_ids]);
       if (attachments.rowCount !== input.attachment_ids.length) throw new BadRequestException('Choose only attachments belonging to this patient.');
+      const summary = await recordPdf(await clinicalRecord(db, patientId, input.from ?? null, input.to ?? null));
       const { rows: [share] } = await db.query<Share>(`INSERT INTO clinical.record_share
-        (tenant_id,location_id,patient_id,recipient_email,recipient_name,recipient_type,message,date_from,date_to,token_hash,expires_at,status,created_by,created_by_name)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '1 day',$12,$13,$14)
+        (tenant_id,location_id,patient_id,recipient_email,recipient_name,recipient_type,message,date_from,date_to,token_hash,expires_at,status,created_by,created_by_name,summary_pdf)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,now()+$11::int*interval '1 day',$12,$13,$14,$15)
         RETURNING ${shareFields}`, [...scope, patientId, input.recipient_email, input.recipient_name, input.recipient_type,
-        input.message, input.from, input.to, hashToken(token), input.expires_in_days, send ? 'pending' : 'link_only', user.id, user.name]);
+        input.message, input.from, input.to, hashToken(token), input.expires_in_days, send ? 'pending' : 'link_only', user.id, user.name, summary]);
       await db.query(`INSERT INTO clinical.record_share_attachment (tenant_id,location_id,share_id,attachment_id)
         SELECT $1,$2,$3,unnest($4::uuid[])`, [...scope, share.id, input.attachment_ids]);
       await audit(db, user.id, 'clinical_record.shared', share.id, { subjectType: 'record_share', metadata: {
@@ -275,11 +276,13 @@ export class SharedRecordController {
   @Get(':token/summary.pdf')
   async summary(@Param('token') rawToken: string, @Res({ passthrough: true }) res: Response) {
     privateShareHeaders(res);
-    const record = await transaction(async db => {
+    const pdf = await transaction(async db => {
       const share = await activeShare(db, rawToken);
-      return clinicalRecord(db, share.patient_id, share.date_from, share.date_to);
+      const { rows: [snapshot] } = await db.query<{ summary_pdf: Buffer }>(
+        'SELECT summary_pdf FROM clinical.record_share WHERE (tenant_id,location_id,id)=($1,$2,$3)', [...scope, share.id]);
+      return snapshot!.summary_pdf;
     });
-    return new StreamableFile(await recordPdf(record), { type: 'application/pdf', disposition: 'attachment; filename="clinical-record.pdf"' });
+    return new StreamableFile(pdf, { type: 'application/pdf', disposition: 'attachment; filename="clinical-record.pdf"' });
   }
 
   @Get(':token/attachments/:attachmentId')

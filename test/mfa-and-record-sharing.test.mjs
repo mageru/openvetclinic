@@ -194,6 +194,9 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
     assert.equal(share.status, 'sent');
     assert.equal(share.email_sent, true);
     assert.ok(!('token_hash' in share));
+    assert.ok(!('summary_pdf' in share));
+    await db.query(`INSERT INTO clinical.chart_entry (tenant_id,location_id,patient_id,kind,title,occurred_on,author_id)
+      VALUES ($1,$2,$3,'alert','Later chart entry','2024-05-17',$4)`, [patient.tenant_id, location.id, patient.id, adminId]);
     const path = new URL(share.share_url).pathname;
     const token = path.split('/').at(-1).split('.')[0];
     const { rows: [stored] } = await db.query('SELECT token_hash FROM clinical.record_share WHERE id=$1', [share.id]);
@@ -221,10 +224,12 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
     assert.equal(list[0].access_count, 1);
     assert.ok(list[0].last_accessed_at);
     assert.ok(!('share_url' in list[0]));
+    assert.ok(!('summary_pdf' in list[0]));
     const summary = await request(path + '/summary.pdf');
     const { text } = await extractText(summary.data, { mergePages: true });
     assert.match(text, /Included chart entry/);
     assert.doesNotMatch(text, /Excluded chart entry/);
+    assert.doesNotMatch(text, /Later chart entry/);
     const file = await request(path + '/attachments/' + selected);
     assert.equal(file.res.headers.get('x-content-type-options'), 'nosniff');
     assert.match(file.res.headers.get('content-disposition'), /^attachment/);

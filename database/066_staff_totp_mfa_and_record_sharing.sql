@@ -44,6 +44,7 @@ CREATE TABLE clinical.record_share (
   message text NOT NULL DEFAULT '',
   date_from date,
   date_to date,
+  summary_pdf bytea NOT NULL,
   token_hash text NOT NULL UNIQUE,
   expires_at timestamptz NOT NULL,
   status text NOT NULL CHECK (status IN ('pending','sent','unconfirmed','link_only')),
