@@ -251,7 +251,7 @@ test('one-step visit actions and clinical alert overrides', { timeout: 45000 }, 
       const before = await eventSnapshot(dog.patient_id);
       const actionIds = (await request(actions(dog))).actions.map(row => row.id);
       assert.ok(before.length && actionIds.length);
-      await request('patients/' + dog.patient_id + '/merge', 201, 'POST', {
+      await request('clients/' + client_id + '/patients/' + dog.patient_id + '/merge', 201, 'POST', {
         target_id: survivor.id, reason: 'Verified duplicate patient',
       }, manager);
       assert.deepEqual(await eventSnapshot(survivor.id), before);
