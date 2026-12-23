@@ -189,6 +189,17 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.deepEqual(await chart(), [{ id: policy.id, insurer: policy.insurer, policy_number: 'FELINE-101' }]);
     });
 
+    await t.test('a duplicate policy inherited from a merged patient cannot start a second claim', async () => {
+      const pets = 'clients/' + dog.client_id + '/patients';
+      const { data: duplicate } = await request(pets, 'POST', { name: 'Duplicate wellness patient', species: 'Dog' }, 201);
+      const { data: policy } = await request('patients/' + duplicate.id + '/insurance-policies', 'POST',
+        { insurer: 'EXAMPLE PET INSURANCE', policy_number: 'pet-101' }, 201);
+      await request(pets + '/' + duplicate.id + '/merge', 'POST',
+        { target_id: dog.patient_id, reason: 'Duplicate patient record' }, 201);
+      const path = 'invoices/' + receipt.invoice_id + '/insurance-claims';
+      await request(path, 'POST', { policy_id: policy.id }, 409);
+    });
+
     await t.test('CSV mapping, rejected and duplicate rows, dry run, atomic apply, and safe rerun', async () => {
       const clients = '\uFEFFLegacy ID,Full Name,Email\r\nC-9,"Ada ""AJ"", Jones",ada@example.test\r\n';
       const patients = 'source_id,client_source_id,name,species,birth_date,microchip\nP-9,C-9,Luna,Cat,2020-01-02,CSV-CHIP-9';
