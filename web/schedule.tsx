@@ -23,6 +23,10 @@ function offerMoveUndo(offer: ReturnType<typeof useOfferUndo>, appointment: Appo
   } });
 }
 
+function eligibleOptions<T extends { id: string }>(options: T[], ids?: string[]) {
+  return ids?.length ? options.filter(option => ids.includes(option.id)) : options;
+}
+
 const locationLabel: Partial<Record<Status, string>> = {
   checked_in: 'Lobby', in_room: 'Exam room', with_doctor: 'Exam room', ready_for_checkout: 'Front desk',
 };
@@ -955,7 +959,9 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const rescheduleRole = rescheduleType?.provider_role ?? reschedule?.provider_role;
   const rescheduleRequiresTech = rescheduleType?.requires_technician ?? reschedule?.requires_technician;
   const isRescheduleProcedure = rescheduleType?.is_procedure ?? reschedule?.is_procedure;
-  const eligibleProviders = rescheduleRole === 'technician' ? clinic.technicians : clinic.doctors;
+  const eligibleProviders = eligibleOptions(rescheduleRole === 'technician' ? clinic.technicians : clinic.doctors,
+    rescheduleType?.eligible_primary_provider_ids);
+  const eligibleTechnicians = eligibleOptions(clinic.technicians, rescheduleType?.eligible_technician_ids);
   const canCancelSeries = canStatus && !!a.series_id && (a.status === 'booked' || a.status === 'confirmed');
   const canSendIntake = !primaryAction && canBook && !['cancelled', 'no_show'].includes(a.status);
   const canSendUpdate = primaryAction && canStatus;
@@ -1018,7 +1024,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         <label>{rescheduleRole === 'technician' ? 'Technician' : 'Provider'}
           <select name="provider_id" required defaultValue={reschedule.provider_id}>
             {!eligibleProviders.some(p => p.id === reschedule.provider_id) && (
-              <option value={reschedule.provider_id}>{a.provider} (inactive)</option>
+              <option value={reschedule.provider_id}>{a.provider} (currently assigned)</option>
             )}
             {eligibleProviders.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
           </select>
@@ -1027,10 +1033,10 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
           <label>Assisting technician{rescheduleRequiresTech ? ' (required)' : ' (optional)'}
             <select name="technician_id" required={rescheduleRequiresTech} defaultValue={reschedule.technician_id ?? ''}>
               <option value="">{rescheduleRequiresTech ? 'Select a technician' : 'None'}</option>
-              {reschedule.technician_id && !clinic.technicians.some(t => t.id === reschedule.technician_id) && (
-                <option value={reschedule.technician_id}>{a.technician} (inactive)</option>
+              {reschedule.technician_id && !eligibleTechnicians.some(t => t.id === reschedule.technician_id) && (
+                <option value={reschedule.technician_id}>{a.technician} (currently assigned)</option>
               )}
-              {clinic.technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+              {eligibleTechnicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>
           </label>
         )}
@@ -1077,7 +1083,8 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
   const types = settings?.appointment_types.filter(t => t.active) ?? clinic.types;
   const selectedType = types.find(t => t.id === typeId);
   const isTechLead = selectedType?.provider_role === 'technician';
-  const primaryOptions = isTechLead ? clinic.technicians : clinic.doctors;
+  const primaryOptions = eligibleOptions(isTechLead ? clinic.technicians : clinic.doctors, selectedType?.eligible_primary_provider_ids);
+  const technicianOptions = eligibleOptions(clinic.technicians, selectedType?.eligible_technician_ids);
   const canOverrideClinicHours = can(user, 'schedules.manage');
 
   useEffect(() => {
@@ -1168,7 +1175,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
           <label>Assisting technician{selectedType?.requires_technician ? ' (required)' : ' (optional)'}
             <select name="technician_id" required={Boolean(selectedType?.requires_technician)} value={technicianId} onChange={e => setTechnicianId(e.target.value)}>
               <option value="">{selectedType?.requires_technician ? 'Select a technician' : 'None'}</option>
-              {clinic.technicians.filter(t => t.id !== providerId).map(t => (
+              {technicianOptions.filter(t => t.id !== providerId).map(t => (
                 <option key={t.id} value={t.id}>{t.name} ({shiftSummaryFor(dayShifts, t.id)})</option>
               ))}
             </select>

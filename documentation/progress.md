@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **117 Done**, **39 Partial**, **9 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **119 Done**, **37 Partial**, **9 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -48,7 +48,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | AP-1 | Calendar by day, week, provider, resource and location | Partial | `server/scheduling.ts`, `web/schedule.tsx`, `test/schedule-calendar.test.mjs`: day list, day by provider, day by room with equipment usage, and a Monday–Sunday week view with hours and closures. Multi-location views remain deferred with AD-2. |
-| AP-2 | Appointment type defaults and required resources | Partial | `database/036_clinic_hours_rooms_resources.sql`, `server/clinic-settings.ts`, `server/scheduling.ts`, `web/clinic-settings.tsx`, `test/clinic-settings.test.mjs`: configure default duration, color, room category, equipment and technician requirements. Eligible providers are restricted by role; per-provider allowlists are not available. |
+| AP-2 | Appointment type defaults and required resources | Done | `server/clinic-settings.ts`, `server/scheduling.ts`, `web/clinic-settings.tsx`, `web/schedule.tsx`, `test/clinic-settings.test.mjs`: configure defaults, required resources and eligible providers per type. Booking, rescheduling and waitlist matching enforce provider allowlists alongside role rules. |
 | AP-3 | Provider booking with one or more pets | Done | `server/scheduling.ts`, `web/schedule.tsx`: book or reschedule multiple pets from the same household, including recurring bookings; the primary pet remains the patient for clinical notes and checkout. `test/online-booking-multipet-telemedicine.test.mjs`. |
 | AP-4 | Reschedule/resize and enforce availability | Done | `server/clinic-availability.ts`, `server/scheduling.ts`, `web/schedule.tsx`, `test/clinic-settings.test.mjs`: form-based reschedule and resize check provider/technician shifts and overlaps, rooms, equipment, hours and closures. Authorized staff can override eligible conflicts with an audited reason. Calendar drag-and-drop resize is not implemented; the requirement allows form-based resize. |
 | AP-5 | Full appointment status lifecycle | Done | `server/scheduling.ts`, `server/visits.ts`, `web/schedule.tsx`, `test/workflow.test.mjs`: statuses, transition checks, cancellation reason and checkout. |
@@ -137,7 +137,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | BL-5 | Card, cash, check, credit and split payments | Partial | `server/visits.ts`, `web/visit.tsx`: split payments across methods and payers, account credit, gift card and external terminal/hosted processor references; tested in `test/payment-ledger.test.mjs`. No money moves in the app. |
 | BL-6 | Deposits and prepayments applied to invoices | Done | `server/payments.ts`, `web/registry.tsx`, `web/visit.tsx`: record client deposits and apply credit at or after checkout; concurrent over-allocation tested in `test/payment-ledger.test.mjs`. |
 | BL-7 | Refunds, voids and credit notes | Done | `server/payments.ts`, `web/visit.tsx`, `database/018_payment_ledger.sql`: restricted corrections with immutable records and staff audit events; `test/payment-ledger.test.mjs`. |
-| BL-8 | AR aging, statements and collections | Partial | `server/ar.ts`, `web/ar.tsx`, `test/ar-accounting-compliance.test.mjs`: client aging, available credits, PDF and SMTP statements, collections flags and follow-up history. Payment plans and interest/late fees are not implemented. |
+| BL-8 | AR aging, statements and collections | Done | `server/ar.ts`, `web/ar.tsx`, `test/ar-accounting-compliance.test.mjs`: aging, credits, statements and collections; invoice or balance-linked payment plans track installment due dates and payments. Staff can assess optional policy-based flat fees or monthly interest and record audited waivers. |
 | BL-9 | Tokenized text-to-pay and saved cards | Missing | No processor or payment links in `server/visits.ts`. |
 | BL-10 | Insurance claims and direct pay | Partial | `database/039_pet_insurance.sql`, `server/insurance.ts`, `web/insurance.tsx` and `test/wellness-insurance-import.test.mjs`: policies, invoice-linked claims, status progression, and a downloadable claim form with invoice lines and signed visit notes. Insurer-specific direct-pay integrations are not implemented. |
 | BL-11 | Checkout financing | Missing | No financing integration in `server/visits.ts`. |

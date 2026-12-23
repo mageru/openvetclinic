@@ -92,6 +92,9 @@ export interface AppointmentTypeOption {
   color: string;
   required_room_category: string | null;
   required_equipment_ids: string[];
+  eligible_provider_ids: string[];
+  eligible_primary_provider_ids: string[];
+  eligible_technician_ids: string[];
 }
 
 export interface ClinicHour {
@@ -110,6 +113,7 @@ export interface ClinicAppointmentType extends AppointmentTypeOption {
   online_bookable: boolean; online_allow_new_clients: boolean; online_lead_time_hours: number;
   online_max_days_ahead: number; online_deposit_cents: number; online_provider_ids: string[];
 }
+export type ClinicAppointmentTypeInput = Omit<ClinicAppointmentType, 'eligible_primary_provider_ids' | 'eligible_technician_ids'>;
 export interface ClinicSettingsResponse {
   hours: ClinicHour[]; closures: ClinicClosure[]; resources: ClinicResource[]; appointment_types: ClinicAppointmentType[];
   online_staff: (ClinicStaffOption & { active: boolean })[];
@@ -759,9 +763,9 @@ export const clinicSettingsApi = {
   addResource: (input: ClinicResourceInput) => api<ClinicResource>('clinic-settings/resources', 'POST', input),
   updateResource: (id: string, input: Partial<ClinicResourceInput>) =>
     api<ClinicResource>('clinic-settings/resources/' + id, 'PATCH', input),
-  addAppointmentType: (input: ClinicAppointmentType) =>
+  addAppointmentType: (input: ClinicAppointmentTypeInput) =>
     api<ClinicAppointmentType>('clinic-settings/appointment-types', 'POST', input),
-  updateAppointmentType: (id: string, input: Partial<Omit<ClinicAppointmentType, 'id'>>) =>
+  updateAppointmentType: (id: string, input: Partial<Omit<ClinicAppointmentTypeInput, 'id'>>) =>
     api<ClinicAppointmentType>('clinic-settings/appointment-types/' + encodeURIComponent(id), 'PATCH', input),
 };
 export const waitlistApi = {

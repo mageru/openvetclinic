@@ -128,6 +128,36 @@ test('clinic settings, calendar ranges, and resource and closure conflicts', { t
     const { rows: audit } = await db.query("SELECT action,reason,metadata FROM audit.event WHERE action='appointment.shift_override' OR action LIKE 'clinic.%'");
     assert.ok(audit.some(row => row.action === 'clinic.closure.created'));
     assert.ok(audit.some(row => row.action === 'clinic.appointment_type.updated' && row.metadata.appointment_type_id === type.id));
+
+    const [allowedDoctor, otherDoctor] = clinic.doctors;
+    const [allowedTech] = clinic.technicians;
+    const { rows: [otherTech] } = await db.query(`INSERT INTO identity.staff (tenant_id,location_id,name,role,email)
+      SELECT tenant_id,location_id,'Second Technician','technician','second-tech@example.test'
+      FROM identity.staff WHERE id=$1 RETURNING id`, [allowedTech.id]);
+    const createType = 'clinic-settings/appointment-types';
+    const restricted = { id: 'restricted', name: 'Restricted exam', duration_minutes: 30, requires_technician: true };
+    await call(createType, 400, 'POST', { ...restricted, eligible_provider_ids: [room.id] });
+    const ids = [allowedDoctor.id, allowedTech.id].sort();
+    assert.deepEqual((await call(createType, 201, 'POST', { ...restricted, eligible_provider_ids: ids })).eligible_provider_ids, ids);
+    const getType = async () => (await call('clinic-settings')).appointment_types.find(row => row.id === restricted.id);
+    assert.deepEqual((await getType()).eligible_provider_ids, ids);
+    assert.deepEqual((await call('clinic')).types.find(row => row.id === restricted.id).eligible_provider_ids, ids);
+    const visit = { ...booking, type_id: restricted.id, date: addDays(day, 5), time: '13:00',
+      patient_id: await pet('Restricted'), provider_id: allowedDoctor.id, technician_id: allowedTech.id };
+    assert.match((await call('appointments', 400, 'POST', { ...visit, provider_id: otherDoctor.id })).message, /eligible provider list/);
+    assert.match((await call('appointments', 400, 'POST', { ...visit, technician_id: otherTech.id })).message, /eligible provider list/);
+    const eligibleVisit = await call('appointments', 201, 'POST', visit);
+    const edit = 'appointments/' + eligibleVisit.id;
+    const reschedule = { date: visit.date, time: '14:00', version: eligibleVisit.version };
+    await call(edit, 400, 'PATCH', { ...reschedule, provider_id: otherDoctor.id });
+    await call(edit, 400, 'PATCH', { ...reschedule, technician_id: otherTech.id });
+    assert.equal((await call(edit, 200, 'PATCH', reschedule)).provider_id, allowedDoctor.id);
+    await call(createType + '/' + restricted.id, 200, 'PATCH', { eligible_provider_ids: [allowedTech.id] });
+    assert.deepEqual((await getType()).eligible_provider_ids, [allowedTech.id]);
+    await call('appointments', 201, 'POST', { ...visit, time: '15:00', provider_id: otherDoctor.id });
+    await call(createType + '/' + restricted.id, 200, 'PATCH', { eligible_provider_ids: [] });
+    assert.deepEqual((await getType()).eligible_provider_ids, []);
+    await call('appointments', 201, 'POST', { ...visit, time: '16:00', provider_id: otherDoctor.id, technician_id: otherTech.id });
     assert.ok(audit.some(row => row.reason === 'Manager approved' && /Facility inspection/.test(row.metadata.clinic_conflict)));
   } finally {
     if (db) await db.end();
