@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Param, Patch, Post, Put, Query, Res, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Param, Patch, Post, Put, Query, Res, ServiceUnavailableException } from '@nestjs/common';
 import type { Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
@@ -381,6 +381,17 @@ export class AccountsReceivableController {
       await clientDetails(db, clientId, true);
       await verifyInvoice(db, clientId, input.invoice_id);
       const clinic = await clinicDetails(db);
+      if (input.invoice_id) {
+        await db.query(`SELECT 1 FROM billing.invoice WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR NO KEY UPDATE`,
+          [...scope, input.invoice_id]);
+        const { rowCount } = await db.query(`SELECT 1 FROM billing.ar_late_fee
+          WHERE (tenant_id,location_id,invoice_id)=($1,$2,$3) AND status<>'waived'
+            AND date_trunc('month', assessed_on::timestamp)=date_trunc('month', $4::date::timestamp) LIMIT 1`,
+        [...scope, input.invoice_id, clinic.today]);
+        if (rowCount) {
+          throw new ConflictException('A late fee has already been assessed for this invoice in the current billing period.');
+        }
+      }
       let amount = BigInt(input.amount_minor ?? 0);
       let feeType = input.fee_type;
       if (!feeType) {

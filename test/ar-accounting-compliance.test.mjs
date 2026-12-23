@@ -232,10 +232,11 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     assert.equal(fee.amount_minor, '125');
     assert.equal(fee.status, 'assessed');
     assert.ok(fee.assessed_by_name);
+    assert.match((await write(fees, { invoice_id: oldInvoice.id }, 409)).data.message, /current billing period/);
     const { data: customFee } = await write(fees, { fee_type: 'flat', amount_minor: 80 });
     assert.equal(customFee.amount_minor, '80');
     await write(policy, { ...flatPolicy, fee_type: 'percent', monthly_interest_bps: 500 }, 200, 'PUT');
-    const { data: interest } = await write(fees, { invoice_id: oldInvoice.id });
+    const { data: interest } = await write(fees, { invoice_id: account.open_invoices[1].id });
     assert.equal(interest.amount_minor, '50');
     assert.equal((await arRow()).late_fees_due_minor, '255');
     const { data: feePdf } = await request(prefix + '/statement.pdf', { cookie: writer });
@@ -259,6 +260,9 @@ test('AR aging, statements and collections, accounting exports, and clinical com
     const feeList = (await request(fees, { cookie: vet })).data;
     assert.equal(feeList.length, 3);
     assert.equal(feeList.find(item => item.id === fee.id).waiver_reason, 'Courtesy adjustment');
+    const { data: reassessed } = await write(fees, { invoice_id: oldInvoice.id });
+    assert.equal(reassessed.amount_minor, '50');
+    assert.equal(reassessed.status, 'assessed');
     const { rows: arAudit } = await db.query(`SELECT action,subject_id,actor_name,reason,metadata FROM audit.event
       WHERE action =ANY($1::text[]) ORDER BY occurred_at`, [[
       'ar.late_fee_policy_updated', 'ar.payment_plan_created', 'ar.installment_paid',
