@@ -282,7 +282,6 @@ export function BoardingScreen({ clinic, user }: { clinic: Clinic; user: AuthUse
 
     {bookingInit && data && (
       <BookBoardingDialog
-        kennels={data.kennels.filter(k => k.active)}
         staff={staffOptions}
         defaultKennelId={bookingInit.kennelId}
         defaultCheckIn={bookingInit.checkIn ?? startDate}
@@ -294,7 +293,6 @@ export function BoardingScreen({ clinic, user }: { clinic: Clinic; user: AuthUse
     {selectedReservation && data && (
       <ReservationDetailDialog
         reservation={selectedReservation}
-        kennels={data.kennels.filter(k => k.active)}
         staff={staffOptions}
         canManage={canManageBoarding}
         onClose={() => setSelectedReservation(undefined)}
@@ -331,8 +329,47 @@ export function BoardingScreen({ clinic, user }: { clinic: Clinic; user: AuthUse
   </>;
 }
 
-function BookBoardingDialog({ kennels, staff, defaultKennelId, defaultCheckIn, onClose, onSaved }: {
-  kennels: Kennel[];
+type KennelMatches = { species: string; weight_kg: number | null; size_tier: KennelSize | null;
+  kennels: Pick<Kennel, 'id' | 'name' | 'code' | 'size' | 'species_allowed' | 'active'>[] };
+
+function useKennelMatches(patient: string, checkIn: string, checkOut: string, preferred?: string, reservation?: string) {
+  const params = patient && checkIn && checkOut > checkIn ? new URLSearchParams({
+    patient_id: patient, check_in_date: checkIn, check_out_date: checkOut, ...(reservation ? { reservation_id: reservation } : {}),
+  }).toString() : '';
+  const [result, setResult] = useState<{ params: string; matches?: KennelMatches; error?: string }>();
+  const [selection, select] = useState<{ params: string; kennel: string }>();
+  useEffect(() => {
+    if (!params) return;
+    const controller = new AbortController();
+    api<KennelMatches>('boarding/kennels/match?' + params, 'GET', undefined, { signal: controller.signal })
+      .then(matches => { if (!controller.signal.aborted) setResult({ params, matches }); })
+      .catch(e => { if (!controller.signal.aborted) setResult({ params, error: errorText(e) }); });
+    return () => controller.abort();
+  }, [params]);
+  const current = result?.params === params ? result : undefined;
+  const matches = current?.matches;
+  const choice = selection?.params === params ? selection.kennel : preferred;
+  const kennel = matches?.kennels.find(k => k.id === choice)?.id ?? (reservation ? '' : matches?.kennels[0]?.id ?? '');
+  return { matches, kennel, selectKennel: (value: string) => select({ params, kennel: value }),
+    loading: !!params && !current, error: current?.error ?? '' };
+}
+
+function KennelMatchField({ matches, kennel, selectKennel, loading, error }: ReturnType<typeof useKennelMatches>) {
+  return <label>Kennel / Run
+    <select name="kennel_id" required value={kennel} disabled={!matches?.kennels.length} onChange={e => selectKennel(e.target.value)}>
+      <option value="">{loading ? 'Finding available kennels…' : 'Select kennel'}</option>
+      {matches?.kennels.map((k, i) => <option key={k.id} value={k.id}>
+        {k.code}{i === 0 ? ' (best match)' : ''} · {k.name} · {SIZE_LABELS[k.size]}{k.active ? '' : ' (inactive)'}
+      </option>)}
+    </select>
+    {matches && <small role="status">{matches.species} · {matches.weight_kg === null ? 'No weight recorded' : matches.weight_kg + ' kg'} ·
+      {' '}{matches.size_tier ? 'Recommended: ' + SIZE_LABELS[matches.size_tier] : 'Verify fit before booking'}
+      {!matches.kennels.length && ' · No compatible kennel is available for these dates.'}</small>}
+    {error && <small role="alert">{error}</small>}
+  </label>;
+}
+
+function BookBoardingDialog({ staff, defaultKennelId, defaultCheckIn, onClose, onSaved }: {
   staff: { id: string; name: string }[];
   defaultKennelId?: string;
   defaultCheckIn: string;
@@ -343,6 +380,9 @@ function BookBoardingDialog({ kennels, staff, defaultKennelId, defaultCheckIn, o
   const [search, setSearch] = useState('');
   const [clientId, setClientId] = useState('');
   const [patientId, setPatientId] = useState('');
+  const [checkIn, setCheckIn] = useState(defaultCheckIn);
+  const [checkOut, setCheckOut] = useState(addDays(defaultCheckIn, 2));
+  const match = useKennelMatches(patientId, checkIn, checkOut, defaultKennelId);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -396,17 +436,12 @@ function BookBoardingDialog({ kennels, staff, defaultKennelId, defaultCheckIn, o
           <label>Patient
             <select required value={patientId} onChange={e => setPatientId(e.target.value)}>
               <option value="">Select patient</option>
-              {clients.find(c => c.id === clientId)?.patients.map(p => <option key={p.id} value={p.id}>{p.name} ({p.species})</option>)}
+              {clients.find(c => c.id === clientId)?.patients.filter(p => !p.deceased).map(p => <option key={p.id} value={p.id}>{p.name} ({p.species})</option>)}
             </select>
           </label>
-          <label>Check-in date<input name="check_in_date" type="date" required defaultValue={defaultCheckIn} /></label>
-          <label>Check-out date<input name="check_out_date" type="date" required defaultValue={addDays(defaultCheckIn, 2)} /></label>
-          <label>Kennel / Run
-            <select name="kennel_id" required defaultValue={defaultKennelId ?? ''}>
-              <option value="">Select kennel</option>
-              {kennels.map(k => <option key={k.id} value={k.id}>{k.code} · {k.name} ({SPECIES_LABELS[k.species_allowed]})</option>)}
-            </select>
-          </label>
+          <label>Check-in date<input name="check_in_date" type="date" required value={checkIn} onChange={e => setCheckIn(e.target.value)} /></label>
+          <label>Check-out date<input name="check_out_date" type="date" required value={checkOut} onChange={e => setCheckOut(e.target.value)} /></label>
+          <KennelMatchField {...match} />
           <label>Assigned staff
             <select name="assigned_staff_id" defaultValue="">
               <option value="">Unassigned</option>
@@ -427,16 +462,15 @@ function BookBoardingDialog({ kennels, staff, defaultKennelId, defaultCheckIn, o
         <Alert error={error} />
         <div className="dialog-actions">
           <button type="button" className="btn" disabled={busy} onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy || !patientId}>{busy ? 'Booking…' : 'Book boarding'}</button>
+          <button className="btn primary" disabled={busy || !match.kennel}>{busy ? 'Booking…' : 'Book boarding'}</button>
         </div>
       </form>
     </Dialog>
   );
 }
 
-function ReservationDetailDialog({ reservation: r, kennels, staff, canManage, onClose, onChanged }: {
+function ReservationDetailDialog({ reservation: r, staff, canManage, onClose, onChanged }: {
   reservation: BoardingReservation;
-  kennels: Kennel[];
   staff: { id: string; name: string }[];
   canManage: boolean;
   onClose: () => void;
@@ -444,6 +478,9 @@ function ReservationDetailDialog({ reservation: r, kennels, staff, canManage, on
 }) {
   const [logs, setLogs] = useState<BoardingCareLog[]>([]);
   const [editing, setEditing] = useState(false);
+  const [checkIn, setCheckIn] = useState(r.check_in_date);
+  const [checkOut, setCheckOut] = useState(r.check_out_date);
+  const match = useKennelMatches(editing ? r.patient_id : '', checkIn, checkOut, r.kennel_id, r.id);
   const [cancelling, setCancelling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -526,16 +563,9 @@ function ReservationDetailDialog({ reservation: r, kennels, staff, canManage, on
       {editing ? (
         <form onSubmit={saveEdit}>
           <div className="form-grid">
-            <label>Check-in date<input name="check_in_date" type="date" required defaultValue={r.check_in_date} /></label>
-            <label>Check-out date<input name="check_out_date" type="date" required defaultValue={r.check_out_date} /></label>
-            <label>Kennel / Run
-              <select name="kennel_id" required defaultValue={r.kennel_id}>
-                {!kennels.some(k => k.id === r.kennel_id) && (
-                  <option value={r.kennel_id}>{r.kennel_code} · {r.kennel_name} (inactive)</option>
-                )}
-                {kennels.map(k => <option key={k.id} value={k.id}>{k.code} · {k.name}</option>)}
-              </select>
-            </label>
+            <label>Check-in date<input name="check_in_date" type="date" required value={checkIn} onChange={e => setCheckIn(e.target.value)} /></label>
+            <label>Check-out date<input name="check_out_date" type="date" required value={checkOut} onChange={e => setCheckOut(e.target.value)} /></label>
+            <KennelMatchField {...match} />
             <label>Assigned staff
               <select name="assigned_staff_id" defaultValue={r.assigned_staff_id ?? ''}>
                 <option value="">Unassigned</option>
@@ -554,8 +584,8 @@ function ReservationDetailDialog({ reservation: r, kennels, staff, canManage, on
           </label>
           <label>Notes<textarea name="notes" rows={2} maxLength={500} defaultValue={r.notes} /></label>
           <div className="dialog-actions">
-            <button type="button" className="btn" disabled={busy} onClick={() => setEditing(false)}>Back</button>
-            <button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save changes'}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => { setEditing(false); setCheckIn(r.check_in_date); setCheckOut(r.check_out_date); }}>Back</button>
+            <button className="btn primary" disabled={busy || !match.kennel}>{busy ? 'Saving…' : 'Save changes'}</button>
           </div>
         </form>
       ) : cancelling ? (
