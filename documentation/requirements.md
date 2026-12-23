@@ -217,14 +217,14 @@ See the [Inventory guide](../docs/wiki/Inventory.md) for the shipped IN-4 workfl
 | BL-5 | Payments: card (card-present terminal and card-not-present), cash, check, gift card, account credit; split payments across methods and across household members | P0 |
 | BL-6 | Deposits and prepayments applied to invoices | P0 |
 | BL-7 | Refunds, voids and credit notes with permissions and audit log | P0 |
-| BL-8 | Client accounts receivable, aging (30/60/90), statements, payment plans, interest/late fees, collections flag | P1 |
+| BL-8 | Partially shipped: [Accounts Receivable](../docs/wiki/Accounts-Receivable.md) shows open invoice balances aged from posting in `0-30`, `31-60`, `61-90`, and `91+` day buckets. It supports PDF and SMTP-emailed statements, a collections flag and follow-up log. Client merges retain receivables and statement and collections history. Payment plans and interest/late fees are not implemented. | P1 |
 | BL-9 | Text-to-pay / pay link and stored card on file (tokenized; PCI DSS handled by payment processor) | P1 |
 | BL-10 | Pet insurance: store policy, generate claim form with invoice and records, track claim status; direct-pay integrations where available (e.g. Trupanion Express) | P2 |
 | BL-11 | Third-party financing options (CareCredit, Scratchpay) at checkout | P2 |
 | BL-12 | Shipped for structured records: flag dental entries with a procedure or linked item, anesthesia records with drugs or timed monitoring, and recorded vaccinations when included draft charges do not cover them. Capture a priced catalog charge from the flag or explicitly acknowledge remaining misses before posting; record the acknowledgement in the audit log. Broader treatment sources and free-text note detection are not implemented. | P1 |
 | BL-13 | End-of-day reconciliation: payments by method, cash drawer count, deposits | P0 |
 | BL-14 | Shipped: capture a production provider per draft charge and custom invoice line, default to the visit provider, and carry attribution onto posted lines, including bundle components. Report net **Revenue by provider** from invoice lines, with invoice credits allocated in proportion to pre-tax line amounts. This is production reporting, not compensation calculation. | P1 |
-| BL-15 | Accounting export / sync to QuickBooks Online and Xero | P1 |
+| BL-15 | Shipped as [QuickBooks Online and Xero CSV exports](../docs/wiki/Reports.md#download-an-accounting-csv), not live sync. Date-filtered downloads escape formula-like text, require `reports.financial` and `reports.export`, and record `report.exported`. | P1 |
 | BL-16 | Capture billable completed clinical actions as draft charges once, linked to patient, visit, provider, catalog code and source action. An unperformed or cancelled order must not become a final charge; reconcile missing mappings, excluded charges and duplicates at checkout and audit corrections | P0 |
 
 ### 4.9 Reminders and client communication
@@ -265,9 +265,9 @@ The demo sends sympathy cards only at staff request, with SMTP configured on the
 | RP-5 | Inventory reports by location and date range: closing stock value and shrinkage at current catalog cost; net usage divided by average opening/closing stock for turnover; expired and soon-to-expire lots with stock on hand | P1 |
 | RP-6 | Export any report to CSV; scheduled email reports | P1 |
 
-**Current implementation:** The [Reports guide](../docs/wiki/Reports.md) describes the four Reports tabs. RP-1 covers clinic-local activity, live on-site patients (including boarding), and overdue staff tasks. RP-2 and RP-3 provide financial and operations reports with date filters. RP-4 covers reminder responses and current records unsigned for more than 24 hours; vaccine compliance and controlled-drug totals are not yet tracked. RP-5 is available separately in the [Inventory stock report](../docs/wiki/Inventory.md#stock-report).
+**Current implementation:** The [Reports guide](../docs/wiki/Reports.md) describes the four report types. RP-1 covers clinic-local activity, live on-site patients (including boarding), and overdue staff tasks. RP-2 and RP-3 provide financial and operations reports with date filters. RP-4 now includes live vaccine compliance for living patients (latest dose per antigen or vaccine name), controlled-drug movement counts and quantities, and current discrepancies from the latest witnessed counts, alongside reminder responses and records unsigned for more than 24 hours. RP-5 is available separately in the [Inventory stock report](../docs/wiki/Inventory.md#stock-report).
 
-RP-6 provides on-demand CSV and one daily email schedule per accessible report per staff member, with separate export permission. Daily dashboard email captures the day of sending; the other reports cover the previous clinic day, with current-state balances and unsigned-record counts. Clinical email omits patient-level details. The SMTP worker rechecks the recipient's access before sending. The requirements above remain the product targets.
+RP-6 provides on-demand CSV and one daily email schedule per accessible report per staff member, with separate export permission. Daily dashboard email captures the day of sending; the other reports cover the previous clinic day, with current-state balances, unsigned records, and open controlled-drug discrepancies. Clinical email omits patient-level details. The SMTP worker rechecks the recipient's access before sending. The requirements above remain the product targets.
 
 ### 4.12 Administration and multi-location
 
