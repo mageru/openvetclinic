@@ -1,5 +1,5 @@
 import type { ClinicBranding } from '../shared/branding.js';
-import type { PaymentMethod, Price } from '../shared/billing.js';
+import type { Charge, PaymentMethod, Price } from '../shared/billing.js';
 import type { Exam, Vitals } from '../shared/clinical.js';
 import type { Permission, PermissionGrant, Role } from '../shared/rbac.js';
 
@@ -152,6 +152,28 @@ export interface Kennel {
   daily_rate_minor: string;
   active: boolean;
   notes: string;
+}
+
+export interface WardPatient {
+  id: string; patient_id: string; patient: string; ward: string; kennel: string; kennel_code: string;
+  attending_vet: string; assigned_tech: string | null; overdue_count: number;
+}
+export interface Admission extends WardPatient {
+  appointment_id: string; client: string; reason: string; status: 'admitted' | 'discharged'; expected_discharge_on: string;
+  estimate_version: number | null; deposit_amount_minor: string | null; discharge_notes: string | null;
+}
+export type TreatmentCategory = 'medication' | 'fluids' | 'feeding' | 'walk' | 'vitals' | 'procedure';
+export interface TreatmentOrder {
+  id: string; category: TreatmentCategory; title: string; instructions: string;
+  scheduled_hours: number[]; catalog_item_id: string | null; quantity: number; active: boolean;
+}
+export interface TreatmentSlot {
+  order_id: string; hour: number; scheduled_for: string; status: 'scheduled' | 'done' | 'skipped';
+  notes: string | null; vitals: Vitals | null; overdue: boolean; charge_id: string | null;
+  charge?: Charge | null;
+}
+export interface InpatientFlowsheet {
+  admission: Admission; orders: TreatmentOrder[]; entries: TreatmentSlot[];
 }
 export interface BoardingReservation {
   id: string;

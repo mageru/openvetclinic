@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `70d5221`, including [PR #6](https://github.com/mageru/openvetclinic/pull/6); open PRs checked separately.
 
-**Summary:** 165 requirements — **24 Done**, **44 Partial**, **55 Missing**, **42 In open PR**.
+**Summary:** 165 requirements — **29 Done**, **42 Partial**, **52 Missing**, **42 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced on `main`; **Partial** = some behavior is merged but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = an open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -101,12 +101,12 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | PS-1 | Live status board with location, staff and elapsed time | In open PR | `web/schedule.tsx`, `server/scheduling.ts`: live status/stage, provider and elapsed time on main; [#8](https://github.com/mageru/openvetclinic/pull/8) adds technician assignment and boarding separately, not unified physical-location tracking. |
-| PS-2 | Inpatient admission, cage, estimate and deposit | Missing | [#8](https://github.com/mageru/openvetclinic/pull/8) reserves inpatient blocks, not admission or deposit workflow. |
-| PS-3 | Hourly inpatient treatment flowsheet | Missing | [#8](https://github.com/mageru/openvetclinic/pull/8) logs boarding care, not scheduled inpatient treatments. |
-| PS-4 | Auto-charge completed treatments | Missing | `server/billing.ts` records manual completed work; there is no treatment-sheet trigger. |
+| PS-2 | Inpatient admission, cage, estimate and deposit | Done | Inpatient admissions reserve a cage, assign ward and staff, and link an estimate revision and client deposit; discharge releases the cage. |
+| PS-3 | Hourly inpatient treatment flowsheet | Done | Clinic-local hourly orders, overdue alerts, and done/skipped entries with notes and vitals. |
+| PS-4 | Auto-charge completed treatments | Done | Done treatments with a catalog item capture one charge per slot for the visit invoice; skipped treatments are not billed. |
 | PS-5 | Owner SMS updates on patient status | Missing | `server/reminders.ts` sends lead-time appointment messages, not clinical status updates. |
 | PS-6 | Boarding reservations, occupancy and care | In open PR | [#8](https://github.com/mageru/openvetclinic/pull/8) adds reservations, kennel blocks, check-in/out, intake fields and care logs; automated patient-size matching is not shown. |
-| PS-7 | Wall-mounted TV board view | Partial | `web/schedule.tsx` is live; no dedicated wall/TV view. |
+| PS-7 | Wall-mounted TV board view | Done | Dedicated TV mode shows clinic lanes and inpatient ward with overdue alerts. |
 | PS-8 | Safe pointer, touch and keyboard board moves | Done | `web/board-dnd.ts`, `web/schedule.tsx`, `server/scheduling.ts`, `test/board.test.mjs`: supported moves, acknowledgments, conflict handling and standard audited transition path. |
 | PS-9 | Separate grooming booking and workflow | Missing | `server/scheduling.ts` has no grooming-specific workflow. |
 
@@ -248,7 +248,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | UX-21 | Tablet-first touch targets and orientation | Partial | `web/style.css` is responsive and `web/schedule.tsx` supports touch moves; no verified 44 px targets or glove/orientation testing. |
-| UX-22 | Wall-readable live board | Partial | `web/schedule.tsx` and `server/scheduling.ts` auto-refresh; no wall mode or 3 m readability check. |
+| UX-22 | Wall-readable live board | Done | Wall mode uses large, high-contrast type, a live clinic clock, rotating overflow pages and SSE with a 15-second refresh fallback. |
 | UX-23 | Park and resume front-desk tasks | Partial | `web/drafts.ts`, `web/visit.tsx` preserve some drafts in-tab; no explicit task parking/resumption. |
 | UX-24 | Optional overnight dark mode | Missing | `shared/branding.ts` offers brand palettes, not a dark workspace mode. |
 
