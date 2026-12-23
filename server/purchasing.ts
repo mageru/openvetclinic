@@ -210,7 +210,12 @@ export class PurchasingController {
       await lockStock(db);
       await locationRow(db, input.location_id);
       await activeProduct(db, itemId);
-      if (input.preferred_vendor_id) await activeVendor(db, input.preferred_vendor_id);
+      if (input.preferred_vendor_id && !(await getVendor(db, input.preferred_vendor_id)).active) {
+        const existing = await db.query(`SELECT 1 FROM inventory.reorder_rule
+          WHERE (tenant_id,catalog_location_id,location_id,item_id,preferred_vendor_id)=($1,$2,$3,$4,$5)`,
+        [...scope,input.location_id,itemId,input.preferred_vendor_id]);
+        if (!existing.rowCount) throw new BadRequestException('Select an active vendor.');
+      }
       const { rows: [row] } = await db.query(`INSERT INTO inventory.reorder_rule
         (tenant_id,catalog_location_id,location_id,item_id,preferred_vendor_id,vendor_sku,reorder_point,par_level)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (tenant_id,catalog_location_id,location_id,item_id) DO UPDATE

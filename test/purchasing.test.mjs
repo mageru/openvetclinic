@@ -157,4 +157,11 @@ test('vendor catalogs, location reorder suggestions and purchase order receiving
   await request(cancelPath + '/order', 409, 'POST');
   await request(supplierItems + '/' + item, 200, 'DELETE');
   assert.deepEqual(await request(supplierItems), []);
+  await request(vendors + '/' + supplier.id, 200, 'PATCH', { active: false });
+  const updatedRule = await request(reorder + '/' + item, 200, 'PUT', { ...rule, reorder_point: 16 });
+  assert.equal(updatedRule.preferred_vendor_id, supplier.id);
+  assert.equal(updatedRule.reorder_point, 16);
+  await request(reorder + '/' + item, 400, 'PUT', { ...rule, location_id: main });
+  const clearedRule = await request(reorder + '/' + item, 200, 'PUT', { ...rule, preferred_vendor_id: null });
+  assert.equal(clearedRule.preferred_vendor_id, null);
 });

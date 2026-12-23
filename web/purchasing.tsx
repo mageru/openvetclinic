@@ -28,10 +28,14 @@ type Save = (work: () => Promise<void>, success: string) => Promise<void>;
 function VendorSelect({ vendors, initial, required, onChange }: {
   vendors: Vendor[]; initial?: string | null; required?: boolean; onChange?: () => void;
 }) {
-  return <select name="vendor_id" defaultValue={initial ?? ''} required={required} onChange={onChange}>
+  const [value, setValue] = useState(initial ?? '');
+  return <select name="vendor_id" value={value} required={required} onChange={e => {
+    setValue(e.target.value);
+    onChange?.();
+  }}>
     <option value="">{required ? 'Select a vendor' : 'No preferred vendor'}</option>
-    {vendors.filter(v => v.active || v.id === initial).map(v =>
-      <option key={v.id} value={v.id} disabled={!v.active}>{v.name}{!v.active && ' (inactive)'}</option>)}
+    {vendors.filter(v => v.active || v.id === value).map(v =>
+      <option key={v.id} value={v.id}>{v.name}{!v.active && ' (inactive)'}</option>)}
   </select>;
 }
 
