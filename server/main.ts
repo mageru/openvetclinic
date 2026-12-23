@@ -18,6 +18,7 @@ import { ClientDischargeController, ClinicalDocumentsController, DocumentTemplat
 import { ClinicalExportController } from './clinical-export.js';
 import { ClinicalTasksController } from './clinical-tasks.js';
 import { ControlledDrugsController } from './controlled-drugs.js';
+import { DentalAnesthesiaController } from './dental-anesthesia.js';
 import { InventoryController } from './inventory.js';
 import { InpatientController } from './inpatient.js';
 import { LabsController } from './labs.js';
@@ -40,7 +41,7 @@ import { WaitlistController } from './waitlist.js';
     AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
-    InpatientController, LabsController, AttachmentsController, AttendanceController, TriageController, WaitlistController],
+    InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, AttendanceController, TriageController, WaitlistController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}
