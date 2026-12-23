@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **68 Done**, **59 Partial**, **38 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **69 Done**, **60 Partial**, **36 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -137,14 +137,14 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | BL-5 | Card, cash, check, credit and split payments | Partial | `server/visits.ts`, `web/visit.tsx`: split payments across methods and payers, account credit, gift card and external terminal/hosted processor references; tested in `test/payment-ledger.test.mjs`. No money moves in the app. |
 | BL-6 | Deposits and prepayments applied to invoices | Done | `server/payments.ts`, `web/registry.tsx`, `web/visit.tsx`: record client deposits and apply credit at or after checkout; concurrent over-allocation tested in `test/payment-ledger.test.mjs`. |
 | BL-7 | Refunds, voids and credit notes | Done | `server/payments.ts`, `web/visit.tsx`, `database/018_payment_ledger.sql`: restricted corrections with immutable records and staff audit events; `test/payment-ledger.test.mjs`. |
-| BL-8 | AR aging, statements and collections | Missing | No accounts-receivable ledger or collections workflow in `server/billing.ts`. |
+| BL-8 | AR aging, statements and collections | Partial | `server/ar.ts`, `web/ar.tsx`, `test/ar-accounting-compliance.test.mjs`: client aging, available credits, PDF and SMTP statements, collections flags and follow-up history. Payment plans and interest/late fees are not implemented. |
 | BL-9 | Tokenized text-to-pay and saved cards | Missing | No processor or payment links in `server/visits.ts`. |
 | BL-10 | Insurance claims and direct pay | Missing | No policy/claims model in `database/`. |
 | BL-11 | Checkout financing | Missing | No financing integration in `server/visits.ts`. |
 | BL-12 | Catch charted treatments without charges | Done | Visit and checkout flag unmatched dental procedures, anesthesia, and visit-linked vaccinations; checkout requires capture or acknowledgment. |
 | BL-13 | Reconcile payment methods, cash and bank deposits | Done | `server/billing.ts`, `web/billing.tsx`, `database/005_catalog_estimates.sql`: dated method totals, cash/bank counts and immutable reconciliation. |
 | BL-14 | Per-line provider production attribution | Done | Draft charges and posted invoice lines carry provider attribution used in financial reports. |
-| BL-15 | QuickBooks and Xero export/sync | Missing | No accounting exports or adapters in `server/`. |
+| BL-15 | QuickBooks and Xero export/sync | Partial | `server/accounting-export.ts`, `web/reports.tsx`, `test/ar-accounting-compliance.test.mjs`: permissioned QuickBooks Online and Xero CSV exports. Vendor-specific mapping/import remains manual; no direct sync. |
 | BL-16 | Idempotent clinical-action charge capture and review | Partial | `server/billing.ts`: optional source IDs, deduplication and audited exclusions; no clinical orders/actions to validate, line provider attribution or missing-mapping reconciliation. |
 
 ### 4.9 Reminders and client communication
@@ -179,7 +179,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | RP-1 | Daily clinic dashboard | Partial | `web/app.tsx` and `server/report-metrics.ts` show clinic-local revenue, appointments, no-shows and current on-site patients. The dashboard also shows an overdue task count linking to the staff queue. |
 | RP-2 | Financial reports and AR aging | Done | `server/report-metrics.ts` reports net invoiced revenue by day, category and provider, average transaction value, discounts, payments by method and current AR aging. |
 | RP-3 | Appointment, client and patient operational metrics | Done | `server/report-metrics.ts` reports provider utilization, booking lead time, no-show rates, new versus returning clients and patients seen in the last 18 months. |
-| RP-4 | Clinical and compliance reporting | Partial | `server/report-metrics.ts` reports reminder responses and records unsigned for more than 24 hours. Controlled-drug totals and vaccine compliance are “Not yet tracked” pending RX-4 and structured vaccine due dates. |
+| RP-4 | Clinical and compliance reporting | Done | `server/report-metrics.ts`, `test/reporting.test.mjs`, `test/ar-accounting-compliance.test.mjs`: latest-vaccine compliance, controlled-drug receipts and witnessed activity with quantities and open discrepancies, reminder response rate, and records unsigned for more than 24 hours. |
 | RP-5 | Stock value, turnover, expiry and shrinkage | Done | `server/inventory.ts`, `web/inventory.tsx`: date and location filters, closing value at current catalog cost, turnover, expiring balances and reasoned count/adjustment shrinkage. |
 | RP-6 | CSV export and scheduled reports | Done | `server/reports.ts` provides permission-gated CSV export for each report. `server/report-worker.ts` emails scheduled CSVs to eligible staff accounts; patient-level clinical details stay in the workspace. |
 

@@ -28,8 +28,7 @@ export function parseReportRange(raw: unknown): ReportRange {
   return parse(reportRange, raw);
 }
 
-export async function buildReport(db: PoolClient, scope: string[], user: Pick<AuthUser, 'permissions'>,
-  kind: ReportKind, range: ReportRange): Promise<Report> {
+export async function resolveReportRange(db: PoolClient, scope: string[], range: ReportRange) {
   const { rows: [clinic] } = await db.query<Pick<Report, 'currency' | 'time_zone' | 'today'>>(`
     SELECT currency,time_zone,(now() AT TIME ZONE time_zone)::date::text AS today
     FROM identity.location WHERE (tenant_id,id)=($1,$2)`, scope);
@@ -38,8 +37,13 @@ export async function buildReport(db: PoolClient, scope: string[], user: Pick<Au
   if (from > to || Date.parse(to) - Date.parse(from) > 365 * 86400000) {
     throw new BadRequestException('Choose a date range of up to 366 days, with the start on or before the end.');
   }
-  if (kind === 'daily' && from !== to) throw new BadRequestException('Choose a single day for the daily dashboard.');
-  const ctx = { ...clinic, from, to };
+  return { ...clinic, from, to };
+}
+
+export async function buildReport(db: PoolClient, scope: string[], user: Pick<AuthUser, 'permissions'>,
+  kind: ReportKind, range: ReportRange): Promise<Report> {
+  const ctx = await resolveReportRange(db, scope, range);
+  if (kind === 'daily' && ctx.from !== ctx.to) throw new BadRequestException('Choose a single day for the daily dashboard.');
   const sections = kind === 'daily' ? await dailyMetrics(db, scope, ctx, {
     appointments: user.permissions.includes('appointments.read'), revenue: user.permissions.includes('reports.financial'),
     tasks: user.permissions.includes('clinical.tasks'),
@@ -53,7 +57,7 @@ export function csvCell(value: ReportValue, numeric = false) {
   return '"' + safe.replaceAll('"', '""') + '"';
 }
 
-function majorUnits(minor: ReportValue): string | null {
+export function majorUnits(minor: ReportValue): string | null {
   if (minor === null) return null;
   const amount = BigInt(minor);
   const digits = (amount < 0n ? -amount : amount).toString().padStart(3, '0');

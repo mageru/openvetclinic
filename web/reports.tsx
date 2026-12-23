@@ -10,9 +10,21 @@ const descriptions: Record<ReportKind, string> = {
   daily: 'Today’s activity and live patient counts at this clinic.',
   financial: 'Review sales, payments and outstanding balances.',
   operational: 'Understand appointment activity, provider capacity and client visits.',
-  clinical: 'Review appointment reminder engagement and overdue signatures.',
+  clinical: 'Review vaccine compliance, controlled-drug activity, reminder engagement and overdue signatures.',
 };
 const decimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+
+export function ReportNavigation({ active, user }: { active: ReportKind | 'ar'; user: AuthUser }) {
+  return <nav className="actions report-nav" aria-label="Report types">
+    {reportKinds.filter(item => canViewReport(user.permissions, item)).map(item =>
+      <a className={'btn' + (active === item ? ' soft' : '')} href={'#reports/' + item}
+        key={item} aria-current={active === item ? 'page' : undefined}>{tabLabels[item]}</a>)}
+    {(can(user, 'billing.read') || can(user, 'reports.financial')) &&
+      <a className={'btn' + (active === 'ar' ? ' soft' : '')} href="#reports/ar"
+        aria-current={active === 'ar' ? 'page' : undefined}>Accounts Receivable</a>}
+    {can(user, 'reports.financial') && <a className="btn" href="#reports/inventory">Stock report</a>}
+  </nav>;
+}
 
 function display(value: ReportValue, column: ReportColumn, currency: string) {
   if (value === null) return '—';
@@ -135,10 +147,11 @@ export function ReportsScreen({ kind, clinic, user }: { kind: ReportKind; clinic
     return () => { active = false; };
   }, [kind, query]);
 
-  async function download() {
+  async function download(format?: 'quickbooks' | 'xero') {
     setExporting(true); setExportError('');
     try {
-      const response = await fetch('/api/v1/reports/' + kind + '/export' + query);
+      const path = format ? 'accounting/export?' + new URLSearchParams({ ...range, format }) : kind + '/export' + query;
+      const response = await fetch('/api/v1/reports/' + path);
       if (!response.ok) throw new Error((await response.json()).message ?? 'Could not export the report.');
       const url = URL.createObjectURL(await response.blob());
       const link = document.createElement('a');
@@ -153,16 +166,17 @@ export function ReportsScreen({ kind, clinic, user }: { kind: ReportKind; clinic
   return <div className="billing-stack reports-page">
     <header className="page-head">
       <div><div className="eyebrow">CLINIC REPORTING</div><h1>{reportTitles[kind]}</h1><p>{descriptions[kind]}</p></div>
-      {can(user, 'reports.export') && <button type="button" className="btn" disabled={!report || exporting} onClick={() => void download()}>
-        {exporting ? 'Exporting…' : 'Export CSV'}
-      </button>}
+      {can(user, 'reports.export') && <div className="actions">
+        <button type="button" className="btn" disabled={!report || exporting} onClick={() => void download()}>
+          {exporting ? 'Exporting…' : 'Export CSV'}
+        </button>
+        {kind === 'financial' && <>
+          <button type="button" className="btn" disabled={!report || exporting} onClick={() => void download('quickbooks')}>Export QuickBooks CSV</button>
+          <button type="button" className="btn" disabled={!report || exporting} onClick={() => void download('xero')}>Export Xero CSV</button>
+        </>}
+      </div>}
     </header>
-    <nav className="actions report-nav" aria-label="Report types">
-      {reportKinds.filter(item => canViewReport(user.permissions, item)).map(item =>
-        <a className={'btn' + (kind === item ? ' soft' : '')} href={'#reports/' + item}
-          key={item} aria-current={kind === item ? 'page' : undefined}>{tabLabels[item]}</a>)}
-      {can(user, 'reports.financial') && <a className="btn" href="#reports/inventory">Stock report</a>}
-    </nav>
+    <ReportNavigation active={kind} user={user} />
     {kind !== 'daily' && <form className="panel detail-form billing-inline report-filter" onSubmit={event => {
       const { from, to } = formValues(event);
       setExportError(''); setRange({ from, to });

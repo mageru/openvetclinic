@@ -11,7 +11,7 @@ import { found } from './validation.js';
 
 const clientLinks = [
   'registry.patient', 'boarding.reservation', 'inpatient.admission',
-  'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note',
+  'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
 ];
 const patientLinks = [
@@ -152,6 +152,10 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
+      await db.query(`INSERT INTO billing.collections_flag (tenant_id,location_id,client_id)
+        SELECT tenant_id,location_id,$3 FROM billing.collections_flag WHERE (tenant_id,client_id)=($1,$2)
+        ON CONFLICT DO NOTHING`, ids);
+      await db.query('DELETE FROM billing.collections_flag WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
       for (const booking of bookings) if (booking.upcoming) await queueReminders(db, booking.id, booking.location_id);
     } else {
       const alerts = combinedText(target.alerts, source.alerts, 'patient alerts', patientAlertLimit);

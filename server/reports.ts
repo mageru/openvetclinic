@@ -1,9 +1,10 @@
 import { Body, Controller, Delete, Get, Param, Put, Query, Req, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
+import { accountingCsv, accountingFormat } from './accounting-export.js';
 import { CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, transaction } from './db.js';
-import { buildReport, parseReportRange, reportCsv, reportFilename, reportKind, requireReport } from './reporting.js';
+import { buildReport, parseReportRange, reportCsv, reportFilename, reportKind, requireReport, resolveReportRange } from './reporting.js';
 import { parse } from './validation.js';
 
 const scheduleInput = z.object({ send_at: z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/) });
@@ -47,6 +48,24 @@ export class ReportsController {
       if (rowCount) await audit(db, user.id, 'report.schedule_removed', user.location_id, { subjectType: 'report', metadata: { kind } });
     });
     return { removed: true };
+  }
+
+  @RequirePermission('reports.financial', 'reports.export')
+  @Get('accounting/export')
+  async accounting(@Query() raw: unknown, @CurrentUser() user: AuthUser, @Res() res: Response) {
+    const { format } = parse(z.object({ format: accountingFormat }), raw);
+    const range = parseReportRange(raw);
+    const { csv, from, to } = await transaction(async db => {
+      await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+      const scope = [user.tenant_id, user.location_id];
+      const ctx = await resolveReportRange(db, scope, range);
+      const csv = await accountingCsv(db, scope, format, ctx);
+      const { from, to } = ctx;
+      await audit(db, user.id, 'report.exported', user.location_id, { subjectType: 'report',
+        metadata: { kind: 'accounting', format, from, to } });
+      return { csv, from, to };
+    });
+    res.attachment(`accounting-${format}-${from}-${to}.csv`).type('text/csv; charset=utf-8').send(csv);
   }
 
   @Get(':kind/export')

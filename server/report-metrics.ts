@@ -2,7 +2,6 @@ import type { PoolClient } from 'pg';
 import type { Report, ReportColumn, ReportRow, ReportSection, ReportValue } from '../shared/reporting.js';
 
 type ReportContext = Pick<Report, 'from' | 'to' | 'today' | 'time_zone'>;
-const notTracked = 'Not yet tracked';
 const metricColumn = { key: 'metric', label: 'Metric' };
 const valueColumn = { key: 'value', label: 'Value' };
 const money = (key: string, label: string): ReportColumn => ({ key, label, format: 'money' });
@@ -226,6 +225,61 @@ export async function operationalMetrics(db: PoolClient, scope: string[], ctx: R
   ];
 }
 
+async function vaccineCompliance(db: PoolClient, scope: string[], asOf: string): Promise<ReportSection> {
+  const { rows: [counts] } = await db.query<{ up_to_date: number; overdue: number; unknown: number }>(`
+    WITH history AS (
+      SELECT v.*,lower(COALESCE(NULLIF(btrim(v.antigen),''),btrim(v.vaccine_name))) AS vaccine
+      FROM clinical.vaccination v JOIN registry.patient p ON (p.tenant_id,p.id)=(v.tenant_id,v.patient_id)
+      WHERE (v.tenant_id,v.location_id)=($1,$2) AND NOT p.deceased AND v.administered_on<=$3::date
+    ), latest AS (
+      SELECT DISTINCT ON (patient_id,vaccine) due_on FROM history
+      ORDER BY patient_id,vaccine,administered_on DESC,created_at DESC,id DESC
+    )
+    SELECT count(*) FILTER (WHERE due_on>=$3::date)::int AS up_to_date,
+      count(*) FILTER (WHERE due_on<$3::date)::int AS overdue,
+      count(*) FILTER (WHERE due_on IS NULL)::int AS unknown FROM latest`, [...scope, asOf]);
+  const eligible = counts.up_to_date + counts.overdue;
+  return {
+    title: 'Vaccine compliance',
+    description: 'Through ' + asOf + ': latest recorded dose per living patient and antigen (or vaccine name). Records without a due date are excluded from the compliance rate.',
+    columns: [{ key: 'up_to_date', label: 'Up to date' }, { key: 'overdue', label: 'Overdue' },
+      { key: 'unknown', label: 'No due date' }, percent('rate', 'Compliance rate')],
+    rows: [{ ...counts, rate: eligible ? 100 * counts.up_to_date / eligible : null }],
+  };
+}
+
+async function controlledDrugTotals(db: PoolClient, scope: string[], ctx: ReportContext): Promise<ReportSection[]> {
+  const { rows } = await db.query<{ kind: string; label: string; unit: string; movements: number; quantity: string }>(`
+    WITH movement AS (
+      SELECT 'Received' AS kind,drug AS label,unit,opening_quantity AS quantity FROM clinical.controlled_bottle
+      WHERE (tenant_id,location_id)=($1,$2) AND received_on BETWEEN $3::date AND $4::date
+      UNION ALL
+      SELECT CASE e.kind WHEN 'dispense' THEN 'Dispensed' ELSE 'Wasted' END,b.drug,b.unit,e.amount
+      FROM clinical.controlled_entry e JOIN clinical.controlled_bottle b
+        ON (b.tenant_id,b.location_id,b.id)=(e.tenant_id,e.location_id,e.bottle_id)
+      WHERE (e.tenant_id,e.location_id)=($1,$2) AND e.kind IN ('dispense','waste') AND e.witnessed_at IS NOT NULL
+        AND e.created_at >= $3::date::timestamp AT TIME ZONE $5
+        AND e.created_at < ($4::date + 1)::timestamp AT TIME ZONE $5
+    )
+    SELECT kind,label,unit,count(*)::int AS movements,sum(quantity)::text AS quantity FROM movement
+    GROUP BY kind,label,unit ORDER BY kind,label,unit`, [...scope, ctx.from, ctx.to, ctx.time_zone]);
+  const { rows: [{ discrepancies }] } = await db.query<{ discrepancies: number }>(`
+    WITH physical AS (
+      SELECT DISTINCT ON (bottle_id) amount,balance_before
+      FROM clinical.controlled_entry WHERE (tenant_id,location_id)=($1,$2) AND witnessed_at IS NOT NULL AND kind='count'
+      ORDER BY bottle_id,witnessed_at DESC,id DESC
+    ) SELECT count(*)::int AS discrepancies FROM physical WHERE amount<>balance_before`, scope);
+  return [
+    metrics('Controlled-drug totals', [
+      ...['Received', 'Dispensed', 'Wasted'].map(kind => metric(kind, rows.reduce((sum, row) => sum + (row.kind === kind ? row.movements : 0), 0))),
+      metric('Open discrepancies', discrepancies),
+    ], 'Receipts and witnessed dispensing and waste recorded in the selected period. The register does not track administrations separately. Open discrepancies reflect the latest witnessed count per bottle, regardless of the period.'),
+    { title: 'Controlled-drug quantities', description: 'Quantities are grouped by drug, activity and inventory unit.',
+      columns: [{ key: 'kind', label: 'Activity' }, { key: 'label', label: 'Drug' }, { key: 'unit', label: 'Unit' },
+        { key: 'movements', label: 'Movements' }, { key: 'quantity', label: 'Quantity' }], rows },
+  ];
+}
+
 export async function clinicalMetrics(db: PoolClient, scope: string[], ctx: ReportContext): Promise<ReportSection[]> {
   const { rows: [response] } = await db.query(`
     WITH sent AS (
@@ -261,12 +315,14 @@ export async function clinicalMetrics(db: PoolClient, scope: string[], ctx: Repo
     WHERE (v.tenant_id,v.location_id)=($1,$2) AND n.signed_at IS NULL
       AND v.opened_at < now() - interval '24 hours'
     ORDER BY v.opened_at,v.id`, [...scope, ctx.time_zone]);
+  const vaccines = await vaccineCompliance(db, scope, ctx.to < ctx.today ? ctx.to : ctx.today);
+  const controlled = await controlledDrugTotals(db, scope, ctx);
   return [
     { title: 'Reminder response', description: 'Client confirmations or cancellations after a sent reminder, counted once per appointment booking across channels.',
       columns: [{ key: 'sent', label: 'Reminded bookings' }, { key: 'responses', label: 'Client responses' }, percent('rate', 'Response rate')],
       rows: [{ ...response, rate: response.sent ? 100 * response.responses / response.sent : null }] },
-    metrics('Compliance summary', [metric('Vaccine compliance', notTracked), metric('Controlled-drug totals', notTracked),
-      metric('Records unsigned > 24h', unsigned.length)]),
+    vaccines, ...controlled,
+    metrics('Compliance summary', [metric('Records unsigned > 24h', unsigned.length)]),
     { title: 'Records unsigned > 24h', description: 'Current visits opened more than 24 hours ago without a signed note.',
       columns: [{ key: 'patient', label: 'Patient' }, { key: 'opened', label: 'Visit opened', format: 'date' },
         { key: 'hours', label: 'Hours open' }, { key: 'appointment_id', label: 'Appointment ID' }],
