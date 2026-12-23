@@ -72,6 +72,35 @@ async function suppressAppointmentJobs(db: PoolClient, field: 'patient_id' | 'cl
       AND a.tenant_id=$1 AND a.${field}=$2 AND r.status IN ('queued','sending')`, [tenant, record, reason]);
 }
 
+async function detachFromSharedAppointments(db: PoolClient, patientId: string, upcomingOnly: boolean) {
+  await db.query(`SELECT a.id FROM scheduling.appointment a JOIN scheduling.appointment_patient ap
+    ON (ap.tenant_id,ap.location_id,ap.appointment_id)=(a.tenant_id,a.location_id,a.id)
+    WHERE (ap.tenant_id,ap.patient_id)=($1,$2) AND a.status IN ('booked','confirmed')
+      AND (NOT $3::boolean OR a.starts_at>now()) ORDER BY a.location_id,a.id FOR UPDATE OF a`,
+  [tenant, patientId, upcomingOnly]);
+  return db.query(`WITH changed AS (
+    UPDATE scheduling.appointment a SET patient_id=CASE WHEN a.patient_id=$2 THEN remaining.id ELSE a.patient_id END,
+      version=a.version+1
+    FROM scheduling.appointment_patient ap
+    JOIN scheduling.appointment visit
+      ON (ap.tenant_id,ap.location_id,ap.appointment_id)=(visit.tenant_id,visit.location_id,visit.id)
+    LEFT JOIN LATERAL (
+      SELECT p.id FROM scheduling.appointment_patient other
+      JOIN registry.patient p ON (p.tenant_id,p.id)=(other.tenant_id,other.patient_id)
+      WHERE (other.tenant_id,other.location_id,other.appointment_id)=(ap.tenant_id,ap.location_id,ap.appointment_id)
+        AND other.patient_id<>$2 AND p.client_id=visit.client_id AND (NOT $3::boolean OR NOT p.deceased)
+      ORDER BY p.id LIMIT 1
+    ) remaining ON true
+    WHERE (ap.tenant_id,ap.patient_id)=($1,$2)
+      AND (a.tenant_id,a.location_id,a.id)=(ap.tenant_id,ap.location_id,ap.appointment_id)
+      AND a.status IN ('booked','confirmed') AND (NOT $3::boolean OR a.starts_at>now())
+      AND (a.patient_id<>$2 OR remaining.id IS NOT NULL)
+    RETURNING a.tenant_id,a.location_id,a.id
+  ) DELETE FROM scheduling.appointment_patient ap USING changed a
+    WHERE (ap.tenant_id,ap.location_id,ap.appointment_id,ap.patient_id)=(a.tenant_id,a.location_id,a.id,$2)`,
+  [tenant, patientId, upcomingOnly]);
+}
+
 export async function applyBereavement(db: PoolClient, actor: string, patientId: string) {
   const { rows: grooming } = await db.query(`UPDATE grooming.appointment SET status='cancelled',cancel_reason=$3,version=version+1
     WHERE tenant_id=$1 AND patient_id=$2 AND status='scheduled' AND starts_at>now() RETURNING id`, [tenant, patientId, deceasedReason]);
@@ -260,19 +289,11 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
       WHERE (tenant_id,patient_id)=($1,$2)`, [tenant, patient.id]);
     await db.query("UPDATE clinical.visit_surveys SET status='revoked' WHERE (tenant_id,patient_id)=($1,$2) AND status='sent'",
       [tenant, patient.id]);
+    await detachFromSharedAppointments(db, patient.id, false);
     const { rows: bookings } = await db.query<{ id: string; location_id: string }>(`
       UPDATE scheduling.appointment SET client_id=$3,message_revision=message_revision+1,version=version+1
       WHERE tenant_id=$1 AND patient_id=$2 AND status IN ('booked','confirmed') RETURNING id,location_id`,
     [tenant, patient.id, target.id]);
-    await db.query(`WITH removed AS (
-      DELETE FROM scheduling.appointment_patient ap USING scheduling.appointment a
-      WHERE (ap.tenant_id,ap.location_id,ap.appointment_id)=(a.tenant_id,a.location_id,a.id)
-        AND ap.tenant_id=$1 AND a.status IN ('booked','confirmed') AND ap.patient_id<>a.patient_id
-        AND (a.patient_id=$2 OR ap.patient_id=$2)
-      RETURNING ap.tenant_id,ap.location_id,ap.appointment_id
-    ) UPDATE scheduling.appointment a SET version=version+1
-      WHERE a.patient_id<>$2 AND EXISTS (SELECT 1 FROM removed r
-        WHERE (r.tenant_id,r.location_id,r.appointment_id)=(a.tenant_id,a.location_id,a.id))`, [tenant, patient.id]);
     for (const booking of bookings) {
       const invalidated = await db.query(`UPDATE scheduling.appointment a SET transferred_estimate_version=(
         SELECT max(e.version) FROM billing.estimate_revision e

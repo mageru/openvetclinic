@@ -196,6 +196,29 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       assert.equal(upcoming.is_telemedicine, true);
       assert.deepEqual(upcoming.patients.map(pet => pet.id), [primary.id, additional.id]);
     });
+    await t.test('transferring a primary or additional pet preserves the remaining household booking', async () => {
+      const moving = await pet(household.id, 'Fig');
+      const staying = await pet(household.id, 'Ginkgo');
+      const transfer = id => staff(`clients/${household.id}/patients/${id}/transfer`, 201, {
+        target_id: outsider.id, reason: 'Ownership changed',
+      });
+      const sharedPrimary = await staff('appointments', 201, { ...input, patient_id: moving.id,
+        additional_patient_ids: [staying.id], time: '11:00' });
+      const sharedAdditional = await staff('appointments', 201, { ...input, patient_id: staying.id,
+        additional_patient_ids: [moving.id, additional.id], time: '11:30' });
+      const single = await staff('appointments', 201, { ...input, type_id: 'wellness', patient_id: moving.id, time: '12:00' });
+      await transfer(moving.id);
+      for (const [booking, patientIds] of [[sharedPrimary, [staying.id]], [sharedAdditional, [staying.id, additional.id]]]) {
+        const updated = await staff('appointments/' + booking.id);
+        assert.equal(updated.client_id, household.id);
+        assert.equal(updated.patient_id, staying.id);
+        assert.deepEqual(updated.patients.map(p => p.id), patientIds);
+        assert.equal(updated.status, 'booked');
+      }
+      const moved = await staff('appointments/' + single.id);
+      assert.equal(moved.client_id, outsider.id);
+      assert.deepEqual(moved.patients.map(p => p.id), [moving.id]);
+    });
   } finally {
     if (db) await db.end();
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
