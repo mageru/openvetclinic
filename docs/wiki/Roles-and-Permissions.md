@@ -114,6 +114,16 @@ Witnessing a client's consent signature is not signing a SOAP note and does not 
 
 Booking access by itself does not expose intake answers or the communication log. The owner opens and submits an active intake link without signing in. Staff permission to send does not override consent or deceased-patient suppression.
 
+### Client outreach
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| Read, link, assign, close, or reply to SMS threads; manage reply templates; edit client marketing consent | `clients.write` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR |
+| Create or revoke survey links; view survey settings, history, and metrics | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
+| Change survey settings; preview, draft, send, or resume marketing campaigns and view delivery outcomes | `reminders.manage` | Admin |
+
+Owners submit feedback or unsubscribe from marketing email using a signed link without staff or portal access. Staff access does not bypass contact, consent, or deceased-patient checks.
+
 ## Wellness plans, insurance, and CSV import
 
 | Action | Permission | Default roles |
@@ -189,6 +199,17 @@ For [labs and attachments](Labs-and-Attachments), the existing clinical permissi
 | Email statements, change the collections flag, or log a follow-up | `billing.write` | Admin, Practice Manager, Receptionist / CSR |
 
 PDF statements do not require `reports.export`. See [Accounts Receivable](Accounts-Receivable) for the workflow.
+
+## Portal request queues
+
+Client portal access is separate from staff permissions. Sign-in accepts the account's primary or additional email or an authorized household **Primary contact**.
+
+| Staff action | Permission | Default roles |
+| --- | --- | --- |
+| View prescription refill requests, including decided requests | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| Approve or deny a pending refill request | `clinical.sign` | Admin, Veterinarian |
+| View pending portal appointment requests | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Mark an appointment request scheduled or declined | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
 
 ## Reporting permissions
 

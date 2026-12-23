@@ -10,6 +10,7 @@ import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
 import { queueWaitlistOffer, type WaitlistSlot } from './waitlist-offers.js';
+import { emitWebhookEvent, processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js';
 
 const transitions = {
   booked: ['confirmed', 'checked_in', 'no_show', 'cancelled'],
@@ -300,12 +301,16 @@ export async function listenForBoardChanges() {
     void listener.end().catch(() => {});
     setTimeout(() => void listenForBoardChanges(), 3000).unref();
   }
-  listener.on('notification', () => changes.next());
+  listener.on('notification', ({ channel }) => {
+    if (channel === 'ovc_board') changes.next();
+    if (channel === 'ovc_webhooks') void processDueWebhookDeliveries().catch(reportDeliveryError);
+  });
   listener.on('error', retry);
   listener.on('end', retry);
   try {
     await listener.connect();
     await listener.query('LISTEN ovc_board');
+    await listener.query('LISTEN ovc_webhooks');
     if (!retrying) listenerHealthy.next(true);
   } catch (error) {
     retry(error instanceof Error ? error : undefined);
@@ -321,6 +326,8 @@ export async function recordTransition(db: PoolClient, actorId: string | null, a
     VALUES ($1,$2,$3,$4,$5,$6,$7)`, [...scope, appointmentId, revision, actorId, status, reason]);
   await audit(db, actorId, 'appointment.' + status +
     (actorId === null ? status === 'booked' ? '_online' : '.client_link' : ''), appointmentId);
+  await emitWebhookEvent(status === 'booked' ? 'appointment.booked' : 'appointment.status_changed',
+    { id: appointmentId, version: revision, status }, db);
   await publishBoardChange(db);
 }
 

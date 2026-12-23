@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **93 Done**, **54 Partial**, **18 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **94 Done**, **53 Partial**, **18 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -191,7 +191,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | AD-2 | Multi-location operation and roll-ups | Missing | `database/001_foundation.sql` is location-aware but `server/db.ts` uses fixed scope. |
 | AD-3 | Validated migration/import and cutover | Partial | `database/040_csv_registry_import.sql`, `server/clinic-import.ts`, `web/clinic-import.tsx` and `test/wellness-insurance-import.test.mjs`: client/pet CSV mapping, duplicate and rejection reports, dry runs, atomic apply, record counts and source ID provenance. Dedicated PIMS adapters, medical history, appointments, reminders, catalog and opening balances are not covered. See [registry import and recovery](clinic-csv-import.md). |
 | AD-4 | Append-only, reviewable audit and export | Partial | `database/016_identity_audit_controls.sql`, `server/audit.ts`, `web/audit.tsx`, `test/identity-audit.test.mjs`: append-only events with structured outcomes and changes, clinical visit reads, denied permissions, sign-ins, filtered review and audited CSV export. Coverage beyond implemented clinical views and workflows is not verified. |
-| AD-5 | Public integration API and webhooks | Partial | `server/main.ts`: versioned staff REST and Swagger; no external API credentials, scopes or webhooks. |
+| AD-5 | Public integration API and webhooks | Done | `database/048_public_api_webhooks.sql`, `server/integrations.ts`, `server/public-api.ts`, `server/webhooks.ts`, `web/integrations.tsx`: scoped, hashed credentials with rotation, revocation and audit, plus signed outbound events with delivery logs and retries. Covered in `test/integrations-api-webhooks.test.mjs`. |
 | AD-6 | Localized formats, units and languages | Partial | `web/api.ts` and `server/scheduling.ts` handle currency and clinic time zone; US English and kg-only inputs, no locale settings. |
 | AD-7 | Accessible clinic branding and logo | Partial | `server/admin.ts`, `web/admin.tsx`, `web/app.tsx`, `web/visit.tsx`, `server/reminder-providers.ts`: logo type/size, theme preview/save/reset, staff theme, receipts and outbound SMTP; custom colors are checked for hex syntax, not accessible contrast. |
 | AD-8 | Compliance checklist, legal holds and incident review | Missing | `documentation/architecture.md` has design notes, not an operational checklist or implemented controls. |
