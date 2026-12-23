@@ -303,6 +303,22 @@ flowchart LR
 
 The visit action transaction updates charting, billing, inventory, and the action log together. Treatments can claim an existing converted estimate charge; bundled items record stock at the component level and a charged vaccination uses the selected lot once. The safety checks log alerts independently of a clinical action when a prescription is blocked. Hard stops cannot be overridden or retuned; an interruptive override requires an audited reason. See [one-step actions](Visit-Notes#record-one-step-clinical-actions) and [override analytics](Reports#clinical-alert-overrides).
 
+## Offline staff workspace
+
+```mermaid
+flowchart LR
+    Worker["Service worker"] --> Cache["Cache Storage: shell and built assets only"]
+    Workspace["Staff workspace"] --> API["Staff API: no-store"]
+    Workspace --> Reads["sessionStorage: loaded schedule, board, patient summaries"]
+    Workspace --> Queue["localStorage: queued check-ins"]
+    Queue -->|"Revalidate staff session and replay on reconnect"| Workspace
+    API --> DB[("PostgreSQL: appointment, visit, and transition")]
+```
+
+The worker serves the built shell and assets without caching authenticated API responses. The workspace explicitly saves selected reads by tenant, location, and staff account for the lifetime of the cached session. The queue is persistent across reloads, but sign-out discards it. Replay uses the existing appointment status API, checks the appointment version, and can reconcile an existing visit without creating a duplicate. Permanent item failures stay visible while other items can sync.
+
+See the [staff workflow](Offline-Check-In), [deployment checklist](Admin-Deployment#verify-offline-operation), and [performance and workflow benchmarks](Development#performance-and-workflow-benchmarks).
+
 ## Dental, anesthesia, and charge schema
 
 `031_dental_anesthesia_provider_charges.sql` adds these tenant- and location-scoped records:

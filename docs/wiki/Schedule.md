@@ -30,6 +30,10 @@ Choose a telemedicine visit type to enter an optional HTTPS **Video link**; othe
 
 These views show the current clinic location only.
 
+## Offline schedule and check-in
+
+If the server is unreachable, Schedule shows previously loaded appointment views when the staff session is still valid locally. **Check in** queues an eligible arrival and shows **Queued offline** until it is reconciled. Other scheduling changes require a connection. See [Offline schedule and check-in](Offline-Check-In) for sync, failures, and sign-out behavior.
+
 ## Clinic settings
 
 Open **Clinic settings** in the sidebar with either `branding.manage` or `schedules.manage`. Changes are audited.

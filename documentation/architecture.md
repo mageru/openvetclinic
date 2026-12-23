@@ -1018,9 +1018,41 @@ flowchart LR
 
 **Shipped SOAP draft recovery (UX-8).** The editor keeps unsynced SOAP and addendum drafts in plaintext browser `localStorage`, keyed by staff account, tenant, location and visit. With browser storage available, edits survive network loss, idle timeout or tab close. The open SOAP editor retries after reconnect; otherwise the same staff account must reopen the visit in the same browser once the server is reachable. A note version mismatch or server-side signature stops autosave and leaves the local text available to copy. Deliberate sign-out clears unsynced drafts for that account. Recovery does not provide offline chart access or offline signing.
 
-**Proposed broader offline mode (NF-3).** A service worker caches the app shell; IndexedDB holds only explicitly scoped schedules, minimal patient summaries, unsynced in-progress draft text and queued check-ins. No offline signing, prescribing, billing or unrestricted chart reads. Keep unsynced drafts scoped to the same actor and reconcile against the server draft version after re-authentication. On conflicts preserve both drafts for resolution rather than silently taking the last writer.
+**Shipped staff offline mode (NF-3).** The built app registers `public/sw.js` to cache the shell and built assets. It does not cache authenticated API responses, which use `Cache-Control: no-store`. The app explicitly copies previously loaded schedule and board data and limited patient summaries into `sessionStorage`, scoped to staff account, tenant, and location. Reads are limited by the cached session's absolute and idle expiry; patient summaries require `clinical.read`. This is not full chart, lab, or attachment access. On deliberate sign-out the app clears local snapshots and the staff account's persistent `localStorage` check-in queue.
 
-Show cache age and pending check-ins. Replay check-ins with appointment/version and a client-generated idempotency key after re-authentication and scope validation; surface conflicts if an appointment was moved, cancelled, or already advanced. Scope data per staff user, tenant and device; use managed devices with disk encryption, short read-cache lifetime and logout cleanup, and disable offline clinical caching on shared or unmanaged devices. Unsynced drafts are not shared with another user; require a deliberate discard or protected recovery by the same actor. Offline revocation is not instantaneous: limit local exposure and test browser storage eviction, private mode and expiry before rollout.
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant App as Staff workspace
+    participant Queue as Browser check-in queue
+    participant API as Staff API
+    participant DB as PostgreSQL
+    Staff->>App: Check in from a cached appointment
+    App->>Queue: Store appointment, version, arrival time and early arrival acknowledgement
+    App-->>Staff: Show Queued offline
+    App->>API: On reconnect, GET /api/v1/auth/me
+    API-->>App: Current staff session and scope
+    loop Each pending entry in the matching staff scope
+        App->>API: POST /api/v1/appointments/:appointmentId/status
+        API->>DB: Check version and transition, open visit on success
+        alt Check-in succeeds
+            API-->>App: Updated appointment status and version
+            App->>Queue: Remove confirmed entry
+        else Conflict (409)
+            App->>API: GET /api/v1/appointments/:appointmentId
+            alt Visit exists and appointment is not cancelled or a no-show
+                App->>Queue: Remove reconciled entry without creating a visit
+            else Conflict remains
+                App->>Queue: Keep failed entry and continue to other items
+                App-->>Staff: Display failure for review
+            end
+        end
+    end
+```
+
+Check-in is the only queued write and has an optimistic status indicator. The workspace, schedule, status board, and chart show loading skeletons (UX-20). Use managed devices and test local expiry, storage eviction, and sign-out before rollout; offline clients cannot immediately learn of server revocation. See the [staff guide](../docs/wiki/Offline-Check-In.md) and [deployment checks](admin-deployment.md#verify-offline-operation).
+
+**Local performance verification (NF-2, UX-10).** The [benchmark](../docs/wiki/Development.md#performance-and-workflow-benchmarks) uses a disposable PostgreSQL database and a single local browser with caching disabled. It enforces p95 budgets below 300 ms for global search, 1,500 ms for cold workspace load, and 1,000 ms for a calendar grid with 15 doctors and 120 appointments. It also checks the three-click limit for ten staff workflows. It does not establish performance at 50 concurrent users or 99.9% uptime.
 
 **Access (R-ROLE-1, NF-4, UX-31).** Staff OIDC with enforced MFA, optional Google/Microsoft SSO, secure HTTP-only session cookies, inactivity timeout and server-side permission checks. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links or SMS codes with attempt limits; authorize against explicit client-to-record relationships. No account creation required for booking; household permissions do not follow from possession of a patient URL.
 

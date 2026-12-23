@@ -52,6 +52,14 @@ Configure the proxy to:
 - Allow 6 MB JSON request bodies for uploads. The app accepts attachments up to 4 MB before base64 encoding.
 - Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, and `/api/v1/intake/:token`.
 
+## Verify offline operation
+
+- Serve the built app over HTTPS (or loopback for development). Serve `/sw.js`, the app shell, and built `/assets/` on the same origin. Preserve the API's `Cache-Control: no-store`; do not have the proxy or CDN cache authenticated API responses.
+- On a managed test device with fictional data, sign in and load the schedule, status board, and a patient summary before disconnecting. Check the offline banner, cached views, a queued arrival, and server confirmation after reconnect. Test a cancelled appointment and check that its failed queue item does not block other arrivals.
+- Confirm local session expiry and sign-out behavior. Snapshots use tab-scoped browser storage; queued check-ins use persistent local storage and are discarded on deliberate sign-out. Plan for shared-device handling, storage eviction, and revocation that cannot be learned while disconnected. Offline check-in is a fallback, not proof of 99.9% availability.
+
+See [Offline schedule and check-in](Offline-Check-In) for the staff workflow.
+
 ## Configuration reference
 
 | Variable | Process | Default | Requirements |

@@ -51,6 +51,27 @@ Run `node --test test/purchasing.test.mjs` after building to check vendor catalo
 
 Run `node --test test/staff-workforce.test.mjs` after building to check credential and skill access, expiry alerts, request approvals and appointment flags, stale swaps, time clock actions, and payroll CSV permissions. It uses `TEST_PORT + 41` (3042 by default).
 
+## Performance and workflow benchmarks
+
+Install Chrome or Chromium on `PATH` (or set `CHROME_BIN`), start a disposable PostgreSQL server, and use a role that can create databases. From the repository root:
+
+```sh
+npm run build
+npm run benchmark
+```
+
+The runner seeds and drops a temporary database, using `DATABASE_URL` for the PostgreSQL connection if supplied. It starts an isolated API on a free port unless the standalone run sets `TEST_PORT`. `scripts/benchmark-fixture.sql` adds synthetic clinic history, including 120 appointments across 15 doctors on the measured day. Never point this setup at production.
+
+| NF-2 measure | p95 budget |
+| --- | --- |
+| Global search, including HTTP and JSON parsing | <300 ms |
+| Cold page load through rendered staff overview and bootstrap data | <1,500 ms |
+| Calendar date change through rendering all 15 provider columns and 120 appointment cards | <1,000 ms |
+
+The Markdown report describes a single local user with browser caching disabled, not a 50-user load test. UX-10 allows at most three activation clicks in each of ten workflows from their named start pages: check in a patient, open a chart, search for a patient, book an appointment, open a SOAP note, add a lab order, open a visit invoice, record a payment, view returned lab results, and view the wall board. Scripted elapsed times exclude human typing and decision time.
+
+`test/performance-ux-benchmarks.test.mjs` enforces the budgets as part of `npm test`. After a build, run `node --test test/offline.test.mjs test/service-worker.test.mjs` to exercise session scope, queue replay, and service-worker caching separately. See [offline architecture](Architecture#offline-staff-workspace) for the storage boundaries.
+
 ## Where to work
 
 | Path | Responsibility |

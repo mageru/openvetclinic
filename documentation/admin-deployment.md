@@ -52,6 +52,10 @@ Configure the proxy to:
 - Allow 6 MB JSON request bodies for uploads. The app accepts attachments up to 4 MB before base64 encoding.
 - Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, and `/api/v1/client-discharge/:token`.
 
+## Verify offline operation
+
+Serve the built app over HTTPS with `/sw.js` and built assets at the same origin. Preserve `Cache-Control: no-store` on API responses; do not cache authenticated API responses in the proxy or CDN. Rehearse cached reads, queued check-in, reconnect, sign-out, and expiry on managed pilot devices with fictional data. See the [offline deployment checklist](../docs/wiki/Admin-Deployment.md#verify-offline-operation) and [staff guide](../docs/wiki/Offline-Check-In.md).
+
 ## Configuration reference
 
 | Variable | Process | Default | Requirements |

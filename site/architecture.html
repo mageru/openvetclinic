@@ -132,6 +132,19 @@
           </div>
         </section>
 
+        <section class="workflow-row feature-row" aria-labelledby="offline-runtime-title">
+          <div class="workflow-copy">
+            <p class="eyebrow">Offline operation</p>
+            <h2 id="offline-runtime-title">Cache the shell, not the staff API</h2>
+            <p>The service worker caches the app shell and built assets. The workspace separately saves selected reads for the staff session and queues check-ins in browser storage. On reconnect, it verifies the staff session and reconciles arrivals against the server; signing out clears snapshots and queued arrivals.</p>
+            <p>A local benchmark checks search, cold workspace load, and a calendar of 120 appointments across 15 doctors, plus a three-click limit for ten staff workflows.</p>
+            <div class="feature-guides">
+              <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Architecture#offline-staff-workspace">See the offline architecture <span aria-hidden="true">↗</span></a>
+              <a class="text-link" href="https://github.com/mageru/openvetclinic/wiki/Development#performance-and-workflow-benchmarks">Run the benchmarks <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+        </section>
+
         <section class="workflow-row feature-row" aria-labelledby="source-title">
           <div class="workflow-copy">
             <p class="eyebrow"><span class="figure-index">04</span> Source layout</p>
