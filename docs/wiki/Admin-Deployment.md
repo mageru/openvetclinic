@@ -151,6 +151,12 @@ The API sends these messages on demand using the same SMTP and Twilio settings a
 
 Configure the public origin and signing key on the API for intake, including **Link only** requests. A loopback development or test API (or one with `NODE_ENV` unset) can use its local origin and a temporary process key when those settings are absent; links signed with that key stop working when the API restarts. Keep a stable private key across API restarts and instances for a deployed clinic. Share links privately and do not cache or log token-bearing URLs.
 
+### Client outreach
+
+The SMS inbox uses the same [Twilio inbound webhook](#optional-twilio-sms) as appointment messages. Incoming messages require a valid Twilio signature; repeated provider message IDs are ignored. Replies, survey invitations and campaigns send from the API, not the reminder worker. Set SMTP or Twilio variables on the API for real delivery.
+
+Survey links and marketing email unsubscribe links use the same `APPOINTMENT_MESSAGE_ORIGIN` and private `APPOINTMENT_MESSAGE_KEY` as intake links. Test with fictional contacts before enabling live providers.
+
 ## Set up monitoring
 
 There is no built-in `/health` route, readiness endpoint, or infrastructure metrics exporter. The API uses default Nest logging; the worker and PostgreSQL listener use console logging. Collect both processes' output and avoid logging credentials, session cookies, or client data.

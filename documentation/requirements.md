@@ -105,7 +105,7 @@ Duplicate merges require a retained record and reason and commit with an audit t
 | PT-1 | Patient record: name, species, breed, sex, reproductive status, DOB/estimated age, color/markings, microchip, rabies tag, photo, insurance policy | P0 |
 | PT-2 | Weight history with chart and unit conversion (kg/lb) | P0 |
 | PT-3 | Allergies, chronic conditions (problem list), current medications, alerts (bites, fear-free notes) shown prominently on every patient screen | P0 |
-| PT-4 | Patient status lifecycle: active, inactive, deceased (with date and cause; suppresses appointment messages and recalls), transferred. Exclude deceased patients from any future marketing workflows (CM-7). | P0 |
+| PT-4 | Patient status lifecycle: active, inactive, deceased (with date and cause; suppresses appointment messages and recalls), transferred. [Marketing](../docs/wiki/Client-Outreach.md#segmented-marketing) excludes deceased patients as campaign recipients. | P0 |
 | PT-5 | Patient can be transferred between owners keeping full history | P1 |
 | PT-6 | Vaccination history and generated vaccine/rabies certificates (PDF, signed) | P0 |
 | PT-7 | Shipped: admin-managed [species and breed suggestions](../docs/wiki/Clients-and-Pets.md#species-and-breeds), including exotics (avian, reptile, small mammal). Patient records keep their original text and accept manual entries. | P1 |
@@ -235,11 +235,11 @@ See the [Inventory guide](../docs/wiki/Inventory.md) for the shipped IN-4 workfl
 |---|---|---|
 | CM-1 | Reminder rules tied to products/services (e.g. rabies vaccine creates 1- or 3-year reminder; dental creates 12-month reminder) | P0 |
 | CM-2 | Reminder delivery by SMS, email and postcard export, with escalation (e.g. 4 weeks before, 1 week before, overdue) | P0 |
-| CM-3 | Two-way SMS inbox shared by front desk, threaded per client, with assignment and templates | P1 |
+| CM-3 | Done: shared [two-way SMS inbox](../docs/wiki/Client-Outreach.md#two-way-sms-inbox) with client-linked threads, assignment, templates, and phone ownership and opt-out checks. | P1 |
 | CM-4 | Partial: [mobile client portal](../docs/wiki/Client-Portal.md) with email sign-in, household pets, upcoming visits, signed vaccine certificates, invoices and receipts, and appointment and refill requests. Direct booking, online payments, two-way messaging, and document uploads remain out of scope for this implementation. | P1 |
 | CM-5 | Staff can share a new-client form or history questionnaire before an appointment by private link, or by consent-checked SMS or email. The signed link expires, accepts one submission without sign-in, and can be revoked before use. Show answers in the patient chart and attach them to the visit at check-in. | P1 |
-| CM-6 | Post-visit surveys and review requests (Google) | P2 |
-| CM-7 | Bulk/marketing messages with segmentation, respecting consent and excluding deceased patients | P2 |
+| CM-6 | Done: [post-visit surveys](../docs/wiki/Client-Outreach.md#post-visit-surveys) with one-time signed feedback links, an optional Google review prompt, and clinic metrics. | P2 |
+| CM-7 | Done: [segmented email and SMS campaigns](../docs/wiki/Client-Outreach.md#segmented-marketing) with separate marketing consent, deceased-patient suppression, resumable sending, and per-recipient outcomes. | P2 |
 | CM-8 | Bereavement workflow: on deceased status, suppress pending appointment messages and open recalls, cancel upcoming booked/confirmed appointments, and let staff optionally log or email a sympathy card | P1 |
 | CM-9 | Configure appointment confirmation and reminder templates, offsets and channels by appointment type (e.g. 24h before in clinic-local time); preview changes. Include only the details needed by the recipient | P0 |
 | CM-10 | Record channel-specific opt-in, opt-out and contact preference with source and timestamp; honor SMS STOP and email unsubscribe as applicable, keeping appointment messages separate from marketing. Check consent, appointment state and contact eligibility immediately before sending. Rescheduling replaces pending reminders; cancellation or deceased status suppresses them | P0 |

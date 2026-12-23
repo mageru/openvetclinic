@@ -118,6 +118,62 @@ flowchart LR
 
 The API sends owner updates and intake invitations directly, rechecking the current owner, deceased status, contact and channel consent before sending. Send attempts record a communication outcome; they do not enqueue reminder jobs. The public intake endpoint verifies an expiring HMAC-SHA256 token and locks the active request on submission so it can be used only once. A submitted form is readable in the chart before check-in; the timeline links to the visit only after attachment. See [API](API#patient-communications-and-owner-status-updates) and [deployment configuration](Admin-Deployment#owner-updates-and-intake-links).
 
+## Client outreach
+
+The API handles the SMS inbox, post-visit surveys, and campaigns directly through the same SMTP and Twilio adapters as the reminder worker. The [outreach data model](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-client-outreach-relationships) records threads and messages, survey responses, and campaign outcomes separately from reminder jobs.
+
+```mermaid
+sequenceDiagram
+    participant Owner
+    participant Twilio
+    participant API
+    participant DB as PostgreSQL
+    participant Staff
+    Owner->>Twilio: Text the clinic number
+    Twilio->>API: Signed inbound webhook
+    API->>DB: Deduplicate, link thread, and store message
+    opt STOP or START
+        API->>DB: Update phone block and apply STOP consent changes
+    end
+    API-->>Twilio: Acknowledge
+    Staff->>API: Open thread and submit reply
+    API->>DB: Check phone ownership, linked consent, and eligibility
+    API->>Twilio: Send eligible reply
+    API->>DB: Record reply and send outcome
+```
+
+```mermaid
+sequenceDiagram
+    participant Staff
+    participant API
+    participant DB as PostgreSQL
+    participant Provider as SMTP or Twilio
+    participant Owner
+    alt Post-visit survey
+        Staff->>API: Create survey for a checked-out appointment
+        API->>DB: Check eligibility and store expiring survey
+        API-->>Staff: Return signed link to share
+        opt Email or SMS invitation
+            API->>Provider: Send link using appointment consent
+        end
+        Owner->>API: Open signed link and submit feedback
+        API->>DB: Lock active survey and record one response
+        API-->>Owner: Thank-you page with review link if eligible
+    else Campaign
+        Staff->>API: Preview audience, save draft, and send or resume
+        loop Each recipient without a recorded outcome
+            API->>DB: Recheck patient, consent, and contact
+            opt Eligible recipient
+                API->>Provider: Send marketing message
+            end
+            API->>DB: Commit recipient outcome
+        end
+        API-->>Staff: Return campaign outcome totals
+    end
+```
+
+Marketing email unsubscribe does not affect appointment email.
+
 ## Wellness, insurance, and registry import
 
 - **Wellness (`038_wellness_plans.sql`):** Location-scoped tiers define catalog service quantities. Enrollments tie the patient, consenting client, and date range to a tier. Plan payments and refunds are a separate ledger included in tender reconciliation. Checkout locks the eligible enrollment and writes redemptions per invoice line in the invoice transaction. Remaining quantities exclude redemptions from voided invoices.

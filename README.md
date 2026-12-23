@@ -218,6 +218,10 @@ Under **Reminders & Recalls**, use **Recall rules** to set intervals, notice tim
 
 See the [Vaccines and recalls guide](docs/wiki/Vaccines-and-Recalls.md) for setup, delivery stages, and export limits.
 
+## Client outreach
+
+Use **SMS Inbox** to share, assign, and reply to client text threads, and **Surveys** to collect feedback after checkout with a one-time link and an optional Google review prompt. **Marketing** previews and sends email or SMS campaigns segmented by species, open recalls, and visit recency. Marketing consent is separate from reminder consent, and campaigns never send on the basis of a deceased patient. See the [client outreach guide](docs/wiki/Client-Outreach.md).
+
 ## Daily reports
 
 **Overview** shows today's clinic-local metrics: appointments, no-shows, patients on site (including boarding), ready for checkout, checked out, and overdue staff tasks. Metrics are shown only to staff with the corresponding permissions. Staff with financial report access can see today's net revenue in **Reports → Daily overview**.

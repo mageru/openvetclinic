@@ -78,6 +78,7 @@ flowchart LR
 | Inventory / `inventory` | Per-location lot balances, expiry, receiving, counts, adjustments, transfers and append-only movements | Lot selection, stock consumption and reversal, and location-scoped stock reports |
 | Billing / `billing` | Catalog and bundle components, price levels, estimates, provider-attributed draft charges and invoice lines, invoices, taxes, payments, credits, refunds, statements and collections history | Component price snapshots; estimate, charge, checkout, allocation and reconciliation commands; missed-charge detection and line attribution for financial reporting; receivables aging and collections |
 | Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
+| Client outreach / `clinical` and `registry` | SMS threads and templates, visit surveys, marketing campaigns and channel consent | Staff inbox, signed feedback and unsubscribe forms, and resumable sends with recipient outcomes |
 | Integrations / `integrations` | Provider adapters, external IDs, inbound receipt/dedupe, import staging | Payment, messaging, lab and accounting adapters; provider events normalized into domain commands |
 | Reporting / `reporting` | Read models and export jobs | Clinic dashboards and authorized reports; no transactional writes |
 | Audit / `audit` | Access, clinical, financial, inventory and permission history | Append and authorized read/export; no edit/delete API |
@@ -261,6 +262,32 @@ erDiagram
 Manual logs and outbound send outcomes share the communications table, with channel, direction, category, content, delivery state, occurrence time, and author. Communications appear in the chart timeline as `communication`. Scope-specific history keeps admission updates out of the Status board's appointment update history. Client and patient merges relink both tables; client merges revoke outstanding requests from the source client.
 
 Intake stores request type, expiry, channel, status, and on submission the submitter name, structured answers, and summary. The public endpoint verifies an expiring HMAC-SHA256 token and locks the active request when accepting a submission. There is no client session. The chart can show submitted summaries before a visit exists; check-in attaches the request to the new visit in the same transaction.
+
+### Implemented client outreach relationships
+
+Migration `043_sms_inbox_surveys_marketing.sql` adds `clinical.sms_threads`, `clinical.sms_messages`, `clinical.sms_templates`, `clinical.survey_settings`, `clinical.visit_surveys`, `clinical.marketing_campaigns`, and `clinical.marketing_campaign_recipients`. It adds separate `marketing_email` and `marketing_sms` consent flags and consent metadata to `registry.client`.
+
+```mermaid
+erDiagram
+    LOCATION ||--o{ SMS_THREADS : scopes
+    LOCATION ||--o{ SMS_TEMPLATES : scopes
+    STAFF o|--o{ SMS_THREADS : assigned_to
+    CLIENT o|--o{ SMS_THREADS : linked_to
+    PATIENT o|--o{ SMS_THREADS : linked_to
+    SMS_THREADS ||--o{ SMS_MESSAGES : contains
+    LOCATION ||--o| SURVEY_SETTINGS : configures
+    LOCATION ||--o{ VISIT_SURVEYS : scopes
+    APPOINTMENT o|--o{ VISIT_SURVEYS : follows
+    VISIT o|--o{ VISIT_SURVEYS : references
+    PATIENT ||--o{ VISIT_SURVEYS : concerns
+    CLIENT ||--o{ VISIT_SURVEYS : receives
+    LOCATION ||--o{ MARKETING_CAMPAIGNS : scopes
+    MARKETING_CAMPAIGNS ||--o{ MARKETING_CAMPAIGN_RECIPIENTS : records
+    CLIENT o|--o{ MARKETING_CAMPAIGN_RECIPIENTS : linked_to
+    PATIENT o|--o{ MARKETING_CAMPAIGN_RECIPIENTS : matched_by
+```
+
+An SMS thread is unique per location and phone, and inbound provider message IDs are deduplicated. A survey stores its expiry and submission state. Each campaign records one outcome per audience client, including suppression reasons or provider errors. Recipient outcomes survive removal of linked client or patient records. See the [outreach sequence diagram](../docs/wiki/Architecture.md#client-outreach).
 
 ### Implemented registry relationships
 

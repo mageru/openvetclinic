@@ -101,6 +101,10 @@ Apply `database/037_communications_status_intake.sql` with `npm run db:migrate`.
 
 After building, run `node --test test/communications-intake.test.mjs` against the disposable PostgreSQL setup above. The suite uses `TEST_PORT + 43` (3044 by default) and unconfigured delivery providers. To manually verify a message with Mailpit, set SMTP on the API process, not just the reminder worker. See [Admin deployment](Admin-Deployment#owner-updates-and-intake-links) for the local signing-key fallback.
 
+### SMS inbox, surveys, and marketing
+
+Apply `database/043_sms_inbox_surveys_marketing.sql` with `npm run db:migrate`. Staff routes are in `server/sms-inbox.ts`, `server/surveys.ts`, and `server/marketing.ts`; the inbound Twilio route is in `server/appointment-messages.ts`. After building, run `node --test test/sms-surveys-marketing.test.mjs` against the disposable PostgreSQL setup above.
+
 ## Wellness plans, insurance, and CSV import
 
 Run `npm run db:migrate` to apply `038_wellness_plans.sql`, `039_pet_insurance.sql`, and `040_csv_registry_import.sql`. The controllers are `server/wellness.ts`, `server/insurance.ts`, and `server/clinic-import.ts`; the corresponding workspace screens are in `web/`. Checkout's benefit calculation is shared in `shared/wellness.ts`, and invoice posting and redemption are in `server/visits.ts`. The import parser is `server/import-csv.ts`.

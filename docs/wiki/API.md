@@ -131,6 +131,25 @@ An hours or closure conflict returns 409 unless the caller also has `schedules.m
 
 Procedure writes accept `drop_off_time` and `pick_up_time` as clinic-local times on the appointment date, `pre_op_instructions` (up to 2,000 characters), and `fasting_hours` (integer 1–72). Drop-off cannot follow the start and pick-up cannot precede the end. Full appointment reads, including `GET /board`, include the stored `drop_off_at` and `pick_up_at` timestamps, local time fields, instructions, fasting hours, and any `series_id` and `occurrence_index`. See [Schedule](Schedule#procedure-windows-and-messages) for template tokens and delivery rules.
 
+## Client outreach
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `POST /appointment-messages/twilio/inbound` | No session; valid Twilio signature required | Accept an inbound SMS for the configured number, deduplicate by provider message ID, and add it to the inbox. STOP blocks the number and clears reminder and marketing SMS consent for matching primary numbers; START only removes the block. |
+| `GET /sms-inbox/threads`, `GET /sms-inbox/threads/:id`, `GET /sms-inbox/staff` | `clients.write` | List threads (filter by `status`, `assigned_staff_id`, or `q`), read a thread and its messages (marks read unless `markRead=false`), or list staff for assignment. |
+| `POST /sms-inbox/threads`, `PATCH /sms-inbox/threads/:id` | `clients.write` | Start a thread with `client_id` and optional `patient_id`, or change links, assignment, or thread status. |
+| `POST /sms-inbox/threads/:id/messages` | `clients.write` | Submit a reply with `body`. Closed threads, blocked numbers, and ineligible linked clients or pets return 409. |
+| `GET /sms-inbox/templates`, `POST /sms-inbox/templates`, `PATCH /sms-inbox/templates/:id`, `DELETE /sms-inbox/templates/:id` | `clients.write` | List, create, edit, or delete reply templates. |
+| `GET /surveys/settings`, `PUT /surveys/settings` | Read: `appointments.book`; write: `reminders.manage` | Read or update invitation text, enabled state, HTTPS review URL, and minimum review rating. |
+| `GET /surveys`, `GET /surveys/encounters`, `GET /surveys/summary` | `appointments.book` | List survey history, search checked-out appointments, or read clinic feedback metrics. |
+| `POST /surveys`, `POST /surveys/:id/revoke` | `appointments.book` | Create a survey for exactly one `appointment_id` or `visit_id`, with optional `channel` (`link`, `email`, or `sms`) and `expires_hours` (1–720), or revoke an active link. |
+| `GET /surveys/:token`, `POST /surveys/:token` | No session; valid signed link required | Render the form or accept one submission with `rating`, optional `nps_score` and `comment`. Unavailable links return 404; invalid form fields return 400 without consuming the link. |
+| `POST /marketing/preview`, `POST /marketing/campaigns` | `reminders.manage` | Preview counts or create a draft for an email or SMS `channel`. `segment_filter` accepts `species`, `has_open_recall`, `visited_within_days`, and `not_visited_in_days`. A draft also includes `name`, `body`, and an email `subject`. |
+| `GET /marketing/campaigns`, `GET /marketing/campaigns/:id`, `POST /marketing/campaigns/:id/send` | `reminders.manage` | List campaigns, view campaign and recipient outcomes, or send/resume a campaign. Record and skip previous outcomes on resume; recheck remaining recipients before delivery. |
+| `GET /marketing/unsubscribe/:token`, `POST /marketing/unsubscribe/:token` | No session; valid signed link required | Display confirmation, then disable marketing email only on submit. |
+
+Client create and update accept separate `marketing_email` and `marketing_sms` consent fields; see [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle).
+
 ## Waitlist and offers
 
 | Method and path | Permission | Behavior |
