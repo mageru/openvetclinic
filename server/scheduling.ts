@@ -708,8 +708,11 @@ export class SchedulingController {
       const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment SET status=$4,status_at=clock_timestamp(),version=version+1
         WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id,status,version`, [...values, next.status]);
       if (next.status === 'checked_in') {
-        await db.query('INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id) VALUES ($1,$2,$3,$4)',
+        const { rows: [visit] } = await db.query(`INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id)
+          VALUES ($1,$2,$3,$4) RETURNING id`,
           [...values, row.patient_id]);
+        await db.query(`UPDATE clinical.intake_form_requests SET visit_id=$4
+          WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) AND visit_id IS NULL`, [...values, visit.id]);
       }
       if (next.status !== 'confirmed') await suppressReminders(db, appointmentId, 'Appointment is no longer upcoming');
       await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason);

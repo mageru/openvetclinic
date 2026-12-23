@@ -103,6 +103,23 @@ export interface Client {
   tags: string[]; household: HouseholdMember[];
 }
 export type Status = 'booked' | 'confirmed' | 'checked_in' | 'in_room' | 'with_doctor' | 'ready_for_checkout' | 'checked_out' | 'no_show' | 'cancelled';
+export type CommunicationChannel = 'call' | 'email' | 'sms' | 'in_person';
+export interface Communication {
+  id: string; channel: CommunicationChannel; body: string; occurred_at: string;
+  subject?: string; author?: string; direction?: 'note' | 'inbound' | 'outbound'; contact_value?: string | null;
+  delivery_status: 'logged' | 'sent' | 'failed'; delivery_error: string | null;
+}
+export interface OwnerUpdates {
+  blocked: Partial<Record<'sms' | 'email', string>>;
+  updates: Communication[];
+}
+export interface IntakeForm {
+  id: string; title: string; expires_at: string; status: 'sent' | 'submitted' | 'expired' | 'revoked';
+  submitted_at: string | null; submitted_by_name?: string | null; responses?: Record<string, string> | null;
+}
+export interface IntakeInvitation {
+  id: string; link: string; delivery_status: Communication['delivery_status']; delivery_error: string | null;
+}
 export const labels: Record<Status, string> = {
   booked: 'Booked', confirmed: 'Confirmed', checked_in: 'Checked in', in_room: 'In room',
   with_doctor: 'With doctor', ready_for_checkout: 'Ready for checkout', checked_out: 'Checked out',
