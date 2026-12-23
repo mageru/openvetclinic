@@ -14,7 +14,7 @@ CREATE TABLE portal.magic_link (
   FOREIGN KEY (tenant_id,location_id) REFERENCES identity.location,
   FOREIGN KEY (tenant_id,client_id) REFERENCES registry.client,
   FOREIGN KEY (tenant_id,client_id,household_member_id) REFERENCES registry.household_member
-    ON DELETE CASCADE ON UPDATE CASCADE
+    ON DELETE SET NULL (household_member_id) ON UPDATE CASCADE
 );
 
 CREATE TABLE portal.session (
@@ -33,7 +33,7 @@ CREATE TABLE portal.session (
   FOREIGN KEY (tenant_id,location_id) REFERENCES identity.location,
   FOREIGN KEY (tenant_id,client_id) REFERENCES registry.client,
   FOREIGN KEY (tenant_id,client_id,household_member_id) REFERENCES registry.household_member
-    ON DELETE CASCADE ON UPDATE CASCADE
+    ON DELETE SET NULL (household_member_id) ON UPDATE CASCADE
 );
 
 CREATE INDEX portal_magic_link_contact ON portal.magic_link (tenant_id,client_id,household_member_id);

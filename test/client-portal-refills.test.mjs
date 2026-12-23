@@ -29,15 +29,15 @@ test('household portal sign-in, records and staff decision queues', { timeout: 4
     for (let i = 0; !logs.includes('Nest application successfully started') && i < 300 && server.exitCode === null; i++) await delay(50);
     assert.match(logs, /Nest application successfully started/);
 
-    function request(path, cookie = '', body, headers = {}) {
+    function request(path, cookie = '', body, headers = {}, method = body === undefined ? 'GET' : 'POST') {
       return fetch('http://127.0.0.1:' + port + '/api/v1/' + path, {
-        method: body === undefined ? 'GET' : 'POST',
+        method,
         headers: { cookie, ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...headers },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     }
-    async function json(path, status, cookie, body, headers) {
-      const response = await request(path, cookie, body, headers);
+    async function json(path, status, cookie, body, headers, method) {
+      const response = await request(path, cookie, body, headers, method);
       const data = await response.json();
       assert.equal(response.status, status, path + ': ' + JSON.stringify(data) + (response.status === 500 ? '\n' + logs : ''));
       return data;
@@ -94,6 +94,25 @@ test('household portal sign-in, records and staff decision queues', { timeout: 4
       await json('auth/me', 401, mapleCookie);
       await json('refill-requests', 401, mapleCookie);
       assert.equal((await json('portal/me', 200, vet + '; ' + mapleCookie)).client_id, maple.client_id);
+    });
+
+    await t.test('unchanged household profile saves preserve links and sessions; removing primary access revokes both', async () => {
+      const path = 'clients/' + maple.client_id;
+      const { rows: [profile] } = await db.query('SELECT name,email,phone,version FROM registry.client WHERE id=$1', [maple.client_id]);
+      const member = { name: 'Delegated contact', email: 'primary@example.test', roles: ['primary'] };
+      const pickup = { name: 'Pickup contact', email: 'pickup@example.test', roles: ['authorized_pickup'] };
+      const save = (current, members) => json(path, 200, reception,
+        { ...current, household: members }, {}, 'PUT');
+      const before = await save(profile, [member, pickup]);
+      const signedIn = await client(member.email);
+      const { dev_token: savedLink } = await loginLink(member.email);
+      const unchanged = await save(before, [member, pickup]);
+      assert.equal((await json('portal/me', 200, signedIn.cookie)).display_name, member.name);
+      assert.equal((await json('portal/verify', 200, '', { token: savedLink })).display_name, member.name);
+      const { dev_token: revokedLink } = await loginLink(member.email);
+      await save(unchanged, [{ ...member, roles: ['authorized_pickup'] }, pickup]);
+      await json('portal/me', 401, signedIn.cookie);
+      await json('portal/verify', 401, '', { token: revokedLink });
     });
 
     await t.test('scoped pets, upcoming bookings, invoices, receipts and signed PDF', async () => {

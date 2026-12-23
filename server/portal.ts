@@ -33,12 +33,15 @@ const activeClient = `NOT EXISTS (SELECT 1 FROM registry.record_merge m
   WHERE (m.tenant_id,m.kind,m.source_id)=(c.tenant_id,'client',c.id))`;
 const clientEmail = (address: string) => `(lower(c.email)=${address}
   OR EXISTS (SELECT 1 FROM unnest(c.additional_emails) AS e WHERE lower(e)=${address}))`;
-const validContact = (alias: string) => `SELECT COALESCE(h.name,c.name) AS display_name
-  FROM registry.client c LEFT JOIN registry.household_member h
-    ON (h.tenant_id,h.client_id,h.id)=(c.tenant_id,c.id,${alias}.household_member_id)
+const validContact = (alias: string) => `SELECT COALESCE(h.name,c.name) AS display_name,
+    CASE WHEN ${clientEmail(alias + '.email')} THEN NULL ELSE h.id END AS household_member_id
+  FROM registry.client c LEFT JOIN LATERAL (
+    SELECT m.id,m.name FROM registry.household_member m
+    WHERE (m.tenant_id,m.client_id)=(c.tenant_id,c.id) AND lower(m.email)=${alias}.email AND 'primary'=ANY(m.roles)
+    ORDER BY (m.id IS NOT DISTINCT FROM ${alias}.household_member_id) DESC,m.id LIMIT 1
+  ) h ON NOT ${clientEmail(alias + '.email')}
   WHERE (c.tenant_id,c.id)=(${alias}.tenant_id,${alias}.client_id) AND ${activeClient}
-    AND ((${alias}.household_member_id IS NULL AND ${clientEmail(alias + '.email')})
-      OR (lower(h.email)=${alias}.email AND 'primary'=ANY(h.roles)))`;
+    AND (${clientEmail(alias + '.email')} OR h.id IS NOT NULL)`;
 
 function readPortalToken(req: Request) {
   const parts = (req.headers.cookie ?? '').split(';').map(part => part.trim());
@@ -132,7 +135,7 @@ export class PortalController {
       if (!link) throw new UnauthorizedException('This sign-in link has expired or has already been used.');
       const { rows: [current] } = await db.query<PortalSession>(`
         INSERT INTO portal.session (tenant_id,location_id,client_id,household_member_id,email,display_name,token_hash,expires_at)
-        SELECT $1,$2,l.client_id,l.household_member_id,l.email,contact.display_name,$4,now()+make_interval(secs=>$5)
+        SELECT $1,$2,l.client_id,contact.household_member_id,l.email,contact.display_name,$4,now()+make_interval(secs=>$5)
         FROM portal.magic_link l CROSS JOIN LATERAL (${validContact('l')}) contact
         WHERE (l.tenant_id,l.location_id,l.token_hash)=($1,$2,$3)
         RETURNING ${sessionFields}`, [...scope, hashToken(token), hashToken(sessionToken), sessionSeconds]);
