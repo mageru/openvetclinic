@@ -2,11 +2,21 @@
 
 Open **Visit notes** on a checked-in appointment. Record **Subjective**, **Objective**, **Assessment**, and **Plan**, plus weight if known.
 
+The **SOAP note** section is open by default. Use **Consent forms**, **Discharge instructions**, or **Staff tasks** for the other [visit workflows](Clinical-Workflows). Switching sections does not close your open SOAP editor.
+
+Use **Dental chart** to record findings and procedures by tooth and **Anesthesia** to save the anesthesia record and log timed observations. These tabs save separately from the SOAP note. See [Dental and Anesthesia](Dental-and-Anesthesia).
+
+Below the **SOAP note**, staff with charge write access can use **Production provider** under **Completed work** to attribute charges and **Missed-charge check** to review and capture unmatched charted procedures. See [Checkout](Checkout).
+
 ## Write a draft
 
 - **Insert [visit type] template** appends starter text to the matching SOAP sections without replacing what you wrote. Templates are specific to the clinic location and visit type. A built-in starter is used if no custom template exists. Admins can use **Manage template** to change it without altering existing notes.
 - In **Body-system exam**, each system starts at **Normal**. Review the defaults and mark any exceptions as **Abnormal** or **Not examined**.
 - Under **Quick text**, append patient details to **Subjective**, recorded weight and vitals to **Objective**, or follow-up prompts to **Plan**. Review the inserted text before signing.
+
+Under **Vitals**, the temperature field shows the normal rectal reference range for dogs (37.5–39.2 °C), cats (38.1–39.2 °C), and rabbits (38.6–40.1 °C). A recorded value above or below the range shows an advisory; it does not prevent signing. Other species do not get a reference range.
+
+To issue a prescription or calculate a dose, open the patient chart rather than the SOAP note. See [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs).
 
 ## Autosave and recovery
 
@@ -24,4 +34,6 @@ Checkout displays an advisory if a note is unsigned. For an admitted patient, re
 
 Use the visit's **Attachments** tab to add photos, lab reports, PDFs, and other supported files without editing the SOAP note. Use the **Patient chart** link to place lab orders, enter results, or view trends. See [Labs and attachments](Labs-and-Attachments).
 
-![Signed and locked SOAP note with read-only exam findings and an attributed correction in Legal addenda](images/visit-notes.jpg)
+Record vaccinations in the patient's **Chart → Vaccines & Recalls**, not in the SOAP editor. Signing a note does not sign the vaccination or make its certificate available; see [Vaccines and recalls](Vaccines-and-Recalls).
+
+![Signed and locked SOAP note with an attributed Legal addendum and visit navigation for consent, discharge, and staff tasks](images/visit-notes.jpg)

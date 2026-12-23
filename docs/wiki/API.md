@@ -4,25 +4,70 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 
 `POST /auth/login` accepts a JSON email and password and sets an HTTP-only `ovc_session` cookie. Keep and send that cookie for protected requests. The API expects same-origin JSON for writes. An unauthenticated request to a protected route returns 401; a signed-in account without the required permission receives 403. `GET /branding` and login are public.
 
+## Reporting
+
+`:kind` is `daily`, `financial`, `operational`, or `clinical`.
+
+| Route | Behavior and permissions |
+| --- | --- |
+| `GET /reports/:kind` | Returns JSON with the report kind, clinic date, time zone, currency, range and table sections. Requires access to that report; the daily sections are permission-filtered. |
+| `GET /reports/:kind/export` | Downloads a `text/csv` attachment for the same report and range. Requires report access and `reports.export`. A clinical download can include patient-level rows. |
+| `GET /reports/schedules` | Lists the signed-in staff member's own schedules, with `kind`, `send_at`, `next_on` and `last_status`. Requires `reports.export`. |
+| `PUT /reports/schedules/:kind` | Creates or updates the caller's schedule with JSON `{"send_at":"08:00"}` (24-hour clinic-local time). Returns the saved schedule. Requires report access and `reports.export`. |
+| `DELETE /reports/schedules/:kind` | Removes the caller's own schedule and returns `{"removed":true}`. Requires sign-in; staff can remove their schedule even after losing report or export access. |
+
+Both report reads accept optional `from` and `to` query parameters in `YYYY-MM-DD`. Bounds are inclusive in clinic time, default to today if neither is supplied, and use a single day if only one bound is supplied. Ranges over 366 days or with reversed bounds return 400. `daily` accepts only a single day and omits the live on-site and overdue-task counts for dates other than today. Financial receivables aging and clinical unsigned records still report current state. Schedule writes do not take a date range; see [Reports](Reports#schedule-a-daily-email) for which day is emailed.
+
+## Other route groups
+
 | Area | Routes |
 | --- | --- |
-| Session | `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, `POST /auth/password` |
+| Session | `POST /auth/login`, `GET /auth/me`, `PATCH /auth/preferences`, `POST /auth/logout`, `POST /auth/password` |
+| Workspace search | [`GET /search?q=…`](#workspace-search) |
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) |
 | Clinic and scheduling | `GET /clinic`, `GET /appointments?date=YYYY-MM-DD`, `POST /appointments`, `GET /appointments/:appointmentId`, `PATCH /appointments/:appointmentId`, `POST /appointments/:appointmentId/status` |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
-| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
+| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
+| Controlled drugs | See [controlled-drug log](#controlled-drug-log) |
+| Vaccination history | `GET /patients/:patientId/chart` includes `vaccinations` and open `recalls`; `GET /patients/:patientId/chart/timeline` includes vaccine and open recall entries (filter by `kind=vaccine` or `kind=recall`) |
+| Vaccinations | `GET /patients/:patientId/vaccines` lists records; `POST /patients/:patientId/vaccines` records a vaccination |
+| Certificates | `POST /patients/:patientId/vaccines/:vaccineId/sign` signs the record; `GET /patients/:patientId/vaccines/:vaccineId/certificate.pdf` downloads the signed PDF (409 before signing) |
+| Recall rules | `GET /recall-rules`, `GET /recall-rules/catalog-items`, `POST /recall-rules`, `PUT /recall-rules/:ruleId` |
+| Patient recalls | `GET /recalls` (optional `patient_id`, `status`, `due_within_days`), `POST /patients/:patientId/recalls` (title and due date), `PATCH /recalls/:recallId` (complete or dismiss an open recall) |
+| Recall notices | `POST /recalls/process` processes due email/SMS notices and returns counts for `sent`, `failed`, and `suppressed`; `GET /recalls/postcards.csv` downloads a CSV **and marks the rows exported**, once per recall and stage |
 | Inpatient and TV board | See [Inpatient admissions, treatments, and wall view](#inpatient-admissions-treatments-and-wall-view) |
-| Checkout | `GET /appointments/:appointmentId/checkout`, `POST /appointments/:appointmentId/checkout` |
+| Price catalog | `GET /catalog`, `POST /catalog`, `PUT /catalog/:itemId`, `POST /catalog/:itemId/fees` |
+| Checkout | `GET /appointments/:appointmentId/checkout?include=account`, `POST /appointments/:appointmentId/checkout`; see [Missed charges and checkout](#missed-charges-and-checkout) |
+| Client accounts | `GET /clients/:clientId/account`, `POST /clients/:clientId/deposits`, `PUT /clients/:clientId/tax-exemption` |
+| Invoice ledger | `POST /invoices/:invoiceId/payments`, `POST /invoices/:invoiceId/refunds`, `POST /invoices/:invoiceId/credit-notes`, `POST /invoices/:invoiceId/void` |
+| Reconciliation | `GET /billing/reconciliation?date=YYYY-MM-DD`, `POST /billing/reconciliation` |
+| Financial reports | See [Revenue by provider](#revenue-by-provider) |
 | Inventory and billing stock | See [Inventory, catalog, and stock usage](#inventory-catalog-and-stock-usage) |
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
 
+## Staff appearance preferences
+
+`POST /auth/login` and `GET /auth/me` include `user.themePreference` (`light` or `dark`; default `light`). Send `PATCH /auth/preferences` with `{"themePreference":"dark"}` or `{"themePreference":"light"}` to update the signed-in staff account. The response echoes the saved preference as `{"themePreference":"dark"}` or `{"themePreference":"light"}`. Invalid values, missing values, and extra fields return 400. This endpoint does not change clinic branding.
+
+## Workspace search
+
+`GET /search?q=…` requires a session. The optional `q` is trimmed and limited to 100 characters; longer terms return 400. Omitted or blank queries return `{"clients":[],"pets":[],"invoices":[]}`. Each array contains at most eight matches; an unavailable category returns an empty array. Text matches are case-insensitive literal substrings, and phone searches compare digits, ignoring common phone punctuation.
+
+| Results | Permission and matched fields | Fields returned |
+| --- | --- | --- |
+| `clients` | `clients.read`: primary name, email and phone, additional emails and phones, tags, and household member name, email and phone | `id`, `name`, `phone`, `email` |
+| `pets` | `clients.read` plus the Accounting restriction below: pet name, microchip, rabies tag, or current owner name | `id`, `client_id`, `name`, `species`, `microchip`, `rabies_tag`, `client_name` |
+| `invoices` | `billing.read`: exact invoice number (optional leading `#`) or UUID, or billed client or pet name from the linked appointment. Invoices are scoped to the clinic location. | `id`, `appointment_id`, `invoice_number`, `client_name`, `pet_name`, `currency`, `total_minor`, `status` |
+
+Accounting staff without any of `appointments.book`, `appointments.read`, `clinical.read`, `boarding.read`, or `clients.write` are limited to billing contacts: client matching uses only the primary name, email and phone, `pets` is empty, and invoice matches exclude pet-name searching and return `pet_name: null`.
+
 ## Clients, households, and patient lifecycle
 
 | Method and path | Permission | Request and response |
 | --- | --- | --- |
-| `GET /clients?q=…&tag=…` | `clients.read` | Both filters are optional. `q` searches client and household contacts, patient name or microchip, and tags; `tag` is an exact lowercase match after normalization. Returns up to 100 clients with profile fields, `household` and `patients` arrays, and client `version`. |
+| `GET /clients?q=…&tag=…&client=…` | `clients.read` | All filters are optional. `q` searches client and household contacts, patient name or microchip, and tags. With `billing.read`, an exact invoice number (optional leading `#`) also matches the billed client at the clinic location and ranks that match first. `tag` is an exact lowercase match after normalization; `client` restricts results to a client UUID. Returns up to 100 clients with profile fields, `household` and `patients` arrays, and client `version`. |
 | `POST /clients`, `PUT /clients/:clientId` | `clients.write` | Create or update the profile described below. PUT requires the current `version`; a stale version returns 409. Both return the saved client and profile. |
 | `POST /clients/:clientId/patients`, `PUT /clients/:clientId/patients/:patientId` | `clients.write` | Create or update demographics (including required `name` and `species`) and lifecycle fields. Returns the saved patient. |
 | `POST /clients/:clientId/merge` | `clients.write` **and** `billing.override` | The path identifies the source client. Send `target_id` (the client to keep) and `reason`; returns `source_id` and `target_id`. |
@@ -33,13 +78,27 @@ Use the current appointment or note version for updates that require it. After a
 
 Client writes require `name` and accept primary `phone` and `email`. The optional profile fields are `additional_phones`, `additional_emails`, `addresses`, and `tags` (arrays of strings); `preferred_contact` (`none`, `phone`, `email`, `sms`, `mail`); `marketing_consent` (boolean); and `notes`, `alerts`, `referral_source`, `referring_clinic`, and `referring_vet` (strings). Tags are lowercased and deduplicated. Opt-ins `reminder_email` and `reminder_sms` and the appointment channel preference `appointment_contact` (`any`, `email`, `sms`) are independent of those profile settings.
 
-For Accounting staff without a patient-registry permission, the list only searches and returns primary billing contacts with empty `patients` arrays; it omits profiles and ignores the tag filter. Kennel staff receive patient demographics without insurance fields.
+For Accounting staff without a patient-registry permission, the list matches primary billing contact details or, with `billing.read`, exact invoice numbers. It returns only billing contacts with empty `patients` arrays, omits profiles, and ignores the tag filter. Kennel staff receive patient demographics without insurance fields.
 
 `household` is an optional array of objects with `name`, optional `phone` and `email`, and a nonempty `roles` array containing `primary`, `authorized_treatment`, and/or `authorized_pickup`. Including the array replaces the household; use `[]` to clear it or omit it to keep it.
 
 Patient writes accept `status` (`active`, `inactive`, `deceased`, `transferred`), `deceased_on` (date or null), and `deceased_cause` (string). The legacy `deceased` boolean remains synchronized with `status`. Entering deceased status cancels future booked or confirmed visits and suppresses pending appointment messages and open recalls. Booking/rescheduling and new boarding reservations for a deceased patient return 409.
 
-For merges and transfers, `target_id` must identify a different record and `reason` must be nonblank and at most 500 characters. Patient merges return 409 if owners, deceased flags, or two nonempty microchips conflict, or if conflicting stays or overlaps prevent relinking. Client merges return 409 if the combined data exceeds profile limits. Transfers of deceased patients also return 409.
+For merges and transfers, `target_id` must identify a different record and `reason` must be nonblank and at most 500 characters. Patient merges return 409 if owners, deceased flags, or two nonempty microchips conflict, or if conflicting stays or overlaps prevent relinking. A client merge moves invoices and ledger history to the surviving account and returns 409 if the combined data exceeds profile limits. Transfers of deceased patients also return 409.
+
+## Billing requests
+
+- Checkout reads return the receipt (or `null`) and whether the note is signed. Add `include=account` for `tax_exempt` and `available_credit_minor`. The receipt includes the invoice balance and the `payments`, `refunds`, and `credit_notes` arrays; use the arrays for ledger history rather than the legacy first-payment fields.
+- To post an invoice, send the current appointment `version`, all current draft `charge_ids`, and the current approved `estimate_version` (or `null` if none). The API expands configured bundles into component invoice lines; send the draft bundle charge ID, not its component item IDs. Send `payments` for split or partial payments, or `payments: []` to post with no payment. The legacy `method` field (`cash`, `check`, or `external_card`) instead records full payment; do not send both forms. For a posted invoice, send `{ "payments": [...] }` to the additional-payments route.
+- Posting checkout returns 409 while the visit has an active inpatient admission. An estimate with `superseded_by_transfer: true` remains in history but is not eligible for approval or checkout.
+- Each payment entry uses a positive integer `amount_minor` in clinic currency (for example, 2500 for USD 25.00), a `method`, and optional `payer_name` and `processor_ref`. Methods are `cash`, `check`, `external_card`, `card_not_present`, `gift_card`, and `account_credit`. Deposits accept the same fields except the `account_credit` method and also accept an optional `note`. Do not send card details; processor references are opaque processor-issued identifiers up to 64 characters, with no spaces.
+- Account reads return balances, invoice summaries, tax status, and ledger history. Tax exemption updates send `tax_exempt` and require a `reason` when enabling it. Catalog items accept `tax_category`: `standard`, `medical_exempt`, `retail`, or `reduced`. Medical-exempt items and tax-exempt clients incur no tax; otherwise the fee schedule supplies the tax rate.
+- Refunds send `amount_minor`, `method`, and `reason`, with optional `payment_id` and `processor_ref`. Credit notes send `amount_minor` and `reason`; voids send `reason`.
+- Reconciliation reads group invoice payments, client deposits, and refunds by method for a clinic-local business date. Record counted cash and the bank deposit with `business_date`, `cash_count_minor`, and `deposit_minor`.
+
+## Vaccinations and recalls
+
+Vaccination reads and PDF downloads require `clinical.read`; recording and signing require `clinical.write` and `clinical.sign`, respectively. Listing recalls, rules, or recall catalog items requires `clinical.read` or `reminders.manage`; adding or resolving patient recalls requires `clinical.write` or `reminders.manage`. Rule changes, processing, and postcard export require `reminders.manage`. Processing accepts an optional JSON `as_of` date and export accepts it as a query parameter; both default to the clinic-local date. Do not prefetch the postcard export URL.
 
 ## SOAP notes, templates, and addenda
 
@@ -54,6 +113,28 @@ These routes require an existing visit (check the patient in first). The appoint
 | `POST /appointments/:appointmentId/visit/addenda` | `clinical.write` and `clinical.sign` | Appends nonempty `body` to a signed note. Returns `id`, `author_id`, `author_name`, `body`, and `signed_at`. No edit or delete route is available. |
 
 Signing requires SOAP text or an exam exception. Stale note versions, edits to signed notes, and addenda on unsigned notes return 409. The browser sends a `draft_write_id` for note writes and an `id` for addendum submissions so it can retry without recording the same write twice. Both routes accept `expected_author_id` to reject submissions if the signed-in account has changed.
+
+## Dental and anesthesia
+
+In the table below, paths are relative to `/appointments/:appointmentId`. IDs are UUIDs. GET, PUT, and DELETE return 200 on success; POST returns 201.
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /dental` | `clinical.read` | Returns `{species, chart, entries, catalog_items, providers}`. The species is `canine`, `feline`, or `null`; an unsaved chart has `chart: null`. |
+| `PUT /dental` | `clinical.write` | Send `{species, notes?}` with `species` set to `canine` or `feline`; notes default to an empty string. Returns the chart header. |
+| `POST /dental/teeth` | `clinical.write` | Send `{tooth_number, finding?, procedure_code?, procedure_label?, catalog_item_id?, provider_id?, notes?}`. At least one finding, procedure code/label, item, or note is required. IDs may be null; a known procedure code supplies the label if omitted. Returns the saved tooth entry. |
+| `DELETE /dental/teeth/:entryId` | `clinical.write` | Returns `{id}`; also excludes the entry's included source charge and reverses its stock usage. |
+| `GET /anesthesia` | `clinical.read` | Returns `{record, monitoring, catalog_items, providers}`; `record` is null until charted, and `monitoring` is in observation-time order. |
+| `PUT /anesthesia` | `clinical.write` | Send the record fields below, plus optional `expected_updated_at` from the last read. Returns the saved record with `recorded_by` and `updated_at`. |
+| `POST /anesthesia/monitoring` | `clinical.write` | Send any of the observation fields below. At least one metric, plane, or note is required. Omit `recorded_at` to use server time. Creates an empty parent record if needed and returns the saved observation with `id` and `recorded_by`. |
+| `DELETE /anesthesia/monitoring/:entryId` | `clinical.write` | Returns `{id}`. |
+
+- A **chart header** is `{species, notes, recorded_by, updated_at}`. A **tooth entry** has `id`, `tooth_number`, `finding`, `procedure_code`, `procedure_label`, nullable `catalog_item_id` and `provider_id`, `notes`, `recorded_by`, and `recorded_at`. Entries sort by tooth number, time, and ID.
+- An **anesthesia record** PUT accepts nullable `asa_status` (integer 1–5), `pre_med`, `induction`, `maintenance`, `airway_notes`, nullable `fluid_rate_ml_hr`, `recovery_status`, nullable `extubated_at`, `recovery_notes`, and nullable `provider_id` and `catalog_item_id`. Each phase is an array of up to 50 `{drug, dose, route, time}` rows. Omitted phases default to empty arrays, text to empty strings, and nullable fields to null. A PUT saves the whole record.
+- A **monitoring observation** has `recorded_at`, nullable `heart_rate`, `respiratory_rate`, `spo2`, `etco2`, `temp_c`, `systolic_bp`, `diastolic_bp`, `mean_bp`, `vaporizer_pct`, `oxygen_l_min`, and text `plane` and `notes`. The POST accepts those fields except for generated `id` and `recorded_by`. Input timestamps are ISO 8601 with a timezone offset (including `Z`).
+- Options on both GETs are active location `catalog_items` (`{id, description, code}`) and active location staff `providers` (`{id, name}`). Submitted catalog and provider IDs must belong to the location.
+
+Invalid input, including a tooth outside the chart or an unknown species without a saved chart, returns 400. A missing visit or entry returns 404; check in before charting. Writes to checked-out, cancelled, or no-show appointments return 409, as do switching to a species whose chart omits existing tooth entries and saving anesthesia with a stale `expected_updated_at`.
 
 ## Inpatient admissions, treatments, and wall view
 
@@ -75,6 +156,59 @@ The TV view fetches both `GET /board` and `GET /inpatient/wall` after `board` ev
 An admission conflict, editing a discharged admission, or marking an already charged slot skipped can return 409. Admission also returns 409 if the appointment belongs to a former owner or the selected estimate revision predates the transfer. Attempting to cancel a visit through `POST /appointments/:appointmentId/status` or post its final invoice through `POST /appointments/:appointmentId/checkout` while it has an active admission also returns 409. Discharge first.
 
 The boarding status route (`POST /boarding/reservations/:reservationId/status`, `boarding.manage`) rejects check-in if the patient or kennel has an active admission. `DELETE /boarding/blocks/:blockId` (`boarding.manage`) cannot remove a block linked to an admission; discharge releases it.
+
+## Clinical documents
+
+Document templates are scoped to the clinic location, not an appointment. The staff document routes under an appointment require an existing visit.
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /clinical-document-templates` | `clinical.read` or `clinical.templates.manage` | Lists configured or built-in templates for `anesthesia`, `surgery`, `euthanasia`, and `discharge`. |
+| `PUT /clinical-document-templates/:kind` | `clinical.templates.manage` | Saves `title` and `body` for that location and kind; existing documents are unchanged. |
+| `GET /appointments/:appointmentId/clinical-documents` | `clinical.read` | Lists `consent`, `discharge` (with delivery status), and the current client `email`. |
+| `POST /appointments/:appointmentId/clinical-documents/consent` | `clinical.write` | Creates an unsigned form from `kind` (a consent kind), `title`, and `body`. |
+| `POST /appointments/:appointmentId/clinical-documents/consent/:formId/sign` | `clinical.write` | Accepts `signer_name`, `signer_capacity` (`Owner` or `Authorized representative`), and `accepted: true`. Records the authenticated staff witness and archives the PDF. Returns 409 if already signed. |
+| `GET /appointments/:appointmentId/clinical-documents/consent/:formId/archive.pdf` | `clinical.read` | Downloads the stored PDF; returns 409 until signed. |
+| `POST /appointments/:appointmentId/clinical-documents/discharge` | `clinical.write` | Saves an immutable copy of `title` and `body`. |
+| `POST /appointments/:appointmentId/clinical-documents/discharge/:instructionId/email` | `clinical.write` | Sends the saved copy over SMTP to `recipient`, which must match the current client email. Returns 409 if the address changed or an attempt already exists, and 503 if email is not configured or provider acceptance cannot be confirmed. |
+| `GET /client-discharge/:token` | Public (valid link required) | Shows just that saved copy as HTML. Invalid or expired links return 404; issued links expire after 30 days. |
+
+## Staff tasks
+
+All task endpoints require `clinical.tasks`, independently of `clinical.read`. The UI routes are `#tasks` for the queue and `#tasks/:appointmentId` for the task-only visit screen.
+
+| Method and path | Behavior |
+| --- | --- |
+| `GET /clinical-tasks` | Lists location tasks. `status=open\|overdue\|completed` defaults to `open`; `mine=true\|false` defaults to `false`. Overdue means not completed and due before today in clinic time. |
+| `GET /clinical-tasks/visit/:appointmentId` | Returns the patient name, visit tasks, and eligible staff for an existing visit. |
+| `POST /clinical-tasks/visit/:appointmentId` | Creates a task with `title`, optional `notes`, `assignee_id` (active staff with task access), and `due_on` (`YYYY-MM-DD`). |
+| `PATCH /clinical-tasks/:taskId` | Accepts `completed: true`. Repeating completion does not change the original time or actor. |
+
+`GET /reports/daily` includes the **Work queue** section with the **Overdue tasks** count only for the current clinic-local date and callers with `clinical.tasks`. Daily report access still requires `appointments.read` or `reports.financial`.
+
+## Prescriptions
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /patients/:patientId/prescriptions` | `clinical.read` | Lists issued prescriptions, including structured directions and prescriber attribution. |
+| `POST /patients/:patientId/prescriptions/calculate` | `clinical.read` | Accepts `drug`, `ingredients`, `route`, `frequency`, `weight_kg`, and `rate_mg_kg`. Returns `species`, `blocks`, `warnings`, `range` (or null), and `dose_mg` (a decimal string or null when blocked). Does not issue a prescription. |
+| `POST /patients/:patientId/prescriptions` | `clinical.sign` | Issues an immutable prescription and returns its ID. Send the drug, ingredients, route, frequency, strength, dose and quantity with their unit fields, `duration_days`, and `refills`. Include `weight_kg` for weight-based checks, `schedule` if applicable, and `review_warnings: true` after reviewing any warnings. Safety blocks return 409; unacknowledged warnings or Schedule II refills return 400. |
+| `GET /patients/:patientId/prescriptions/:prescriptionId/label.pdf` | `clinical.read` | Returns an inline, printable `application/pdf` label. |
+
+Send fractional medication values, weights and dose rates as decimal strings. Duration and refills are integers.
+
+## Controlled-drug log
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /controlled-drugs` | `controlled.read` | Lists bottles with current recorded balances, pending-entry indicators, and discrepancies from the latest witnessed counts. |
+| `POST /controlled-drugs` | `controlled.read`, `controlled.record`, and `clinical.sign` | Registers a bottle receipt with a unique bottle code, opening quantity, inventory unit, supplier, and registrant details. |
+| `GET /controlled-drugs/:bottleId/entries` | `controlled.read` | Gets a bottle's pending and witnessed entries. |
+| `GET /controlled-drugs/:bottleId/prescriptions` | `controlled.read`, `controlled.record`, and `clinical.read` | Lists issued prescriptions matching the bottle's drug and strength. |
+| `POST /controlled-drugs/:bottleId/entries` | `controlled.read` and `controlled.record`; also `clinical.read` for dispensing | Stages a `dispense`, `waste`, or `count` using `kind`, `amount` (a decimal string in the bottle's unit), and `reference`. A dispense also needs `prescription_id` and `client_address`. A second pending entry returns 409. |
+| `POST /controlled-drugs/:bottleId/entries/:entryId/witness` | `controlled.read` and `controlled.record` | Attests a pending entry. The witness must be a different staff member from the recorder. |
+| `POST /controlled-drugs/:bottleId/entries/:entryId/cancel` | `controlled.read` and `controlled.record`; also `clinical.sign` if not the recorder | Cancels a pending entry without changing the balance. |
+| `GET /controlled-drugs/:bottleId/report.csv` | `controlled.read` and `reports.export` | Downloads an inspection CSV for the selected bottle, including the receipt and pending, witnessed and cancelled entries. |
 
 ## Lab orders and results
 
@@ -104,11 +238,13 @@ Categories are `photo`, `pdf`, `lab_report`, `radiograph`, `consent` and `other`
 
 ## Chart and record export
 
-| Method and path | Permission | Lab or attachment data |
+| Method and path | Permission | Behavior |
 | --- | --- | --- |
 | `GET /patients/:patientId/chart` | `clinical.read` | Includes up to three `recent_labs`, prioritizing returned results. |
-| `GET /patients/:patientId/chart/timeline` | `clinical.read` | Includes attachment entries; filter with `?kind=attachment`. Use the content route for file bytes. |
-| `GET /patients/:patientId/record-export/:format` | `clinical.read` and `clinical.export` | PDF or JSON includes structured lab orders and analytes. Optional inclusive `from` and `to` dates filter results by clinic-local observation date; orders with no results use the order date. |
+| `GET /patients/:patientId/chart/timeline` | `clinical.read` | Filter with `?kind=prescription` for prescription entries, including issued prescriptions, or `?kind=attachment` for attachments. Use the attachment content route for file bytes. |
+| `GET /patients/:patientId/record-export/:format` | `clinical.read` and `clinical.export` | PDF or JSON includes issued prescriptions and structured lab orders and analytes. Optional inclusive `from` and `to` dates (YYYY-MM-DD) use clinic-local issue dates for prescriptions and observation dates for lab results; lab orders with no results use the order date. |
+
+An omitted date bound is open-ended. Visit dates use clinic time. The API returns an attachment; JSON includes `version`, `generated_at`, `range`, `patient`, and `records`. See [Clinical workflows](Clinical-Workflows#export-a-patient-record) for exclusions.
 
 ## Inventory, catalog, and stock usage
 
@@ -121,8 +257,10 @@ Categories are `photo`, `pdf`, `lab_report`, `radiograph`, `consent` and `other`
 | `GET /catalog` | `catalog.read` | Returns catalog items, fees, inventory fields, and bundle components. |
 | `POST /catalog`, `PUT /catalog/:itemId` | `catalog.manage` | Accepts `barcode`, `track_stock`, `purchase_unit`, `units_per_purchase`, `purchase_cost_minor`, `markup_bps`, and `components` (entries of `item_id` and `quantity`). Only products can track stock; components belong to bundles. |
 | `GET /appointments/:appointmentId/estimates`, `POST /appointments/:appointmentId/estimates` | `estimate.read` for GET; `estimate.write` for POST | Reads or saves versioned estimates, with component price snapshots for bundles. Estimates alone do not deduct stock. |
-| `POST /appointments/:appointmentId/charges`, `POST /appointments/:appointmentId/charges/convert` | `charges.write` | Records completed work directly or from an approved estimate, deducting tracked stock where applicable. |
-| `GET /appointments/:appointmentId/charges` | Any of `billing.read`, `billing.write`, `charges.write` | Lists completed charges with their frozen prices and bundle component snapshots. |
+| `GET /appointments/:appointmentId/charges` | Any of `billing.read`, `billing.write`, `charges.write` | Returns `{charges, providers, approved, tax_exempt}` (200). The included charges have `id`, `item_id`, `quantity`, `price` (including frozen bundle components), `estimate_version`, `provider_id`, and `provider_name`. Providers are active location staff (`{id, name}`); `approved` is null without `estimate.read` or a current approved estimate. |
+| `POST /appointments/:appointmentId/charges` | `charges.write`; also `billing.override` for a price override | Send `{item_id, quantity, level, source_action?, provider_id?, override?}`. The override is `{unit_price_minor, reason}` and cannot apply to a bundle with components. Returns the charge without `provider_name` (201). |
+| `PATCH /appointments/:appointmentId/charges/:chargeId` | `charges.write` | Send `{provider_id}` (location staff UUID, or null to reset to the appointment provider). Returns the charge without `provider_name` (200). |
+| `POST /appointments/:appointmentId/charges/convert` | `charges.write` | Send `{version, lines: [{item_id, quantity}]}`. Records included estimate work using the appointment provider and deducts tracked stock where applicable. Returns included charges (201). |
 | `POST /appointments/:appointmentId/charges/:chargeId/exclude` | `charges.write` | Requires a `reason`; reverses charge-linked usage, but not vaccination usage. |
 | `GET /patients/:patientId/vaccines`, `POST /patients/:patientId/vaccines` | `clinical.read` for GET; `clinical.write` for POST | Reads vaccination history with `stock_lot_id`. For a tracked `catalog_item_id`, POST requires `stock_lot_id` and deducts one dispense unit from that lot. |
 | `GET /recall-rules/catalog-items` | Either `clinical.read` or `reminders.manage` | Returns lightweight catalog data, including `track_stock`, for the vaccination item selector. |
@@ -135,3 +273,23 @@ Send `kind`, `location_id`, a nonempty `reason`, and an integer `quantity` for e
 - `transfer`: add `lot_id` and `destination_id`. Quantity is positive dispense units; both locations must belong to the clinic and use the same currency.
 
 Stock conflicts, including insufficient stock and an inconsistent expiry on a previously received lot, return 409. Checkout limits custom lines to 50; draft charges do not count toward that limit. Checkout then expands bundle snapshots into invoice lines without another stock deduction. See [Inventory](Inventory) for the lot selection rules and report formulas.
+
+Charge quantity is an integer from 1 to 999; `level` is `standard`, `after_hours`, `staff`, or `shelter`. New charges without an explicit provider default to the appointment provider. Replaying an included `source_action` with the same item and quantity returns the existing charge; a different item or quantity returns 409. Charge writes to closed appointments, adding a charge before check-in, and changing the provider of a no-longer-included charge also return 409. An invalid provider or unavailable price returns 400; an unknown appointment returns 404.
+
+## Missed charges and checkout
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /appointments/:appointmentId/missed-charges` | Any of `billing.read`, `billing.write`, `charges.write` | Returns an array of misses (200), empty after checkout. |
+| `GET /appointments/:appointmentId/checkout` | Either `billing.read` or `billing.write` | Returns `{receipt, note_signed, missed_charges}` (200). Receipt is null before posting; `missed_charges` is empty after posting. Before posting, a billing writer without `estimate.read` also receives `estimate_version`. With `?include=account`, adds `tax_exempt` and `available_credit_minor`. |
+| `POST /appointments/:appointmentId/checkout` | `billing.write`; also `billing.override` for custom lines | Send `version`, optional `method` (`cash`, `check`, or `external_card`) **or** `payments`, and optional `expected_total_minor`, `charge_ids`, `estimate_version`, `acknowledge_unsigned`, `acknowledge_variance`, `acknowledge_missed_charges`, and `lines`. Custom lines contain `description`, `quantity`, `unit_price_minor`, `override_reason`, and optional nullable `provider_id`. Returns the posted receipt (201). |
+
+A miss is `{source_action, kind, description, catalog_item_id, provider_id}`, with nullable catalog and provider IDs and a `kind` of `dental`, `anesthesia`, or `vaccination`. To capture it, POST to the visit's `/charges` with the source and provider, a priced `item_id`, `quantity: 1`, and `level: "standard"`.
+
+Checkout rechecks the misses under the appointment lock. If rows remain and `acknowledge_missed_charges` is missing or false, POST returns 409. If posting succeeds with unresolved rows, it audits `invoice.missed_charges_acknowledged` with their `source_actions`. Existing state/version, unsigned note, inpatient discharge, and estimate guards still apply. In both checkout responses, `receipt.lines` include nullable `provider_id` and `provider_name`. Posting carries over the draft charge's provider to each bundle component and defaults any otherwise unattributed line to the appointment provider.
+
+When using `payments`, each entry contains `method`, `amount_minor`, and optional `payer_name` and `processor_ref`. Invalid checkout input, including a custom line provider outside the location, returns 400; checkout on an appointment without a visit returns 404.
+
+## Revenue by provider
+
+`GET /reports/financial` (200 JSON, `reports.financial`) and `GET /reports/financial/export` (200 CSV, additionally `reports.export`) accept optional `from` and `to` in YYYY-MM-DD, with a 400 for invalid ranges. The JSON report contains `kind`, `from`, `to`, `today`, `currency`, `time_zone`, and `sections`. In the **Revenue by provider** section, each row is `{label, revenue}` (revenue is a string of minor units). The aggregation uses invoice-line providers, then appointment providers as fallback, with **Unassigned** when neither exists. Invoice credits are allocated in proportion to pre-tax line amounts.

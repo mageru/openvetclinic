@@ -12,4 +12,4 @@ An active [inpatient admission](Inpatient) blocks cancellation. Discharge the pa
 
 When a pet changes owners, booked and confirmed appointments move to the new owner; visits already checked in or completed keep their original owner. Marking a patient deceased cancels future booked or confirmed visits and suppresses pending messages. You cannot book or reschedule a visit for a deceased patient. See [Clients & pets](Clients-and-Pets).
 
-See [Status board](Status-Board) to follow patients from check-in to checkout.
+After check-in, **Visit notes** opens the clinical workspace. If you have task access but not clinical record access, the appointment instead offers **Staff tasks** to assign and complete visit follow-ups without opening the chart. See [Clinical workflows](Clinical-Workflows) for the task queue and [Status board](Status-Board) for check-in through checkout.

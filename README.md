@@ -2,24 +2,43 @@
 
 OpenVetClinic is an open-source, browser-based practice management workspace for a single veterinary clinic. It brings front-desk scheduling, live patient flow, clinical SOAP charting, inpatient care, boarding and kennel occupancy, staff shift planning, appointment reminders, and catalog-backed billing into one self-hosted web application.
 
-![Clinic overview showing daily metrics, navigation sidebar, and today's appointments](docs/screenshots/overview.png)
+![Clinic overview showing today's appointments, daily metrics, and an Overdue tasks card linking to Staff tasks](docs/screenshots/overview.png)
+
+For the reporting dashboard and Reports screens, see the [reporting screenshots](#daily-reports).
 
 ## Features
 
 - **Clinic Overview & Live Status Board** — At-a-glance daily metrics and a real-time patient board (`Expected` → `Checked in` → `In care` → `Ready to pay` → `Checked out`) backed by PostgreSQL `LISTEN/NOTIFY` and Server-Sent Events (SSE), with drag-and-drop and keyboard lane moves, clinical alerts, and conflict handling.
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
-- **Clients & Pets Registry** — Search client and household contacts, patient names and microchips, or filter by client tags. Manage multiple contact details, household authorizations, audited duplicate merges, and ownership transfers that preserve past visits and billing. Bereavement cancels upcoming appointments, suppresses reminders and recalls, and supports optional sympathy cards.
+- **Workspace Search & Command Palette** — Select **Search** or press **Ctrl+K** (**Cmd+K** on Mac) to find permitted clients, pets, invoices, screens, and quick actions. Use the arrow keys and Enter to open a result, or Escape to close and restore focus.
+- **Personal Dark Mode** — Switch to a darker workspace for overnight shifts without changing the clinic's branding. The theme is saved to your staff account.
+- **Clients & Pets Registry** — Search client and household contacts, patient names and microchips, or filter by client tags. Staff with billing read access can also find the billed client by exact invoice number. Manage multiple contact details, household authorizations, audited duplicate merges, and ownership transfers that preserve past visits and billing. Bereavement cancels upcoming appointments, suppresses reminders and recalls, and supports optional sympathy cards. Its **Account & Ledger** tracks balances, deposits, available credit, and tax status.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
+- **Clinical Documents & Follow-up** — Witnessed in-clinic consent with immutable signed PDFs, emailed discharge instructions with optional expiring client links, assignable staff tasks with an overdue count on **Overview**, and date-filtered PDF or JSON record export for manual sharing.
+- **Prescriptions & Dose Calculator** — Issue prescriptions from the patient chart and print PDF labels. Check weight-based doses against active chart allergies, selected species contraindications, and available reference ranges.
+- **Controlled Drug Log** — Register individual bottles and track exact running balances, independently witnessed dispensing, waste, and physical counts, plus discrepancy alerts and a per-bottle inspection CSV.
+- **Dental, Anesthesia & Charge Capture** — Chart adult canine and feline teeth with Modified Triadan numbering, record anesthesia drugs and timed vitals, attribute production to providers per charge line, and review missed charges before checkout.
 - **Labs & Clinical Attachments** — Record in-house and reference lab orders, flag abnormal and critical analytes, and view numeric trends in the patient chart. Use the **Lab results** queue to review results and log client follow-up after sign-off. Upload, preview, or download images and PDFs up to 4 MB from the chart or visit, with camera capture on supported devices.
-- **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, taxes, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout produces receipts and supports end-of-day reconciliation.
+- **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, tax categories, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout supports split payments, account credit, auditable receipt corrections, and end-of-day reconciliation.
 - **Inventory & Stock Reporting** — Track products by location, lot, and expiry; receive purchase units into dispense units and record reasoned counts, adjustments, and transfers. Catalog entries support barcodes and cost-plus pricing. Review stock value, turnover, expiry, and shrinkage in the [inventory guide](docs/wiki/Inventory.md).
 - **Inpatient Care & Wall TV View** — Admit a checked-in patient to a ward and available cage, optionally link an estimate revision or deposit, and chart care on a clinic-local 24-hour flowsheet with overdue highlights. Completing a catalog-linked treatment records one draft visit charge per slot. Discharge releases the cage and is required before canceling the visit or posting the final invoice. The read-only `#wall` TV board combines visit lanes and the inpatient census, with SSE and a 15-second polling fallback.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
-- **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across six roles (`Admin`, `Practice Manager`, `Veterinarian (DVM)`, `Veterinary Technician`, `Receptionist / CSR`, and `Kennel / Boarding Staff`), staff account management, and customizable clinic name, tagline, logo, and theme color.
+- **Vaccines & Preventive Care Recalls** — Patient vaccination history and veterinarian-signed vaccine or rabies PDF certificates; catalog-linked follow-up rules, staged email/SMS notices with consent checks, delivery history, and deduplicated postcard CSV exports.
+- **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across seven roles, including read-only Accounting and separate permissions for payment recording, billing overrides, refunds, and reconciliation; staff account management and customizable clinic branding.
 
 ## Screenshots
+
+### Workspace Search
+Find a pet or invoice from any signed-in workspace screen. See the [workspace search guide](docs/wiki/Getting-Started.md#search-the-workspace) for keyboard controls.
+
+![Command palette showing a pet match and a highlighted invoice result](docs/wiki/images/command-palette.png)
+
+### Dark Mode
+Select **Dark mode** in the sidebar or use the palette to [change your appearance preference](docs/wiki/Account.md#appearance).
+
+![Dark mode clinic overview with custom branding and the sidebar theme toggle](docs/wiki/images/dark-mode.png)
 
 ### Live Status Board
 Track arrivals, active exams, and checkouts across the clinic in real time with drag-and-drop or keyboard moves.
@@ -37,14 +56,25 @@ Filter visits by doctors or technicians, switch between list and provider-column
 ![Daily appointment schedule view](docs/screenshots/schedule.png)
 
 ### Visit Notes (SOAP)
-Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a template or quick text, then review the exam defaults before signing. See the [visit-notes guide](docs/wiki/Visit-Notes.md) for draft recovery and signed addenda.
+Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a template or quick text, then review the exam defaults before signing. See the [visit-notes guide](docs/wiki/Visit-Notes.md) for draft recovery, signed addenda, and the dog, cat, and rabbit rectal temperature advisories.
 
-![Autosaved SOAP draft with a visit-type template, body-system exam, and quick text](docs/screenshots/visit-notes.png)
+![SOAP draft with a body-system exam, quick text, and visit navigation to consent, discharge, and staff tasks](docs/screenshots/visit-notes.png)
+
+### Dental Chart & Anesthesia
+Chart findings and procedures tooth by tooth, then record anesthesia and log timed observations. See the [Dental and Anesthesia guide](docs/wiki/Dental-and-Anesthesia.md).
+
+![Adult Modified Triadan dental chart with a selected tooth and recorded entries](docs/wiki/images/dental-chart.png)
+
+![Anesthesia timed monitoring log with timestamped vitals and observations](docs/wiki/images/anesthesia-log.png)
 
 ### Inpatient Flowsheet
 Select a date to review overdue, scheduled, and completed treatment slots. The **Charged** badge identifies a completed slot that added a draft visit charge. See the [inpatient guide](docs/wiki/Inpatient.md).
 
 ![Hourly inpatient flowsheet with overdue highlights and a completed fluid therapy slot marked Charged](docs/screenshots/inpatient-flowsheet.png)
+
+### Prescriptions & Controlled Drugs
+
+See [PR #24's screenshots](https://github.com/mageru/openvetclinic/pull/24) for prescription entry, an allergy block, and a witnessed dispense. For step-by-step instructions, see the [prescribing and controlled-drug guide](docs/wiki/Prescriptions-and-Controlled-Drugs.md).
 
 ### Lab Results & Attachments
 Review returned results with the assigned doctor's queue, compare individual analyte values over time, and add clinical files to the chart or visit.
@@ -57,6 +87,12 @@ The [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) also shows t
 Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
 
 ![Checkout showing a completed bundle charge and its component quantities](docs/screenshots/checkout.png)
+
+![Checkout receipt showing an itemized invoice and split payments](docs/wiki/images/checkout-ledger.jpg)
+
+Use **Missed-charge check** to capture unmatched charted procedures or acknowledge any that will remain unbilled.
+
+![Checkout missed-charge check with a catalog item selector, Add charge button, and acknowledgement](docs/wiki/images/missed-charges-checkout.png)
 
 ### Inventory
 Review lot balances, spot upcoming expiry, and see the reason for each manual movement.
@@ -76,9 +112,17 @@ Plan weekly shifts, breaks, and time off for doctors, technicians, and kennel st
 ![Weekly staff roster with shift blocks and coverage warnings](docs/screenshots/staff-roster.png)
 
 ### Clients & Pets
-Open **Client details** to see additional phones, emails, addresses, contact preference, notes, referrals, and household members. Use **Filter by tag…** for client flags and the pet's **More…** menu to merge a duplicate patient, transfer ownership, or review ownership and bereavement history. See the [Clients & pets guide](docs/wiki/Clients-and-Pets.md).
+Open **Client details** to see additional phones, emails, addresses, contact preference, notes, referrals, and household members. Use **Filter by tag…** for client flags and the pet's **More…** menu to merge a duplicate patient, transfer ownership, or review ownership and bereavement history. See the [Clients & pets guide](docs/wiki/Clients-and-Pets.md). Open **Account & Ledger** to review deposits, available credit, and invoices.
 
 ![Clients and pets registry with tag filtering, client details, and duplicate merge actions](docs/screenshots/clients-and-pets.png)
+
+![Client account ledger with a deposit, available credit, and an outstanding invoice balance](docs/wiki/images/client-account-ledger.jpg)
+
+### Vaccines & recalls
+
+Record and sign vaccinations in the patient chart, download certificates, and track open preventive care recalls.
+
+![Patient chart with a signed rabies vaccination, a PDF download action, and an open booster recall](docs/wiki/images/vaccines-and-recalls.png)
 
 ## Try the demo
 
@@ -96,11 +140,12 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 2. Use **Book** on the pet or **Book appointment** on the schedule. Choose an unoccupied clinic-local time.
 3. On the **Status board**, check the patient in and open **Visit notes**. Insert the visit-type template, review the exam checklist, and let the draft autosave or sign it. On the signed note, use **Add addendum** to record a correction.
 4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
-5. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and record a payment already received. The receipt shows the frozen amounts and adjustments.
-6. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
-7. In **Inpatient**, open a seeded patient's flowsheet to review hourly care, or admit a checked-in patient before checkout. Open **Wall TV view** from **Status board** or **Inpatient** to see the read-only display.
+5. In **Clients & pets**, open the client's **Account & Ledger** and record a fictional deposit.
+6. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and select **Apply credit** to use the deposit. Use **Add payment** to record any other fictional payment already received, or leave a balance due. Open **Receipt** later to review the ledger or record another payment.
+7. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
+8. In **Inpatient**, open a seeded patient's flowsheet to review hourly care, or admit a checked-in patient before checkout. Open **Wall TV view** from **Status board** or **Inpatient** to see the read-only display.
 
-The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and fees or to open **End-of-day reconciliation**. To try stock tracking, enable **Track inventory** on a product, then receive a lot in **Inventory**.
+The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and effective-dated fees, or open **End-of-day reconciliation** from the catalog to compare payments, client deposits, and refunds by method with external receipts and the cash drawer. To try stock tracking, enable **Track inventory** on a product, then receive a lot in **Inventory**.
 
 The REST API is under `/api/v1`; the route reference is at [http://localhost:3000/api/docs](http://localhost:3000/api/docs).
 
@@ -116,7 +161,7 @@ Run the worker separately from the app. For a local demo with real delivery to M
 REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=reminders@example.test npm run reminders:work
 ```
 
-Use a fictional client, opt in to appointment messaging, and book a future appointment within 24 hours. Open [Mailpit](http://localhost:8025) for the email and check the worker terminal for the simulated SMS. In **Reminders**, an admin can enable booking confirmations per appointment type, configure each message and preview it. Confirmations are off by default; consent and preferred-channel routing apply to new bookings and reschedules.
+Use a fictional client, opt in to appointment messaging, and book a future appointment within 24 hours. Open [Mailpit](http://localhost:8025) for the email and check the worker terminal for the simulated SMS. In **Reminders & Recalls → Appointment reminders**, an admin can enable booking confirmations per appointment type, configure each message and preview it. Confirmations are off by default; consent and preferred-channel routing apply to new bookings and reschedules.
 
 For appointment action and email unsubscribe links, set `APPOINTMENT_MESSAGE_ORIGIN` (the exact public HTTPS origin, or `http://127.0.0.1:3000` for a local demo) and the same random `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes in both the API and worker environments before startup. For example, in a local shell export the origin and `APPOINTMENT_MESSAGE_KEY="$(openssl rand -hex 32)"`, run `npm run demo`, then start the worker from a shell with the same two settings. Keep the key private and keep message URLs out of request logs. Opening a link does not change anything until the client submits the form. Booking links expire at the appointment start and stop working after cancellation or rescheduling.
 
@@ -126,11 +171,13 @@ Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`. For li
 
 Marking a patient **Deceased** cancels future booked or confirmed appointments and suppresses their pending appointment messages and open recalls. Sympathy cards are optional and sent by staff, not automatically. Set the same SMTP variables on the **API** to email a card to the current owner's opted-in primary address, or log a card sent outside the app without SMTP.
 
+Without provider configuration, each channel logs only a simulation and message ID; simulations are not replayed after switching providers. “Sent” means the provider accepted the message, not that it was delivered. A signed Twilio receipt can mark SMS “Delivered” or “Failed” in appointment history; generic SMTP does not report delivery to the app. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent.
+
 ### Clinical documents and staff tasks
 
-Open a checked-in visit to prepare consent, collect a witnessed in-clinic signature, download its archived PDF, email home care instructions, or assign a staff follow-up. Review example consent language with your clinic before use. Staff can find open and overdue tasks in **Staff tasks**. Authorized staff can use **Export record** in the patient chart to download a date-filtered PDF or JSON for manual sharing.
+Open **Visit notes** after check-in and use **Consent forms**, **Discharge instructions**, or **Staff tasks**. Admins can edit generic document language in **Clinical templates** without opening a visit. Review example consent language with your clinic before use. The **Overdue tasks** card opens the staff queue; reception staff can also open a visit's tasks from **Schedule** without opening the clinical record. See [Clinical workflows](docs/wiki/Clinical-Workflows.md) for the steps and [Roles and permissions](docs/wiki/Roles-and-Permissions.md) for access to **Export record** in the patient chart.
 
-Exports include structured lab orders and analyte results. Date filters use each result's observation date in the clinic's time zone.
+Exports include issued prescriptions, structured lab orders, and analyte results. Date filters use each result's observation date in the clinic's time zone.
 
 Discharge email is sent from the API using the same SMTP configuration as reminders. For the local Mailpit demo:
 
@@ -138,9 +185,7 @@ Discharge email is sent from the API using the same SMTP configuration as remind
 REMINDER_SMTP_URL=smtp://127.0.0.1:1025 REMINDER_EMAIL_FROM=care@example.test APPOINTMENT_MESSAGE_ORIGIN=http://127.0.0.1:3000 npm start
 ```
 
-If the public origin is configured, each discharge email includes a private, 30-day link to that set of instructions. Without SMTP configured, the instructions can be saved but not emailed. If delivery cannot be confirmed, check with the client before creating a fresh copy to send.
-
-Without provider configuration, each channel logs only a simulation and message ID; simulations are not replayed after switching providers. “Sent” means the provider accepted the message, not that it was delivered. A signed Twilio receipt can mark SMS “Delivered” or “Failed” in appointment history; generic SMTP does not report delivery to the app. Explicit temporary rejections are retried; ambiguous outcomes are marked failed for staff follow-up rather than resent.
+Without SMTP, staff can save instructions but cannot email them. Without `APPOINTMENT_MESSAGE_ORIGIN`, the email still contains the instructions but omits the link. The optional link is valid for 30 days, needs no sign-in, and grants access to that set of instructions only; keep it out of logs and share it only with the intended recipient. Discharge links do not require `APPOINTMENT_MESSAGE_KEY`. Each saved copy allows one delivery attempt; if delivery cannot be confirmed, check with the client before saving a fresh copy to send.
 
 ### Lab orders, review, and attachments
 
@@ -148,11 +193,27 @@ In **Patient chart → Labs**, place an in-house or reference lab order (IDEXX, 
 
 The **Attachments** tab in a visit or patient chart accepts JPEG, PNG, WebP, and PDF. Uploads are checked against the declared MIME type and capped at 4 MB decoded; the server accepts JSON bodies up to 6 MB to accommodate base64. See the [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) for the workflow and the [API reference](docs/wiki/API.md#lab-orders-and-results) for permissions and routes.
 
+### Vaccines and preventive care recalls
+
+In **Clients & pets**, open a patient's **Chart → Vaccines & Recalls**. The demo includes an unsigned rabies vaccination and a booster recall for Maple. Sign the vaccination as Alex Rivera (Admin), then use **Download PDF**. To schedule follow-up when recording a new dose, choose a catalog item with an active recall rule or enter an explicit due date.
+
+Under **Reminders & Recalls**, use **Recall rules** to set intervals, notice timing, templates, and channels for catalog items. Recording a vaccination or finalizing checkout with a qualifying catalog charge can create a recall. In **Due recalls & delivery**, review delivery outcomes, process notices on demand, or export pending postcard rows. The standalone reminder worker also processes due email and SMS recalls, using the client's channel opt-ins and SMS block status. Run the API with the same provider settings as the worker if you want on-demand processing to use those providers.
+
+See the [Vaccines and recalls guide](docs/wiki/Vaccines-and-Recalls.md) for setup, delivery stages, and export limits.
+
 ## Daily reports
 
-Open **Reports** to switch between the daily dashboard, financial, operational, and clinical reports and export the current view to CSV. Date ranges use clinic time. The dashboard's on-site count, financial AR aging, and clinical unsigned-record list reflect current state.
+**Overview** shows today's clinic-local metrics: appointments, no-shows, patients on site (including boarding), ready for checkout, checked out, net revenue, and overdue staff tasks. Metrics are shown only to staff with the corresponding permissions.
 
-Use **Schedule daily email** on a report to send a CSV to your staff account at a clinic-local time. The dashboard email covers the day it is sent; other emails cover the previous clinic day. Patient-level clinical details are available only in the signed-in workspace and its on-demand export. Run the same `npm run reminders:work` process with SMTP configured as above to send scheduled reports. The worker checks report access before sending; without SMTP, report schedules are not processed.
+Open **Reports** for **Daily overview**, **Financial** (sales, payments, and receivables), **Operations** (appointments, provider utilization, and client activity), or **Clinical & compliance** (reminder responses and unsigned records). Non-daily tabs accept inclusive clinic-local date ranges. The on-site count, overdue task count, receivables aging, and unsigned-record list reflect current state rather than a historical snapshot. Vaccine compliance and controlled-drug totals show **Not yet tracked**.
+
+With report access and export permission, select **Export CSV** to download the selected report, or **Schedule daily email** to send a CSV to your own staff address at a clinic-local time. The dashboard email covers the day it is sent; other emails cover the previous clinic day. Patient-level clinical details are available only in the signed-in workspace and its on-demand export. The same `npm run reminders:work` process must be running with SMTP configured as above. It checks the recipient's current report access before sending; without SMTP, report schedules are not processed.
+
+The financial report's **Revenue by provider** groups net revenue by invoice-line provider and allocates invoice credits in proportion to pre-tax line amounts.
+
+For staff with task access, today's daily report includes **Overdue tasks**: incomplete tasks due before the current clinic-local date. Historical daily reports omit this current-state count.
+
+See the [Reports guide](docs/wiki/Reports.md) and the [original reporting screenshots in PR #17](https://github.com/mageru/openvetclinic/pull/17).
 
 **Reports → Stock report** is a separate location- and date-filtered view for valuation at current catalog cost, unit turnover, expired and expiring stock, and shrinkage.
 
@@ -164,15 +225,17 @@ npm run build
 npm test
 ```
 
-The integration tests use temporary PostgreSQL databases and start isolated APIs on separate ports. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` overrides the base port (default 3001); the labs and attachments suite uses the base plus 14. Run `npm run db:migrate` separately to apply migrations without seeding.
+The integration tests, including the payment ledger suite, use temporary PostgreSQL databases and start isolated APIs on suite-specific ports between 3001 and 3016 by default. The default Compose database user can create databases; if overriding `DATABASE_URL`, use a disposable test server and a role with that permission. `TEST_PORT` sets the base port; the labs and attachments suite uses the base plus 14. Run `npm run db:migrate` separately to apply migrations without seeding.
 
 ## Scope and safety
 
 **Demo only.** The app is bound to loopback by default. Staff sign in with an email and password, and permissions are enforced by role. The seeded accounts use a shared demo password, so use fictional data and do not expose the app to an untrusted network. Authorized staff record client approval in-clinic, not through a client portal. Use an external processor's terminal or hosted payment interface for card payments and refunds. OpenVetClinic records only the result and an optional processor reference, never raw card data, and does not move money or attest to PCI compliance.
 
-Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
+Posting an invoice checks out the visit even if the client still owes a balance. A refund reverses a payment without reducing the invoice total and can leave a balance due. A credit note reduces the amount due first, then issues any excess as account credit. A void closes the invoice without deleting its ledger and requires any remaining net payment to be refunded first.
 
-Staff record completed work directly; prescriptions, order fulfillment, and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Staff record completed work directly; issuing a prescription does not record a dispense or transmit an order to a pharmacy. The dose calculator covers a limited set of drug/species references, not a full formulary. The controlled-drug CSV supports inspection preparation, but clinic-specific DEA and state compliance and filing procedures still need validation.
+
+Eligible inpatient treatments can add draft charges automatically. Invoiced catalog items can create preventive-care recalls when a rule applies. Generalized order fulfillment and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 

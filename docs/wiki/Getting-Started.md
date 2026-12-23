@@ -9,10 +9,22 @@ npm run demo
 
 Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the full walkthrough.
 
+## Search the workspace
+
+Select **Search** in the header or press **Ctrl+K** (**Cmd+K** on Mac). Do this from any signed-in workspace screen to find permitted screens, quick actions, clients, pets, and invoices. Type part of a name, phone number, microchip, or an invoice number, or try an action such as **Book appointment**. Available results depend on your [permissions](Roles-and-Permissions#workspace-search).
+
+Use **↑** and **↓** to move through results and **Enter** to open the highlighted item. Press **Escape** to close the palette and return focus to the previous control. If leaving a chart would discard an unsaved entry, the app asks before navigating; cancel to stay on the chart.
+
+![Command palette showing a pet match and a highlighted invoice result](images/command-palette.png)
+
+## Demo walkthrough
+
 1. In [Clients & pets](Clients-and-Pets), find or create a client and an active pet. In **Edit client**, add a fictional household member and tag, then try **Client details** and **Filter by tag…**.
 2. Use **Book** or go to [Schedule](Schedule) and select **Book appointment**. Book for the current clinic-local date so the appointment appears on the board.
 3. On the [Status board](Status-Board), choose **Check in**, then **Move to room** and **With doctor**. In [Visit notes](Visit-Notes), insert the visit-type template, review the default exam findings, and watch the draft autosave. Select **Sign note**, then **Sign and lock**; try **Add addendum** to record a correction without changing the original.
-4. Back on the board select **Ready for checkout**, then open [Checkout](Checkout). For the demo, record a fictional payment and review the receipt.
+4. Try the [clinical workflows](Clinical-Workflows) for the same visit: prepare and sign a fictional consent, download the archived PDF, save discharge instructions, and assign a **Staff tasks** follow-up. Sending discharge email requires SMTP; use fictional addresses with a local mail catcher.
+5. In **Clients & pets**, open the client's **Account & Ledger** and record a small fictional deposit. Back on the board, select **Ready for checkout**, then open [Checkout](Checkout). Add a charge, apply the deposit as credit, and record a second fictional payment or leave a balance due. Review the entries on the receipt. Open **Search** and enter its invoice number (for example, `#123`) to return to checkout for that visit. In **Patient chart**, try **Export record**.
+6. Find **Maple** in **Clients & pets** and open **Chart → Vaccines & Recalls**. Sign the sample rabies vaccination and download its PDF. See [Vaccines and recalls](Vaccines-and-Recalls) to try the follow-up queue and postcard export.
 
 For inpatient care, open [Inpatient](Inpatient) and choose **Open flowsheet** for a seeded admission. To try a new admission, check a patient in and admit them before checkout. Select **Wall TV view** to see the [read-only board](Status-Board#wall-tv-view).
 
@@ -22,6 +34,8 @@ To try [Inventory](Inventory), enable **Track inventory** on a demo product in *
 
 Use separate fictional records to try [duplicate merges, ownership transfers, and bereavement](Clients-and-Pets#merge-duplicate-records). Merges remove the source record, and marking a pet deceased cancels upcoming booked or confirmed appointments. To try a sympathy card without SMTP, choose **Log a card sent outside the app** under **More… → Ownership & bereavement**.
 
-The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and the clinic's daily activity at a glance. Different [roles](Roles-and-Permissions) see different actions.
+The seed clinic uses America/Chicago time and USD. **Overview** shows today's appointments and permission-filtered metrics. Open [Reports](Reports) to see the clinic's daily snapshot, review a date range on another tab, or try **Export CSV** as the demo Admin. With staff task access, the **Overdue tasks** card opens the clinic task queue. Different [roles](Roles-and-Permissions) see different reports and actions.
+
+To try the overnight theme, select **Dark mode** at the bottom of the sidebar, or choose **Switch to dark mode** in the palette. See [Account](Account#appearance) for how the preference is saved.
 
 Press Ctrl+C in the terminal to stop the app and run `docker compose stop` to stop PostgreSQL without deleting the demo data. See [Development](Development) for separate setup and test commands.

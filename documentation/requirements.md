@@ -30,7 +30,7 @@ OpenVetClinic is a practice information management system (PIMS) for a single sm
 
 1. **Cloud-first, browser-based, works on tablets.** Every newer entrant is cloud; on-prem pain (servers, backups, VPN) is the top reason clinics switch.
 2. **One-screen patient chart.** Shepherd and Digitail win clinicians by keeping history, notes, charges and orders on one screen.
-3. **Charges flow from clinical work.** Entering a treatment, vaccine or lab order must create the invoice line automatically; missed charges are a well-known revenue leak (industry estimates often cite 5-10% of revenue).
+3. **Charges flow from clinical work.** Reduce manual re-entry and missed charges. In the shipped dental, anesthesia, and vaccination workflow, checkout flags unmatched structured work so staff can capture it or acknowledge the omission. Automatic charging across all clinical workflows remains a broader goal.
 4. **Built-in client communication.** Online booking, two-way SMS, reminders and a client portal are now expected, not add-ons.
 5. **Inpatient whiteboard and treatment sheets** (ezyVet, Instinct) are a key differentiator for hospitals.
 6. **Open API and integrations** (labs, imaging, payments, pharmacy) matter more than building everything.
@@ -88,7 +88,7 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 |---|---|---|
 | CL-1 | Client record: names, multiple phones/emails, addresses, preferred contact method, communication consent (SMS/email/marketing), notes, alerts (e.g. "payment required at booking") | P0 |
 | CL-2 | Households: multiple people linked to one account with roles (primary, authorized to approve treatment, authorized to pick up) | P1 |
-| CL-3 | Fast search by client name, phone, pet name, microchip, invoice number | P0 |
+| CL-3 | Fast search by client name, phone, pet name, microchip, or exact invoice number. Invoice lookup in the registry requires billing read access and returns the billed client. | P0 |
 | CL-4 | Account balance, credit, deposits and payment history on the client view | P0 |
 | CL-5 | Merge duplicate clients and patients with audit trail | P1 |
 | CL-6 | Referral source and referring clinic/vet tracking | P1 |
@@ -158,13 +158,15 @@ The demo preserves the patient's ID and chart on transfer, records the former an
 | MR-6 | Upload, preview and download patient chart and visit attachments: photos, PDFs, lab reports, radiographs in supported formats, consent forms and other records. Accept JPEG, PNG, WebP and PDF up to 4 MB decoded; validate the declared MIME type against the file signature. Offer camera capture on supported tablets. Direct radiograph integration is separate (LB-3). | P0 |
 | MR-7 | Draft an itemized treatment estimate from catalog services, products and bundles. Display quantities, low/high lines and totals, applicable tax and discounts, optional items and expiry. Share in clinic or remotely; record approved, declined or expired status. Capture authorized approver, signature, time and exact approved version; edits create a revision and require fresh approval before treating it as approved. Convert approved lines to orders and actual charges (BL-4) | P0 |
 | MR-8 | Consent forms (anesthesia, euthanasia, surgery) with templates and e-signature | P1 |
-| MR-9 | Dental chart (tooth-by-tooth, species-specific) | P2 |
-| MR-10 | Anesthesia record (drugs, doses, monitoring intervals) | P2 |
+| MR-9 | Shipped: adult Modified Triadan dental chart for canine (42 teeth) and feline (30 teeth), with per-tooth findings, procedures, notes, and optional catalog item and provider attribution. | P2 |
+| MR-10 | Shipped: structured anesthesia record with ASA status (1–5); pre-medication, induction, and maintenance drug rows (drug, dose, route, time); airway notes and fluid rate; and recovery status, extubation time, and notes. Log timed vitals, vaporizer, oxygen flow, anesthetic plane, and notes as separate observations. | P2 |
 | MR-11 | Discharge instructions from templates, emailed/texted to client and visible in client portal | P1 |
 | MR-12 | Communication log: calls, texts, emails tied to patient and visit | P0 |
 | MR-13 | Internal notes and tasks (e.g. "call owner with lab results") assignable to staff with due dates | P0 |
 | MR-14 | AI-assisted note drafting from dictation or ambient recording, always reviewed and signed by clinician | P2 |
 | MR-15 | Record sharing: send full or partial history to another clinic or the owner (PDF and structured export) | P1 |
+
+The demo implements witnessed, typed in-clinic signatures and immutable consent PDFs (MR-8); it does not support remote consent. It saves templated instructions and emails them with an optional 30-day, single-document link; SMS and a client portal remain broader MR-11 goals. Visit tasks have an assignee, due date, completion, and a task-only view for staff without chart access (MR-13). Authorized staff can download all available shareable history or a date range as PDF or JSON for manual sharing (MR-15); direct transmission is not part of that export.
 
 ### 4.6 Patient tracking and inpatient care
 
@@ -200,6 +202,8 @@ The demo implements location stock, manual lot receiving, expiry flags, reasoned
 
 ### 4.8 Billing and payments
 
+**Current implementation (PR #13):** The client account shows balances, deposits, available credit, and payment history (CL-4). Checkout records payments, including split tenders and partial payments, and applies account credit. Authorized staff can record refunds, issue credit notes, void invoices, and reconcile daily totals by method (BL-5–BL-7, BL-13). Estimates and invoices snapshot the client's tax exemption (BL-3). Terminal and hosted card entries record transactions completed externally; they are not processor integrations or a claim of PCI DSS compliance (NF-5). The requirements below describe the intended scope.
+
 | ID | Requirement | Pri |
 |---|---|---|
 | BL-1 | Invoice built automatically from charges entered during the visit (services, treatments, Rx, inventory, bundles); manual line add/edit with permissions | P0 |
@@ -213,9 +217,9 @@ The demo implements location stock, manual lot receiving, expiry flags, reasoned
 | BL-9 | Text-to-pay / pay link and stored card on file (tokenized; PCI DSS handled by payment processor) | P1 |
 | BL-10 | Pet insurance: store policy, generate claim form with invoice and records, track claim status; direct-pay integrations where available (e.g. Trupanion Express) | P2 |
 | BL-11 | Third-party financing options (CareCredit, Scratchpay) at checkout | P2 |
-| BL-12 | Missed-charge detection: flag treatments/notes without matching charges at checkout | P1 |
+| BL-12 | Shipped for structured records: flag dental entries with a procedure or linked item, anesthesia records with drugs or timed monitoring, and recorded vaccinations when included draft charges do not cover them. Capture a priced catalog charge from the flag or explicitly acknowledge remaining misses before posting; record the acknowledgement in the audit log. Broader treatment sources and free-text note detection are not implemented. | P1 |
 | BL-13 | End-of-day reconciliation: payments by method, cash drawer count, deposits | P0 |
-| BL-14 | Provider production attribution per line (for DVM compensation reports) | P1 |
+| BL-14 | Shipped: capture a production provider per draft charge and custom invoice line, default to the visit provider, and carry attribution onto posted lines, including bundle components. Report net **Revenue by provider** from invoice lines, with invoice credits allocated in proportion to pre-tax line amounts. This is production reporting, not compensation calculation. | P1 |
 | BL-15 | Accounting export / sync to QuickBooks Online and Xero | P1 |
 | BL-16 | Capture billable completed clinical actions as draft charges once, linked to patient, visit, provider, catalog code and source action. An unperformed or cancelled order must not become a final charge; reconcile missing mappings, excluded charges and duplicates at checkout and audit corrections | P0 |
 
@@ -250,12 +254,16 @@ The demo sends sympathy cards only at staff request, with SMTP configured on the
 
 | ID | Requirement | Pri |
 |---|---|---|
-| RP-1 | Dashboard: today's revenue, appointments, no-shows, patients on site, overdue tasks | P0 |
+| RP-1 | Dashboard: today's revenue, appointments, no-shows, patients on site, and a link to staff tasks with the count of incomplete tasks due before today's clinic-local date (task access required) | P0 |
 | RP-2 | Financial: revenue by period, category, provider; average transaction value; discounts given; AR aging; payments by method | P0 |
 | RP-3 | Operational: appointment utilization per provider, booking lead time, no-show rate, new vs returning clients, active patients (seen in 18 months) | P1 |
 | RP-4 | Clinical/compliance: vaccine compliance, reminder response rate, controlled drug reports, record unsigned > 24h | P1 |
 | RP-5 | Inventory reports by location and date range: closing stock value and shrinkage at current catalog cost; net usage divided by average opening/closing stock for turnover; expired and soon-to-expire lots with stock on hand | P1 |
 | RP-6 | Export any report to CSV; scheduled email reports | P1 |
+
+**Current implementation:** The [Reports guide](../docs/wiki/Reports.md) describes the four Reports tabs. RP-1 covers clinic-local activity, live on-site patients (including boarding), and overdue staff tasks. RP-2 and RP-3 provide financial and operations reports with date filters. RP-4 covers reminder responses and current records unsigned for more than 24 hours; vaccine compliance and controlled-drug totals are not yet tracked. RP-5 is available separately in the [Inventory stock report](../docs/wiki/Inventory.md#stock-report).
+
+RP-6 provides on-demand CSV and one daily email schedule per accessible report per staff member, with separate export permission. Daily dashboard email captures the day of sending; the other reports cover the previous clinic day, with current-state balances and unsigned-record counts. Clinical email omits patient-level details. The SMTP worker rechecks the recipient's access before sending. The requirements above remain the product targets.
 
 ### 4.12 Administration and multi-location
 
@@ -335,7 +343,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 | ID | Requirement |
 |---|---|
-| UX-18 | A global search / command palette (Ctrl+K) finds clients, pets, invoices and actions. Results match on partial name, phone digits or microchip. |
+| UX-18 | A global search and command palette (header Search, Ctrl+K, or Cmd+K) finds permitted clients, pets, invoices, screens and actions. Match partial names, phone digits, microchips and other supported fields, and exact invoice numbers. Arrow keys move the selection, Enter opens it, and Escape closes the palette and restores focus. |
 | UX-19 | Keyboard shortcuts for all front-desk and charting actions, shown in tooltips. Expert speed and novice discoverability can coexist. |
 | UX-20 | Interactions feel instant: optimistic UI updates and skeleton loaders. Keep to the performance budgets in NF-2. |
 
@@ -346,7 +354,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | UX-21 | Exam-room and treatment-area screens are tablet-first. Touch targets are at least 44×44 px, usable with gloves and one hand, and controls are reachable in landscape and portrait. |
 | UX-22 | The whiteboard/status board is readable from 3 m on a wall TV, with high-contrast large type and auto-refresh with no interaction. |
 | UX-23 | The front-desk layout supports multitasking, such as taking a phone call while checking out another client. Users can park and resume tasks without losing state. |
-| UX-24 | Optional dark mode for overnight and emergency shifts. |
+| UX-24 | Optional dark mode for overnight and emergency shifts. Default to light, save the choice per staff account, and preserve clinic branding in either theme. |
 
 **Error prevention and recovery**
 
@@ -405,35 +413,41 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 `Client` → `HouseholdMember`; current `Client` → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, treatment)
 
+`Visit` → optional `DentalChart` → multiple `DentalToothEntry` rows; `Visit` → optional `AnesthesiaRecord` → timed `AnesthesiaMonitoring` rows. Tooth entries and anesthesia records can reference a catalog item and provider.
+
 `Patient` → `LabOrder` → `LabResult` / `LabFollowup`
 
 `Patient` → `Attachment`; lab orders and attachments may also link to an appointment or visit, and an attachment may link to a lab order.
 
 `Patient` → `OwnershipEvent` / `SympathyCard`; `RecordMerge` → source snapshot, retained record ID and audit event. Appointments and boarding reservations reference patient and client separately to preserve former owners.
 
+`Visit` → `ConsentForm` (signature and archived PDF) / `DischargeInstruction` → `DischargeDelivery` (optional expiring link); `Visit` → `StaffTask` (assignee, due date, completion). Location-level `DocumentTemplate` supplies the initial text for consent and discharge.
 `Appointment` (patients, DVM and/or technician, resources, type, status, transitions)
 `InpatientAdmission` (appointment, patient, ward, kennel/block, optional estimate revision and deposit) → `TreatmentOrder` → `TreatmentEntry` (hourly slot, optional draft charge)
 `BoardingReservation` → `RunAssignment` / `CareLog`
 `CatalogItem` → `PriceLevel` (effective-dated prices), `BundleComponent` (product/service and quantity), `Lot` (number and expiry) → `Movement` (stock location, signed quantity, actor, reason); tracked vaccinations reference a lot and can link to a completed charge.
-`Estimate` → `EstimateVersion` / `Approval` → `Invoice` → `InvoiceLine` (provider, catalog item, patient, charge source) → `Payment` / `Refund`
+`Estimate` → `EstimateVersion` / `Approval` → `Invoice` → `InvoiceLine`; an invoice line can reference a draft `Charge`, and both charge and line can reference a staff production provider. A draft charge can store a clinical source action ID. `Invoice` → `Payment` / `Refund`
 `ReminderRule` → `Reminder` → `Message` (consent, delivery attempts and outcomes)
+`Patient` → `Vaccination` (administration details, signed certificate snapshot)
+`Product`/`Service` → `RecallRule` → `PatientRecall` → `RecallDelivery` (notice stage, channel, outcome)
 `AuditEvent`
 
 ## 8. Key workflows (acceptance-level)
 
-1. **Wellness visit:** client books online → confirmation SMS → reminder 24h before → client completes pre-visit form → CSR checks in (status board updates) → tech records vitals and history → DVM exam and SOAP note; vaccines given with lot numbers → charges added automatically → checkout: invoice, payment, receipt, vaccine certificate emailed → next reminders created.
-2. **Surgery day:** estimate approved and deposit taken → consent signed → admit with kennel assignment → anesthesia and surgery notes → treatment sheet for recovery → owner SMS updates → discharge instructions → invoice compared to estimate → pick-up and payment.
+1. **Wellness visit:** client books online → confirmation SMS → reminder 24h before → client completes pre-visit form → CSR checks in (status board updates) → tech records vitals and history → DVM exam and SOAP note; vaccinations recorded with lot numbers → veterinarian signs the vaccination and staff download its PDF certificate → review unmatched vaccinations and record completed charges → checkout: invoice, payment, receipt. Recording a vaccination with a due date or completing a catalog service with an active rule schedules preventive care follow-up. Online booking, pre-visit forms and broader automatic clinical charge capture are broader workflow goals.
+2. **Surgery day:** estimate approved and deposit taken → consent signed → admit with kennel assignment → save the anesthesia record and append timed observations; chart tooth findings and procedures for dental cases → treatment sheet for recovery → owner SMS updates → discharge instructions → compare invoice to estimate, capture or acknowledge missed charges, and verify production providers → pick-up and payment.
 3. **Sick walk-in:** added to triage queue → seen by available DVM → staff record an in-house or reference lab order and assign a doctor → staff enter returned analytes in the chart, with any abnormal or critical flags and supporting report attachment → doctor reviews and signs off → staff log client contact → diagnosis and Rx with dose calculator → label printed, inventory decremented → follow-up recheck booked.
 4. **Staff week:** manager builds roster from templates → coverage warnings resolved → provider availability opens booking slots → staff view schedules on phone → time-off request approved and blocks bookings.
 5. **End of day:** reconcile payments and cash drawer → unsigned records report → pending lab results reviewed → AR follow-ups.
 6. **Euthanasia / deceased:** consent signed → patient marked deceased → pending appointment messages and open recalls suppressed; upcoming booked/confirmed appointments cancelled → staff optionally log a card or email one with the owner's opt-in. Cremation tracking is outside the implemented registry workflow.
 7. **Boarding:** CSR books a compatible run → overlapping reservation is rejected → kennel staff verify admission requirements and check in → record feeding and medications as performed → check out, free the run and retain the care log.
 8. **Status board:** authorized tech drags a patient into an allowed care column → another station sees the move → a stale move is rejected and displays the current status → the tech can complete the same action with the keyboard.
-9. **Estimate and checkout:** staff prepare an estimate from catalog items → authorized client approves the exact low/high version → catalog pricing changes without changing the approval → completed services flow into the draft invoice once → staff review variance and finalize, then reconcile payment.
+9. **Estimate and checkout:** staff prepare an estimate from catalog items → authorized client approves the exact low/high version → catalog pricing changes without changing the approval → staff record completed services and review variance → add flagged missing charges or acknowledge remaining misses → confirm line providers and post the invoice, then reconcile payment.
 10. **Appointment reminders:** staff book and then reschedule an appointment → the old reminder is suppressed and a new one is scheduled → SMS opt-out prevents the text → an eligible email can still send, with its outcome visible to staff.
 11. **Staff access and branding:** admin invites a receptionist → receptionist signs in and books an appointment but cannot grant roles or issue a refund → admin deactivates the account and the open session loses access. A manager previews and publishes the clinic logo and theme → the workspace and receipt show the new branding without changing clinical status cues → reset restores the defaults.
 12. **Duplicate merge:** staff choose the retained client or same-owner patient and give a reason → conflicts are rejected without a partial merge → a successful merge moves linked records and retains the source snapshot and audit event.
 13. **Ownership transfer:** staff choose the new owner and give a reason → the chart stays with the patient → open bookings move while earlier visits and billing retain the former owner → ownership history shows the change.
+14. **Preventive care recall:** admin sets a catalog-linked interval and notice stages → care creates the patient recall → due email/SMS notices check client opt-in and patient eligibility → staff review delivery outcomes or export eligible postcard rows once per recall and stage.
 
 ## 9. Suggested release plan
 
@@ -441,7 +455,9 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 |---|---|
 | **MVP (P0)** | Staff login, RBAC, audit log and clinic branding; clients and patients, calendar and appointment types, DVM/tech rosters and availability, status board with drag-and-drop; SOAP with templates and signing, vitals, Rx basics, chart and visit attachments; catalog, charge capture, stock decrement, estimates, invoicing, payments, deposits, taxes and EOD reconciliation; appointment and service reminders, core dashboard and pilot readiness |
 | **v1 (P1)** | Online booking, waitlist, time-off approvals and roster coverage, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
-| **Later (P2)** | Telemedicine, insurance claims, financing, dental and anesthesia charts, grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
+| **Later (P2)** | Telemedicine, insurance claims, financing, grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
+
+**Shipped ahead of the original priorities (MR-9, MR-10, BL-12, BL-14):** Adult canine/feline dental charting, anesthesia records and timed monitoring, structured missed-charge capture and acknowledgement, and per-line provider production reporting are available in the demo. This does not include automated detection from free-text notes, broader treatment matching, or payroll. See the [Dental and Anesthesia guide](../docs/wiki/Dental-and-Anesthesia.md) and [Checkout](../docs/wiki/Checkout.md).
 
 **Shipped inpatient workflow (PS-2–PS-4, PS-6–PS-7, BL-16):** Check in an appointment, admit the patient to a compatible cage and ward, and optionally reference an estimate revision or client deposit. Admission blocks the cage through the expected discharge date. Staff chart care on a 24-hour clinic-local flowsheet and complete catalog-linked treatments to record draft charges. Discharge releases the cage and is required before cancellation or final invoice posting. The read-only wall board combines visit lanes with ward census and overdue treatment counts. See the [inpatient guide](../docs/wiki/Inpatient.md) for the current demo workflow.
 
@@ -453,15 +469,15 @@ The **built** column describes the current local demo, not production readiness.
 |---|---|---|
 | 1. Secure the workspace | Seeded single clinic and fixed demo actor; basic write audit events | Staff sign-in, MFA and account lifecycle; default roles and server-side checks (including live board feeds); audit review and export; clinic logo and theme. Verify deactivation, denied actions and branding contrast (R-ROLE-1, R-ROLE-3, AD-4, AD-7) |
 | 2. Book and coordinate care | Client/pet registry and search, expanded profiles and households, audited duplicate merges and ownership transfers, single-patient booking with overlap checks, day schedule and live board transitions | DVM/tech shifts, resource booking, multi-patient booking and calendar rescheduling; status-board drag-and-drop plus keyboard control. Verify conflict and concurrent-move handling (AP-1–AP-5, ST-2–ST-3, PS-8) |
-| 3. Document care and capture charges | Versioned SOAP notes with location/visit-type templates, quick text, default-normal body-system exam, continuous autosave and same-browser draft recovery; note signing and locking with attributed, append-only addenda; chart and visit file attachments; manually recorded lab orders and results, trends, doctor sign-off and client follow-up. Catalog stock tracking, bundle snapshots and charge capture; per-location stock ledger and reports; tracked vaccine lot selection and deduction. | Patient chart, remaining vitals, Rx, lab provider and imaging integrations. Verify that a completed billable action records one charge and one applicable stock movement, a failed charge rolls back stock, and a tracked vaccination recorded before its charge uses the dose only once (PT-6, MR-1–MR-6, LB-1–LB-3, RX-1, IN-1–IN-3, IN-5–IN-6, BL-16, RP-5) |
-| 4. Approve, collect and reconcile | Manual invoice lines, single full payment recorded and receipt; no funds moved by the app | Versioned, client-approved estimates and variance review; taxes, discounts, deposits, split payments, refunds and reconciliation. Verify approved prices survive catalog changes and totals reconcile across payment methods (MR-7, BL-1–BL-7, BL-13) |
-| 5. Automate follow-up | Appointment and recall suppression on death, cancellation of upcoming bookings, and staff-initiated sympathy cards | Validate appointment and service reminder consent, templates, retry and delivery visibility. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-1–CM-2, CM-8–CM-11) |
+| 3. Document care and capture charges | Versioned SOAP notes with location/visit-type templates, quick text, default-normal body-system exam, continuous autosave and same-browser draft recovery; note signing and locking with attributed, append-only addenda; consent, discharge, staff tasks, record export, and file attachments; manually recorded lab orders and results, trends, doctor sign-off and client follow-up; prescriptions, dose checks, and a witnessed controlled-drug log; dental charting, anesthesia monitoring, provider attribution, and structured missed-charge review. Catalog stock tracking, bundle snapshots and charge capture; per-location stock ledger and reports; vaccination history, tracked vaccine lot selection and deduction, and signed vaccine/rabies PDF certificates (PT-6). | Remaining chart and vitals capabilities, pharmacy fulfillment, lab provider and imaging integrations. Verify that a completed billable action records one charge and one applicable stock movement, a failed charge rolls back stock, and a tracked vaccination recorded before its charge uses the dose only once (PT-6, MR-1–MR-6, LB-1–LB-3, IN-1–IN-3, IN-5–IN-6, BL-16, RP-5) |
+| 4. Approve, collect and reconcile | Versioned, client-approved estimates and variance review; manual invoice lines, taxes, discounts, deposits, split payments, refunds and reconciliation. The app records payments but does not move funds. | Verify approved prices survive catalog changes and totals reconcile across payment methods (MR-7, BL-1–BL-7, BL-13) |
+| 5. Automate follow-up | Appointment messaging; cancellation of upcoming bookings and suppression of reminders and recalls on death; staff-initiated sympathy cards; catalog-linked preventive care rules, staged email/SMS notices with consent checks and delivery history, and postcard CSV exports (CM-1–CM-2) | Validate provider delivery and opt-outs before rollout. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-9–CM-11) |
 | 6. Validate pilot readiness | Local fictional-data demo and registry-to-checkout integration test | Core dashboard, accessibility, broader offline mode and pilot verification of clinical draft recovery, timed restore, compliance and end-to-end sign-off before using live clinic data. Rehearse imports and reconciliation before migrating an existing clinic; full PIMS import support is P1 (RP-1–RP-2, AD-3, AD-8, NF-3, NF-8–NF-9) |
 
 ## 10. Success metrics
 
 - Front-desk check-out time median < 2 minutes.
-- Missed charges reduced ≥ 50% vs clinic's previous system (measured by BL-12 flags).
+- Target ≥ 50% fewer missed charges vs. the clinic's previous system. Use BL-12 flags and acknowledgement audits to review the structured sources in scope, distinguishing intentional omissions from confirmed misses.
 - No-show rate reduced ≥ 25% after automated reminders.
 - Records signed within 24 hours ≥ 95%.
 - Online bookings ≥ 30% of appointments within 6 months of enabling.
