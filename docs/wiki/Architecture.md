@@ -83,7 +83,9 @@ Migration `034_staff_credentials_swaps_timeclock.sql` adds `identity.staff_crede
 
 Migration `030_waitlist_recurring_triage_noshow.sql` extends the `scheduling` schema. Bookings in an `appointment_series` commit together after conflict checks; canceling the series leaves past visits and active inpatient admissions alone.
 
-`waitlist_entry` tracks the patient's requested window and optional current appointment; `waitlist_offer` tracks the offered time, delivery, and response without reserving a slot. The reminder worker checks consent and contact preference again before sending. The API revalidates the slot and atomically books or moves the appointment on acceptance.
+Migration `036_clinic_hours_rooms_resources.sql` adds location-scoped hours, closures, rooms and equipment. An appointment type specifies a room category and links to required equipment; a booking stores its room and equipment assignments. The API checks the entire slot in clinic time and locks settings and selected resources during scheduling writes. A PostgreSQL GiST exclusion constraint also blocks overlapping room reservations; equipment overlaps are checked under resource row locks. Hours or closures can be overridden only with `schedules.manage` and an audited reason. Adding a closure flags overlapping booked or confirmed appointments for review rather than moving them. See [Clinic settings](API#clinic-settings).
+
+`waitlist_entry` tracks the patient's requested window and optional current appointment; `waitlist_offer` tracks the offered time, delivery, and response without reserving a slot. The reminder worker checks consent and contact preference again before sending. On acceptance, the API rechecks clinic hours, closures, staff and resources and atomically books or moves the appointment.
 
 Procedure types use `is_procedure`. The appointment stores `drop_off_at`, `pick_up_at`, `pre_op_instructions`, and `fasting_hours`. Per-type rules generate opt-in `pre_op` and `fasting` messages from the visit's current schedule and details.
 

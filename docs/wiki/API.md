@@ -43,7 +43,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Session | `POST /auth/login`, `GET /auth/me`, `PATCH /auth/preferences`, `POST /auth/logout`, `POST /auth/password` |
 | Workspace search | [`GET /search?q=…`](#workspace-search) |
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) |
-| Clinic and scheduling | See [Appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
+| Clinic and scheduling | See [Clinic settings](#clinic-settings), [appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
 | Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), and [time clock](#time-clock-and-payroll) |
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
@@ -66,20 +66,38 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
 
+## Clinic settings
+
+Read with any of `appointments.read`, `schedules.read`, or `branding.manage`. All writes require either `branding.manage` or `schedules.manage` and are audited. Hours, closures, rooms and equipment are location-scoped. Appointment types are tenant-scoped; required equipment assignments are location-scoped.
+
+| Method and path | Request and response |
+| --- | --- |
+| `GET /clinic-settings` | Returns `{ hours, closures, resources, appointment_types }`, including inactive resources and types. |
+| `PUT /clinic-settings/hours` | Send `{ hours }` with all seven weekdays once each: `weekday` (0 = Sunday), `is_closed`, `open_time`, and `close_time` (`HH:mm`, clinic-local). If open, the closing time must be later than the opening time. Returns the saved `{ hours }`. |
+| `POST /clinic-settings/closures` | Send `closure_date`, `reason`, and optional `all_day` (defaults to true). For a partial day, send `all_day: false` with local `start_time` and `end_time`. Returns the closure with `flagged_appointments` (overlapping booked or confirmed visits, with `id` and updated `version`). |
+| `DELETE /clinic-settings/closures/:id` | Removes the closure; returns `{ deleted: true }`. |
+| `POST /clinic-settings/resources`, `PATCH /clinic-settings/resources/:id` | Create with `name`, `kind` (`room` or `equipment`), and optional `category`, `active`, `notes`. PATCH accepts only the fields to change. Returns the saved resource. Use `active: false` to retire it; an assigned resource cannot change kind. |
+| `POST /clinic-settings/appointment-types`, `PATCH /clinic-settings/appointment-types/:id` | Create with `id`, `name`, and `duration_minutes` (5–480). Optional fields: `provider_role` (`veterinarian` or `technician`), `requires_technician`, `color` (`#RRGGBB`), `is_procedure`, nullable `required_room_category`, `required_equipment_ids` (active equipment IDs), and `active`. PATCH accepts only the fields to change and does not change the ID. Both return the saved type. |
+
 ## Appointments and procedure reminders
 
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
-| `GET /clinic` | Signed-in staff | The appointment `types` list includes `is_procedure`. |
-| `GET /appointments?date=YYYY-MM-DD` | `appointments.read` | Lists the clinic-local date. Use `patient_id` instead of the date and staff filters to list that patient's future booked or confirmed visits, including candidates for a waitlist entry. |
+| `GET /clinic` | Signed-in staff | The appointment `types` list includes `is_procedure`, `required_room_category`, and `required_equipment_ids`. |
+| `GET /appointments` | `appointments.read` | Use `date=YYYY-MM-DD` or both `from` and `to` (inclusive clinic-local dates, at most 14 days). Without a date or range, defaults to today. Optionally filter by `provider_id` or `role` (`veterinarian` or `technician`). Use `patient_id` instead to list that patient's future booked or confirmed visits, including waitlist candidates. |
 | `GET /appointments/:appointmentId` | Any of `appointments.read`, `clinical.read`, `billing.read`, `billing.write`, `estimate.read` | Full scheduling fields are returned with appointment or clinical read access. The billing- and estimate-only response is limited. |
 | `POST /appointments`, `PATCH /appointments/:appointmentId` | `appointments.book` | Book or reschedule an appointment. For procedure types, both accept the optional procedure fields below. PATCH requires the current `version`. |
 | `POST /appointments/series` | `appointments.book` | Send the usual booking fields plus `frequency` (`daily`, `weekly`, `biweekly`, or `monthly`) and `occurrences` (2–52, including the first visit). The start must be in the future. Returns the series and appointments; conflicts roll back the entire series. |
 | `GET /appointments/series/:seriesId` | `appointments.read` | Returns the series with its appointments in occurrence order. |
 | `POST /appointments/series/:seriesId/cancel` | `appointments.status` | Accepts an optional `reason`. Cancels only future booked or confirmed visits without an active inpatient admission; returns the series status and `cancelled_count`. Each canceled appointment also runs reminder, attendance, and waitlist handling. |
+| `POST /appointments/:appointmentId/resolve-review` | `appointments.book` | Send the current `version`. Audits and clears the review flag without moving the appointment; returns `id`, `status`, the new `version`, and `needs_scheduling_review`. |
 | `POST /appointments/:appointmentId/status` | `appointments.status`; also `billing.override` for `waive_fee: true` | A qualifying `no_show` or `cancelled` transition records attendance. A cancellation requires a `reason` and can offer the opened slot to the waitlist. |
 | `GET /appointments/:appointmentId/reminders` | `appointments.read` | Message history can include `pre_op` and `fasting` kinds. |
 | `GET /reminder-settings`, `PUT /reminder-settings/:typeId` | `reminders.manage` | Reads or saves per-type rules. The list identifies procedure types with `is_procedure`. In addition to the existing rule fields, accept `pre_op_email`, `pre_op_sms`, `pre_op_lead_minutes`, `pre_op_template`, and the corresponding `fasting_*` fields. Each lead time is 1–10,080 minutes and each template is at most 320 characters. |
+
+Booking, recurring booking, and rescheduling accept optional `duration_minutes` (integer 5–480), `room_id`, `equipment_ids` (up to 100), and `override_reason` (up to 300 characters). The duration defaults to the appointment type when booking and the existing visit duration when rescheduling. When no room is specified for a required category, the API picks an available matching room. Required equipment is added to the selection; on PATCH, omitted equipment retains existing assignments. Full appointment reads include `room_id`, `room_name`, `room_category`, and `equipment` (objects with `id`, `name`, and `category`).
+
+An hours or closure conflict returns 409 unless the caller also has `schedules.manage` and supplies a nonempty audited `override_reason`. Staff shift conflicts can use an audited reason without that extra permission. Staff, room, and equipment double-bookings return 409 even with a reason.
 
 Procedure writes accept `drop_off_time` and `pick_up_time` as clinic-local times on the appointment date, `pre_op_instructions` (up to 2,000 characters), and `fasting_hours` (integer 1–72). Drop-off cannot follow the start and pick-up cannot precede the end. Full appointment reads, including `GET /board`, include the stored `drop_off_at` and `pick_up_at` timestamps, local time fields, instructions, fasting hours, and any `series_id` and `occurrence_index`. See [Schedule](Schedule#procedure-windows-and-messages) for template tokens and delivery rules.
 
@@ -94,7 +112,7 @@ Procedure writes accept `drop_off_time` and `pick_up_time` as clinic-local times
 | `POST /waitlist/offers/:offerId/decline` | `appointments.book` | Declines a sent, unexpired offer and returns the entry to waiting. |
 | `POST /waitlist/:entryId/cancel` | `appointments.book` | Cancels a waiting or offered entry and expires any queued or sent offer for it. |
 
-Eligible future cancellations, including client manage-link cancellations, and successful moves to earlier slots through the waitlist can queue a new offer. The worker rechecks contact eligibility before delivery. Offers expire at the slot start or after 24 hours, whichever is earlier. Offers are not reservations; a conflicting acceptance returns 409 without changing the linked appointment.
+Eligible future cancellations, including client manage-link cancellations, and successful moves to earlier slots through the waitlist can queue a new offer. The worker rechecks contact eligibility before delivery. Offers expire at the slot start or after 24 hours, whichever is earlier. Offers are not reservations. Acceptance rechecks clinic hours, closures, and availability of staff, rooms, and equipment without overrides, preserving the existing duration for a moved visit. A conflicting acceptance returns 409 without changing the linked appointment.
 
 ## Emergency triage
 

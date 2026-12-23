@@ -11,6 +11,7 @@
 - [Clients & pets](Clients-and-Pets)
 - [CSV clinic import](Clients-and-Pets#csv-clinic-import)
 - [Schedule](Schedule)
+- [Clinic settings](Schedule#clinic-settings)
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
 - [Clinical workflows](Clinical-Workflows)

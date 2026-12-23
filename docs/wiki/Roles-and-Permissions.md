@@ -28,14 +28,17 @@ The role alone does not make a status action available: the current appointment 
 
 | Action | Permission | Default roles |
 | --- | --- | --- |
-| View series, waitlist, triage queue, attendance policy, and attendance history | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| View the day and week calendars, series, waitlist, triage queue, attendance policy, and attendance history | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Read clinic hours, closures, resources, and types via the settings API | Any of `appointments.read`, `schedules.read`, or `branding.manage` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Open **Clinic settings** and edit hours, closures, rooms, equipment, and appointment types | Either `branding.manage` or `schedules.manage` | Admin, Practice Manager |
+| Book or reschedule outside clinic hours or during a closure | Both `appointments.book` and `schedules.manage`; audited reason required | Admin, Practice Manager |
 | Book recurring visits, book or reschedule with procedure details, and manage waitlist entries and offers | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
 | Cancel a series, register and update triage entries, and mark appointments canceled or no-show | `appointments.status` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
 | See vitals and triage notes when viewing the queue | `appointments.read` and `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
 | Edit per-type pre-op and fasting reminder rules or the attendance policy | `reminders.manage` | Admin |
 | Waive an assessed attendance fee | `appointments.status` and `billing.override` | Admin, Practice Manager |
 
-The triage chief complaint is visible to anyone who can view the queue. Viewing an attendance fee does not grant billing or waiver access. See [Schedule](Schedule) for the workflows.
+Staff shift overrides still require an audited reason but do not require `schedules.manage`. An override never allows overlapping room or equipment assignments. The triage chief complaint is visible to anyone who can view the queue. Viewing an attendance fee does not grant billing or waiver access. See [Schedule](Schedule) for the workflows.
 
 ### Staff and roster workflows
 

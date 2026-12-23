@@ -87,6 +87,12 @@ To try statement delivery, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `RE
 
 After building, run `node --test test/ar-accounting-compliance.test.mjs` with the disposable PostgreSQL setup above. It exercises AR aging, statements, collections and client merges, accounting export data, permissions and formula escaping, and the live clinical compliance metrics. It uses an isolated API on `TEST_PORT + 42` (3043 by default).
 
+## Clinic settings and calendar availability
+
+Migration `036_clinic_hours_rooms_resources.sql` adds local hours, closures and resource assignments; `database/demo.sql` seeds examples. Settings are in `server/clinic-settings.ts` and `web/clinic-settings.tsx`. `server/clinic-availability.ts` supplies availability checks to booking, rescheduling and waitlist flows; calendar views and date helpers live in `web/schedule.tsx` and `web/schedule-calendar.ts`.
+
+After building, run `node --test test/clinic-settings.test.mjs test/schedule-calendar.test.mjs`. The settings suite uses disposable PostgreSQL and an API on `TEST_PORT + 58` (3059 by default); the calendar suite tests date range and resource grouping helpers.
+
 ## Communications and intake
 
 Apply `database/037_communications_status_intake.sql` with `npm run db:migrate`. The controllers are `server/communications.ts` and `server/intake-forms.ts`; the shared staff dialogs are in `web/communications.tsx`. The public form is API-rendered and uses `public/intake.css`.

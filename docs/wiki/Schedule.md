@@ -1,12 +1,14 @@
 # Schedule
 
-Open **Schedule** to see the day view. Use the arrows, the date field, or **Today** to choose a clinic-local date.
+Open **Schedule** and use the arrows, the date field, or **Today** to select a clinic-local date.
 
 1. Select **Book appointment**, or start from **Book** on a pet's record.
 2. Select a patient if none is preselected, then choose the provider, visit type, date, and time. Enter the reason for the visit.
-3. Select **Book appointment** to save. If the time conflicts with an existing appointment, choose another time or provider.
+3. Review **Duration (minutes)** (5–480), **Room**, and any equipment. A visit type can require a room category and equipment. Leave the room unselected to let the app assign an available room when a category is required; required equipment is included automatically. Select **Book appointment** to save.
 
-To move a **booked** or **confirmed** visit, select **Reschedule** beside it, set the new date and time, and save the change. Actions on each row reflect your role and the appointment state. The **Change status** menu offers available actions such as confirming, marking a no-show, or canceling with a reason. Checking in a future appointment asks you to confirm the patient is already there.
+To move or resize a **booked** or **confirmed** visit, select **Reschedule**, edit the date, time, duration, or resource assignments, and save. Appointments cannot be dragged or resized with a pointer. The **Change status** menu offers available actions such as confirming, marking a no-show, or canceling with a reason. Checking in a future appointment asks you to confirm the patient is already there.
+
+The app checks the whole slot against clinic hours, closures, staff shifts and bookings, and room and equipment availability. For an hours or closure conflict, choose another slot or, with `schedules.manage`, retry with a **Scheduling override reason (audited)**. Staff shift overrides also require a reason but do not require `schedules.manage`. Staff, room and equipment double-bookings cannot be overridden.
 
 An active [inpatient admission](Inpatient) blocks cancellation. Discharge the patient first, then cancel from **Change status** if needed.
 
@@ -14,9 +16,28 @@ When a pet changes owners, booked and confirmed appointments move to the new own
 
 After check-in, **Visit notes** opens the clinical workspace. If you have task access but not clinical record access, the appointment instead offers **Staff tasks** to assign and complete visit follow-ups without opening the chart. See [Clinical workflows](Clinical-Workflows) for the task queue and [Status board](Status-Board) for check-in through checkout.
 
+## Calendar views
+
+- **Day (List)** lists visits; **Day (Providers)** groups them in provider columns.
+- **Day (Rooms)** groups visits by room, includes an unassigned column when needed, and summarizes equipment usage.
+- **Week** shows Monday through Sunday, with local opening hours and closures. Select a day to return to the day calendar. The arrows move by a week in this view.
+
+These views show the current clinic location only.
+
+## Clinic settings
+
+Open **Clinic settings** in the sidebar with either `branding.manage` or `schedules.manage`. Changes are audited.
+
+| Section | What you can set |
+| --- | --- |
+| **Opening Hours** | Set regular local opening and closing times or mark a weekday closed. |
+| **Holidays & Closures** | Add or remove a full-day or timed closure with a reason. Adding a closure flags overlapping booked or confirmed visits without canceling or moving them. Reschedule flagged visits or use **Dismiss review** to clear a flag without changing the booking. |
+| **Rooms & Equipment** | Add or edit resources, choose their kind and category, or mark them inactive to prevent new assignments. |
+| **Appointment Types** | Set default duration, color, provider role, assisting technician and procedure options, and required room category and equipment. |
+
 ## Recurring appointments
 
-In **Book appointment**, enable **Repeat visits**. Choose daily, weekly, every two weeks, or monthly, and enter 2–52 occurrences including the first visit. The first visit must be in the future. Each occurrence uses the selected clinic-local time, patient, visit type, and care team. The app checks availability for every occurrence; if any fails validation or conflicts, none are booked. Choose a different time or provider and try again.
+In **Book appointment**, enable **Repeat visits**. Choose daily, weekly, every two weeks, or monthly, and enter 2–52 occurrences including the first visit. The first visit must be in the future. Each occurrence uses the selected clinic-local time, patient, visit type, care team, and duration. The app checks hours, closures, and resource and staff availability for every occurrence; if any fails validation, none are booked.
 
 To cancel only one visit, use its **Change status** menu. To stop the series, choose **Cancel remaining series** on a visit in the series and confirm. Only future **Booked** or **Confirmed** visits are canceled, and visits with active inpatient admissions are skipped. Past visits and visits already in care are unchanged.
 
@@ -24,7 +45,7 @@ To cancel only one visit, use its **Change status** menu. To stop the series, ch
 
 1. Open **Schedule → Waitlist** and choose **Add to waitlist**. Pick the patient, visit type, and acceptable dates. Optionally choose a preferred provider, morning or afternoon, and the existing appointment you want to move earlier.
 2. Choose **Offer slot** to suggest an available time. A future cancellation can also queue an offer for the oldest eligible entry that matches the opening; a move into an earlier slot through the waitlist can trigger an offer for the slot it frees. Offers use the client's appointment email/SMS consent and channel preference, which the worker checks again before sending.
-3. The message asks the client to call the clinic; it does not hold the time. The offer expires at the slot start or 24 hours after it was queued, whichever is earlier. Once a sent offer is accepted by phone, choose **Accept offer**. The app checks availability again and either books a visit or moves the linked appointment in place. If the time is no longer available, no appointment is changed.
+3. The message asks the client to call the clinic; it does not hold the time. The offer expires at the slot start or 24 hours after it was queued, whichever is earlier. Once a sent offer is accepted by phone, choose **Accept offer**. The app rechecks clinic hours, closures, staff, rooms and equipment. It books a visit or moves the linked appointment in place, preserving its duration. If the slot no longer works, no appointment is changed; waitlist acceptance does not support overrides.
 4. Choose **Decline offer** if the client declines. A declined, failed, or expired offer returns the entry to **Waiting** if its date range is still open. Use **Cancel entry** if the client no longer wants an offer.
 
 ```mermaid

@@ -150,9 +150,9 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 
 | Owner | Entities and key relationships |
 |---|---|
-| Identity | `tenant` 1:N `location` 1:N `room`/`resource`; `staff` attaches to tenant and location via membership and permission grants; credentials attach to staff. The shipped `identity.staff.theme_preference` is `light` by default and also accepts `dark`. |
+| Identity | `tenant` 1:N `location`; `staff` attaches to tenant and location via membership and permission grants; credentials attach to staff. The shipped `identity.staff.theme_preference` is `light` by default and also accepts `dark`. |
 | Registry | `registry.client` stores primary and additional contact details, consent/preferences, notes, alerts, referral information, and tags. `registry.household_member` links named contacts and their roles to a client. `registry.patient.client_id` identifies the current owner; a patient retains identity across transfers. |
-| Scheduling | `shift` references staff/location; `appointment` belongs to a location and client, joins to one or more patients, type, provider and resource reservations; transitions timestamped |
+| Scheduling | `shift` references staff/location; an `appointment` references a location, client, patient, appointment type and provider, with optional room and equipment assignments; transitions are timestamped. Hours, closures, and resources belong to a location. |
 | Clinical | `visit` references patient and location. The demo stores one versioned SOAP note per visit in `clinical.note` (including vitals and structured exam findings), zero or more `clinical.note_addendum` rows linked to that note, and one `clinical.soap_template` per tenant/location/appointment type. Dental charts and anesthesia records link separately to the visit. Structured lab orders, analyte results, follow-ups, and attachments use the tables below. Vaccine administration can reference a stock lot. |
 | Inpatient | `inpatient.admission` links an open appointment and patient to a kennel, a live kennel block, the care team, and optional estimate revision and deposit. Each admission has recurring `treatment_order` rows and per-slot `treatment_entry` records. |
 | Inventory | `inventory.lot` identifies a catalog product's lot number and optional expiry. `inventory.movement` records signed dispense-unit deltas per stock location, with actor, reason and optional count, transfer, charge or vaccination reference. `clinical.vaccination.stock_lot_id` records the administered lot; `inventory.vaccination_charge` links each already-consumed dose to at most one charge. |
@@ -215,6 +215,28 @@ Migration `030_waitlist_recurring_triage_noshow.sql` adds the following clinic-l
 | `attendance_policy`, `attendance_event` | Store the location's late-cancel window and fee amounts and record qualifying no-shows and late cancellations. A unique key prevents duplicate events of the same kind for an appointment. Waivers are audited; fees do not automatically write invoices. |
 
 The migration also adds `appointment_type.is_procedure` and `appointment.drop_off_at`, `pick_up_at`, `pre_op_instructions`, and `fasting_hours`. Per-type `reminder_rule` settings add email and SMS opt-ins, lead times, and templates for the `pre_op` and `fasting` reminder kinds. Rescheduling suppresses obsolete reminders and queues messages for the new visit details.
+
+### Implemented clinic hours and resource relationships
+
+Migration `036_clinic_hours_rooms_resources.sql` stores recurring local hours in `scheduling.clinic_hours` and full-day or timed closures in `scheduling.clinic_closure`. `scheduling.resource` holds both rooms and equipment. A tenant's appointment type can require a room category and link to equipment at a location via `appointment_type_equipment`. An appointment stores its optional `room_id` and links to equipment through `appointment_resource`.
+
+```mermaid
+erDiagram
+    LOCATION ||--o{ CLINIC_HOURS : "configures by weekday"
+    LOCATION ||--o{ CLINIC_CLOSURE : "schedules"
+    LOCATION ||--o{ RESOURCE : "has rooms and equipment"
+    LOCATION ||--o{ APPOINTMENT : "hosts"
+    APPOINTMENT_TYPE ||--o{ APPOINTMENT : "classifies"
+    APPOINTMENT_TYPE ||--o{ APPOINTMENT_TYPE_EQUIPMENT : "requires"
+    RESOURCE ||--o{ APPOINTMENT_TYPE_EQUIPMENT : "is required equipment"
+    RESOURCE o|--o{ APPOINTMENT : "is assigned room"
+    APPOINTMENT ||--o{ APPOINTMENT_RESOURCE : "reserves equipment"
+    RESOURCE ||--o{ APPOINTMENT_RESOURCE : "is reserved equipment"
+```
+
+Scheduling transactions take a shared location row lock; settings edits take a conflicting lock. Resource row locks serialize scheduling writes that could reserve the same room or equipment. The `appointment_room_overlap` GiST constraint rejects overlapping assignments to the same room, excluding canceled and no-show visits. Equipment conflicts are checked in the API under lock. Hours and closures are evaluated in the clinic's time zone. Booking, recurring booking, and rescheduling allow an hours or closure override only with `schedules.manage` and an audited reason; waitlist acceptance revalidates without overrides. Adding a closure flags overlapping booked or confirmed visits in the same transaction and leaves their times unchanged.
+
+The single-location calendar uses inclusive date ranges of up to 14 days. The UI offers list, provider and room day views and a Monday–Sunday week view. Resizing is form-based; pointer resizing and a multi-location calendar are not implemented.
 
 ### Implemented communications and intake relationships
 
