@@ -550,7 +550,7 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const arrivedAt = new Date().toISOString();
     await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, acknowledge_future: true, arrived_at: 'bad-date' });
     const impossibleArrival = await request(earlyPath + '/status', 400, 'POST', {
-      ...checkEarly, acknowledge_future: true, arrived_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+      ...checkEarly, acknowledge_future: true, arrived_at: new Date(Date.now() - 6 * 60_000).toISOString(),
     });
     assert.match(impossibleArrival.message, /before this appointment/);
     const farFuture = await request(earlyPath + '/status', 400, 'POST', { ...checkEarly, acknowledge_future: true,
@@ -567,6 +567,13 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     });
     const clampedTime = Date.parse((await request(skewedPath)).status_at);
     assert.ok(clampedTime >= beforeReplay && clampedTime <= Date.now());
+    const slow = await request('appointments', 201, 'POST', { ...booking, patient_id: checkedIn.patient_id, date: nextDay, time: '15:00' });
+    const slowPath = 'appointments/' + slow.id;
+    const bookedAt = (await request(slowPath)).status_at;
+    await request(slowPath + '/status', 200, 'POST', {
+      ...checkEarly, version: slow.version, acknowledge_future: true, arrived_at: new Date(Date.parse(bookedAt) - 4 * 60_000).toISOString(),
+    });
+    assert.equal((await request(slowPath)).status_at, bookedAt);
     const earlyDoctor = await request(earlyPath + '/status', 200, 'POST', { version: earlyArrival.version, status: 'with_doctor' });
     const earlyReady = await request(earlyPath + '/status', 200, 'POST', { version: earlyDoctor.version, status: 'ready_for_checkout' });
     const unsignedPayment = { version: earlyReady.version, method: 'cash', lines: [
