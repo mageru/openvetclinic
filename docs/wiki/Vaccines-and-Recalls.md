@@ -7,6 +7,8 @@
 3. Set a **Due date** to override the catalog interval. If left blank, an active rule supplies the next due date based on the administration date. If neither supplies a date, saving does not schedule a recall.
 4. A veterinarian or Admin with signing permission selects **Sign → Sign vaccination**. This locks the record and preserves the certificate details as they were at signing. Select **Download PDF** on the signed row for the vaccination or rabies certificate. Signing the vaccination is separate from signing a SOAP note; certificates are downloaded, not automatically emailed.
 
+To record a vaccination and capture its note and optional charge at the same time, use [One-step clinical actions](Visit-Notes#record-one-step-clinical-actions) from a checked-in visit. This uses the same tracked-lot and rabies tag rules and does not deduct the same dose again for the linked charge.
+
 The chart timeline includes vaccinations and open recalls. Use **Add recall** to enter a title and due date for follow-up not tied to a catalog item. Use **Complete** when care was provided or **Dismiss** when follow-up is no longer needed. Newer qualifying care can complete an older matching recall as superseded.
 
 ![Patient chart with a signed rabies vaccination and an open booster recall](images/vaccines-and-recalls.png)

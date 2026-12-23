@@ -623,6 +623,51 @@ The demo's clinical workflow tables are scoped by `tenant_id` and `location_id`:
 | `clinical.discharge_delivery` | At most one row per `instruction_id`; stores `recipient`, optional `token_hash`, `expires_at`, `requested_by`, `status` (`pending`, `sent`, or `unconfirmed`), and `sent_at`. |
 | `clinical.staff_task` | Visit-linked task with `title`, `notes`, `assignee_id`, `due_on`, `created_by`, and optional `completed_at` / `completed_by`; a partial index supports open tasks by due date. |
 
+### Implemented visit actions and alert records
+
+Migration [052](../database/052_visit_actions_and_clinical_alerts.sql) adds `clinical.visit_action` for the note section and text, linked charge and clinical records, and `stock_summary` of lot movements. `clinical.alert_event` records shown, blocked, fixed, and overridden outcomes with the effective tier, actor, and override reason where applicable. `clinical.alert_rule_state` stores per-location changes to the built-in rule catalog. Migration [053](../database/053_merge_visit_actions_and_alert_events.sql) permits relinking these histories in patient merges, without rewriting alert outcomes.
+
+```mermaid
+erDiagram
+    VISIT ||--o{ VISIT_ACTION : records
+    APPOINTMENT ||--o{ VISIT_ACTION : groups
+    PATIENT ||--o{ VISIT_ACTION : receives
+    CHARGE o|--o{ VISIT_ACTION : links
+    VACCINATION o|--o{ VISIT_ACTION : links
+    PRESCRIPTION o|--o{ VISIT_ACTION : links
+    PATIENT ||--o{ ALERT_EVENT : concerns
+    APPOINTMENT o|--o{ ALERT_EVENT : contextualizes
+    STAFF ||--o{ ALERT_EVENT : triggers
+    STAFF ||--o{ ALERT_RULE_STATE : configures
+```
+
+### Implemented one-step visit action sequence
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant API as Visit actions API
+    participant Safety as Prescription safety
+    participant DB as PostgreSQL
+    Staff->>API: POST clinical action for appointment
+    API->>DB: Lock visit and note and resolve primary patient
+    opt Prescription
+        API->>Safety: Evaluate final directions and location rules
+        Safety->>DB: Record shown alerts and relevant block or override
+    end
+    alt Safety blocks or needs a warning reason
+        API-->>Staff: Return alerts without saving a clinical action
+    else Action can proceed
+        API->>DB: Save vaccination or prescription if applicable
+        API->>DB: Reuse converted treatment charge or add applicable charge and use stock
+        API->>DB: Append SOAP text or signed addendum and record action with stock summary
+        API->>DB: Commit clinical, billing and inventory changes together
+        API-->>Staff: Return saved action
+    end
+```
+
+A tracked vaccination deducts one dose when saved; the matching charge links that recorded deduction rather than consuming the dose again. A new catalog bundle charge snapshots and consumes tracked components, which checkout itemizes without a second deduction. Charge capture reuses an existing included charge on an identical source-linked replay in the billing API; posting a new one-step action is not an idempotent API operation. An authorized user can retune or retire eligible alert rules in [Clinical reports](../docs/wiki/Reports.md#clinical-alert-overrides); rate flags are for review, not automatic rule changes.
+
 ### Implemented prescribing and controlled-drug schema
 
 Migration `026_prescriptions_controlled_drugs.sql` adds location-scoped prescriptions, bottle receipts and bottle entries to the `clinical` schema. The diagram shows the relationships added for these workflows.

@@ -75,7 +75,7 @@ Start from the duplicate you want to remove: choose **Merge client** on its clie
 Client merges move linked legal holds and privacy requests to the surviving client. Patient merges preserve holds on the surviving patient. See [Compliance & Privacy](Compliance-and-Privacy#legal-holds).
 
 - **Client merge:** moves patients, household members, bookings, and linked billing records to the retained client. It combines notes, alerts, tags, addresses, and additional contacts without changing the retained client's primary contact details or consent. If the combined profile exceeds a field limit, edit the records before retrying.
-- **Patient merge:** both records must belong to the same client and agree on deceased status. If both have a microchip, the numbers must match. The retained record can inherit a missing microchip, and gets the linked clinical and booking history. Resolve any conflicting active stays or booking overlaps before retrying.
+- **Patient merge:** both records must belong to the same client and agree on deceased status. If both have a microchip, the numbers must match. The retained record can inherit a missing microchip, and gets the linked clinical and booking history, including one-step visit actions and clinical alert events. The merge relinks those events without changing their outcomes or override reasons. Resolve any conflicting active stays or booking overlaps before retrying.
 
 Both kinds of merge preserve communication history and intake records on the retained record. A client merge revokes outstanding intake links issued to the source client.
 

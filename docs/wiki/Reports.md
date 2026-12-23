@@ -18,6 +18,12 @@ For the date-filtered tabs, pick **From** and **Through**, then select **Apply d
 
 These are operational metrics, not a regulatory filing. For the separate per-bottle inspection CSV, see [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs#record-controlled-drug-activity).
 
+## Clinical alert overrides
+
+In **Reports → Clinical & compliance**, open **Clinical alert overrides**. The panel shows all-time location totals for alerts shown, blocked, fixed, and overridden, plus up to 50 recent overrides with the patient, staff member, and reason. The report's date filters do not change these totals. Preview alerts do not enter the override-rate denominator: it counts interruptive warnings shown at submission. The report flags rules with an override rate **above 90%** for review; it does not change rules automatically.
+
+Authorized staff can choose **Retune**, **Retire**, or **Reactivate** on a non-hard-stop rule and must provide a tuning note. Retuning can change a rule between an interruptive warning and passive information. Changes are location-specific and audited; hard stops are protected. See [Roles and permissions](Roles-and-Permissions#clinical-actions-and-alerts).
+
 ## Download a CSV
 
 Open a report you can access, apply dates if applicable, then select **Export CSV**. The file includes the report's metrics, units and date range. The Clinical & compliance download can contain patient names and visit details; handle it as clinical data.

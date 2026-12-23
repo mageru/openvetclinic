@@ -287,6 +287,22 @@ flowchart LR
 
 The API and CLI share the backup and drill scripts and a database lock. Recovery uses separate scratch storage and no live connections to delivery or payment providers. In a recovered database, `ops.recovery_fence` blocks billing inserts; the API blocks most writes and the reminder worker and webhook dispatcher pause. An operator reconciles delivery and payments before releasing the hold. See [Backups and recovery](Backups-and-Recovery) and [role tours](Role-Tours).
 
+## One-step visit actions and clinical alerts
+
+```mermaid
+flowchart LR
+    Visit["One-step actions in Visit notes"] --> API["Visit actions API"]
+    Chart["Chart prescriptions"] --> Safety["Shared prescription safety checks"]
+    API --> Safety
+    API --> Write["SOAP or signed addendum, optional charge and lot movements"]
+    Write --> DB[("PostgreSQL")]
+    Safety --> DB
+    Reports["Clinical reports"] --> Alerts["Alert analytics and rule API"]
+    Alerts --> DB
+```
+
+The visit action transaction updates charting, billing, inventory, and the action log together. Treatments can claim an existing converted estimate charge; bundled items record stock at the component level and a charged vaccination uses the selected lot once. The safety checks log alerts independently of a clinical action when a prescription is blocked. Hard stops cannot be overridden or retuned; an interruptive override requires an audited reason. See [one-step actions](Visit-Notes#record-one-step-clinical-actions) and [override analytics](Reports#clinical-alert-overrides).
+
 ## Dental, anesthesia, and charge schema
 
 `031_dental_anesthesia_provider_charges.sql` adds these tenant- and location-scoped records:

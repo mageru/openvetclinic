@@ -105,6 +105,15 @@ For [vaccines and recalls](Vaccines-and-Recalls), clinical read access includes 
 
 Witnessing a client's consent signature is not signing a SOAP note and does not require `clinical.sign`. Task access does not grant chart access: staff without `clinical.read` use the task-only visit screen. The **Overdue tasks** card requires task access and access to daily metrics (`appointments.read` or `reports.financial`). See [Clinical workflows](Clinical-Workflows).
 
+### Clinical actions and alerts
+
+| Action | Permission |
+| --- | --- |
+| View [one-step visit actions](Visit-Notes#record-one-step-clinical-actions) and available catalog items and lots | `clinical.read` |
+| Record an action or record a one-click alert fix | `clinical.write`; an action with a catalog charge additionally requires `charges.write`, and issuing a prescription or appending a signed addendum also requires `clinical.sign` |
+| View [clinical alert analytics](Reports#clinical-alert-overrides) | `reports.clinical` for the Clinical report; the analytics API accepts either `reports.clinical` or `audit.read` |
+| Retune, retire, or reactivate non-hard-stop rules | Any of `clinical.templates.manage`, `compliance.manage`, or `staff.manage`; report controls also require access to the Clinical report |
+
 ### Communications, status updates, and intake
 
 | Action | Permission | Default roles |

@@ -153,7 +153,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Clinic and scheduling | See [Clinic settings](#clinic-settings), [appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
 | Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), and [time clock](#time-clock-and-payroll) |
-| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
+| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [one-step visit actions](#one-step-visit-actions), [clinical alerts](#clinical-alerts), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
 | Controlled drugs | See [controlled-drug log](#controlled-drug-log) |
 | Vaccination history | `GET /patients/:patientId/chart` includes `vaccinations` and open `recalls`; `GET /patients/:patientId/chart/timeline` includes vaccine and open recall entries (filter by `kind=vaccine` or `kind=recall`) |
 | Vaccinations | `GET /patients/:patientId/vaccines` lists records; `POST /patients/:patientId/vaccines` records a vaccination |
@@ -421,6 +421,27 @@ To create a request, send `form_type` (`new_client` or `history_questionnaire`),
 
 The public token is signed with HMAC-SHA256 and authorizes one submission without a staff session. Invalid, expired, used, revoked, or no-longer-eligible links return 404. Opening a form does not consume the token; a validation error allows the owner to correct the answers and retry. Check-in links existing requests to the visit.
 
+## Clinical alerts
+
+Structured prescription alerts include `code`, `tier`, `what`, `why`, and `action`; a supported correction includes a `fix` with a label and input patch. An applied fix only changes the draft; issuance rechecks safety.
+
+| Route | Permission | Behavior |
+| --- | --- | --- |
+| `GET /clinical-alerts/analytics` | Either `reports.clinical` or `audit.read` | Returns location-level all-time `metrics` and up to 50 `recent_overrides`. Rates divide overrides by interruptive warnings shown on submission, excluding previews. `needs_review` is true above 90%. |
+| `POST /clinical-alerts/rules/:code` | Any of `clinical.templates.manage`, `compliance.manage`, or `staff.manage` | Send `status` (`active`, `retuned`, or `retired`) and a `tuning_note`. Only `retuned` accepts `tier_override` (`interruptive_warning` or `passive_info`). Changes are audited; hard-stop rules return 409 and cannot be edited. |
+| `POST /clinical-alerts/events` | `clinical.write` | Records use of a supported one-click fix. Send `alert_code`, `patient_id`, optional `appointment_id`, `source` (`prescription` or `visit_action`), and `outcome: "fixed"`. The server requires a matching alert shown or blocked for that patient in the last 30 minutes; otherwise it returns 409. |
+
+## One-step visit actions
+
+| Route | Permission | Behavior |
+| --- | --- | --- |
+| `GET /appointments/:appointmentId/clinical-actions` | `clinical.read` | Returns `{actions, catalog, lots}` for the visit: prior actions with note section, linked charge state and stock movements, active catalog items and bundle components, and eligible tracked lots. |
+| `POST /appointments/:appointmentId/clinical-actions` | `clinical.write`; also `charges.write` when selecting a catalog item, and `clinical.sign` to issue a prescription or append to a signed note | Records care and returns the saved action (201), including links to the relevant charge, vaccination or prescription and the `stock_summary`. |
+
+The POST body uses `kind`: `treatment` requires `catalog_item_id`; `vaccine` accepts a nested `vaccination` with optional `stock_lot_id` and `tag_number` (rabies only) and defaults the administration date to the visit date; `prescription` accepts the nested [prescription request](#prescriptions). Catalog selection is optional for vaccine and prescription actions. `quantity` defaults to 1 (1–999, or exactly 1 for a vaccine). The appointment supplies the visit and primary patient.
+
+Vaccines append to **Objective**, treatments and prescriptions to **Plan**, and a signed note receives a signed addendum without editing the original. The clinical entry, note, optional draft charge, stock movement and action log commit together. A treatment can reuse an eligible converted estimate charge. A tracked vaccination deducts the selected dose once, including when its matching charge is created. Closed appointments and hard stops return 409; missing prescription override reasons return 400. A blocked prescription can retain alert events without recording the clinical action.
+
 ## SOAP notes, templates, and addenda
 
 These routes require an existing visit (check the patient in first). The appointment determines the visit type; template reads and writes use that type at the clinic location.
@@ -534,8 +555,9 @@ All task endpoints require `clinical.tasks`, independently of `clinical.read`. T
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
 | `GET /patients/:patientId/prescriptions` | `clinical.read` | Lists issued prescriptions, including structured directions and prescriber attribution. |
-| `POST /patients/:patientId/prescriptions/calculate` | `clinical.read` | Accepts `drug`, `ingredients`, `route`, `frequency`, `weight_kg`, and `rate_mg_kg`. Returns `species`, `blocks`, `warnings`, `range` (or null), and `dose_mg` (a decimal string or null when blocked). Does not issue a prescription. |
-| `POST /patients/:patientId/prescriptions` | `clinical.sign` | Issues an immutable prescription and returns its ID. Send the drug, ingredients, route, frequency, strength, dose and quantity with their unit fields, `duration_days`, and `refills`. Include `weight_kg` for weight-based checks, `schedule` if applicable, and `review_warnings: true` after reviewing any warnings. Safety blocks return 409; unacknowledged warnings or Schedule II refills return 400. |
+| `POST /patients/:patientId/prescriptions/calculate` | `clinical.read` | Accepts `drug`, `ingredients`, `route`, `frequency`, `weight_kg`, and `rate_mg_kg`. Returns `species`, `alerts`, `blocks`, `warnings`, `range` (or null), and `dose_mg` (a decimal string or null when blocked). Does not issue a prescription. |
+| `POST /patients/:patientId/prescriptions/assess` | `clinical.read` | Accepts the issuance payload and returns a safety preview with structured `alerts`; does not issue a prescription. |
+| `POST /patients/:patientId/prescriptions` | `clinical.sign` | Issues an immutable prescription and returns its ID. Send the drug, ingredients, route, frequency, strength, dose and quantity with their unit fields, `duration_days`, and `refills`. Include `weight_kg` for weight-based checks, `schedule` if applicable, and an `override_reason` for interruptive warnings. Hard stops return 409; missing warning reasons or Schedule II refills return 400. The standalone endpoint still accepts legacy `review_warnings: true` with a generic audit reason; visit actions require `override_reason`. |
 | `GET /patients/:patientId/prescriptions/:prescriptionId/label.pdf` | `clinical.read` | Returns an inline, printable `application/pdf` label. |
 
 Send fractional medication values, weights and dose rates as decimal strings. Duration and refills are integers.
