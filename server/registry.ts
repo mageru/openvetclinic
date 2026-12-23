@@ -2,11 +2,11 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Param, P
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { photoDataUrl } from '../shared/clinical.js';
-import { patientRegistryPermissions } from '../shared/rbac.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { emailField, getClientProfile, householdField, householdSelect, profileColumns, profileFields, saveClientProfile } from './client-profile.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { applyBereavement, mergeRecord, patientAlertLimit, patientHistory, recordSympathyCard, transferPatient } from './registry-actions.js';
+import { billingContactsOnly, clientMatch, contactMatch, invoiceAppointmentJoin, searchTerms } from './search.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const client = z.object({
@@ -48,17 +48,17 @@ async function ensureSmsAvailable(db: PoolClient, phone: string) {
 export class RegistryController {
   @RequirePermission('clients.read')
   @Get()
-  async list(@CurrentUser() user: AuthUser, @Query('q') raw?: string, @Query('tag') rawTag?: string) {
-    const query = parse(text(100).default(''), raw);
-    const pattern = '%' + query.replace(/[\\%_]/g, '\\$&') + '%';
-    const digits = query.replace(/\D/g, '');
-    const phone = /^[\d()+ .-]+$/.test(query) ? digits : '';
+  async list(@CurrentUser() user: AuthUser, @Query('q') raw?: string, @Query('tag') rawTag?: string, @Query('client') rawClient?: string) {
+    const { pattern, phone, invoice } = searchTerms(raw);
     const tag = parse(text(40).default(''), rawTag).toLowerCase();
-    if (user.role === 'accounting' && !patientRegistryPermissions.some(permission => user.permissions.includes(permission))) {
-      return (await pool.query(`SELECT id, name, email, phone, '[]'::json AS patients
-        FROM registry.client WHERE tenant_id=$1 AND (
-          name ILIKE $2 OR email ILIKE $2 OR ($3 <> '' AND phone_digits LIKE '%' || $3 || '%'))
-        ORDER BY name, id LIMIT 100`, [tenant, pattern, phone])).rows;
+    const clientId = parse(id.optional(), rawClient) ?? null;
+    const invoiceMatch = `OR ($5::bigint IS NOT NULL AND EXISTS (SELECT ${invoiceAppointmentJoin}
+      WHERE i.tenant_id=c.tenant_id AND i.location_id=$6 AND i.invoice_number=$5 AND a.client_id=c.id))`;
+    const params = [tenant, pattern, phone, clientId, user.permissions.includes('billing.read') ? invoice : null, scope[1]];
+    if (billingContactsOnly(user)) {
+      return (await pool.query(`SELECT c.id, c.name, c.email, c.phone, '[]'::json AS patients
+        FROM registry.client c WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4)
+        AND (${contactMatch} ${invoiceMatch}) ORDER BY c.name, c.id LIMIT 100`, params)).rows;
     }
     return (await pool.query(`
       SELECT c.id, c.name, c.email, c.phone, c.reminder_email, c.reminder_sms, c.appointment_contact, c.version,
@@ -66,17 +66,11 @@ export class RegistryController {
         COALESCE((SELECT json_agg(p ORDER BY p.name, p.id) FROM
           (SELECT ${user.role === 'kennel' ? patientDemographics : patientFields}
            FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
-      FROM registry.client c WHERE c.tenant_id=$1 AND ($4='' OR $4=ANY(c.tags)) AND (
-        c.name ILIKE $2 OR c.email ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')
-        OR EXISTS (SELECT FROM unnest(c.additional_emails || c.tags) v WHERE v ILIKE $2)
-        OR ($3 <> '' AND EXISTS (SELECT FROM unnest(c.additional_phones) v
-          WHERE regexp_replace(v,'[^0-9]','','g') LIKE '%' || $3 || '%'))
-        OR EXISTS (SELECT FROM registry.household_member h WHERE (h.tenant_id,h.client_id)=(c.tenant_id,c.id)
-          AND (h.name ILIKE $2 OR h.email ILIKE $2
-            OR ($3 <> '' AND regexp_replace(h.phone,'[^0-9]','','g') LIKE '%' || $3 || '%')))
+      FROM registry.client c WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4) AND ($7='' OR $7=ANY(c.tags)) AND (
+        ${clientMatch} ${invoiceMatch}
         OR EXISTS (SELECT FROM registry.patient p WHERE p.tenant_id=c.tenant_id AND p.client_id=c.id
           AND (p.name ILIKE $2 OR p.microchip ILIKE $2)))
-      ORDER BY c.name, c.id LIMIT 100`, [tenant, pattern, phone, tag])).rows;
+      ORDER BY c.name, c.id LIMIT 100`, [...params, tag])).rows;
   }
 
   @RequirePermission('clients.write')

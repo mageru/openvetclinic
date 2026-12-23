@@ -357,7 +357,7 @@ function TemplateDialog({ staff, weekStart, onClose, onSaved }: {
           <label>End time<input name="end_time" type="time" required defaultValue="17:00" /></label>
         </div>
         <div style={{ marginBottom: 11 }}>
-          <span style={{ display: 'block', fontSize: 13, fontWeight: 660, color: '#314b3d', marginBottom: 6 }}>Days in this week</span>
+          <span style={{ display: 'block', fontSize: 13, fontWeight: 660, color: 'var(--muted)', marginBottom: 6 }}>Days in this week</span>
           <div className="filter-pills">
             {Array.from({ length: 7 }, (_, i) => {
               const iso = addDays(weekStart, i);

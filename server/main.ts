@@ -29,6 +29,7 @@ import { ReminderSettingsController } from './reminder-settings.js';
 import { ReportsController } from './reports.js';
 import { RosterController } from './roster.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
+import { SearchController } from './search.js';
 import { VaccinesController } from './vaccines.js';
 import { VisitsController } from './visits.js';
 
@@ -37,7 +38,7 @@ import { VisitsController } from './visits.js';
     AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
-    InpatientController, LabsController, AttachmentsController],
+    InpatientController, LabsController, AttachmentsController, SearchController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

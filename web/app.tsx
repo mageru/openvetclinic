@@ -1,15 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ROLE_META } from '../shared/rbac.js';
 import { canViewReport, reportKinds } from '../shared/reporting.js';
 import { ApiError, api, applyBranding, can, errorText, formatDay } from './api.js';
-import type { Appointment, AuthUser, Clinic, ClinicBranding, Patient, Permission } from './api.js';
+import type { Appointment, AuthUser, Clinic, ClinicBranding, Patient, Permission, ThemePreference } from './api.js';
 import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
 import { AuditScreen } from './audit.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { ChartScreen } from './chart.js';
 import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
+import { CommandPalette, type PaletteCommand } from './command-palette.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
 import { clearUserDrafts, confirmNavigation, confirmSignOut } from './drafts.js';
 import { InpatientScreen } from './inpatient.js';
@@ -59,6 +60,9 @@ function App() {
   const [booking, setBooking] = useState<{ patient?: Patient }>();
   const [passwordModal, setPasswordModal] = useState(false);
   const [sessionsModal, setSessionsModal] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [themeOverride, setThemeOverride] = useState<{ staffId: string; value: ThemePreference; saving: boolean }>();
+  const [themeError, setThemeError] = useState('');
   const [signInMessage, setSignInMessage] = useState('');
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
@@ -74,6 +78,46 @@ function App() {
       ? 'appointments?date=' + visibleDay : undefined)
     : undefined;
   const canReadBoard = user && can(user, 'appointments.read');
+  const workspaceReady = !!user && page !== 'token';
+  const ownTheme = user && themeOverride?.staffId === user.id ? themeOverride : undefined;
+  const theme = workspaceReady ? ownTheme?.value ?? user?.themePreference ?? 'light' : 'light';
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+
+  useEffect(() => {
+    if (!workspaceReady) {
+      setPaletteOpen(false);
+      setThemeOverride(undefined);
+      setThemeError('');
+      return;
+    }
+    const shortcut = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+          !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      if (!event.repeat) setPaletteOpen(open => !open);
+    };
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [workspaceReady]);
+
+  async function toggleTheme() {
+    if (!user || ownTheme?.saving) return;
+    const staffId = user.id;
+    const value = theme === 'dark' ? 'light' : 'dark';
+    const pending = { staffId, value, saving: true } as const;
+    setThemeError('');
+    setThemeOverride(pending);
+    try {
+      await api('auth/preferences', 'PATCH', { themePreference: value });
+      setThemeOverride(current => current === pending ? { ...pending, saving: false } : current);
+    } catch (e) {
+      setThemeOverride(current => current === pending ? ownTheme : current);
+      setThemeError('Could not save theme: ' + errorText(e));
+    }
+  }
 
   useEffect(() => {
     const expire = (event: Event) => {
@@ -229,11 +273,45 @@ function App() {
   const rows = appointments?.path === appointmentPath ? appointments?.rows ?? [] : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
+  const closePalette = () => setPaletteOpen(false);
+  const navigateFromPalette = (target: string) => {
+    if (location.hash !== '#' + target) {
+      if (!confirmNavigation()) return;
+      history.pushState(history.state, '', '#' + target);
+      setRoute(route());
+      window.scrollTo(0, 0);
+    }
+    closePalette();
+  };
+  const themeCommand = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
+  const commands: PaletteCommand[] = visibleNav.map(([target, label]) =>
+    ({ id: target, label, run: () => navigateFromPalette(target) }));
+  for (const kind of allowedReports) commands.push({
+    id: 'report-' + kind, label: `${kind[0].toUpperCase()}${kind.slice(1)} reports`, run: () => navigateFromPalette('reports/' + kind),
+  });
+  if (can(user, 'reports.financial')) commands.push({
+    id: 'stock-report', label: 'Stock report', run: () => navigateFromPalette('reports/inventory'),
+  });
+  if (can(user, 'billing.reconcile')) commands.push({
+    id: 'reconciliation', label: 'Reconciliation', run: () => navigateFromPalette('reconciliation'),
+  });
+  if (can(user, 'appointments.read')) commands.push({
+    id: 'wall', label: 'Open wall board', run: () => navigateFromPalette('wall'),
+  });
+  if (clinic && page !== 'wall' && can(user, 'appointments.book')) commands.push({
+    id: 'book', label: 'Book appointment', run: () => { closePalette(); setBooking({}); },
+  });
+  if (!ownTheme?.saving) commands.push({
+    id: 'toggle-theme', label: themeCommand, hint: 'Theme · Overnight dark mode', run: () => { closePalette(); void toggleTheme(); },
+  });
+  const palette = paletteOpen && <CommandPalette key={user.id + user.permissions.join(',')} commands={commands}
+    canOpenChart={can(user, 'clinical.read')} onNavigate={navigateFromPalette} onClose={closePalette} />;
 
   if (page === 'wall' && can(user, 'appointments.read')) {
-    if (clinicError && !clinic) return <div className="login-shell"><Alert error={clinicError} /><a href="#board">Exit wall view</a></div>;
-    return clinic ? <WallBoard name={clinicDisplayName} timeZone={clinic.time_zone} revision={revision} connection={connection} />
-      : <div className="login-shell"><p role="status">Loading wall board…</p></div>;
+    return <>{clinic ? <WallBoard name={clinicDisplayName} timeZone={clinic.time_zone} revision={revision} connection={connection} />
+      : <div className="login-shell">{clinicError ? <><Alert error={clinicError} /><a href="#board">Exit wall view</a></>
+        : <p role="status">Loading wall board…</p>}</div>}
+      {themeError && <Alert error={themeError} />}{palette}</>;
   }
 
   return <PatientWorkspace key={user.id}><div className="shell">
@@ -259,6 +337,8 @@ function App() {
         </div>
       </div>
       <div className="sidebar-footer-actions">
+        <button type="button" className="sidebar-btn" aria-pressed={theme === 'dark'} disabled={ownTheme?.saving}
+          onClick={() => void toggleTheme()}><Icon name="palette" size={15} /> Dark mode</button>
         <button type="button" className="sidebar-btn" onClick={() => setPasswordModal(true)}>
           <Icon name="lock" size={15} /> Password
         </button>
@@ -276,6 +356,10 @@ function App() {
           {({ chart: 'Patient chart', visit: 'Visit notes', checkout: 'Checkout', estimate: 'Treatment estimate', reconciliation: 'Reconciliation' } as Record<string, string>)[page]
             ?? nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
         <div className="topbar-right">
+          <button type="button" className="btn compact palette-trigger" aria-keyshortcuts="Control+k Meta+k"
+            aria-haspopup="dialog" onClick={() => setPaletteOpen(true)}>
+            <Icon name="search" size={15} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
+          </button>
           <RoleBadge role={user.role} />
           <button type="button" className="btn compact topbar-password" onClick={() => setSessionsModal(true)}>Sessions</button>
           <button type="button" className="btn compact topbar-password" onClick={() => setPasswordModal(true)}>
@@ -289,6 +373,7 @@ function App() {
       <main>
         <OpenCharts active={page === 'chart' ? id : undefined} />
         <Alert error={clinicError || error} />
+        <Alert error={themeError} />
         {connection === 'reconnecting' && page === 'schedule' &&
           <p className="reconnecting" role="status">Live connection interrupted. Reconnecting…</p>}
         {!clinic && !clinicError && <p role="status">Loading workspace…</p>}
@@ -314,7 +399,7 @@ function App() {
           {page === 'inpatient' && (can(user, 'clinical.read')
             ? <InpatientScreen clinic={clinic} user={user} id={id} revision={revision} onChange={refresh} /> : <AccessDenied />)}
           {page === 'clients' && (can(user, 'clients.read')
-            ? <Registry user={user} book={patient => setBooking({ patient })} />
+            ? <Registry key={id ?? 'all'} clientId={id} user={user} book={patient => setBooking({ patient })} />
             : <AccessDenied />)}
           {page === 'chart' && id && (can(user, 'clinical.read')
             ? <ChartScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
@@ -354,6 +439,7 @@ function App() {
         </>}
         {passwordModal && <PasswordDialog onClose={() => setPasswordModal(false)} />}
         {sessionsModal && <SessionsDialog onClose={() => setSessionsModal(false)} />}
+        {palette}
       </main>
     </div>
   </div></PatientWorkspace>;
