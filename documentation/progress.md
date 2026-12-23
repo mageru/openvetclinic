@@ -88,8 +88,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-6 | Clinical attachments and tablet camera capture | In open PR | `server/attachments.ts`, `web/attachments.tsx`, `web/visit.tsx`, `web/chart.tsx`, `test/labs-attachments.test.mjs`: chart/visit file upload, tablet camera input, preview, download, and audited access. Radiographs can be attached as images or PDFs; DICOM/PACS integration remains separate (LB-3). |
 | MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: ranges, revisions, expiry, signature and charge conversion; no remote decision flow, clinical orders or multi-item bundle expansion. |
 | MR-8 | Consent form templates and e-signatures | In open PR | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: editable anesthesia, surgery and euthanasia templates; witnessed in-clinic e-signature on an exact form snapshot; immutable signed PDF archive. |
-| MR-9 | Species-specific dental chart | Missing | `web/visit.tsx` has no tooth chart. |
-| MR-10 | Anesthesia and timed monitoring record | Missing | `server/visits.ts` has no anesthetic dosing/monitoring workflow. |
+| MR-9 | Species-specific dental chart | Done | Canine and feline Modified Triadan charts with tooth-level findings and procedures. |
+| MR-10 | Anesthesia and timed monitoring record | Done | Visit anesthesia record with phased drug dosing, recovery, and a chronological vitals log. |
 | MR-11 | Templated discharge instructions with delivery | In open PR | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: patient-specific instructions from a clinic template, SMTP email and an optional expiring client link. No SMS or integration with a household portal. |
 | MR-12 | Patient/visit communication log | Partial | `server/scheduling.ts`, `web/reminders.tsx`: appointment reminder history, not a log of calls and other correspondence. |
 | MR-13 | Internal notes and assigned tasks with due dates | In open PR | `server/clinical-tasks.ts`, `web/clinical-tools.tsx`: visit-linked internal task notes, active staff assignment, clinic-local due dates, completion and a staff queue. |
@@ -141,9 +141,9 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | BL-9 | Tokenized text-to-pay and saved cards | Missing | No processor or payment links in `server/visits.ts`. |
 | BL-10 | Insurance claims and direct pay | Missing | No policy/claims model in `database/`. |
 | BL-11 | Checkout financing | Missing | No financing integration in `server/visits.ts`. |
-| BL-12 | Catch charted treatments without charges | Missing | `server/visits.ts` compares estimates with actual charges, not clinical notes/treatments with charges. |
+| BL-12 | Catch charted treatments without charges | Done | Visit and checkout flag unmatched dental procedures, anesthesia, and visit-linked vaccinations; checkout requires capture or acknowledgment. |
 | BL-13 | Reconcile payment methods, cash and bank deposits | Done | `server/billing.ts`, `web/billing.tsx`, `database/005_catalog_estimates.sql`: dated method totals, cash/bank counts and immutable reconciliation. |
-| BL-14 | Per-line provider production attribution | Missing | `database/005_catalog_estimates.sql` links charges to appointments, not to an individual line provider. |
+| BL-14 | Per-line provider production attribution | Done | Draft charges and posted invoice lines carry provider attribution used in financial reports. |
 | BL-15 | QuickBooks and Xero export/sync | Missing | No accounting exports or adapters in `server/`. |
 | BL-16 | Idempotent clinical-action charge capture and review | Partial | `server/billing.ts`: optional source IDs, deduplication and audited exclusions; no clinical orders/actions to validate, line provider attribution or missing-mapping reconciliation. |
 

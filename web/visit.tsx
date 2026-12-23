@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
-import { amount, paymentMethods, variance, type Charge, type Estimate, type PaymentMethod } from '../shared/billing.js';
+import { amount, paymentMethods, variance, type Charge, type Estimate, type MissedCharge, type PaymentMethod } from '../shared/billing.js';
+import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
-import { ChargeEditor } from './billing.js';
+import { ChargeEditor, MissedChargeCheck, ProviderOptions } from './billing.js';
 import { TaskWorkspace, VisitDocuments } from './clinical-tools.js';
+import { AnesthesiaWorkspace, DentalWorkspace } from './dental-anesthesia.js';
 import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 
 const visitSections = [['notes', 'SOAP note'], ['consent', 'Consent forms'], ['discharge', 'Discharge instructions'],
-  ['tasks', 'Staff tasks'], ['attachments', 'Attachments']] as const;
+  ['dental', 'Dental chart'], ['anesthesia', 'Anesthesia'], ['tasks', 'Staff tasks'], ['attachments', 'Attachments']] as const;
 type VisitSection = typeof visitSections[number][0];
 
 export function VisitScreen({ id, clinic, user, branding, mode, revision, onChange }: {
@@ -22,6 +24,7 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
   const [error, setError] = useState('');
   const [focused, setFocused] = useState(0);
   const [identityRevision, refreshIdentity] = useState(0);
+  const [clinicalRevision, refreshClinical] = useState(0);
   const [section, setSection] = useState<VisitSection>('notes');
   const [openedSections, setOpenedSections] = useState<ReadonlySet<VisitSection>>(() => new Set(['notes']));
   const openSection = (next: VisitSection) => {
@@ -62,7 +65,8 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
         <div hidden={section !== 'notes'}>
           <div className="billing-stack"><SoapNote key={user.id} appointment={appointment} user={user} clinic={clinic}
             onSave={() => refreshIdentity(value => value + 1)} />
-          {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
+          {appointment.has_visit && can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user}
+            revision={revision + clinicalRevision} />}</div>
         </div>
         {(['consent', 'discharge'] as const).map(kind => openedSections.has(kind) && <div key={kind} hidden={section !== kind}>
           <VisitDocuments kind={kind} appointmentId={appointment.id} patient={appointment.patient} clinic={clinic} user={user} />
@@ -72,6 +76,12 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
         </div>}
         {section === 'attachments' && <ClinicalAttachments id={appointment.patient_id} patient={appointment.patient}
           appointmentId={appointment.id} clinic={clinic} user={user} />}
+        {openedSections.has('dental') && <div hidden={section !== 'dental'}>
+          <DentalWorkspace appointment={appointment} clinic={clinic} user={user} onChange={() => refreshClinical(value => value + 1)} />
+        </div>}
+        {openedSections.has('anesthesia') && <div hidden={section !== 'anesthesia'}>
+          <AnesthesiaWorkspace appointment={appointment} clinic={clinic} user={user} onChange={() => refreshClinical(value => value + 1)} />
+        </div>}
       </>
         : <Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
           revision={checkoutRevision + focused} onPaid={() => {
@@ -81,10 +91,10 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
   </>;
 }
 
-type Line = { id: number; description: string; quantity: string; price: string; reason: string };
+type Line = { id: number; description: string; quantity: string; price: string; reason: string; provider_id?: string };
 const makeLine = (id: number): Line => ({ id, description: '', quantity: '1', price: '', reason: '' });
-type DraftCharges = { charges: Charge[]; approved: Estimate | null; tax_exempt: boolean };
-const emptyCharges: DraftCharges = { charges: [], approved: null, tax_exempt: false };
+type DraftCharges = { charges: Charge[]; approved: Estimate | null; tax_exempt: boolean; providers: ClinicalBillingOptions['providers'] };
+const emptyCharges: DraftCharges = { charges: [], approved: null, tax_exempt: false, providers: [] };
 
 function useCharges(id: string, revision: number) {
   const [draft, setDraft] = useState<DraftCharges>();
@@ -104,7 +114,20 @@ function VisitCharges({ appointment, clinic, user, revision }: {
   appointment: Appointment; clinic: Clinic; user: AuthUser; revision: number;
 }) {
   const { draft, error, refresh } = useCharges(appointment.id, revision);
-  return <><Alert error={error} />{draft && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...draft} onChange={refresh} />}</>;
+  const [missing, setMissing] = useState<MissedCharge[]>();
+  const [missedError, setMissedError] = useState('');
+  const [changes, setChanges] = useState(0);
+  useEffect(() => {
+    let current = true;
+    api<MissedCharge[]>('appointments/' + appointment.id + '/missed-charges', 'GET', undefined, { passive: true }).then(rows => {
+      if (current) { setMissing(rows); setMissedError(''); }
+    }).catch(e => { if (current) setMissedError(errorText(e)); });
+    return () => { current = false; };
+  }, [appointment.id, changes, revision]);
+  function reload() { setMissing(undefined); setChanges(value => value + 1); refresh(); }
+  return <><Alert error={error || missedError} />
+    {draft && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...draft} onChange={reload} />}
+    {missing && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user} rows={missing} onChange={reload} />}</>;
 }
 function minor(value: string) {
   if (!/^\d{1,6}(\.\d{1,2})?$/.test(value)) return null;
@@ -114,7 +137,8 @@ function minor(value: string) {
 }
 
 type Tender = { id: number; method: PaymentMethod; amount: string; payer: string; reference: string };
-type CheckoutStatus = { receipt: Receipt | null; note_signed: boolean; tax_exempt: boolean; available_credit_minor: string; estimate_version?: number | null };
+type CheckoutStatus = { receipt: Receipt | null; note_signed: boolean; tax_exempt: boolean; available_credit_minor: string;
+  estimate_version?: number | null; missed_charges: MissedCharge[] };
 const nextTender = (rows: Tender[], method: PaymentMethod = 'cash', amount = '') =>
   [...rows, { id: (rows.at(-1)?.id ?? 0) + 1, method, amount, payer: '', reference: '' }];
 
@@ -129,7 +153,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const confirmPatient = useConfirmPatient(appointment.patient_id, appointment.patient);
   const canOverride = can(user, 'billing.override');
   const { draft: recorded, error: chargeError, refresh } = useCharges(appointment.id, revision);
-  const { charges, approved } = recorded ?? emptyCharges;
+  const { charges, approved, providers } = recorded ?? emptyCharges;
   const draftKey = 'ovc:invoice:' + user.id + ':' + appointment.id;
   const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods }>(draftKey)
     ?? { lines: [], method: 'cash' as const });
@@ -146,6 +170,9 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [acceptedReview, setAcceptedReview] = useState('');
+  const [missed, setMissed] = useState<MissedCharge[]>();
+  const [missedRevision, setMissedRevision] = useState(0);
+  const [acceptedMissed, setAcceptedMissed] = useState('');
   const path = 'appointments/' + appointment.id + '/checkout';
   useNavigationWarning(storageError && !receipt, 'Your invoice lines could not be kept in this tab. Leave and lose them?');
   useEffect(() => {
@@ -154,19 +181,23 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     api<CheckoutStatus>(path + '?include=account', 'GET', undefined, { passive: true }).then(result => {
       if (!current) return;
       setReceipt(result.receipt); setNoteSigned(result.note_signed);
+      setMissed(result.missed_charges);
       setTaxExempt(result.tax_exempt); setAvailableCredit(Number(result.available_credit_minor));
       setEstimateVersion(result.estimate_version ?? null);
       if (result.receipt) writeDraft(draftKey);
     })
       .catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, [path, draftKey, revision, busy]);
+  }, [path, draftKey, revision, missedRevision, busy]);
+  function reloadCharges() {
+    setMissed(undefined); setAcceptedMissed(''); setMissedRevision(value => value + 1); refresh();
+  }
   function updateDraft(next: typeof draft) {
     setDraft(next);
     setStorageError(!writeDraft(draftKey, next));
   }
   function setLines(next: Line[]) { updateDraft({ ...draft, lines: next }); }
-  function update(index: number, key: 'description' | 'quantity' | 'price' | 'reason', value: string) {
+  function update(index: number, key: 'description' | 'quantity' | 'price' | 'reason' | 'provider_id', value: string) {
     setLines(lines.map((line, i) => i === index ? { ...line, [key]: value } : line));
   }
   const invoiceLines = lines.flatMap(line => {
@@ -175,7 +206,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     const unit_price_minor = minor(line.price);
     const override_reason = line.reason?.trim();
     return description && override_reason && Number.isInteger(quantity) && quantity >= 1 && quantity <= 999 && unit_price_minor !== null
-      ? [{ description, quantity, unit_price_minor, override_reason }] : [];
+      ? [{ description, quantity, unit_price_minor, override_reason, provider_id: line.provider_id || null }] : [];
   });
   const customTotal = invoiceLines.reduce((sum, line) => sum + line.quantity * line.unit_price_minor, 0);
   const review = approved ? variance(approved, charges, invoiceLines, taxExempt) : null;
@@ -196,7 +227,9 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const applicable = Math.min(remaining, Math.max(0, availableCredit - (payments ? usedCredit : 0)));
   const paymentError = total === null || total === 0 ? '' : totalPayment > total ? 'Payments cannot exceed the invoice balance due.'
     : usedCredit > availableCredit ? 'The selected payments exceed available account credit.' : '';
-  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError
+  const missedKey = JSON.stringify(missed?.map(row => row.source_action) ?? []);
+  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || !missed
+    || (missed.length > 0 && missedKey !== acceptedMissed)
     || (!!review?.overage && acceptedReview !== reviewKey) || Boolean(paymentError)
     || (total !== 0 && payments !== null && intended.length !== payments.length);
   async function pay(acknowledgeUnsigned = false) {
@@ -210,10 +243,11 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         lines: invoiceLines, acknowledge_unsigned: acknowledgeUnsigned,
         charge_ids: charges.map(row => row.id), estimate_version: currentEstimateVersion,
         acknowledge_variance: acceptedReview === reviewKey,
+        acknowledge_missed_charges: acceptedMissed === missedKey,
       }));
       writeDraft(draftKey);
       onPaid();
-    } catch (e) { setError(errorText(e)); refresh(); } finally { setBusy(false); setConfirm(false); }
+    } catch (e) { setError(errorText(e)); reloadCharges(); } finally { setBusy(false); setConfirm(false); }
   }
   if (receipt === undefined) return error ? <Alert error={error} /> : <p role="status">Loading invoice…</p>;
   const recordedAt = receipt?.recorded_at ?? receipt?.posted_at;
@@ -232,6 +266,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     {receipt.voided_at && <div className="detail-form"><Alert error={'Invoice voided: ' + receipt.void_reason} /></div>}
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
+        {line.provider_name && <small className="price-source">Provider: {line.provider_name}</small>}
         {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {line.price_snapshot.effective_on}</small>}
         {line.override_reason && <small className="price-source">Override: {line.override_reason}</small>}</td><td>{line.quantity}</td>
         <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.total_minor, receipt.currency)}
@@ -247,13 +282,18 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   </section>;
   if (!canWrite) {
     return <div className="billing-stack"><p className="reconnecting" role="status">Read-only payment view. Only receptionists, practice managers, or admins can create invoices and record payments.</p>
-      <Alert error={chargeError} />{recorded && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...recorded} onChange={refresh} />}</div>;
+      <Alert error={chargeError || error} />
+      {recorded && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...recorded} onChange={reloadCharges} />}
+      {missed && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user} rows={missed} onChange={reloadCharges} />}
+    </div>;
   }
   if (appointment.status !== 'ready_for_checkout') {
     return <Alert error="Move this patient to Ready for checkout on the status board before recording payment." />;
   }
   return <div className="billing-stack"><Alert error={chargeError} />
-    {recorded && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...recorded} onChange={refresh} />}
+    {recorded && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...recorded} onChange={reloadCharges} />}
+    {missed && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user} rows={missed} onChange={reloadCharges}
+      acknowledged={acceptedMissed === missedKey} onAcknowledge={checked => setAcceptedMissed(checked ? missedKey : '')} />}
     <section className="panel detail-panel">
     <div className="panel-head"><div><h2>Visit invoice</h2><p>Add the services or products provided during this visit.</p></div></div>
     <form className="detail-form" onSubmit={e => { e.preventDefault(); void pay(); }}>
@@ -266,6 +306,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
           <label>Unit price ({clinic.currency})<input aria-label={'Unit price ' + (i + 1)} inputMode="decimal" pattern="[0-9]{1,6}(\.[0-9]{1,2})?"
             title="Enter a price from 0 to 100,000.00" value={line.price} placeholder="0.00" required onChange={e => update(i, 'price', e.target.value)} /></label>
           <label>Override reason<input value={line.reason ?? ''} maxLength={160} required onChange={e => update(i, 'reason', e.target.value)} /></label>
+          <label>Production provider<select value={line.provider_id ?? ''} onChange={e => update(i, 'provider_id', e.target.value)}>
+            <ProviderOptions providers={providers} appointment={appointment} /></select></label>
           <button type="button" className="btn icon-btn" aria-label={'Remove line ' + (i + 1)}
             onClick={() => setLines(lines.filter(item => item.id !== line.id))}><Icon name="trash" /></button>
         </div>)}
