@@ -26,12 +26,12 @@ export type InventoryTab = typeof purchasingTabs[number];
 type Save = (work: () => Promise<void>, success: string) => Promise<void>;
 
 function VendorSelect({ vendors, initial, required, onChange }: {
-  vendors: Vendor[]; initial?: string | null; required?: boolean; onChange?: () => void;
+  vendors: Vendor[]; initial?: string | null; required?: boolean; onChange?: (next: string, previous: string) => void;
 }) {
   const [value, setValue] = useState(initial ?? '');
   return <select name="vendor_id" value={value} required={required} onChange={e => {
     setValue(e.target.value);
-    onChange?.();
+    onChange?.(e.target.value, value);
   }}>
     <option value="">{required ? 'Select a vendor' : 'No preferred vendor'}</option>
     {vendors.filter(v => v.active || v.id === value).map(v =>
@@ -155,8 +155,11 @@ function DraftEditor({ order, products, vendors, busy, onSave, onClose }: {
     <div className="panel-head"><h2>{order ? 'Edit ' + order.order_number : 'New purchase order'}</h2></div>
     <form className="detail-form" onSubmit={e => onSave(formValues(e), lines)}>
       <div className="billing-fields">
-        <label>Vendor<VendorSelect vendors={vendors} initial={order?.vendor_id} required onChange={() =>
-          setLines(rows => rows.map(line => ({ ...line, vendor_sku: '', unit_cost_minor: '' })))} /></label>
+        <label>Vendor<VendorSelect vendors={vendors} initial={order?.vendor_id} required onChange={(next, vendor) => {
+          if (vendor !== '' && next !== vendor) {
+            setLines(rows => rows.map(line => ({ ...line, vendor_sku: '', unit_cost_minor: '' })));
+          }
+        }} /></label>
         <label>Expected date<input name="expected_on" type="date" defaultValue={order?.expected_on ?? ''} /></label>
         <label>Order notes<input name="notes" maxLength={2000} defaultValue={order?.notes ?? ''} /></label>
       </div>
