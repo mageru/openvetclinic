@@ -2,11 +2,13 @@
 
 When the visit is in **Ready to pay**, select **Checkout**. Only staff with billing write access can record payment.
 
-1. Add invoice lines with a description, quantity, and unit price. Review the total.
+1. Under **Completed work**, record catalog charges directly or record completed items from an approved estimate. A bundle shows its component quantities under the charge; the invoice and receipt itemize those components at their frozen prices. Add manual invoice lines separately if needed and review the total.
 2. Select **Cash**, **Check**, or **Card paid externally** for a payment that has already been received. Do not enter card details.
 3. Select **Record payment**. If the SOAP note is unsigned, review the warning and choose whether to continue. This records a full payment, not a charge to the client.
 4. Review the paid invoice and receipt. To return to it later, choose **Receipt** on the checked-out visit.
 
 An unsigned SOAP note prompts a reminder but does not block checkout. If the visit has already been paid, open the existing receipt instead of trying to record payment again.
 
-![A paid invoice and its recorded payment](images/checkout.jpg)
+Tracked products are deducted when you record completed work, including tracked components of bundles. When a charge matches a tracked vaccination already recorded for the visit, the corresponding dose is not deducted again. Excluding a mistaken charge before checkout reverses only stock deducted by that charge; it does not reverse a vaccination. Reviewing or posting the invoice does not use stock again, and manual invoice lines do not draw from [Inventory](Inventory).
+
+![A paid invoice showing the bundle's separate exam and vaccine lines and recorded payment](images/checkout.jpg)
