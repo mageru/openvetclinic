@@ -87,6 +87,12 @@ To try statement delivery, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `RE
 
 After building, run `node --test test/ar-accounting-compliance.test.mjs` with the disposable PostgreSQL setup above. It exercises AR aging, statements, collections and client merges, accounting export data, permissions and formula escaping, and the live clinical compliance metrics. It uses an isolated API on `TEST_PORT + 42` (3043 by default).
 
+## Communications and intake
+
+Apply `database/037_communications_status_intake.sql` with `npm run db:migrate`. The controllers are `server/communications.ts` and `server/intake-forms.ts`; the shared staff dialogs are in `web/communications.tsx`. The public form is API-rendered and uses `public/intake.css`.
+
+After building, run `node --test test/communications-intake.test.mjs` against the disposable PostgreSQL setup above. The suite uses `TEST_PORT + 43` (3044 by default) and unconfigured delivery providers. To manually verify a message with Mailpit, set SMTP on the API process, not just the reminder worker. See [Admin deployment](Admin-Deployment#owner-updates-and-intake-links) for the local signing-key fallback.
+
 ## Editing the wiki
 
 Change pages and images in `docs/wiki/` through a pull request. The **Publish wiki** workflow mirrors that directory into GitHub's wiki repository after the changes reach `main`, including deletions. Direct wiki edits are overwritten on the next sync.

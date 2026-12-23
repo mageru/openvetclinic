@@ -2,6 +2,8 @@
 
 After check-in, open [Visit notes](Visit-Notes) and select **Consent forms**, **Discharge instructions**, or **Staff tasks**. Switching sections keeps the open forms in place. What you can do depends on your [permissions](Roles-and-Permissions).
 
+For calls and messages, use **Communications & intake** in Visit notes or the [patient communication log](Clients-and-Pets#communication-log). [Pre-visit intake forms](Schedule#pre-visit-intake-forms) collect owner-provided history before arrival; they are not signed treatment consent. Submitted answers are reviewed separately from SOAP notes.
+
 ## Consent forms
 
 1. Choose the anesthesia, surgery, or euthanasia template. Review the language, fill in the procedure details for this patient, and select **Prepare consent form**.

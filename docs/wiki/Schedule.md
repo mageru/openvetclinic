@@ -44,6 +44,14 @@ In **Reminders & Recalls → Appointment reminders**, staff with reminder manage
 
 Templates support `{clinic}`, `{date}`, `{time}`, `{patient}`, `{drop_off}`, `{pick_up}`, `{fasting_hours}`, and `{pre_op_instructions}`. Preview the message before choosing **Save rule**.
 
+## Pre-visit intake forms
+
+On the appointment in **Schedule**, choose **Send intake form**. Select **New client form** or **History questionnaire**, then choose **Link only**, **SMS**, or **Email** and set an expiry (1–168 hours; default 48). Select **Create intake link**. Use **Copy link** to share it privately with the intended owner, or let the app send the invitation to the opted-in primary contact. The app blocks requests for cancelled or no-show appointments, deceased patients, or appointments for a former owner.
+
+The link opens a form showing the patient and appointment without requiring a sign-in. Opening it does not use it up; the owner can submit it once before expiry. Use **Previous requests** to review status or **Revoke link** to invalidate an active link. A failed invitation attempt is shown separately from the link's status; confirm with the owner before resending.
+
+Submitted answers appear in the patient chart and are attached to the visit when staff check the patient in. Review them in [Visit notes → Communications & intake](Visit-Notes#communications-and-intake).
+
 ## Emergency triage
 
 Open **Schedule → Emergency triage** and select **Register walk-in**. Choose an existing patient and enter a chief complaint and priority. Add vitals, triage notes, and an active veterinarian if applicable. The queue sorts **Critical**, **Urgent**, then **Stable**, with the earliest arrival first within each priority.

@@ -12,6 +12,12 @@ The board shows a primary action. Use the appointment's **Change status** menu i
 
 ![The five status board lanes, with a patient in care](images/status-board.jpg)
 
+## Send an owner update
+
+On an appointment card, select **Owner update**, choose **SMS** or **Email**, and write a short message or edit a preset. Select **Send update**. This is separate from moving the patient between lanes; changing a visit status does not send this message automatically.
+
+The app checks the patient's current owner, their channel opt-in and primary contact details, and any SMS opt-out. It blocks messages for deceased patients. The dialog shows recent appointment updates and any delivery error. **Sent** means the provider accepted the message (or the demo simulated it), not that the owner received it. If delivery is uncertain, check with the owner before resending. Updates also appear in the [patient communication log](Clients-and-Pets#communication-log).
+
 ## Emergency triage summary
 
 The interactive board counts waiting walk-ins by **Critical**, **Urgent**, and **Stable**. The counts refresh every 15 seconds; patients leave the counts when they start treatment or otherwise stop waiting. Choose **Open triage queue** to register or update a walk-in in [Emergency triage](Schedule#emergency-triage).

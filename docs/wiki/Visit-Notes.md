@@ -8,6 +8,12 @@ Use **Dental chart** to record findings and procedures by tooth and **Anesthesia
 
 Below the **SOAP note**, staff with charge write access can use **Production provider** under **Completed work** to attribute charges and **Missed-charge check** to review and capture unmatched charted procedures. See [Checkout](Checkout).
 
+## Communications and intake
+
+Open **Communications & intake** to review this appointment's communication log and submitted pre-visit forms. If you can write clinical records, **Log communication** adds a visit-linked entry without sending anything. Open the [patient chart](Clients-and-Pets#communication-log) to see patient-only entries and history from other visits.
+
+Intake requests are attached to the visit at check-in. Answers remain separate from the SOAP note and do not overwrite the client profile. Staff with booking access can use **Send intake form** at the top of Visit notes to create a request or revoke an active link. See [Schedule](Schedule#pre-visit-intake-forms) for delivery and expiry.
+
 ## Write a draft
 
 - **Insert [visit type] template** appends starter text to the matching SOAP sections without replacing what you wrote. Templates are specific to the clinic location and visit type. A built-in starter is used if no custom template exists. Admins can use **Manage template** to change it without altering existing notes.

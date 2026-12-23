@@ -206,13 +206,42 @@ For merges and transfers, `target_id` must identify a different record and `reas
 
 Vaccination reads and PDF downloads require `clinical.read`; recording and signing require `clinical.write` and `clinical.sign`, respectively. Listing recalls, rules, or recall catalog items requires `clinical.read` or `reminders.manage`; adding or resolving patient recalls requires `clinical.write` or `reminders.manage`. Rule changes, processing, and postcard export require `reminders.manage`. Processing accepts an optional JSON `as_of` date and export accepts it as a query parameter; both default to the clinic-local date. Do not prefetch the postcard export URL.
 
+## Patient communications and owner status updates
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /patients/:patientId/communications` | `clinical.read` | Returns newest-first rows with `author`; optional `visitId`, `appointmentId`, and `channel` filters. A visit filter also matches entries linked to its appointment. |
+| `POST /patients/:patientId/communications` | `clinical.write` | Records contact without sending. Returns the new row with `delivery_status: "logged"`. |
+| `GET /appointments/:appointmentId/status-updates` | `appointments.status` | Returns up to ten recent owner updates for the appointment, excluding inpatient updates. |
+| `POST /appointments/:appointmentId/status-updates` | `appointments.status` | Sends and records an appointment owner update. |
+| `GET /inpatient/admissions/:admissionId/status-updates` | `clinical.read` | Returns up to ten recent owner updates for the admission. |
+| `POST /inpatient/admissions/:admissionId/status-updates` | `clinical.write` | Sends and records an admission owner update. |
+
+Manual entries require `channel` (`call`, `email`, `sms`, or `in_person`) and `body` (up to 6,000 characters). Optional fields: `subject` (160 characters), `direction` (`outbound`, `inbound`, or `note`, the default), `category` (`general`, the default, or `clinical_follow_up`), `visit_id`, `appointment_id`, `contact_value`, and `occurred_at` (ISO timestamp with offset; defaults to now). Encounter IDs must match the patient.
+
+Status update reads return `{ patient, blocked, updates }`; `blocked` contains reasons for ineligible channels, and each update includes the channel, body, delivery status/error, and occurrence time. Writes take `{ channel, body }` with `sms` or `email` and up to 600 characters. A deceased patient, former owner, missing opt-in or eligible contact, or SMS opt-out blocks sending with 409. A send attempt returns a communication row with `category: "status_update"` and `delivery_status` of `sent` (provider acceptance or simulation) or `failed` (delivery could not be confirmed).
+
+## Pre-visit intake forms
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /intake-forms` | `clinical.read` or `appointments.book` | Optional `appointmentId`, `patientId`, and `visitId` filters. Without clinical read, `appointmentId` is required and the result omits the submitter name, answers, and summary. |
+| `POST /appointments/:appointmentId/intake-forms` | `appointments.book` | Creates a request and returns its ID, form and encounter metadata, expiry, `status`, signed `link`, and delivery status/error. |
+| `POST /intake-forms/:id/revoke` | `appointments.book` | No body required. Returns `{ id, status: "revoked" }`; returns 409 if there is no active link to revoke. |
+| `GET /intake/:token` | Public | Renders the form as HTML. Request `Accept: application/json` for `title`, `form_type`, `expires_at`, and `fields`. |
+| `POST /intake/:token` | Public | Accepts form-encoded or JSON answers keyed by the form's field definitions. Returns an HTML confirmation or HTTP 201 JSON `{ "status": "submitted" }`. |
+
+To create a request, send `form_type` (`new_client` or `history_questionnaire`), optional `channel` (`link` by default, `sms`, or `email`), and optional integer `expires_hours` (1–168, default 48). Invitations are logged as `intake_invite`. SMS and email use the same eligibility checks as status updates; link-only still requires a living patient and current owner. Cancelled and no-show appointments cannot accept intake. Request status is `sent`, `submitted`, `expired`, or `revoked`, separate from the invitation delivery outcome.
+
+The public token is signed with HMAC-SHA256 and authorizes one submission without a staff session. Invalid, expired, used, revoked, or no-longer-eligible links return 404. Opening a form does not consume the token; a validation error allows the owner to correct the answers and retry. Check-in links existing requests to the visit.
+
 ## SOAP notes, templates, and addenda
 
 These routes require an existing visit (check the patient in first). The appointment determines the visit type; template reads and writes use that type at the clinic location.
 
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
-| `GET /appointments/:appointmentId/visit` | `clinical.read` | Returns `note` (or `null`), with `addenda` and `previous_weight` when present. Signed notes include `signer_name` and `signed_at`. |
+| `GET /appointments/:appointmentId/visit` | `clinical.read` | Returns `note` (or `null`), with `addenda`, `previous_weight`, and submitted `intake_forms` when present. Signed notes include `signer_name` and `signed_at`. |
 | `GET /appointments/:appointmentId/visit/template` | `clinical.read` | Gets the configured or built-in SOAP template. |
 | `PUT /appointments/:appointmentId/visit/template` | `clinical.templates.manage` | Creates or replaces that location/type template. Send the `subjective`, `objective`, `assessment`, and `plan` sections; at least one must be nonempty. |
 | `PUT /appointments/:appointmentId/visit/note` | `clinical.write`; also `clinical.sign` when signing | Saves a draft or signs and locks it with `sign: true`. Send the SOAP sections, `weight_kg` (or `null`), and the current `version` (`0` for a new note). Optional `vitals` and `exam` capture structured findings; exam statuses are `normal`, `abnormal`, and `not_examined`. |
@@ -347,7 +376,7 @@ Categories are `photo`, `pdf`, `lab_report`, `radiograph`, `consent` and `other`
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
 | `GET /patients/:patientId/chart` | `clinical.read` | Includes up to three `recent_labs`, prioritizing returned results. |
-| `GET /patients/:patientId/chart/timeline` | `clinical.read` | Filter with `?kind=prescription` for prescription entries, including issued prescriptions, or `?kind=attachment` for attachments. Use the attachment content route for file bytes. |
+| `GET /patients/:patientId/chart/timeline` | `clinical.read` | Filter by `kind`, including `prescription`, `attachment`, or `communication`. Submitted intake summaries have `kind: "note"` and include an appointment link only once attached to a visit. Use the attachment content route for file bytes. |
 | `GET /patients/:patientId/record-export/:format` | `clinical.read` and `clinical.export` | PDF or JSON includes issued prescriptions and structured lab orders and analytes. Optional inclusive `from` and `to` dates (YYYY-MM-DD) use clinic-local issue dates for prescriptions and observation dates for lab results; lab orders with no results use the order date. |
 
 An omitted date bound is open-ended. Visit dates use clinic time. The API returns an attachment; JSON includes `version`, `generated_at`, `range`, `patient`, and `records`. See [Clinical workflows](Clinical-Workflows#export-a-patient-record) for exclusions.

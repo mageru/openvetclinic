@@ -34,12 +34,20 @@ In **Edit client**, record email and SMS opt-ins only after the client agrees to
 
 When recording a vaccination in the patient's chart, select its catalog item and, for a stock-tracked product, an available **Stock lot**. Saving records the lot number and expiry in vaccination history and deducts one dose from that lot. See [Inventory](Inventory#stock-used-in-a-visit) for how the visit charge avoids a second deduction.
 
+## Communication log
+
+In **Chart → Communications & intake**, filter by channel or select **Log communication** to record a call, SMS, email, or in-person conversation. Choose a direction, enter the details and optional subject, and either select a visit or leave it as **Patient only**. Logging records the contact without sending a message. Owner updates and intake invitations also appear in the log, and communication entries appear in the chart timeline.
+
+The same chart tab shows submitted pre-visit intake answers. To work with just one appointment's log and forms, use [Visit notes → Communications & intake](Visit-Notes#communications-and-intake).
+
 ## Merge duplicate records
 
 Start from the duplicate you want to remove: choose **Merge client** on its client card or **More… → Merge patient** on its pet row. Select the record to keep and enter a reason. A merge moves linked records, removes the source, and keeps an audit trail. It cannot be undone. See [Roles and permissions](Roles-and-Permissions) for who can merge.
 
 - **Client merge:** moves patients, household members, bookings, and linked billing records to the retained client. It combines notes, alerts, tags, addresses, and additional contacts without changing the retained client's primary contact details or consent. If the combined profile exceeds a field limit, edit the records before retrying.
 - **Patient merge:** both records must belong to the same client and agree on deceased status. If both have a microchip, the numbers must match. The retained record can inherit a missing microchip, and gets the linked clinical and booking history. Resolve any conflicting active stays or booking overlaps before retrying.
+
+Both kinds of merge preserve communication history and intake records on the retained record. A client merge revokes outstanding intake links issued to the source client.
 
 ## Transfer ownership
 

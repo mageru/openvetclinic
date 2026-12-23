@@ -18,6 +18,10 @@ Open **Inpatient** (`#inpatient`) for the current census. Each admission shows t
 
 ![Hourly treatment grid with overdue slots and a fluid therapy slot marked Done and Charged](images/inpatient-flowsheet.jpg)
 
+## Send an owner update
+
+On an active patient's **Flowsheet**, staff with clinical write access can select **Owner update** and send a short SMS or email. The same [consent and deceased-patient checks](Status-Board#send-an-owner-update) apply as on the Status board. **Recent updates** here is specific to the admission; those messages are excluded from the Status board's appointment update history but remain in the patient's communication log.
+
 ## Discharge
 
 Choose **Discharge** on the census card or flowsheet, add discharge notes if needed, and confirm. This ends the admission, releases the kennel block, and makes the flowsheet read-only. Discharge is separate from canceling an appointment or completing [checkout](Checkout); both cancellation and final invoice posting are blocked while the patient is still admitted.
