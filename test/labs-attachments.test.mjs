@@ -108,7 +108,13 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.ok(!chartLabs.trends.some(s => s.analyte_code === 'NOTE'));
       assert.equal(chartLabs.orders.find(o => o.id === second.id).provider_name, 'IDEXX');
       assert.equal((await request(root + '/chart', vet)).data.recent_labs.length, 3);
-      assert.ok((await request(root + '/chart/timeline?kind=lab', vet)).data.some(row => row.id === first.id));
+      const labTimeline = (await request(root + '/chart/timeline?kind=lab', vet)).data;
+      assert.ok(labTimeline.some(row => row.id === first.id));
+      assert.ok(labTimeline.find(row => row.id === first.id).record.results.some(result =>
+        result.name === 'Potassium' && result.numeric_value === 7 && result.unit === 'mmol/L' && result.flag === 'critical_high'));
+      assert.ok(labTimeline.find(row => row.id === first.id).record.results.some(result =>
+        result.name === 'Smear' && result.numeric_value === null && result.text_value === 'Review advised'));
+      assert.equal(labTimeline.find(row => row.id === cancelled.id).record.results, null);
     });
 
     await t.test('doctor queue, role-gated sign-off and retained client follow-ups', async () => {

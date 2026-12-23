@@ -482,7 +482,8 @@ function App() {
             ? <Registry key={id ?? 'all'} clientId={id} clinic={clinic} user={user} book={patient => setBooking({ patient })} />
             : <AccessDenied />)}
           {page === 'chart' && id && (can(user, 'clinical.read')
-            ? <ChartScreen key={id} id={id} clinic={clinic} user={user} /> : <AccessDenied />)}
+            ? <ChartScreen key={id + (detail === 'history' ? '/history' : '')} id={id}
+              clinic={clinic} user={user} showHistory={detail === 'history'} /> : <AccessDenied />)}
           {page === 'catalog' && (can(user, 'catalog.read') ? <CatalogScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'wellness-plans' && (canViewWellness ? <WellnessPlansScreen user={user} clinic={clinic} /> : <AccessDenied />)}
           {page === 'controlled-drugs' && (can(user, 'controlled.read') ? <ControlledDrugsScreen user={user} clinic={clinic} /> : <AccessDenied />)}

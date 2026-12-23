@@ -123,6 +123,9 @@ test('patient and visit communications, consent-checked owner updates, and signe
       assert.equal(saved.responses.history, history);
       const beforeVisit = (await call(root + '/chart/timeline?kind=note')).find(row => row.id === request.id);
       assert.equal(beforeVisit.appointment_id, null);
+      assert.equal(beforeVisit.has_visit, false);
+      assert.equal(beforeVisit.author, 'Taylor Owner');
+      assert.match(beforeVisit.detail, /Limp after walks/);
       const [limited] = await call('intake-forms?appointmentId=' + appt.id, 200, 'GET', undefined, front);
       assert.equal(limited.responses, undefined);
       const reopened = await call(forms, 201, 'POST', { form_type: 'new_client', channel: 'email' });

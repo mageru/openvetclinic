@@ -256,6 +256,8 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const communications = await request('patients/' + reminderPet.id + '/chart/timeline?kind=communication');
     assert.equal(communications[0].title, 'Email reminder sent');
     assert.equal(communications[0].appointment_id, delivery.id);
+    assert.equal(communications[0].has_visit, false);
+    assert.equal(communications[0].facts.Channel, 'Email');
     const { version: confirmedVersion } = await request(deliveryPath);
     await request(deliveryPath, 200, 'PATCH', { date: futureDay, time: deliveryBooking.time, version: confirmedVersion });
     assert.deepEqual(await request(deliveryPath + '/reminders'), sentHistory);
@@ -701,7 +703,21 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     assert.deepEqual(new Set(timeline.map(row => row.kind)), new Set([...entered.map(row => row.kind), 'visit', 'note', 'invoice']));
     assert.ok(timeline.every((row, i) => !i || timeline[i - 1].occurred_on >= row.occurred_on));
     const diagnosis = entered.find(row => row.kind === 'diagnosis');
-    assert.deepEqual(await request(chartPath + '/timeline?kind=diagnosis'), [diagnosis]);
+    const [diagnosisHistory] = await request(chartPath + '/timeline?kind=diagnosis');
+    assert.deepEqual(await request(chartPath + '/timeline?kind=diagnosis'), [{
+      ...diagnosis, author: diagnosisHistory.author, event_at: null, facts: null, record: null, has_visit: true,
+    }]);
+    assert.ok(diagnosisHistory.author);
+    const soap = timeline.find(row => row.appointment_id === id && row.title === 'Signed SOAP note');
+    assert.equal(soap.author, actor.name);
+    assert.equal(soap.event_at, signed.signed_at);
+    assert.equal(soap.record.soap.assessment, note.assessment);
+    assert.equal(soap.record.vitals.heart_rate, vitals.heart_rate);
+    assert.equal(soap.record.vitals.pain_score, 0);
+    assert.equal(timeline.find(row => row.id === amendment.id).detail, correction.body);
+    const invoice = timeline.find(row => row.id === paid.invoice_id);
+    assert.equal(invoice.record.invoice.total_minor, paid.total_minor);
+    assert.deepEqual(invoice.record.invoice.lines[1], { description: 'Nail trim', quantity: 2 });
     await assertViewAudit('chart.timeline.viewed', pet.id);
     const radiograph = entered.find(row => row.kind === 'image');
     assert.equal((await request(chartPath + '/images/' + radiograph.id)).image_data_url, photo);

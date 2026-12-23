@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
-import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
+import { Fragment, useEffect, useState } from 'react';
+import { entryKinds, examSystems, safetyKinds, soapSections, vitalsFields, type EntryKind, type Exam, type SoapText, type VitalKey, type Vitals } from '../shared/clinical.js';
+import { labMeasurement } from '../shared/labs.js';
 import { kgToLb } from '../shared/weight.js';
-import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
+import { api, can, errorText, formatDay, formatTime, money, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
 import { CommunicationLog, SubmittedIntake } from './communications.js';
 import { ExportRecord } from './clinical-tools.js';
@@ -17,15 +18,26 @@ const timelineLabels = {
   visit: 'Visit', note: 'Clinical note', ...entryKinds, invoice: 'Invoice', recall: 'Preventive care recall', attachment: 'Attachment',
 } as const;
 type TimelineKind = keyof typeof timelineLabels;
-type TimelineEntry = {
+type ChartEntry = {
   id: string; kind: TimelineKind; title: string; detail: string; venom_code: string | null;
   occurred_on: string; appointment_id: string | null; resolved_at: string | null;
+};
+type HistoryFact = string | number | null | undefined;
+type TimelineEntry = ChartEntry & {
+  event_at: string | null; author: string | null; has_visit: boolean;
+  facts: Record<string, HistoryFact> | null;
+  record: {
+    soap?: SoapText; vitals?: Vitals | null; weight_kg?: string | null; exam?: Partial<Exam> | null;
+    notes?: string; review_notes?: string;
+    results?: { name: string; numeric_value: number | null; text_value: string; unit: string; reference: string | null; flag: string }[] | null;
+    invoice?: { total_minor: string; currency: string; lines: { description: string; quantity: number }[] | null };
+  } | null;
 };
 type Chart = {
   patient: Patient & { client: string };
   visits: { appointment_id: string; reason: string; starts_at: string }[];
   reminders: { id: string; channel: string; scheduled_at: string; starts_at: string; reason: string }[];
-  entries: TimelineEntry[];
+  entries: ChartEntry[];
   weights: WeightReading[];
   vaccinations: Vaccination[];
   recalls: Recall[];
@@ -34,7 +46,7 @@ type Chart = {
 };
 type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'labs' | 'attachments' | 'weights' | 'reminders' | 'communications' | 'identity';
 const sections: Record<ChartSection, string> = {
-  summary: 'Summary', timeline: 'Timeline', prescriptions: 'Prescriptions', vaccines: 'Vaccines & Recalls',
+  summary: 'Summary', timeline: 'History', prescriptions: 'Prescriptions', vaccines: 'Vaccines & Recalls',
   labs: 'Labs', attachments: 'Attachments',
   weights: 'Weight history', reminders: 'Reminders', communications: 'Communications & intake', identity: 'Demographics',
 };
@@ -42,9 +54,9 @@ const categories = [
   ['allergy', 'Allergies'], ['problem', 'Active problems'], ['medication', 'Current medications'], ['alert', 'Safety alerts'],
 ] as const;
 
-export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; user: AuthUser }) {
+export function ChartScreen({ id, clinic, user, showHistory }: { id: string; clinic: Clinic; user: AuthUser; showHistory: boolean }) {
   const [chart, setChart] = useState<Chart>();
-  const [section, setSection] = useState<ChartSection>('summary');
+  const [section, setSection] = useState<ChartSection>(showHistory ? 'timeline' : 'summary');
   const [filter, setFilter] = useState<TimelineKind | ''>('');
   const [timeline, setTimeline] = useState<{ filter: string; rows: TimelineEntry[] }>();
   const [revision, setRevision] = useState(0);
@@ -138,28 +150,39 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
           </section>
         </div>
       </div>}
-      {section === 'timeline' && <section className="panel chart-card">
-        <header><h2>Patient timeline</h2><label className="chart-filter">Filter by type<select value={filter} onChange={e => {
+      {section === 'timeline' && <section className="history-sheet" aria-labelledby="history-title">
+        <header className="history-heading"><div><div className="eyebrow">LONGITUDINAL RECORD</div>
+          <h2 id="history-title">{chart.patient.name}’s patient history</h2>
+          <p className="muted">Most recent first</p></div>
+          <label className="chart-filter">Filter by type<select value={filter} onChange={e => {
           setTimelineError(''); setFilter(e.target.value as TimelineKind | '');
         }}><option value="">All record types</option>{(Object.entries(timelineLabels) as [TimelineKind, string][])
           .filter(([kind]) => kind !== 'invoice' || can(user, 'billing.read'))
           .map(([kind, title]) => <option key={kind} value={kind}>{title}</option>)}</select></label></header>
         <Alert error={timelineError || (!resolve ? actionError : '')} />
-        {timeline?.filter === filter ? timeline.rows.length ? <ol className="timeline">{timeline.rows.map(row =>
-          <li key={row.kind + row.id}>
-            <div className="timeline-meta"><time dateTime={row.occurred_on}>{formatDay(row.occurred_on)}</time>
-              <span className="note-state">{timelineLabels[row.kind]}</span>{row.resolved_at && <span className="note-state">Resolved</span>}</div>
-            <h3>{row.title}{row.venom_code && <small> · VeNom {row.venom_code}</small>}</h3>
+        {timeline?.filter === filter ? timeline.rows.length ? <div className="history-flow">{timeline.rows.map((row, index) =>
+          <Fragment key={row.kind + row.id}>
+          {row.occurred_on !== timeline.rows[index - 1]?.occurred_on && <h3 className="history-day">
+            <time dateTime={row.occurred_on}>{formatDay(row.occurred_on)}</time>
+          </h3>}
+          <article className="history-entry">
+            <header><div className="history-meta">
+              <span className="note-state">{timelineLabels[row.kind]}</span>
+              {row.event_at && <time dateTime={row.event_at}>{formatTime(row.event_at, clinic)}</time>}
+              {row.author && <span>{row.author}</span>}
+              {row.resolved_at && <span className="note-state">Resolved</span>}</div>
+            <h4>{row.title}{row.venom_code && <small> · VeNom {row.venom_code}</small>}</h4></header>
             {row.detail && <p>{row.detail}</p>}
+            <HistoryContent row={row} />
             <div className="chart-entry-actions">
-              {row.appointment_id && <a href={`#${row.kind === 'invoice' ? 'checkout' : 'visit'}/${row.appointment_id}`}
+              {row.has_visit && row.appointment_id && <a href={`#${row.kind === 'invoice' ? 'checkout' : 'visit'}/${row.appointment_id}`}
                 className="btn compact">{row.kind === 'invoice' ? 'Open invoice' : 'Open visit'}</a>}
               {row.kind === 'image' && <button className="btn compact" onClick={() => void openImage(row)}>View image</button>}
               {row.kind === 'attachment' && <button className="btn compact" onClick={() => setSection('attachments')}>View attachments</button>}
               {canWrite && !row.resolved_at && safetyKinds.some(kind => kind === row.kind) &&
                 <button className="btn compact" onClick={() => { setResolve(row); setActionError(''); }}>Mark resolved</button>}
             </div>
-          </li>)} </ol> : <p className="muted">No timeline entries for this filter.</p> : !timelineError && <p role="status">Loading timeline…</p>}
+          </article></Fragment>)} </div> : <p className="muted">No history entries for this filter.</p> : !timelineError && <p role="status">Loading patient history…</p>}
       </section>}
       {section === 'weights' && <section className="panel chart-card"><h2>Weight history</h2><WeightHistory weights={chart.weights} detail /></section>}
       {section === 'labs' && <PatientLabs id={id} patient={chart.patient.name} clinic={clinic} user={user}
@@ -202,7 +225,44 @@ export function ChartScreen({ id, clinic, user }: { id: string; clinic: Clinic; 
   </>;
 }
 
-function ChartItems({ rows, empty }: { rows: TimelineEntry[]; empty: string }) {
+function HistoryFacts({ facts, prose = false }: { facts: [string, HistoryFact][]; prose?: boolean }) {
+  const recorded = facts.filter(([, value]) => value != null && value !== '');
+  return recorded.length ? <dl className={prose ? 'history-prose' : 'history-facts'}>{recorded.map(([label, value]) =>
+    <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl> : null;
+}
+
+function HistoryContent({ row }: { row: TimelineEntry }) {
+  const record = row.record;
+  const display = (value: string) => value.charAt(0).toUpperCase() + value.slice(1).replaceAll('_', ' ');
+  const invoice = record?.invoice;
+  return <>
+    {row.facts && <HistoryFacts facts={Object.entries(row.facts)} />}
+    {record?.soap && <HistoryFacts prose facts={soapSections.map(key => [display(key), record.soap?.[key]])} />}
+    {record?.soap && <HistoryFacts facts={[
+      ['Weight (kg)', record.weight_kg == null ? null : Number(record.weight_kg)],
+      ...(Object.keys(vitalsFields) as VitalKey[]).map((key): [string, HistoryFact] => [vitalsFields[key].label, record.vitals?.[key]]),
+      ['Mucous membranes', record.vitals?.mucous_membranes],
+    ]} />}
+    {record?.exam && <HistoryFacts facts={(Object.keys(examSystems) as (keyof Exam)[]).flatMap(key => {
+      const status = record.exam?.[key];
+      return status ? [[examSystems[key], display(status)]] : [];
+    })} />}
+    {record?.notes && <p>{record.notes}</p>}
+    {!!record?.results?.length && <table className="history-results" aria-label={row.title + ' results'}>
+      <thead><tr><th scope="col">Analyte</th><th scope="col">Result</th><th scope="col">Reference</th><th scope="col">Flag</th></tr></thead>
+      <tbody>{record.results.map((result, index) => <tr key={index}>
+        <th scope="row">{result.name}</th><td>{labMeasurement(result.numeric_value, result.text_value, result.unit)}</td>
+        <td>{result.reference ?? '—'}</td><td>{display(result.flag)}</td>
+      </tr>)}</tbody>
+    </table>}
+    {record?.review_notes && <p><strong>Review:</strong> {record.review_notes}</p>}
+    {invoice && <><HistoryFacts facts={[[ 'Invoice total', money(invoice.total_minor, invoice.currency) ]]} />
+      {invoice.lines?.length ? <ul className="history-invoice-lines">{invoice.lines.map((line, index) =>
+        <li key={index}>{line.quantity} × {line.description}</li>)}</ul> : null}</>}
+  </>;
+}
+
+function ChartItems({ rows, empty }: { rows: ChartEntry[]; empty: string }) {
   return rows.length ? <ul className="chart-items">{rows.map(row => <li key={row.id}><strong>{row.title}</strong>
     {row.venom_code && <small>VeNom {row.venom_code}</small>}
     {row.kind === 'lab' && <small>{formatDay(row.occurred_on)}</small>}</li>)}</ul> : <p className="muted">{empty}</p>;
