@@ -158,6 +158,20 @@ test('clinic settings, calendar ranges, and resource and closure conflicts', { t
     await call(createType + '/' + restricted.id, 200, 'PATCH', { eligible_provider_ids: [] });
     assert.deepEqual((await getType()).eligible_provider_ids, []);
     await call('appointments', 201, 'POST', { ...visit, time: '16:00', provider_id: otherDoctor.id, technician_id: otherTech.id });
+    const { rows: [unlistedTech] } = await db.query(`INSERT INTO identity.staff (tenant_id,location_id,name,role,email)
+      SELECT tenant_id,location_id,'Third Technician','technician','third-tech@example.test'
+      FROM identity.staff WHERE id=$1 RETURNING id`, [allowedTech.id]);
+    const techType = await call(createType, 201, 'POST', {
+      ...restricted, id: 'restricted-tech', name: 'Restricted technician visit', provider_role: 'technician',
+      eligible_provider_ids: [allowedTech.id, otherTech.id],
+    });
+    const techVisit = { ...visit, type_id: techType.id, time: '17:00', provider_id: allowedTech.id, technician_id: otherTech.id };
+    assert.match((await call('appointments', 400, 'POST', { ...techVisit, technician_id: unlistedTech.id })).message,
+      /assisting technician is not on the eligible provider list/);
+    const bookedTechVisit = await call('appointments', 201, 'POST', techVisit);
+    await call('appointments/' + bookedTechVisit.id, 400, 'PATCH', {
+      date: techVisit.date, time: '17:45', version: bookedTechVisit.version, technician_id: unlistedTech.id,
+    });
     assert.ok(audit.some(row => row.reason === 'Manager approved' && /Facility inspection/.test(row.metadata.clinic_conflict)));
   } finally {
     if (db) await db.end();

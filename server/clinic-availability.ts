@@ -18,7 +18,7 @@ export function eligibleStaff(role?: 'primary' | 'assisting') {
   return `ARRAY(SELECT e.staff_id FROM scheduling.appointment_type_eligible_provider e
     JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(e.tenant_id,e.location_id,e.staff_id)
     WHERE (e.tenant_id,e.location_id,e.type_id)=(t.tenant_id,$2,t.id)
-    ${role === 'primary' ? 'AND s.role=t.provider_role' : role === 'assisting' ? "AND t.provider_role<>'technician' AND s.role='technician'" : ''}
+    ${role === 'primary' ? 'AND s.role=t.provider_role' : role === 'assisting' ? "AND s.role='technician'" : ''}
     ORDER BY e.staff_id)`;
 }
 
