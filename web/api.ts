@@ -500,7 +500,7 @@ export function positiveMinor(value: string) {
 }
 
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) { super(message); }
+  constructor(message: string, readonly status: number, readonly details?: unknown) { super(message); }
 }
 
 export class ApiNetworkError extends Error {
@@ -559,7 +559,7 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, { pas
 async function jsonResponse<T>(response: Response): Promise<T> {
   const result = await response.json();
   if (!response.ok) {
-    const error = new ApiError(result.message ?? 'The operation could not be completed.', response.status);
+    const error = new ApiError(result.message ?? 'The operation could not be completed.', response.status, result);
     if (response.status === 401 && /^Your session (expired|timed out)/.test(error.message)) {
       window.dispatchEvent(new CustomEvent('ovc:session-expired', { detail: error.message }));
     }
