@@ -68,6 +68,11 @@ test('household portal sign-in, records and staff decision queues', { timeout: 4
       assert.deepEqual(await loginLink('missing@example.test'), { ok: true });
       assert.deepEqual(await json('portal/magic-link', 200, '', { email: 'olivia@example.test' },
         { 'x-forwarded-for': '192.0.2.1' }), { ok: true });
+      for (const [header, value] of [['x-forwarded-host', 'clinic.example.test'], ['x-forwarded-proto', 'https'],
+        ['forwarded', 'for=192.0.2.1'], ['x-forwarded-for', '']]) {
+        assert.deepEqual(await json('portal/magic-link', 200, '', { email: 'olivia@example.test' },
+          { [header]: value }), { ok: true });
+      }
       await db.query(`UPDATE registry.client SET additional_emails=ARRAY['second@example.test'] WHERE id=$1`, [maple.client_id]);
       await db.query(`INSERT INTO registry.household_member (tenant_id,client_id,name,email,roles)
         VALUES ($1,$2,'Delegated contact','primary@example.test',ARRAY['primary']),

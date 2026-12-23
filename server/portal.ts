@@ -56,7 +56,7 @@ function devLinks(req: Request, hasEmail: boolean) {
   if (process.env.NODE_ENV === 'production' || process.env.PORTAL_DEV_LINKS === 'false') return false;
   return ['localhost', '127.0.0.1', '[::1]'].includes(req.hostname) &&
     ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '') &&
-    !req.get('forwarded') && !req.get('x-forwarded-for') &&
+    !['forwarded', 'x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto'].some(header => header in req.headers) &&
     (process.env.PORTAL_DEV_LINKS === 'true' || !hasEmail);
 }
 
