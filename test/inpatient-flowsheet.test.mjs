@@ -111,6 +111,14 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
     assert.match((await call('boarding/reservations/' + inpatientReservation.id + '/status', 409, 'POST', {
       version: inpatientReservation.version, status: 'checked_in',
     })).message, /Discharge the inpatient/);
+    const futureReservation = 'boarding/reservations/' + inpatientReservation.id;
+    const moved = await call(futureReservation, 200, 'PATCH', {
+      ...boardDates, version: inpatientReservation.version, kennel_id: kennel,
+    });
+    assert.equal(moved.version, inpatientReservation.version + 1);
+    assert.match((await call(futureReservation, 409, 'PATCH', {
+      ...boardDates, check_in_date: today, version: moved.version, kennel_id: kennel,
+    })).message, /still occupied by an inpatient/);
     const boarder = await call('clients/' + client.id + '/patients', 201, 'POST', { name: 'Boarding test patient', species: 'Dog' });
     const { id: thirdKennel } = await call('boarding/kennels', 201, 'POST', {
       code: 'TEST-BOARD', name: 'Test Boarding', size: 'medium', species_allowed: 'any',

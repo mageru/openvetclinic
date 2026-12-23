@@ -315,10 +315,13 @@ export class BoardingController {
         species: string;
         status: string;
         version: number;
+        today: string;
       }>(`
-        SELECT r.id, r.kennel_id, r.patient_id, p.species, r.status, r.version
+        SELECT r.id, r.kennel_id, r.patient_id, p.species, r.status, r.version,
+          (now() AT TIME ZONE l.time_zone)::date::text AS today
         FROM boarding.reservation r
         JOIN registry.patient p ON (p.tenant_id, p.id) = (r.tenant_id, r.patient_id)
+        JOIN identity.location l ON (l.tenant_id,l.id) = (r.tenant_id,r.location_id)
         WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.id=$3 FOR UPDATE OF r`, [...scope, reservationId]);
       const res = found(existing, 'Boarding reservation');
       if (res.version !== input.version) {
@@ -335,7 +338,9 @@ export class BoardingController {
       const k = found(kennel, 'Kennel');
       if (!k.active && k.id !== res.kennel_id) throw new BadRequestException(`Kennel ${k.code} is inactive.`);
       checkSpeciesCompatible(k.code, k.species_allowed, res.species);
-      await assertKennelHasNoInpatient(db, k.id);
+      if (res.status === 'checked_in' || (input.check_in_date <= res.today && input.check_out_date > res.today)) {
+        await assertKennelHasNoInpatient(db, k.id);
+      }
 
       if (input.assigned_staff_id) {
         const { rows: [staff] } = await db.query<{ id: string; active: boolean }>(
