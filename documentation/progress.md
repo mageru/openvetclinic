@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **105 Done**, **51 Partial**, **9 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **109 Done**, **47 Partial**, **9 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -66,15 +66,15 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | ST-1 | Staff credentials, license expiry, DEA and skills | Done | Team & roles shows staff credentials and skills; managers can record license, DEA, CE and certification details and expiry dates. `web/admin.tsx`, `server/staff-workforce.ts`, `test/staff-workforce.test.mjs`. |
-| ST-2 | Weekly roster, shift templates and availability blocks | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added the weekly roster, weekday templates, shifts, breaks and leave; multi-week rotation not shown. |
+| ST-2 | Weekly roster, shift templates and availability blocks | Done | [#8](https://github.com/mageru/openvetclinic/pull/8) added the weekly grid and availability blocks. `server/staff-rotations.ts`, `web/roster-rotations.tsx`, and `test/staff-rotations-coverage-roster.test.mjs` cover multi-week templates, repeating schedules, and overlap skips. |
 | ST-3 | Eligible doctor and technician assignment | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added both roles and affected-booking review; no room/equipment availability. |
 | ST-4 | Time-off requests, approvals and calendar | Done | Staff submit requests from Staff roster; manager approval places time-off blocks on the weekly roster and flags affected bookings. `web/workforce.tsx`, `server/staff-workforce.ts`, `test/staff-workforce.test.mjs`. |
-| ST-5 | Configurable coverage rules and alerts | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added basic DVM/tech warnings; configurable thresholds and skill coverage remain. |
+| ST-5 | Configurable coverage rules and alerts | Done | `server/coverage-rules.ts`, `server/roster.ts`, `web/roster.tsx`, and `test/staff-rotations-coverage-roster.test.mjs` cover weekday DVM, technician, kennel, and skill minimums with per-day roster alerts. |
 | ST-6 | Shift swaps and manager approval | Done | Staff request coverage or a two-way swap; manager approval reassigns shifts and flags affected bookings. `web/workforce.tsx`, `server/staff-workforce.ts`, `test/staff-workforce.test.mjs`. |
 | ST-7 | Time clock and payroll export | Done | Staff clock in and out, record breaks and see net time; authorized staff can download completed entries by date range. `web/workforce.tsx`, `server/staff-workforce.ts`, `test/staff-workforce.test.mjs`. |
-| ST-8 | On-call and emergency rota | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) has roster `on_call` blocks; no separate emergency rotation workflow shown. |
+| ST-8 | On-call and emergency rota | Done | `server/on-call-rota.ts`, `web/on-call-rota.tsx`, and `test/staff-rotations-coverage-roster.test.mjs` cover primary and backup duties, generation, manual assignments, acknowledgement, and handoff. |
 | ST-9 | License and CE expiry notifications | Done | In-app alerts notify staff of their own credentials and authorized managers of clinic-wide expired or soon-to-expire credentials (60 days by default). `web/staff-credentials.tsx`, `server/staff-workforce.ts`, `test/staff-workforce.test.mjs`. |
-| ST-10 | View own roster on mobile and receive change notices | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added a roster staff can read; no dedicated personal view or change notifications. |
+| ST-10 | View own roster on mobile and receive change notices | Done | `web/personal-roster.tsx`, `server/shift-notifications.ts`, and `test/staff-rotations-coverage-roster.test.mjs` cover a responsive personal roster, duty acknowledgement, and private in-app shift-change notices. |
 
 ### 4.5 Visit workflow and clinical records
 

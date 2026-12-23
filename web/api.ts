@@ -299,6 +299,8 @@ export interface RosterCoverage {
   technicians: number;
   kennel: number;
   warnings: string[];
+  skills: Record<string, number>;
+  rule_alerts: { rule_id: string; rule_name: string; message: string }[];
 }
 export interface RosterResponse {
   start: string;
@@ -307,6 +309,40 @@ export interface RosterResponse {
   staff: ClinicStaffOption[];
   shifts: StaffShift[];
   coverage: RosterCoverage[];
+}
+
+export interface CoverageRule {
+  id: string; name: string; weekdays: number[]; min_doctors: number; min_technicians: number; min_kennel: number;
+  skill_requirements: { skill: string; min_count: number }[]; active: boolean;
+}
+export interface RotationSlot {
+  week_index: number; weekday: number; start_time: string; end_time: string; kind: 'shift' | 'on_call'; notes: string;
+}
+export interface StaffRotation {
+  id: string; name: string; cycle_weeks: number; notes: string; active: boolean; slots: RotationSlot[];
+}
+export type OnCallTier = 'primary' | 'backup';
+export interface OnCallRotation {
+  id: string; name: string; tier: OnCallTier; staff_ids: string[]; start_time: string; end_time: string;
+  rotation_days: number; notes: string; active: boolean;
+}
+export interface OnCallAssignment {
+  id: string; shift_id: string; rotation_id: string | null; tier: OnCallTier; staff_id: string; staff_name: string;
+  staff_role: Role; shift_date: string; start_time: string; end_time: string; escalation_notes: string;
+  acknowledged_at: string | null; acknowledged_by: string | null;
+  availability_warning: string | null;
+}
+export interface ShiftNotification {
+  id: string; shift_id: string | null; kind: string; title: string; body: string; shift_date: string;
+  read_at: string | null; created_at: string;
+}
+export interface MyRosterResponse {
+  start: string; end: string; today: string;
+  shifts: Omit<StaffShift, 'staff_name' | 'staff_role'>[];
+  assignments: OnCallAssignment[]; notifications: ShiftNotification[]; unread_count: number;
+}
+export interface OnCallRotaResponse {
+  start: string; end: string; today: string; rotations: OnCallRotation[]; assignments: OnCallAssignment[];
 }
 
 export type CredentialType = 'license' | 'dea' | 'ce' | 'certification';
