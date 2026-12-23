@@ -148,11 +148,15 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     await call('waitlist/' + wait.id + '/offer', 409, 'POST', { ...book, date: addDays(day, 2), channel: 'sms' });
     const emailed = await call('waitlist/' + wait.id + '/offer', 201, 'POST', { ...book, date: addDays(day, 2), channel: 'email' });
     assert.equal(deliver().find(m => m.kind === 'waitlist')?.to, 'care@example.test');
+    const resized = await call('appointments/' + later.id, 200, 'PATCH', {
+      date: addDays(day, 8), time: book.time, version: later.version, duration_minutes: 35,
+    });
     const booked = await call('waitlist/offers/' + emailed.id + '/accept', 200, 'POST', {});
     assert.equal(booked.booked_appointment_id, later.id);
     const moved = await call('appointments/' + later.id);
     assert.equal(moved.status, 'booked');
-    assert.equal(moved.version, later.version + 1);
+    assert.equal(moved.version, resized.version + 1);
+    assert.equal((Date.parse(moved.ends_at) - Date.parse(moved.starts_at)) / 60000, 35);
     assert.equal(moved.local_date, addDays(day, 2));
     assert.equal(moved.series_id, laterSeries.id);
     assert.equal(moved.occurrence_index, 1);

@@ -119,6 +119,7 @@ export class WaitlistController {
       const startsAt = await localStart(db, input.date, input.time);
       const { endsAt } = await prepareBooking(db, { ...input, patient_id: entry.patient_id, type_id: entry.type_id,
         technician_id: input.technician_id ?? null, starts_at: startsAt,
+        ends_at: previous ? new Date(startsAt.getTime() + previous.ends_at.getTime() - previous.starts_at.getTime()) : undefined,
         equipment_ids: previous ? await assignedEquipment(db, previous.id) : undefined }, previous?.id, false, previous?.room_id);
       const offer = await queueWaitlistOffer(db, { type_id: entry.type_id, provider_id: input.provider_id,
         technician_id: input.technician_id ?? null, starts_at: startsAt, ends_at: endsAt }, entryId, input.channel ?? null);
@@ -146,7 +147,8 @@ export class WaitlistController {
       }
       const slot = { patient_id: entry.patient_id, type_id: entry.type_id,
         provider_id: offer.provider_id, technician_id: offer.technician_id, starts_at: offer.slot_starts_at,
-        ends_at: offer.slot_ends_at };
+        ends_at: previous ? new Date(offer.slot_starts_at.getTime() + previous.ends_at.getTime() - previous.starts_at.getTime())
+          : offer.slot_ends_at };
       let appointment;
       if (previous) {
         const { roomId, equipmentIds } = await prepareBooking(db, {
