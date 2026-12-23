@@ -131,7 +131,10 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       selected_optional: [], authorized: true };
     await json(futurePath + '/estimates', 201, 'POST', estimateInput);
     await json(futurePath + '/estimates/decision', 201, 'POST', approve);
-    await t.test('ownership transfer preserves past owners and clinical history, and moves future bookings', async () => {
+    await t.test('ownership transfer preserves clinical history and moves open bookings, including overdue bookings', async () => {
+      const overdue = await json('appointments', 201, 'POST', { ...booking, patient_id: survivor.id, time: '12:00' });
+      await db.query(`UPDATE scheduling.appointment SET starts_at=now()-interval '1 day', ends_at=now()-interval '23 hours'
+        WHERE id=$1`, [overdue.id]);
       assert.deepEqual(await json(survivingPath + '/history'), { ownership: [], sympathy_cards: [] });
       await json(survivingPath + '/transfer', 403, 'POST', body(recipient.id), kennel);
       await json(survivingPath + '/transfer', 400, 'POST', body(source.id));
@@ -140,6 +143,11 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.deepEqual(result, { id: survivor.id, client_id: recipient.id, status: 'transferred' });
       assert.equal((await json('appointments/' + oldVisit.id)).client_id, source.id);
       assert.equal((await json('appointments/' + future.id)).client_id, recipient.id);
+      const overduePath = 'appointments/' + overdue.id;
+      const moved = await json(overduePath);
+      assert.equal(moved.client_id, recipient.id);
+      await json(overduePath, 200, 'PATCH', { ...booking, time: '12:00', version: moved.version });
+      assert.equal((await json(overduePath)).client_id, recipient.id);
       const [expired] = await json(futurePath + '/estimates');
       assert.equal(expired.status, 'expired');
       assert.equal(expired.signer, source.name);

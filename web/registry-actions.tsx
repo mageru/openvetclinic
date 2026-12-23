@@ -86,7 +86,7 @@ export function RegistryActionDialog({ action, close, saved }: { action: Registr
       </div>}
     </> : <form onSubmit={submit}>
       <p className="muted registry-action-hint">{action.kind === 'transfer'
-        ? 'Future bookings move to the new owner. Past appointments and billing stay with the original owner.'
+        ? 'Open bookings move to the new owner. Prior visits and their billing stay with the original owner.'
         : 'This record will be replaced by the selected record. Review the destination carefully; this cannot be undone.'}</p>
       {action.kind !== 'patient-merge' && <label>Find destination client<input value={query} maxLength={100}
         onChange={e => { setQuery(e.target.value); setTarget(''); setOptions(undefined); setError(''); }} /></label>}

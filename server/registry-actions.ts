@@ -147,7 +147,7 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
     await db.query("UPDATE registry.patient SET client_id=$3,status='transferred' WHERE (tenant_id,id)=($1,$2)", [tenant, patient.id, target.id]);
     const { rows: bookings } = await db.query<{ id: string; location_id: string }>(`
       UPDATE scheduling.appointment SET client_id=$3,message_revision=message_revision+1,version=version+1
-      WHERE tenant_id=$1 AND patient_id=$2 AND starts_at>now() AND status IN ('booked','confirmed') RETURNING id,location_id`,
+      WHERE tenant_id=$1 AND patient_id=$2 AND status IN ('booked','confirmed') RETURNING id,location_id`,
     [tenant, patient.id, target.id]);
     for (const booking of bookings) {
       const invalidated = await db.query(`UPDATE scheduling.appointment a SET transferred_estimate_version=(
