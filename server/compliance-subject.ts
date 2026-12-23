@@ -37,8 +37,10 @@ export async function buildSubjectExport(db: PoolClient, clientId: string) {
     vaccines: `SELECT v.id,v.patient_id,v.vaccine_name,v.antigen,v.manufacturer,v.lot_number,v.administered_on,v.due_on,
       v.rabies_tag,v.notes,v.signed_at FROM clinical.vaccination v
       JOIN registry.patient p ON (p.tenant_id,p.id)=(v.tenant_id,v.patient_id)
+      JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
       LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
-      WHERE (v.tenant_id,v.location_id)=($1,$2) AND COALESCE(a.client_id,${ownerAt('p', 'v.created_at')})=$3
+      WHERE (v.tenant_id,v.location_id)=($1,$2) AND COALESCE(a.client_id,
+        ${ownerAt('p', 'LEAST(v.created_at,v.administered_on::timestamp AT TIME ZONE l.time_zone)')})=$3
       ORDER BY v.administered_on,v.id`,
     communications: `SELECT id,patient_id,channel,direction,subject,body,contact_value,delivery_status,occurred_at
       FROM clinical.patient_communications WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY occurred_at,id`,
@@ -81,10 +83,12 @@ export async function retentionExceptions(db: PoolClient, clientId: string) {
         JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(v.tenant_id,v.location_id,v.id)
       UNION ALL SELECT v.location_id,v.patient_id,c.created_at,c.signed_at IS NOT NULL FROM subject_visits v
         JOIN clinical.consent_form c ON (c.tenant_id,c.location_id,c.visit_id)=(v.tenant_id,v.location_id,v.id)
-      UNION ALL SELECT v.location_id,v.patient_id,v.administered_on::timestamptz,v.signed_at IS NOT NULL
+      UNION ALL SELECT v.location_id,v.patient_id,v.administered_on::timestamp AT TIME ZONE l.time_zone,v.signed_at IS NOT NULL
         FROM clinical.vaccination v JOIN registry.patient p ON (p.tenant_id,p.id)=(v.tenant_id,v.patient_id)
+        JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
         LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
-        WHERE v.tenant_id=$1 AND COALESCE(a.client_id,${ownerAt('p', 'v.created_at')})=$2
+        WHERE v.tenant_id=$1 AND COALESCE(a.client_id,
+          ${ownerAt('p', 'LEAST(v.created_at,v.administered_on::timestamp AT TIME ZONE l.time_zone)')})=$2
       UNION ALL SELECT r.location_id,r.patient_id,r.created_at,true FROM clinical.prescription r
         JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.patient_id)
         WHERE r.tenant_id=$1 AND ${ownerAt('p', 'r.created_at')}=$2

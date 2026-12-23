@@ -217,6 +217,24 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       assert.deepEqual(result.retained_exceptions, []);
     });
 
+    await t.test('a vaccination entered after transfer belongs to the owner on its administration date', async () => {
+      const { rows: [former, current] } = await db.query(`INSERT INTO registry.client (tenant_id,name)
+        VALUES ($1,'Former Owner'),($1,'Current Owner') RETURNING id`, [client.tenant_id]);
+      const { rows: [pet] } = await db.query(`INSERT INTO registry.patient (tenant_id,client_id,name,species)
+        VALUES ($1,$2,'Transferred Pet','Dog') RETURNING id`, [client.tenant_id, former.id]);
+      await call(manager, `clients/${former.id}/patients/${pet.id}/transfer`, 201, 'POST', {
+        target_id: current.id, reason: 'New owner verified',
+      });
+      const { rows: [vaccination] } = await db.query(`INSERT INTO clinical.vaccination
+        (tenant_id,location_id,patient_id,vaccine_name,administered_on,administered_by)
+        VALUES ($1,$2,$3,'Backdated vaccine',current_date-2,$4) RETURNING id`, [client.tenant_id, location, pet.id, vet.id]);
+      for (const [owner, expected] of [[former, [vaccination.id]], [current, []]]) {
+        const req = await call(manager, privacy, 201, 'POST', { client_id: owner.id, request_type: 'export', regulation: 'gdpr' });
+        const data = await call(manager, privacy + '/' + req.id + '/export');
+        assert.deepEqual(data.vaccines.map(row => row.id), expected);
+      }
+    });
+
     await t.test('a hold on a merged duplicate still protects the surviving client', async () => {
       const { rows: [source, target] } = await db.query(`INSERT INTO registry.client (tenant_id,name)
         VALUES ($1,'Duplicate Record'),($1,'Surviving Record') RETURNING id`, [client.tenant_id]);
