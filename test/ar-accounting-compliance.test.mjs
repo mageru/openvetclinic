@@ -259,10 +259,13 @@ test('AR aging, statements and collections, accounting exports, and clinical com
         FROM registry.patient p WHERE p.tenant_id=$1 AND p.name='Maple' RETURNING *
       )
       INSERT INTO clinical.controlled_entry (tenant_id,location_id,bottle_id,kind,amount,balance_before,balance_after,
-        patient_id,prescription_id,client_address,reference,actor_id,actor_name,witness_id,witness_name,witnessed_at)
-      SELECT $1,$2,$3,'dispense',1,20,19,rx.patient_id,rx.id,'Demo address','Fixture reference',$4,$5,s.id,s.name,now()
+        patient_id,prescription_id,client_address,reference,actor_id,actor_name,witness_id,witness_name,witnessed_at,created_at)
+      SELECT $1,$2,$3,'dispense',1,20,19,rx.patient_id,rx.id,'Demo address','Fixture reference',$4,$5,s.id,s.name,now(),
+        ($6::date+time '12:00') AT TIME ZONE l.time_zone
       FROM rx JOIN identity.staff s ON (s.tenant_id,s.location_id)=(rx.tenant_id,rx.location_id)
-      WHERE s.email='jamie@willowcreek.vet'`, [bottle.tenant_id, bottle.location_id, bottle.id, bottle.recorded_by, bottle.recorded_by_name]);
+      JOIN identity.location l ON (l.tenant_id,l.id)=(s.tenant_id,s.location_id)
+      WHERE s.email='jamie@willowcreek.vet'`,
+    [bottle.tenant_id, bottle.location_id, bottle.id, bottle.recorded_by, bottle.recorded_by_name, voided.voided_on]);
     await db.query(`
       INSERT INTO clinical.controlled_entry (tenant_id,location_id,bottle_id,kind,amount,balance_before,balance_after,
         reference,actor_id,actor_name,witness_id,witness_name,witnessed_at,cancelled_at)
@@ -280,6 +283,8 @@ test('AR aging, statements and collections, accounting exports, and clinical com
       { kind: 'Received', label: 'Controlled fixture', unit: 'mL', movements: 1, quantity: '20.000000' },
       { kind: 'Wasted', label: 'Controlled fixture', unit: 'mL', movements: 1, quantity: '2.500000' },
     ]);
+    const recordedPeriod = await report('?from=' + voided.voided_on + '&to=' + voided.voided_on);
+    assert.deepEqual(section(recordedPeriod, 'Controlled-drug quantities'), []);
     assert.deepEqual(section(await report('?from=2000-01-01&to=2000-01-01'), 'Controlled-drug totals').map(row => row.value), [0, 0, 0, 1]);
   } finally {
     if (server && server.exitCode === null) { server.kill(); await once(server, 'exit'); }

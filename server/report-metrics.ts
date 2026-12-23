@@ -258,8 +258,8 @@ async function controlledDrugTotals(db: PoolClient, scope: string[], ctx: Report
       FROM clinical.controlled_entry e JOIN clinical.controlled_bottle b
         ON (b.tenant_id,b.location_id,b.id)=(e.tenant_id,e.location_id,e.bottle_id)
       WHERE (e.tenant_id,e.location_id)=($1,$2) AND e.kind IN ('dispense','waste') AND e.witnessed_at IS NOT NULL
-        AND e.created_at >= $3::date::timestamp AT TIME ZONE $5
-        AND e.created_at < ($4::date + 1)::timestamp AT TIME ZONE $5
+        AND COALESCE(e.witnessed_at,e.created_at) >= $3::date::timestamp AT TIME ZONE $5
+        AND COALESCE(e.witnessed_at,e.created_at) < ($4::date + 1)::timestamp AT TIME ZONE $5
     )
     SELECT kind,label,unit,count(*)::int AS movements,sum(quantity)::text AS quantity FROM movement
     GROUP BY kind,label,unit ORDER BY kind,label,unit`, [...scope, ctx.from, ctx.to, ctx.time_zone]);
@@ -273,7 +273,7 @@ async function controlledDrugTotals(db: PoolClient, scope: string[], ctx: Report
     metrics('Controlled-drug totals', [
       ...['Received', 'Dispensed', 'Wasted'].map(kind => metric(kind, rows.reduce((sum, row) => sum + (row.kind === kind ? row.movements : 0), 0))),
       metric('Open discrepancies', discrepancies),
-    ], 'Receipts and witnessed dispensing and waste recorded in the selected period. The register does not track administrations separately. Open discrepancies reflect the latest witnessed count per bottle, regardless of the period.'),
+    ], 'Receipts by receipt date and dispensing and waste by witness date in the selected period. The register does not track administrations separately. Open discrepancies reflect the latest witnessed count per bottle, regardless of the period.'),
     { title: 'Controlled-drug quantities', description: 'Quantities are grouped by drug, activity and inventory unit.',
       columns: [{ key: 'kind', label: 'Activity' }, { key: 'label', label: 'Drug' }, { key: 'unit', label: 'Unit' },
         { key: 'movements', label: 'Movements' }, { key: 'quantity', label: 'Quantity' }], rows },
