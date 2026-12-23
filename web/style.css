@@ -301,9 +301,9 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .open-charts, .chart-sections { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
 .open-chart { display: flex; align-items: center; gap: 5px; background: #fff; border: 1px solid var(--line); border-top: 4px solid; border-radius: 7px; padding: 2px 5px 2px 9px; }
 .open-chart a { font-size: 13px; font-weight: 650; }
-.open-chart a[aria-current], .chart-sections button[aria-current] { color: var(--forest); font-weight: 800; }
+.open-chart a[aria-current], .chart-sections [aria-current] { color: var(--forest); font-weight: 800; }
 .open-chart button { background: transparent; border: 0; color: var(--muted); cursor: pointer; padding: 2px 5px; }
-.chart-sections button[aria-current] { background: #eaf3ed; border-color: #b6cebe; }
+.chart-sections [aria-current] { background: #eaf3ed; border-color: #b6cebe; }
 .chart-summary, .chart-summary-grid, .chart-safety-grid { display: grid; gap: 12px; }
 .chart-summary-grid, .chart-safety-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
 .chart-card { padding: 15px; min-width: 0; overflow-wrap: anywhere; }
@@ -443,6 +443,16 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 /* Staff roster, provider columns & boarding */
 .roster-head { flex-wrap: wrap; }
 .schedule-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 0 19px 14px; }
+.workflow-fields { display: grid; gap: 10px; margin: 0 0 12px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.workflow-fields legend { padding: 0 4px; font-size: 13px; font-weight: 750; }
+.workflow-fields .form-grid { margin: 0; }
+.workflow-checkbox { display: flex; align-items: center; gap: 7px; }
+.workflow-checkbox input { min-height: auto; }
+.workflow-stack { display: grid; gap: 14px; }
+.workflow-body, .workflow-notice { padding: 0 19px 14px; }
+.workflow-inline-form { display: grid; gap: 8px; min-width: 180px; }
+.workflow-banner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; padding: 10px 14px; }
+.procedure-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; max-width: 28em; }
 .filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill { border: 1px solid #d5e0d7; background: #f7f9f6; color: #30493c; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 650; min-height: 34px; }
 .pill:hover { border-color: var(--green); }

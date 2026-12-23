@@ -2,12 +2,13 @@ import { Body, Controller, ForbiddenException, Get, HttpCode, Param, Post, Req, 
 import type { Request, Response } from 'express';
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { PoolClient } from 'pg';
+import { recordAttendance } from './attendance.js';
 import { messageTokenId, publicMessageOrigin, validMessageToken } from './appointment-message-links.js';
 import { appointmentMessagePage, type AppointmentSummary } from './appointment-message-page.js';
 import { Public } from './auth.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { suppressReminders } from './reminders.js';
-import { recordTransition } from './scheduling.js';
+import { offerCancelledSlot, recordTransition } from './scheduling.js';
 import { id, parse } from './validation.js';
 
 const phone = /^\+[1-9][0-9]{7,14}$/;
@@ -92,10 +93,14 @@ export class AppointmentMessagesController {
       if (action === 'confirm' && a.status === 'confirmed') return a;
       const status = action === 'confirm' ? 'confirmed' : 'cancelled';
       const { rows: [updated] } = await db.query(`
-        UPDATE scheduling.appointment SET status=$4,status_at=now(),version=version+1
+        UPDATE scheduling.appointment SET status=$4,status_at=clock_timestamp(),version=version+1
         WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING version`, [...scope, a.id, status]);
       if (status === 'cancelled') await suppressReminders(db, a.id, 'Cancelled by client');
       await recordTransition(db, null, a.id, updated.version, status, status === 'cancelled' ? 'Cancelled by client' : undefined);
+      if (status === 'cancelled') {
+        await recordAttendance(db, a.id, status, null);
+        await offerCancelledSlot(db, a.id, null);
+      }
       return a;
     });
     if (!applied) return appointmentMessagePage(res, 410, 'appointment-expired');

@@ -70,6 +70,7 @@ export interface AppointmentTypeOption {
   duration_minutes: number;
   provider_role: 'veterinarian' | 'technician';
   requires_technician: boolean;
+  is_procedure: boolean;
   color: string;
 }
 
@@ -117,6 +118,71 @@ export interface Appointment {
   local_date: string; local_time: string; local_end_time: string;
   needs_scheduling_review: boolean; scheduling_review_note: string;
   has_visit: boolean; species: string; breed: string; alerts: string;
+  series_id: string | null; occurrence_index: number | null; is_procedure: boolean;
+  drop_off_at: string | null; pick_up_at: string | null;
+  local_drop_off_time: string | null; local_pick_up_time: string | null;
+  pre_op_instructions: string; fasting_hours: number | null;
+}
+
+export type SeriesFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly';
+export interface ProcedureInput {
+  drop_off_time: string | null; pick_up_time: string | null; pre_op_instructions: string; fasting_hours: number | null;
+}
+export interface BookingInput extends Partial<ProcedureInput> {
+  patient_id: string; provider_id: string; technician_id: string | null; type_id: string; date: string; time: string;
+  reason: string; override_reason?: string;
+}
+export interface RecurringBooking extends BookingInput { frequency: SeriesFrequency; occurrences: number }
+export interface AppointmentSeries {
+  id: string; status: 'active' | 'cancelled'; frequency: SeriesFrequency; occurrences: number;
+  local_time: string; start_date: string;
+}
+type SeriesOccurrence = Pick<Appointment, 'id' | 'series_id' | 'occurrence_index' | 'starts_at' | 'ends_at' | 'status' | 'version'>;
+
+export type OfferChannel = 'email' | 'sms';
+export interface WaitlistOffer {
+  id: string; status: 'queued' | 'sent' | 'accepted' | 'declined' | 'expired' | 'failed'; channel: OfferChannel;
+  slot_starts_at: string; slot_ends_at: string; expires_at: string; sent_at: string | null; booked_appointment_id: string | null;
+}
+export interface WaitlistInput {
+  patient_id: string; type_id: string; preferred_provider_id: string | null; current_appointment_id: string | null;
+  earliest_date: string; latest_date: string; preferred_time_window: 'any' | 'morning' | 'afternoon'; notes: string;
+}
+export interface WaitlistEntry extends WaitlistInput {
+  id: string; patient: string; client: string; type: string; preferred_provider: string | null; current_starts_at: string | null;
+  status: 'waiting' | 'offered' | 'booked' | 'expired' | 'cancelled'; latest_offer: WaitlistOffer | null;
+}
+export interface OfferInput { date: string; time: string; provider_id: string; technician_id: string | null; channel?: OfferChannel }
+
+export type TriagePriority = 'critical' | 'urgent' | 'stable';
+export type TriageStatus = 'waiting' | 'in_treatment' | 'admitted' | 'discharged' | 'left';
+export interface TriageInput {
+  patient_id: string; priority: TriagePriority; chief_complaint: string; vitals_summary: string; triage_notes: string;
+  assigned_provider_id: string | null;
+}
+export interface TriageRecord extends TriageInput {
+  id: string; status: TriageStatus; version: number; arrived_at: string; seen_at: string | null; resolved_at: string | null;
+}
+export interface TriageEntry extends TriageRecord { patient: string; client: string; assigned_provider: string | null }
+export type TriageUpdate = Partial<Omit<TriageInput, 'patient_id'>> & { version: number; status?: TriageStatus };
+
+export interface AttendancePolicy {
+  late_cancel_window_hours: number; no_show_fee_cents: number; late_cancel_fee_cents: number;
+}
+export interface AttendanceEvent {
+  id: string; client_id: string; client: string; patient_id: string; patient: string; appointment_id: string;
+  kind: 'no_show' | 'late_cancel'; occurred_at: string; hours_before_start: number; fee_cents: number;
+  fee_status: 'none' | 'assessed' | 'waived' | 'invoiced'; waive_reason: string;
+}
+export interface AttendanceSummary {
+  no_show_count: number; late_cancel_count: number; total_assessed_fee_cents: number; events: AttendanceEvent[];
+}
+
+export interface ReminderRule {
+  type_id: string; name: string; is_procedure: boolean; email: boolean; sms: boolean; lead_minutes: number; template: string;
+  confirmation_email: boolean; confirmation_sms: boolean; confirmation_lead_minutes: number; confirmation_template: string;
+  pre_op_email: boolean; pre_op_sms: boolean; pre_op_lead_minutes: number; pre_op_template: string;
+  fasting_email: boolean; fasting_sms: boolean; fasting_lead_minutes: number; fasting_template: string;
 }
 
 export type ShiftKind = 'shift' | 'break' | 'time_off' | 'on_call';
@@ -360,6 +426,36 @@ async function jsonResponse<T>(response: Response): Promise<T> {
   }
   return result;
 }
+
+export const seriesApi = {
+  create: (input: RecurringBooking) => api<AppointmentSeries & { appointments: SeriesOccurrence[] }>('appointments/series', 'POST', input),
+  get: (id: string) => api<AppointmentSeries & { appointments: Appointment[] }>('appointments/series/' + id),
+  cancel: (id: string, reason: string) => api<Pick<AppointmentSeries, 'id' | 'status'> & { cancelled_count: number }>(
+    'appointments/series/' + id + '/cancel', 'POST', { reason }),
+};
+export const waitlistApi = {
+  list: (passive = false) => api<WaitlistEntry[]>('waitlist', 'GET', undefined, { passive }),
+  upcoming: (patientId: string) => api<Appointment[]>('appointments?patient_id=' + encodeURIComponent(patientId)),
+  create: (input: WaitlistInput) => api<{ id: string; status: WaitlistEntry['status'] }>('waitlist', 'POST', input),
+  offer: (id: string, input: OfferInput) => api<WaitlistOffer>('waitlist/' + id + '/offer', 'POST', input),
+  accept: (id: string) => api<{ booked_appointment_id: string }>('waitlist/offers/' + id + '/accept', 'POST'),
+  decline: (id: string) => api<{ status: 'declined' }>('waitlist/offers/' + id + '/decline', 'POST'),
+  cancel: (id: string) => api<{ status: 'cancelled' }>('waitlist/' + id + '/cancel', 'POST'),
+};
+export const triageApi = {
+  list: ({ includeResolved = false, passive = false } = {}) =>
+    api<TriageEntry[]>('triage?include_resolved=' + includeResolved, 'GET', undefined, { passive }),
+  register: (input: TriageInput) => api<TriageRecord>('triage', 'POST', input),
+  update: (id: string, input: TriageUpdate) => api<TriageRecord>('triage/' + id, 'PATCH', input),
+};
+export const attendanceApi = {
+  policy: () => api<AttendancePolicy>('attendance/policy'),
+  savePolicy: (input: AttendancePolicy) => api<AttendancePolicy>('attendance/policy', 'PUT', input),
+  events: (clientId?: string) => api<AttendanceEvent[]>('attendance/events' + (clientId ? '?client_id=' + encodeURIComponent(clientId) : '')),
+  client: (clientId: string) => api<AttendanceSummary>('attendance/clients/' + clientId),
+  waive: (id: string, reason: string) => api<Pick<AttendanceEvent, 'id' | 'kind' | 'fee_cents' | 'fee_status' | 'waive_reason'>>(
+    'attendance/events/' + id + '/waive', 'POST', { reason }),
+};
 
 export async function download(path: string, filename: string) {
   const response = await fetch('/api/v1/' + path, { credentials: 'same-origin' });

@@ -1,4 +1,6 @@
-import type { Client, HouseholdMember, HouseholdRole } from './api.js';
+import { can } from './api.js';
+import type { AuthUser, Client, Clinic, HouseholdMember, HouseholdRole } from './api.js';
+import { ClientAttendance } from './attendance.js';
 
 const roleNames = {
   primary: 'Primary contact',
@@ -66,7 +68,7 @@ export function ClientProfileFields({ client, household, setHousehold }: {
   </div>;
 }
 
-export function ClientProfileDetails({ client }: { client: Client }) {
+export function ClientProfileDetails({ client, clinic, user }: { client: Client; clinic: Clinic; user?: AuthUser }) {
   const phones = [client.phone, ...client.additional_phones].filter(Boolean);
   const emails = [client.email, ...client.additional_emails].filter(Boolean);
   const referral = [client.referral_source, client.referring_clinic, client.referring_vet].filter(Boolean);
@@ -87,5 +89,6 @@ export function ClientProfileDetails({ client }: { client: Client }) {
       {client.household.map((member, i) => <p key={i}><strong>{member.name}</strong> · {member.roles.map(role => roleNames[role]).join(' · ')}
         {[member.phone, member.email].filter(Boolean).map((value, index) => <span key={index}> · {value}</span>)}</p>)}
     </section>
+    {can(user, 'appointments.read') && <ClientAttendance clientId={client.id} clinic={clinic} user={user} />}
   </div>;
 }

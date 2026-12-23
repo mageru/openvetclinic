@@ -60,13 +60,13 @@ WHERE l.id='00000000-0000-4000-8000-000000000002'
 ON CONFLICT (tenant_id, location_id, id) DO UPDATE SET
   email = CASE WHEN identity.staff.email LIKE '%@clinic.local' THEN EXCLUDED.email ELSE identity.staff.email END,
   password_hash = CASE WHEN identity.staff.password_hash = '' THEN EXCLUDED.password_hash ELSE identity.staff.password_hash END;
-INSERT INTO scheduling.appointment_type (tenant_id, id, name, duration_minutes, provider_role, requires_technician, color) VALUES
-  ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30, 'veterinarian', false, '#286348'),
-  ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45, 'veterinarian', false, '#2e6f95'),
-  ('00000000-0000-4000-8000-000000000001', 'recheck', 'Recheck', 20, 'veterinarian', false, '#5c6f82'),
-  ('00000000-0000-4000-8000-000000000001', 'vaccines', 'Vaccination', 20, 'veterinarian', false, '#3a7d5c'),
-  ('00000000-0000-4000-8000-000000000001', 'tech_visit', 'Technician visit', 20, 'technician', false, '#1c7c72'),
-  ('00000000-0000-4000-8000-000000000001', 'dental', 'Dental / procedure', 60, 'veterinarian', true, '#7c4d96')
+INSERT INTO scheduling.appointment_type (tenant_id, id, name, duration_minutes, provider_role, requires_technician, color, is_procedure) VALUES
+  ('00000000-0000-4000-8000-000000000001', 'wellness', 'Wellness exam', 30, 'veterinarian', false, '#286348', false),
+  ('00000000-0000-4000-8000-000000000001', 'sick', 'Sick visit', 45, 'veterinarian', false, '#2e6f95', false),
+  ('00000000-0000-4000-8000-000000000001', 'recheck', 'Recheck', 20, 'veterinarian', false, '#5c6f82', false),
+  ('00000000-0000-4000-8000-000000000001', 'vaccines', 'Vaccination', 20, 'veterinarian', false, '#3a7d5c', false),
+  ('00000000-0000-4000-8000-000000000001', 'tech_visit', 'Technician visit', 20, 'technician', false, '#1c7c72', false),
+  ('00000000-0000-4000-8000-000000000001', 'dental', 'Dental / procedure', 60, 'veterinarian', true, '#7c4d96', true)
 ON CONFLICT (tenant_id, id) DO UPDATE SET
   provider_role = EXCLUDED.provider_role,
   requires_technician = EXCLUDED.requires_technician,

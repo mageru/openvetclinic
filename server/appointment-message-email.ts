@@ -9,7 +9,10 @@ export function appointmentMessageEmail(message: DeliveryMessage, env: NodeJS.Pr
   const { main, onMain, header, onHeader, highlight } = messagePalette(primary, sidebar, accent);
   const contacts = Object.values(clinicMessageContact(env)).filter(item => item !== undefined);
   const subject = kind === 'recall' ? 'Preventive care reminder'
-    : kind === 'confirmation' ? 'Appointment confirmation' : 'Appointment reminder';
+    : kind === 'confirmation' ? 'Appointment confirmation'
+    : kind === 'pre_op' ? 'Pre-op instructions'
+    : kind === 'fasting' ? 'Fasting reminder'
+    : kind === 'waitlist' ? 'Earlier appointment offer' : 'Appointment reminder';
   const brand = escapeHtml(clinic);
   const text = [clinic, subject, body, manage && 'Manage your appointment: ' + manage,
     contacts.length && 'Need help? Contact ' + clinic + ': ' + contacts.map(({ label }) => label).join(' · '),

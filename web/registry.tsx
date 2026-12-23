@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { depositMethods } from '../shared/billing.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, ledgerLabels, methods, money, positiveMinor } from './api.js';
-import type { AuthUser, Client, ClientAccount, Patient, PatientStatus } from './api.js';
+import type { AuthUser, Client, ClientAccount, Clinic, Patient, PatientStatus } from './api.js';
 import { ClientProfileDetails, ClientProfileFields, profileValues } from './client-profile.js';
 import { photoTypes, readPhoto } from './photo.js';
 import { RegistryActionDialog, type RegistryAction } from './registry-actions.js';
@@ -17,7 +17,7 @@ export function clientEditorPayload(values: ReturnType<typeof formValues>, clien
   return { ...values, version: client?.version, ...edits };
 }
 
-export function Registry({ book, user, clientId }: { book: (patient: Patient) => void; user?: AuthUser; clientId?: string }) {
+export function Registry({ book, clinic, user, clientId }: { book: (patient: Patient) => void; clinic: Clinic; user?: AuthUser; clientId?: string }) {
   const [query, setQuery] = useState('');
   const [tag, setTag] = useState('');
   const [clients, setClients] = useState<Client[]>([]);
@@ -103,7 +103,9 @@ export function Registry({ book, user, clientId }: { book: (patient: Patient) =>
       setEditor(undefined); setRevision(v => v + 1);
     }} />}
     {account && <AccountLedger key={account.id} client={account} user={user} onClose={() => setAccount(undefined)} />}
-    {details && <Dialog title="Client details" hint={details.name} onClose={() => setDetails(undefined)}><ClientProfileDetails client={details} /></Dialog>}
+    {details && <Dialog title="Client details" hint={details.name} onClose={() => setDetails(undefined)}>
+      <ClientProfileDetails client={details} clinic={clinic} user={user} />
+    </Dialog>}
     {action && <RegistryActionDialog action={action} close={() => setAction(undefined)} saved={(name, destinationId) => {
       setAction(undefined);
       if (action.kind === 'client-merge' && clientId === action.owner.id && location.hash === '#clients/' + clientId) {

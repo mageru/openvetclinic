@@ -1,11 +1,13 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Param, Patch, Post, Query, Req, Sse } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, Param, Patch, Post, Query, Req, Sse } from '@nestjs/common';
 import pg, { type PoolClient } from 'pg';
 import { BehaviorSubject, EMPTY, catchError, exhaustMap, filter, interval, merge, Subject, takeUntil, timer } from 'rxjs';
 import { z } from 'zod';
+import { recordAttendance } from './attendance.js';
 import { auditPermissionDenied, checkSession, CurrentUser, RequireAnyPermission, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
+import { queueWaitlistOffer, type WaitlistSlot } from './waitlist-offers.js';
 
 const transitions = {
   booked: ['confirmed', 'checked_in', 'no_show', 'cancelled'],
@@ -18,28 +20,40 @@ const transitions = {
 } as const;
 type Status = keyof typeof transitions;
 const localSlot = { date, time: z.iso.time({ precision: -1 }) };
-const optionalId = z.union([id, z.literal(''), z.null()]).optional().transform(v => (v ? v : null));
+const optionalId = z.union([id, z.literal(''), z.null()]).transform(v => (v ? v : null));
+const procedureFields = {
+  drop_off_time: localSlot.time.nullish(),
+  pick_up_time: localSlot.time.nullish(),
+  pre_op_instructions: text(2000).optional(),
+  fasting_hours: z.number().int().min(1).max(72).nullish(),
+};
+type ProcedureFields = z.output<z.ZodObject<typeof procedureFields>>;
 const booking = z.object({
   patient_id: id,
   provider_id: id,
-  technician_id: optionalId,
+  technician_id: optionalId.optional().transform(v => v ?? null),
   type_id: required(40),
   ...localSlot,
   reason: required(500),
   override_reason: text(300).optional(),
+  ...procedureFields,
+});
+const seriesBooking = booking.extend({
+  frequency: z.enum(['daily', 'weekly', 'biweekly', 'monthly']), occurrences: z.number().int().min(2).max(52),
 });
 const rescheduling = z.object({
   ...localSlot,
   provider_id: id.optional(),
-  technician_id: optionalId,
+  technician_id: optionalId.optional(),
   override_reason: text(300).optional(),
   version,
+  ...procedureFields,
 });
 const resolveReviewSchema = z.object({ version });
 const roleFilterSchema = z.enum(['veterinarian', 'technician']).optional();
 const change = z.object({
   version, status: z.enum(['confirmed', 'checked_in', 'in_room', 'with_doctor', 'ready_for_checkout', 'no_show', 'cancelled']),
-  reason: text(500).optional(), acknowledge_future: z.boolean().default(false),
+  reason: text(500).optional(), acknowledge_future: z.boolean().default(false), waive_fee: z.boolean().default(false),
 }).refine((value) => value.status !== 'cancelled' || value.reason, { message: 'Enter a cancellation reason.' });
 
 const appointmentTaxColumn = ({ permissions }: AuthUser) =>
@@ -47,6 +61,11 @@ const appointmentTaxColumn = ({ permissions }: AuthUser) =>
 
 const appointments = (user: AuthUser) => `
   SELECT a.id, a.starts_at, a.ends_at, a.reason, a.status, a.status_at, a.version,
+    a.series_id,a.occurrence_index,a.drop_off_at,a.pick_up_at,a.pre_op_instructions,a.fasting_hours,
+    to_char(a.drop_off_at AT TIME ZONE l.time_zone, 'HH24:MI') AS drop_off_time,
+    to_char(a.pick_up_at AT TIME ZONE l.time_zone, 'HH24:MI') AS pick_up_time,
+    to_char(a.drop_off_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_drop_off_time,
+    to_char(a.pick_up_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_pick_up_time,
     (a.starts_at AT TIME ZONE l.time_zone)::date::text AS local_date,
     to_char(a.starts_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_time,
     to_char(a.ends_at AT TIME ZONE l.time_zone, 'HH24:MI') AS local_end_time,
@@ -54,7 +73,7 @@ const appointments = (user: AuthUser) => `
     ${appointmentTaxColumn(user)}
     s.id AS provider_id, s.name AS provider, s.role AS provider_role,
     tech.id AS technician_id, tech.name AS technician,
-    t.id AS type_id, t.name AS type, t.color AS type_color, t.requires_technician,
+    t.id AS type_id, t.name AS type, t.color AS type_color, t.requires_technician, t.is_procedure,
     a.needs_scheduling_review, a.scheduling_review_note, a.shift_override_reason,
     EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
   FROM scheduling.appointment a
@@ -69,7 +88,7 @@ const appointments = (user: AuthUser) => `
 const changes = new Subject<void>();
 const listenerHealthy = new BehaviorSubject(false);
 
-async function localStart(db: PoolClient, dateValue: string, timeValue: string) {
+export async function localStart(db: PoolClient, dateValue: string, timeValue: string) {
   const { rows: [result] } = await db.query<{ starts_at: Date; valid: boolean }>(`
     SELECT local_time AT TIME ZONE time_zone AS starts_at,
       (local_time AT TIME ZONE time_zone) AT TIME ZONE time_zone = local_time AS valid
@@ -80,11 +99,22 @@ async function localStart(db: PoolClient, dateValue: string, timeValue: string) 
   return slot.starts_at;
 }
 
-function bookingConflict(error: unknown): never {
+export function bookingConflict(error: unknown): never {
   if ((error as { code?: string }).code === '23P01') {
     throw new ConflictException('This provider, technician, or patient is already booked at that time. Choose another slot.');
   }
   throw error;
+}
+
+async function procedureDetails(db: PoolClient, procedure: boolean, day: string, start: Date, end: Date, input: ProcedureFields) {
+  if (!procedure && (input.drop_off_time || input.pick_up_time || input.pre_op_instructions || input.fasting_hours)) {
+    throw new BadRequestException('Procedure details are only available for procedure appointments.');
+  }
+  const dropOff = input.drop_off_time ? await localStart(db, day, input.drop_off_time) : null;
+  const pickUp = input.pick_up_time ? await localStart(db, day, input.pick_up_time) : null;
+  if (dropOff && dropOff > start) throw new BadRequestException('Drop-off must be at or before the procedure starts.');
+  if (pickUp && pickUp < end) throw new BadRequestException('Pick-up must be at or after the procedure ends.');
+  return { dropOff, pickUp, instructions: input.pre_op_instructions ?? '', fasting: input.fasting_hours ?? null };
 }
 
 async function lockStaffMembers(db: PoolClient, staffIds: string[]) {
@@ -97,7 +127,7 @@ async function lockStaffMembers(db: PoolClient, staffIds: string[]) {
   return new Map(rows.map(r => [r.id, r]));
 }
 
-async function checkCrossRoleOverlap(
+async function hasStaffOverlap(
   db: PoolClient,
   staffIds: string[],
   startsAt: Date,
@@ -105,7 +135,7 @@ async function checkCrossRoleOverlap(
   excludeAppointmentId?: string,
 ) {
   const unique = [...new Set(staffIds)];
-  if (!unique.length) return;
+  if (!unique.length) return false;
   const { rows } = await db.query<{ staff_id: string }>(`
     SELECT CASE WHEN provider_id = ANY($3::uuid[]) THEN provider_id ELSE technician_id END AS staff_id
     FROM scheduling.appointment
@@ -115,7 +145,11 @@ async function checkCrossRoleOverlap(
       AND (provider_id = ANY($3::uuid[]) OR technician_id = ANY($3::uuid[]))
       AND tstzrange(starts_at, ends_at) && tstzrange($4::timestamptz, $5::timestamptz)
     LIMIT 1`, [...scope, unique, startsAt, endsAt, excludeAppointmentId ?? null]);
-  if (rows.length) {
+  return rows.length > 0;
+}
+
+async function checkCrossRoleOverlap(db: PoolClient, staffIds: string[], startsAt: Date, endsAt: Date, excludeAppointmentId?: string) {
+  if (await hasStaffOverlap(db, staffIds, startsAt, endsAt, excludeAppointmentId)) {
     throw new ConflictException('This provider, technician, or patient is already booked at that time. Choose another slot.');
   }
 }
@@ -169,6 +203,28 @@ export async function findStaffShiftConflict(
   return null;
 }
 
+export async function offerOpenedSlot(db: PoolClient, slot: WaitlistSlot, appointmentId: string, actorId: string | null) {
+  if (slot.starts_at.getTime() <= Date.now()) return;
+  const staffIds = [slot.provider_id, ...(slot.technician_id ? [slot.technician_id] : [])];
+  const { rows: staff } = await db.query<{ id: string; name: string }>(`
+    SELECT id,name FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND active`, [...scope, staffIds]);
+  if (staff.length !== staffIds.length || await hasStaffOverlap(db, staffIds, slot.starts_at, slot.ends_at)) return;
+  for (const member of staff) {
+    if (await findStaffShiftConflict(db, member.id, member.name, slot.starts_at, slot.ends_at)) return;
+  }
+  const offer = await queueWaitlistOffer(db, slot);
+  if (offer) await audit(db, actorId, 'waitlist.offer.queued', offer.id, {
+    subjectType: 'waitlist_offer', metadata: { opened_appointment_id: appointmentId },
+  });
+}
+
+export async function offerCancelledSlot(db: PoolClient, appointmentId: string, actorId: string | null) {
+  const { rows: [slot] } = await db.query<WaitlistSlot>(`
+    SELECT type_id,provider_id,technician_id,starts_at,ends_at FROM scheduling.appointment
+    WHERE (tenant_id,location_id,id)=($1,$2,$3) AND status='cancelled' AND starts_at>now()`, [...scope, appointmentId]);
+  if (slot) await offerOpenedSlot(db, slot, appointmentId, actorId);
+}
+
 export async function listenForBoardChanges() {
   const listener = new pg.Client(databaseConfig);
   let retrying = false;
@@ -203,6 +259,93 @@ export async function recordTransition(db: PoolClient, actorId: string | null, a
   await publishBoardChange(db);
 }
 
+type BookingInput = z.output<typeof booking>;
+type BookingSlot = Omit<BookingInput, 'date' | 'time' | 'reason' | keyof ProcedureFields> & {
+  starts_at: Date; ends_at?: Date;
+};
+
+export async function prepareBooking(db: PoolClient, entry: BookingInput | BookingSlot, excludeAppointmentId?: string) {
+  const { rows: [patientRow] } = await db.query<{ deceased: boolean; client_id: string }>(`SELECT deceased,client_id FROM registry.patient
+    WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, entry.patient_id]);
+  const patient = found(patientRow, 'Patient');
+  if (patient.deceased) throw new ConflictException('Cannot schedule an appointment for a deceased patient.');
+  const start = 'starts_at' in entry ? entry.starts_at : await localStart(db, entry.date, entry.time);
+  const { rows: [typeRow] } = await db.query<{
+    id: string;
+    duration_minutes: number;
+    provider_role: string;
+    requires_technician: boolean;
+    is_procedure: boolean;
+  }>(
+    'SELECT id, duration_minutes, provider_role, requires_technician, is_procedure FROM scheduling.appointment_type WHERE tenant_id=$1 AND id=$2',
+    [tenant, entry.type_id],
+  );
+  const apptType = found(typeRow, 'Appointment type');
+  if (apptType.requires_technician && !entry.technician_id) {
+    throw new BadRequestException('Select an assisting technician for this visit type.');
+  }
+  if (entry.technician_id && entry.technician_id === entry.provider_id) {
+    throw new BadRequestException('Assisting technician must be different from the primary provider.');
+  }
+  const staffIds = [entry.provider_id, ...(entry.technician_id ? [entry.technician_id] : [])];
+  const staffMap = await lockStaffMembers(db, staffIds);
+  const provider = staffMap.get(entry.provider_id);
+  if (!provider || !provider.active || provider.role !== apptType.provider_role) {
+    throw new BadRequestException(
+      apptType.provider_role === 'technician'
+        ? 'This visit type requires an active veterinary technician as the primary provider.'
+        : 'This visit type requires an active veterinarian as the primary provider.',
+    );
+  }
+  let tech: { id: string; name: string; role: string; active: boolean } | undefined;
+  if (entry.technician_id) {
+    tech = staffMap.get(entry.technician_id);
+    if (!tech || !tech.active || tech.role !== 'technician') {
+      throw new BadRequestException('Select an active veterinary technician to assist.');
+    }
+  }
+  const endsAt = 'starts_at' in entry && entry.ends_at ? entry.ends_at : new Date(start.getTime() + apptType.duration_minutes * 60000);
+  await checkCrossRoleOverlap(db, staffIds, start, endsAt, excludeAppointmentId);
+
+  const conflicts: string[] = [];
+  const providerConflict = await findStaffShiftConflict(db, provider.id, provider.name, start, endsAt);
+  if (providerConflict) conflicts.push(providerConflict);
+  if (tech) {
+    const techConflict = await findStaffShiftConflict(db, tech.id, tech.name, start, endsAt);
+    if (techConflict) conflicts.push(techConflict);
+  }
+  if (conflicts.length && !entry.override_reason) {
+    throw new ConflictException(conflicts.join(' ') + ' Choose another slot or enter an override reason.');
+  }
+
+  return {
+    patient, provider, tech, apptType, start, endsAt,
+    overrideReason: conflicts.length && entry.override_reason ? entry.override_reason : '',
+  };
+}
+
+export async function createAppointment(db: PoolClient, actorId: string, entry: BookingInput | (BookingSlot & { reason: string }),
+  series?: { id: string; index: number }) {
+  const { patient, provider, tech, apptType, start, endsAt, overrideReason } = await prepareBooking(db, entry);
+  const procedure = 'date' in entry ? await procedureDetails(db, apptType.is_procedure, entry.date, start, endsAt, entry) : {
+    dropOff: null, pickUp: null, instructions: '', fasting: null,
+  };
+  const { rows: [row] } = await db.query(`
+    INSERT INTO scheduling.appointment (tenant_id, location_id, client_id, patient_id, provider_id, technician_id,
+      type_id, starts_at, ends_at, reason, shift_override_reason, series_id, occurrence_index,
+      drop_off_at,pick_up_at,pre_op_instructions,fasting_hours)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+    RETURNING id,status,version,shift_override_reason,series_id,occurrence_index,starts_at,ends_at,
+      drop_off_at,pick_up_at,pre_op_instructions,fasting_hours`,
+  [...scope, patient.client_id, entry.patient_id, provider.id, tech?.id ?? null, apptType.id, start, endsAt,
+    entry.reason, overrideReason, series?.id ?? null, series?.index ?? null,
+    procedure.dropOff, procedure.pickUp, procedure.instructions, procedure.fasting]);
+  if (overrideReason) await audit(db, actorId, 'appointment.shift_override', row.id);
+  await queueReminders(db, row.id);
+  await recordTransition(db, actorId, row.id, row.version, 'booked');
+  return row;
+}
+
 @Controller()
 export class SchedulingController {
   @Get('clinic')
@@ -217,7 +360,7 @@ export class SchedulingController {
         scope,
       ),
       pool.query(
-        'SELECT id, name, duration_minutes, provider_role, requires_technician, color FROM scheduling.appointment_type WHERE tenant_id=$1 ORDER BY name',
+        'SELECT id, name, duration_minutes, provider_role, requires_technician, color, is_procedure FROM scheduling.appointment_type WHERE tenant_id=$1 ORDER BY name',
         [tenant],
       ),
     ]);
@@ -234,10 +377,16 @@ export class SchedulingController {
     @Query('date') rawDate?: string,
     @Query('provider_id') rawProviderId?: string,
     @Query('role') rawRole?: string,
+    @Query('patient_id') rawPatient?: string,
   ) {
     const day = parse(date.optional(), rawDate);
     const providerId = rawProviderId ? parse(id, rawProviderId) : null;
     const role = parse(roleFilterSchema, rawRole);
+    if (rawPatient !== undefined) {
+      return (await pool.query(appointments(user) + `
+        AND a.patient_id=$3 AND a.starts_at>now() AND a.status IN ('booked','confirmed')
+        ORDER BY a.starts_at,a.id`, [...scope, parse(id, rawPatient)])).rows;
+    }
     return (await pool.query(appointments(user) + `
       AND a.starts_at >= COALESCE($3::date, (now() AT TIME ZONE l.time_zone)::date)::timestamp AT TIME ZONE l.time_zone
       AND a.starts_at < (COALESCE($3::date, (now() AT TIME ZONE l.time_zone)::date) + 1)::timestamp AT TIME ZONE l.time_zone
@@ -316,79 +465,74 @@ export class SchedulingController {
   }
 
   @RequirePermission('appointments.book')
-  @Post('appointments')
-  async book(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
-    const entry = parse(booking, raw);
-    return transaction(async (db) => {
-      const { rows: [patient] } = await db.query<{ deceased: boolean }>(`SELECT deceased FROM registry.patient
-        WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, entry.patient_id]);
-      if (found(patient, 'Patient').deceased) throw new ConflictException('Cannot schedule an appointment for a deceased patient.');
-      const start = await localStart(db, entry.date, entry.time);
-      const { rows: [typeRow] } = await db.query<{
-        id: string;
-        duration_minutes: number;
-        provider_role: string;
-        requires_technician: boolean;
-      }>(
-        'SELECT id, duration_minutes, provider_role, requires_technician FROM scheduling.appointment_type WHERE tenant_id=$1 AND id=$2',
-        [tenant, entry.type_id],
-      );
-      const apptType = found(typeRow, 'Appointment type');
-      if (apptType.requires_technician && !entry.technician_id) {
-        throw new BadRequestException('Select an assisting technician for this visit type.');
+  @Post('appointments/series')
+  bookSeries(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
+    const entry = parse(seriesBooking, raw);
+    return transaction(async db => {
+      const { patient, provider, tech, apptType, start } = await prepareBooking(db, entry);
+      if (start.getTime() <= Date.now()) throw new BadRequestException('The first occurrence must be in the future.');
+      const { rows: [series] } = await db.query(`INSERT INTO scheduling.appointment_series
+        (tenant_id,location_id,client_id,patient_id,provider_id,technician_id,type_id,reason,frequency,occurrences,local_time,start_date,created_by)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING *,start_date::text`,
+      [...scope, patient.client_id, entry.patient_id, provider.id, tech?.id ?? null,
+        apptType.id, entry.reason, entry.frequency, entry.occurrences, entry.time, entry.date, user.id]);
+      const { rows: days } = await db.query<{ index: number; date: string }>(`
+        SELECT i+1 AS index, ($1::date+i*CASE $2::text
+          WHEN 'daily' THEN interval '1 day' WHEN 'weekly' THEN interval '1 week'
+          WHEN 'biweekly' THEN interval '2 weeks' ELSE interval '1 month' END)::date::text AS date
+        FROM generate_series(0,$3::integer-1) i ORDER BY i`, [entry.date, entry.frequency, entry.occurrences]);
+      const booked = [];
+      for (const { index, date } of days) {
+        booked.push(await createAppointment(db, user.id, { ...entry, date }, { id: series.id, index }));
       }
-      if (entry.technician_id && entry.technician_id === entry.provider_id) {
-        throw new BadRequestException('Assisting technician must be different from the primary provider.');
-      }
-      const staffIds = [entry.provider_id, ...(entry.technician_id ? [entry.technician_id] : [])];
-      const staffMap = await lockStaffMembers(db, staffIds);
-      const provider = staffMap.get(entry.provider_id);
-      if (!provider || !provider.active || provider.role !== apptType.provider_role) {
-        throw new BadRequestException(
-          apptType.provider_role === 'technician'
-            ? 'This visit type requires an active veterinary technician as the primary provider.'
-            : 'This visit type requires an active veterinarian as the primary provider.',
-        );
-      }
-      let tech: { id: string; name: string; role: string; active: boolean } | undefined;
-      if (entry.technician_id) {
-        tech = staffMap.get(entry.technician_id);
-        if (!tech || !tech.active || tech.role !== 'technician') {
-          throw new BadRequestException('Select an active veterinary technician to assist.');
-        }
-      }
-      const endsAt = new Date(start.getTime() + apptType.duration_minutes * 60000);
-      await checkCrossRoleOverlap(db, staffIds, start, endsAt);
-
-      const conflicts: string[] = [];
-      const providerConflict = await findStaffShiftConflict(db, provider.id, provider.name, start, endsAt);
-      if (providerConflict) conflicts.push(providerConflict);
-      if (tech) {
-        const techConflict = await findStaffShiftConflict(db, tech.id, tech.name, start, endsAt);
-        if (techConflict) conflicts.push(techConflict);
-      }
-      if (conflicts.length && !entry.override_reason) {
-        throw new ConflictException(conflicts.join(' ') + ' Choose another slot or enter an override reason.');
-      }
-
-      const overrideReason = conflicts.length && entry.override_reason ? entry.override_reason : '';
-      const { rows: [result] } = await db.query(`
-        INSERT INTO scheduling.appointment (
-          tenant_id, location_id, client_id, patient_id, provider_id, technician_id, type_id, starts_at, ends_at, reason, shift_override_reason
-        )
-        SELECT $1, $2, p.client_id, p.id, $4::uuid, $5::uuid, $6, $7::timestamptz, $8::timestamptz, $9, $10
-        FROM registry.patient p
-        WHERE p.tenant_id=$1 AND p.id=$3
-        RETURNING id, status, version, shift_override_reason`,
-        [...scope, entry.patient_id, provider.id, tech?.id ?? null, apptType.id, start, endsAt, entry.reason, overrideReason]);
-      const row = found(result, 'Patient');
-      if (overrideReason) {
-        await audit(db, user.id, 'appointment.shift_override', row.id);
-      }
-      await queueReminders(db, row.id);
-      await recordTransition(db, user.id, row.id, row.version, 'booked');
-      return row;
+      await audit(db, user.id, 'appointment.series.created', series.id, { metadata: { occurrences: booked.length } });
+      return { ...series, appointments: booked };
     }).catch(bookingConflict);
+  }
+
+  @RequirePermission('appointments.read')
+  @Get('appointments/series/:seriesId')
+  async series(@CurrentUser() user: AuthUser, @Param('seriesId') rawId: string) {
+    const params = [...scope, parse(id, rawId)];
+    const { rows: [series] } = await pool.query(`SELECT *,start_date::text FROM scheduling.appointment_series
+      WHERE (tenant_id,location_id,id)=($1,$2,$3)`, params);
+    found(series, 'Appointment series');
+    const { rows } = await pool.query(appointments(user) + ' AND a.series_id=$3 ORDER BY a.occurrence_index', params);
+    return { ...series, appointments: rows };
+  }
+
+  @RequirePermission('appointments.status')
+  @Post('appointments/series/:seriesId/cancel')
+  @HttpCode(200)
+  cancelSeries(@CurrentUser() user: AuthUser, @Param('seriesId') rawId: string, @Body() raw: unknown) {
+    const seriesId = parse(id, rawId);
+    const { reason } = parse(z.object({ reason: text(500).optional() }), raw ?? {});
+    const cancellationReason = reason || 'Recurring series cancelled';
+    return transaction(async db => {
+      const { rows: [series] } = await db.query(`UPDATE scheduling.appointment_series SET status='cancelled'
+        WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING id,status`, [...scope, seriesId]);
+      found(series, 'Appointment series');
+      const { rows: cancelled } = await db.query(`UPDATE scheduling.appointment a SET status='cancelled',status_at=now(),version=a.version+1
+        WHERE (a.tenant_id,a.location_id,a.series_id)=($1,$2,$3) AND a.status IN ('booked','confirmed') AND a.starts_at>now()
+        AND NOT EXISTS (SELECT FROM inpatient.admission i WHERE (i.tenant_id,i.location_id,i.appointment_id)=(a.tenant_id,a.location_id,a.id)
+          AND i.status='admitted')
+        RETURNING a.id,a.version`, [...scope, seriesId]);
+      for (const a of cancelled) {
+        await suppressReminders(db, a.id, cancellationReason);
+        await recordTransition(db, user.id, a.id, a.version, 'cancelled', cancellationReason);
+        await recordAttendance(db, a.id, 'cancelled', user.id);
+        await offerCancelledSlot(db, a.id, user.id);
+      }
+      await audit(db, user.id, 'appointment.series.cancelled', seriesId, { reason: cancellationReason, metadata: { occurrences: cancelled.length } });
+      return { ...series, cancelled_count: cancelled.length };
+    });
+  }
+
+  @RequirePermission('appointments.book')
+  @Post('appointments')
+  book(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
+    const entry = parse(booking, raw);
+    return transaction(db => createAppointment(db, user.id, entry)).catch(bookingConflict);
   }
 
   @RequirePermission('appointments.book')
@@ -408,13 +552,22 @@ export class SchedulingController {
         version: number;
         provider_role: string;
         requires_technician: boolean;
+        is_procedure: boolean;
+        drop_off_time: string | null;
+        pick_up_time: string | null;
+        pre_op_instructions: string;
+        fasting_hours: number | null;
       }>(`
         SELECT a.id, a.provider_id, a.technician_id, a.type_id,
           (EXTRACT(EPOCH FROM (a.ends_at - a.starts_at)) * 1000)::bigint::text AS duration_ms,
-          a.status, a.version, t.provider_role, t.requires_technician, p.deceased
+          a.status, a.version, t.provider_role, t.requires_technician, p.deceased,t.is_procedure,
+          to_char(a.drop_off_at AT TIME ZONE l.time_zone,'HH24:MI') AS drop_off_time,
+          to_char(a.pick_up_at AT TIME ZONE l.time_zone,'HH24:MI') AS pick_up_time,
+          a.pre_op_instructions,a.fasting_hours
         FROM scheduling.appointment a
         JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
         JOIN scheduling.appointment_type t ON (t.tenant_id, t.id) = (a.tenant_id, a.type_id)
+        JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
         WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.id=$3 FOR UPDATE OF a`, [...scope, appointmentId]);
       if (!existing || existing.version !== input.version || !['booked', 'confirmed'].includes(existing.status)) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
@@ -443,6 +596,12 @@ export class SchedulingController {
       }
       const start = await localStart(db, input.date, input.time);
       const endsAt = new Date(start.getTime() + Number(existing.duration_ms));
+      const procedure = await procedureDetails(db, existing.is_procedure, input.date, start, endsAt, {
+        drop_off_time: input.drop_off_time === undefined ? existing.drop_off_time : input.drop_off_time,
+        pick_up_time: input.pick_up_time === undefined ? existing.pick_up_time : input.pick_up_time,
+        pre_op_instructions: input.pre_op_instructions ?? existing.pre_op_instructions,
+        fasting_hours: input.fasting_hours === undefined ? existing.fasting_hours : input.fasting_hours,
+      });
       await checkCrossRoleOverlap(db, staffIds, start, endsAt, appointmentId);
 
       const conflicts: string[] = [];
@@ -459,21 +618,27 @@ export class SchedulingController {
       const overrideReason = conflicts.length && input.override_reason ? input.override_reason : '';
       const { rows: [updated] } = await db.query(`
         WITH original AS (
-          SELECT starts_at, provider_id, technician_id FROM scheduling.appointment
+          SELECT starts_at,provider_id,technician_id,drop_off_at,pick_up_at,pre_op_instructions,fasting_hours FROM scheduling.appointment
           WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND version=$8 AND status IN ('booked', 'confirmed')
           FOR UPDATE
         )
         UPDATE scheduling.appointment a
         SET starts_at=$4, ends_at=$5, provider_id=$6, technician_id=$7,
+          drop_off_at=$10,pick_up_at=$11,pre_op_instructions=$12,fasting_hours=$13,
           needs_scheduling_review=false, scheduling_review_note='', shift_override_reason=$9, version=a.version+1,
           message_revision=a.message_revision + CASE WHEN
-            ROW(original.starts_at,original.provider_id,original.technician_id) IS DISTINCT FROM ROW($4,$6,$7)
+            ROW(original.starts_at,original.provider_id,original.technician_id,
+              original.drop_off_at,original.pick_up_at,original.pre_op_instructions,original.fasting_hours)
+              IS DISTINCT FROM ROW($4,$6,$7,$10,$11,$12,$13)
             THEN 1 ELSE 0 END
         FROM original WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
         RETURNING a.id, a.status, a.version, a.starts_at, a.ends_at, a.provider_id, a.technician_id, a.shift_override_reason,
-          ROW(original.starts_at,original.provider_id,original.technician_id) IS DISTINCT FROM
-            ROW(a.starts_at,a.provider_id,a.technician_id) AS schedule_changed`,
-        [...scope, appointmentId, start, endsAt, provider.id, tech?.id ?? null, input.version, overrideReason]);
+          a.drop_off_at,a.pick_up_at,a.pre_op_instructions,a.fasting_hours,
+          ROW(original.starts_at,original.provider_id,original.technician_id,original.drop_off_at,
+            original.pick_up_at,original.pre_op_instructions,original.fasting_hours) IS DISTINCT FROM
+            ROW(a.starts_at,a.provider_id,a.technician_id,a.drop_off_at,a.pick_up_at,a.pre_op_instructions,a.fasting_hours) AS schedule_changed`,
+        [...scope, appointmentId, start, endsAt, provider.id, tech?.id ?? null, input.version, overrideReason,
+          procedure.dropOff, procedure.pickUp, procedure.instructions, procedure.fasting]);
       if (!updated) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
       }
@@ -517,6 +682,9 @@ export class SchedulingController {
   advance(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
     const appointmentId = parse(id, rawId);
     const next = parse(change, raw);
+    if (next.waive_fee && !user.permissions.includes('billing.override')) {
+      throw new ForbiddenException('Waiving attendance fees requires billing override permission.');
+    }
     return transaction(async (db) => {
       const values = [...scope, appointmentId];
       const { rows: [result] } = await db.query<{ status: Status; version: number; patient_id: string; future: boolean }>(`
@@ -537,7 +705,7 @@ export class SchedulingController {
           WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) AND status='admitted'`, values);
         if (inpatient.rowCount) throw new ConflictException('Discharge the inpatient before cancelling this appointment.');
       }
-      const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment SET status=$4,status_at=now(),version=version+1
+      const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment SET status=$4,status_at=clock_timestamp(),version=version+1
         WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING id,status,version`, [...values, next.status]);
       if (next.status === 'checked_in') {
         await db.query('INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id) VALUES ($1,$2,$3,$4)',
@@ -545,6 +713,10 @@ export class SchedulingController {
       }
       if (next.status !== 'confirmed') await suppressReminders(db, appointmentId, 'Appointment is no longer upcoming');
       await recordTransition(db, user.id, appointmentId, updated.version, next.status, next.reason);
+      if (next.status === 'no_show' || next.status === 'cancelled') {
+        await recordAttendance(db, appointmentId, next.status, user.id, next.waive_fee, next.reason || 'Waived by staff');
+      }
+      if (next.status === 'cancelled') await offerCancelledSlot(db, appointmentId, user.id);
       return updated;
     });
   }

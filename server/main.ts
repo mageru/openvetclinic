@@ -33,13 +33,16 @@ import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { SearchController } from './search.js';
 import { VaccinesController } from './vaccines.js';
 import { VisitsController } from './visits.js';
+import { AttendanceController } from './attendance.js';
+import { TriageController } from './triage.js';
+import { WaitlistController } from './waitlist.js';
 
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
     AuditController, CatalogController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
-    InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController],
+    InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

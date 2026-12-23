@@ -79,7 +79,7 @@ export function reminderProviders(env: NodeJS.ProcessEnv): ReminderProviders {
     const origin = publicMessageOrigin(env);
     providers.sms = async ({ id, to, body, kind, manage }) => {
       const form = new URLSearchParams({ From: from, To: to, Body: body + (manage ? '\nManage: ' + manage : '') + '\nReply STOP to opt out.' });
-      if (origin && kind !== 'recall') form.set('StatusCallback', origin + messagePath + '/twilio/status/' + id);
+      if (origin && kind !== 'recall' && kind !== 'waitlist') form.set('StatusCallback', origin + messagePath + '/twilio/status/' + id);
       const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${account}/Messages.json`, {
         method: 'POST',
         headers: { authorization: 'Basic ' + Buffer.from(account + ':' + token).toString('base64') },

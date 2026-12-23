@@ -1,12 +1,13 @@
 import { renderReminder } from '../shared/reminders.js';
 import { appointmentMessageLinks } from './appointment-message-links.js';
 import { transaction } from './db.js';
+import { deliverWaitlistOffer, expireWaitlist } from './waitlist-offers.js';
 
 export type ReminderChannel = 'email' | 'sms';
 export type DeliveryMessage = {
   id: string; to: string; body: string; clinic: string; logo: string | null;
   primary: string | null; sidebar: string | null; accent: string | null;
-  kind: 'confirmation' | 'reminder' | 'recall'; manage?: string; unsubscribe?: string;
+  kind: 'confirmation' | 'reminder' | 'recall' | 'pre_op' | 'fasting' | 'waitlist'; manage?: string; unsubscribe?: string;
 };
 export type ReminderProviders = Record<ReminderChannel, (message: DeliveryMessage) => Promise<string | void>>;
 
@@ -42,7 +43,10 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
       FROM due WHERE r.id=due.id RETURNING r.id,r.tenant_id,r.location_id,r.appointment_id,r.channel,r.attempts`);
     return claimed;
   });
-  if (!job) return false;
+  if (!job) return transaction(async db => {
+    await expireWaitlist(db);
+    return deliverWaitlistOffer(db, providers);
+  });
 
   await transaction(async db => {
     await db.query(`SELECT id FROM scheduling.appointment WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`,
@@ -50,13 +54,20 @@ export async function deliverNext(providers: ReminderProviders): Promise<boolean
     const { rows: [appointment] } = await db.query(`
       SELECT r.template, r.kind, a.starts_at, a.starts_at > clock_timestamp() AND a.starts_at=r.appointment_start
           AND a.message_revision=r.message_revision
-          AND a.status IN ('booked','confirmed') AS upcoming,
-        p.deceased, c.reminder_email, c.reminder_sms, c.email, c.phone, t.name AS clinic, b.logo_data_url AS logo,
+          AND a.status IN ('booked','confirmed')
+          AND (r.kind NOT IN ('pre_op','fasting') OR COALESCE(a.drop_off_at,a.starts_at)>clock_timestamp())
+          AND (r.kind<>'fasting' OR COALESCE(a.drop_off_at,a.starts_at)-make_interval(hours => a.fasting_hours)>clock_timestamp()) AS upcoming,
+        p.deceased,p.name AS patient,a.fasting_hours,a.pre_op_instructions,
+        c.reminder_email, c.reminder_sms, c.email, c.phone, t.name AS clinic, b.logo_data_url AS logo,
         b.primary_color,b.sidebar_color,b.accent_color,
         c.reminder_email_changed_at::text AS email_revision, c.reminder_sms_changed_at::text AS sms_revision,
         EXISTS (SELECT FROM scheduling.sms_opt_out WHERE tenant_id=c.tenant_id AND phone=c.phone) AS sms_blocked,
         to_char(a.starts_at AT TIME ZONE l.time_zone, 'FMMonth FMDD, YYYY') AS date,
-        to_char(a.starts_at AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS time
+        to_char(a.starts_at AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS time,
+        to_char(COALESCE(a.drop_off_at,a.starts_at) AT TIME ZONE l.time_zone, 'FMHH12:MI AM') AS drop_off,
+        COALESCE(to_char(a.pick_up_at AT TIME ZONE l.time_zone, CASE
+          WHEN (a.pick_up_at AT TIME ZONE l.time_zone)::date <> (a.starts_at AT TIME ZONE l.time_zone)::date
+          THEN 'FMMonth FMDD, YYYY "at" FMHH12:MI AM' ELSE 'FMHH12:MI AM' END), 'contact the clinic') AS pick_up
       FROM scheduling.reminder r
       JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(r.tenant_id,r.location_id,r.appointment_id)
       JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
