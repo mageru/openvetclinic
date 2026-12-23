@@ -91,10 +91,12 @@ flowchart LR
     Clinical --> Tasks["Staff tasks"]
     Tasks -->|"Current overdue count"| Reporting
     API --> Inpatient["Inpatient"]
+    API --> Boarding["Boarding / kennel blocks"]
+    API --> Grooming["Grooming / service and pickup"]
     API --> Reporting["Reporting queries"]
     Inpatient --> Clinical
     Inpatient --> Schedule
-    Inpatient --> Boarding["Boarding / kennel blocks"]
+    Inpatient --> Boarding
     Inpatient -->|"Completed catalog-linked treatment"| Billing
     Clinical --> Charge["Visit action coordinator"]
     Clinical --> Medications["Prescriptions and controlled-drug ledger"]
@@ -121,7 +123,7 @@ The diagram above is the target module layout. In the implemented registry workf
 flowchart LR
     API["Registry API"] --> Registry["Registry transaction"]
     Registry --> Audit["Audit and registry history"]
-    Registry -->|Relink or cancel bookings| Schedule["Appointments and boarding"]
+    Registry -->|Relink or cancel eligible bookings| Schedule["Medical appointments, boarding and grooming"]
     Registry -->|Suppress or requeue eligible jobs| Messages["Appointment messages and recalls"]
     Messages --> Worker["Reminder worker"]
     API -->|Optional staff-initiated sympathy card| SMTP["SMTP provider"]
@@ -261,7 +263,7 @@ Intake stores request type, expiry, channel, status, and on submission the submi
 
 ### Implemented registry relationships
 
-Migration `029_client_households_merge_transfers_bereavement.sql` adds these relationships. Appointments, reservations and admissions reference the patient and responsible client independently; previous visits and bills can still reference the former owner after the patient's current owner changes.
+Migration `029_client_households_merge_transfers_bereavement.sql` adds the core relationships. Migration `045_species_and_grooming.sql` adds grooming and the species and breed lists. Medical and grooming appointments, boarding reservations, and admissions reference the patient and responsible client independently; older records can still reference the former owner.
 
 ```mermaid
 erDiagram
@@ -271,6 +273,11 @@ erDiagram
     PATIENT ||--o{ APPOINTMENT : attends
     CLIENT ||--o{ BOARDING_RESERVATION : "reservation client"
     PATIENT ||--o{ BOARDING_RESERVATION : boards
+    CLIENT ||--o{ GROOMING_APPOINTMENT : "booking client"
+    PATIENT ||--o{ GROOMING_APPOINTMENT : attends
+    GROOMING_SERVICE ||--o{ GROOMING_APPOINTMENT : offers
+    STAFF ||--o{ GROOMING_APPOINTMENT : grooms
+    SPECIES ||--o{ BREED : groups
     CLIENT ||--o{ INPATIENT_ADMISSION : "admission client"
     PATIENT ||--o{ INPATIENT_ADMISSION : admitted
     PATIENT ||--o{ OWNERSHIP_EVENT : has
@@ -280,9 +287,17 @@ erDiagram
     AUDIT_EVENT ||--o{ RECORD_MERGE : records
 ```
 
-- `registry.ownership_event` stores from/to owner IDs and name snapshots, the reason, and an audit reference. Transfer moves booked or confirmed appointments and reserved boarding stays with a check-in date of today or later. It cancels eligibility of old estimate approvals on moved appointments without removing those approvals from history. Prior visits, billing, and other stays keep their previous owner.
+- `registry.ownership_event` stores from/to owner IDs and name snapshots, the reason, and an audit reference. Transfer moves booked or confirmed medical appointments, reserved boarding stays with a check-in date of today or later, and future scheduled grooming appointments. It cancels eligibility of old estimate approvals on moved medical appointments without removing those approvals from history. Older records retain the previous owner. Entering deceased status cancels future scheduled grooming appointments and audits the cancellation.
 - `registry.record_merge` is append-only. It stores the source ID and snapshot, destination ID, record kind, and audit reference. Merges take locks on both records and relink dependents before removing the source in one transaction. Patient merge requires a common owner and agreement on deceased status and any nonempty microchips on both records. Deferrable constraints let related visit, lab and clinical rows be relinked together. Guards on posted records permit only a source-to-target ID relink backed by the merge history, not edits to the posted content.
 - `registry.patient.status` is `active`, `inactive`, `deceased`, or `transferred`; the legacy `deceased` flag must agree, and `deceased_on` and `deceased_cause` are only recorded for deceased patients. `registry.sympathy_card` stores the method (`logged` or `email`), message and audit reference.
+
+- `registry.species` and `registry.breed` store tenant-scoped suggestions with active flags and sort order. A breed references its species, but patients store independent species and breed text. The migration seeds defaults for existing tenants and adds an insert trigger for new tenants.
+
+### Implemented grooming and kennel matching
+
+`grooming.service` is tenant-scoped; `grooming.appointment` is location-scoped and links a patient, responsible client, service, and local staff member. Grooming does not use boarding reservations or medical scheduling rows. GiST exclusions guard half-open time ranges for the groomer and patient, excluding cancelled and picked-up bookings. Edits and transitions check the version and write audit events; pickup readiness and completion record timestamps.
+
+The boarding match query derives a size tier from the patient's species and latest locally charted weight, filters out size and species mismatches, and checks overlapping stays and kennel blocks in the requested half-open date range. It ranks available matches without holding a kennel. Reservation writes revalidate under a kennel lock, and database exclusions guard overlapping reservations. Inpatient blocks preserve future availability beyond their scheduled end, while active occupancy still prevents boarding check-in.
 
 ### Implemented wellness plans and pet insurance
 
@@ -482,6 +497,7 @@ Accounting CSVs are generated on demand by `server/accounting-export.ts` via `GE
 | Record | Transition and concurrency rule |
 |---|---|
 | Appointment | A command moves the appointment through explicit status transitions (AP-5). Keep the current state for board reads and append transitions with actor/time and any required reason. Check-in and room changes update the board revision in the same transaction. |
+| Grooming appointment | Scheduled → checked in → bathing → drying → styling → ready for pickup → picked up. Cancellation requires a reason and is allowed before pickup. Updates require the current version; only scheduled bookings can be edited. |
 | Inpatient admission | A checked-in appointment can be admitted to an available, compatible kennel. Admission creates a kennel block through the expected discharge date, inclusive. Discharge removes the block and retains the historical admission and treatment records. Cancellation and final invoice posting return a conflict while an admission is active. |
 | Clinical note | Draft writes check the expected version; an acknowledged write advances it, and a repeated write ID can reconcile a lost response. Signing freezes the note with the signer's identity, name and time. Corrections append independently attributed and timestamped addenda. Database triggers require a signed parent and prevent changes or deletions of signed notes and addenda. |
 | Consent and discharge | Signing locks the form row, creates and stores the PDF, and records the audit event in the same transaction. Database triggers reject updates/deletes of signed consent and saved discharge instructions. The API commits the discharge delivery attempt before calling SMTP and does not retry that saved copy. |
@@ -760,7 +776,9 @@ Apply schema migrations separately from API startup. Use additive migrations and
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
 | **v1 / P1** | Online booking/portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and public REST/webhooks. |
-| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, boarding, telemedicine, insurer integrations, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
+| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, telemedicine, insurer integrations, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
+
+Boarding kennel matching, separate grooming booking and pickup, and configurable species and breed suggestions are in the demo (PS-6, PS-9, PT-7).
 
 Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and registry-only CSV import are already in the demo (PT-8, BL-10, AD-3).
 

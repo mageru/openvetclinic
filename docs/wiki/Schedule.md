@@ -34,6 +34,7 @@ Open **Clinic settings** in the sidebar with either `branding.manage` or `schedu
 | **Holidays & Closures** | Add or remove a full-day or timed closure with a reason. Adding a closure flags overlapping booked or confirmed visits without canceling or moving them. Reschedule flagged visits or use **Dismiss review** to clear a flag without changing the booking. |
 | **Rooms & Equipment** | Add or edit resources, choose their kind and category, or mark them inactive to prevent new assignments. |
 | **Appointment Types** | Set default duration, color, provider role, assisting technician and procedure options, and required room category and equipment. |
+| **Species and breeds** | With `branding.manage`, manage clinic-wide [patient form suggestions](Clients-and-Pets#species-and-breeds). |
 
 ## Recurring appointments
 

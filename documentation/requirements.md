@@ -108,10 +108,10 @@ Duplicate merges require a retained record and reason and commit with an audit t
 | PT-4 | Patient status lifecycle: active, inactive, deceased (with date and cause; suppresses appointment messages and recalls), transferred. Exclude deceased patients from any future marketing workflows (CM-7). | P0 |
 | PT-5 | Patient can be transferred between owners keeping full history | P1 |
 | PT-6 | Vaccination history and generated vaccine/rabies certificates (PDF, signed) | P0 |
-| PT-7 | Configurable species/breed lists; support for exotics (avian, reptile, small mammal) | P1 |
+| PT-7 | Shipped: admin-managed [species and breed suggestions](../docs/wiki/Clients-and-Pets.md#species-and-breeds), including exotics (avian, reptile, small mammal). Patient records keep their original text and accept manual entries. | P1 |
 | PT-8 | Shipped: define wellness tiers with price, term, renewal/cancellation terms and included catalog service quantities. Enroll an eligible patient with current-owner consent, record plan payments and refunds separately, and apply remaining units at checkout without double redemption. Track usage on invoice lines and restore units on void. A plan is not insurance and does not renew or bill automatically. | P2 |
 
-The demo preserves the patient's ID and chart on transfer, records the former and new owners with a reason, and reassigns booked/confirmed appointments and upcoming reserved boarding stays without reassigning earlier visits or billing. Moved appointments require new approval to use estimates; earlier approvals stay in history.
+The demo preserves the patient's ID and chart on transfer, records the former and new owners with a reason, and reassigns booked or confirmed medical appointments, upcoming reserved boarding stays, and future scheduled grooming bookings without reassigning earlier visits or billing. Moved medical appointments require new approval to use estimates; earlier approvals stay in history.
 
 ### 4.3 Medical appointments
 
@@ -182,7 +182,9 @@ The demo implements witnessed, typed in-clinic signatures and immutable consent 
 | PS-6 | Boarding calendar: book by patient, dates and compatible kennel/run size; show upcoming reservations, actual occupancy and blocks for cleaning/maintenance. Prevent double assignment of a run, including conflicts with inpatient use. Track check-in/out, belongings, emergency contact, vaccine requirements and feeding/medication instructions and completion | P1 |
 | PS-7 | Read-only staff TV view (`#wall`) with visit lanes, ward and cage assignments, and overdue counts; refresh via SSE with a 15-second polling fallback | P1 |
 | PS-8 | Drag status-board cards between allowed columns with pointer or touch; offer an equivalent keyboard-accessible move control. Show valid destinations and collect any required reason. Use the same authorization, transition and revision checks as other moves; only broadcast confirmed moves, and restore current state with an actionable message after rejection or a concurrent update. Log moves and do not bypass checkout or required clinical acknowledgments | P0 |
-| PS-9 | Grooming reservations and service workflow, separate from boarding | P2 |
+| PS-9 | Shipped: separate [grooming bookings and day board](../docs/wiki/Grooming.md), configurable services, groomer and patient overlap checks, and a check-in-to-pickup workflow with reasoned cancellation. | P2 |
+
+**PS-6 in the demo:** [Boarding](../docs/wiki/Boarding.md#book-a-stay) automatically ranks available compatible kennels by patient species and size and preselects the best match for new bookings when no compatible kennel was preselected. Saving rechecks the fit and availability; staff verify fit when no size tier is available.
 
 ### 4.7 Prescriptions, pharmacy and inventory
 
@@ -423,7 +425,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 `Patient` → `Attachment`; lab orders and attachments may also link to an appointment or visit, and an attachment may link to a lab order.
 
-`Patient` → `OwnershipEvent` / `SympathyCard`; `RecordMerge` → source snapshot, retained record ID and audit event. Appointments and boarding reservations reference patient and client separately to preserve former owners.
+`Patient` → `OwnershipEvent` / `SympathyCard`; `RecordMerge` → source snapshot, retained record ID and audit event. Medical and grooming appointments and boarding reservations reference patient and client separately to preserve former owners. `Species` → `Breed` provides suggestions without foreign keys from patient records.
 
 `Visit` → `ConsentForm` (signature and archived PDF) / `DischargeInstruction` → `DischargeDelivery` (optional expiring link); `Visit` → `StaffTask` (assignee, due date, completion). Location-level `DocumentTemplate` supplies the initial text for consent and discharge.
 `Appointment` (patient, DVM and/or technician, optional room and equipment links, type, status, transitions). `Location` holds `ClinicHours` per weekday, dated `ClinicClosure` rows, and rooms and equipment. `AppointmentType` defines a required room category and links to required equipment at the location.
@@ -434,6 +436,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 `InpatientAdmission` (appointment, patient, ward, kennel/block, optional estimate revision and deposit) → `TreatmentOrder` → `TreatmentEntry` (hourly slot, optional draft charge)
 `BoardingReservation` → `RunAssignment` / `CareLog`
+`GroomingAppointment` → `GroomingService` / assigned staff, with independent workflow state and pickup timestamps.
 `CatalogItem` → `PriceLevel` (effective-dated prices), `BundleComponent` (product/service and quantity), `Lot` (number and expiry) → `Movement` (stock location, signed quantity, actor, reason); tracked vaccinations reference a lot and can link to a completed charge.
 `Estimate` → `EstimateVersion` / `Approval` → `Invoice` → `InvoiceLine`; an invoice line can reference a draft `Charge`, and both charge and line can reference a staff production provider. A draft charge can store a clinical source action ID. `Invoice` → `Payment` / `Refund`
 `ReminderRule` → `Reminder` → `Message` (consent, delivery attempts and outcomes)
@@ -449,7 +452,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 4. **Staff week:** manager builds roster from templates → coverage warnings resolved → provider availability opens booking slots → staff view schedules on phone → time-off request approved and blocks bookings.
 5. **End of day:** reconcile payments and cash drawer → unsigned records report → pending lab results reviewed → AR follow-ups.
 6. **Euthanasia / deceased:** consent signed → patient marked deceased → pending appointment messages and open recalls suppressed; upcoming booked/confirmed appointments cancelled → staff optionally log a card or email one with the owner's opt-in. Cremation tracking is outside the implemented registry workflow.
-7. **Boarding:** CSR books a compatible run → overlapping reservation is rejected → kennel staff verify admission requirements and check in → record feeding and medications as performed → check out, free the run and retain the care log.
+7. **Boarding:** CSR selects patient and dates → app ranks compatible, available kennels → CSR verifies fit and books → kennel staff verify admission requirements and check in → log feeding and medications → check out, free the run and retain the care log.
 8. **Status board:** authorized tech drags a patient into an allowed care column → another station sees the move → a stale move is rejected and displays the current status → the tech can complete the same action with the keyboard.
 9. **Estimate and checkout:** staff prepare an estimate from catalog items → authorized client approves the exact low/high version → catalog pricing changes without changing the approval → staff record completed services and review variance → add flagged missing charges or acknowledge remaining misses → confirm line providers and post the invoice, then reconcile payment.
 10. **Appointment reminders:** staff book and then reschedule an appointment → the old reminder is suppressed and a new one is scheduled → SMS opt-out prevents the text → an eligible email can still send, with its outcome visible to staff.
@@ -467,7 +470,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 |---|---|
 | **MVP (P0)** | Staff login, RBAC, audit log and clinic branding; clients and patients, calendar and appointment types, DVM/tech rosters and availability, status board with drag-and-drop; SOAP with templates and signing, vitals, Rx basics, chart and visit attachments; catalog, charge capture, stock decrement, estimates, invoicing, payments, deposits, taxes and EOD reconciliation; appointment and service reminders, core dashboard and pilot readiness |
 | **v1 (P1)** | Online booking, further roster coverage improvements, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, broader PIMS migration, API |
-| **Later (P2)** | Telemedicine, insurer integrations, financing, grooming, AI notes, imaging/PACS, marketing, localization, multi-location |
+| **Later (P2)** | Telemedicine, insurer integrations, financing, AI notes, imaging/PACS, marketing, localization, multi-location |
 
 **Shipped ahead of the original priorities (MR-9, MR-10, BL-12, BL-14):** Adult canine/feline dental charting, anesthesia records and timed monitoring, structured missed-charge capture and acknowledgement, and per-line provider production reporting are available in the demo. This does not include automated detection from free-text notes, broader treatment matching, or payroll. See the [Dental and Anesthesia guide](../docs/wiki/Dental-and-Anesthesia.md) and [Checkout](../docs/wiki/Checkout.md).
 

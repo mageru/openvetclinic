@@ -34,6 +34,12 @@ In **Edit client**, record email and SMS opt-ins only after the client agrees to
 
 When recording a vaccination in the patient's chart, select its catalog item and, for a stock-tracked product, an available **Stock lot**. Saving records the lot number and expiry in vaccination history and deducts one dose from that lot. See [Inventory](Inventory#stock-used-in-a-visit) for how the visit charge avoids a second deduction.
 
+### Species and breeds
+
+The patient form suggests active species and the active breeds for the entered species. Species is required and breed is optional; both accept typed values that aren't in the lists. Existing values remain editable even if a suggestion is renamed or deactivated.
+
+In **Clinic settings → Species and breeds**, staff with `branding.manage` can add a species or select one under **Species to manage**. Set the name, category, **Display order**, and **Active** flag. Add or edit breeds under that species. The starting lists include companion species, birds, reptiles, small mammals, and horses. Deactivate an option to hide it from suggestions; changing a list does not rewrite patient records or expand clinical reference rules.
+
 ## Communication log
 
 In **Chart → Communications & intake**, filter by channel or select **Log communication** to record a call, SMS, email, or in-person conversation. Choose a direction, enter the details and optional subject, and either select a visit or leave it as **Patient only**. Logging records the contact without sending a message. Owner updates and intake invitations also appear in the log, and communication entries appear in the chart timeline.
@@ -71,11 +77,11 @@ Merges also preserve CSV source-ID links and wellness enrollment history; confli
 
 ## Transfer ownership
 
-On the pet row choose **More… → Transfer ownership**, select the new owner, and enter a reason. The patient keeps the same chart and is listed under the new owner as **Transferred**. Booked and confirmed appointments and upcoming reserved boarding stays move to the new owner. Past visits, billing, and boarding history keep the original owner; any prior estimate approvals for moved appointments remain available as history but cannot be used for the new owner. Eligible appointment messages are queued for the new owner after the old jobs are suppressed. **More… → Ownership & bereavement** shows who transferred from and to, when, and why.
+On the pet row choose **More… → Transfer ownership**, select the new owner, and enter a reason. The patient keeps the same chart and is listed under the new owner as **Transferred**. Booked and confirmed medical appointments, upcoming reserved boarding stays, and future scheduled grooming bookings move to the new owner. Past visits, billing, boarding, and grooming history keep the original owner; any prior estimate approvals for moved appointments remain available as history but cannot be used for the new owner. Eligible appointment messages are queued for the new owner after the old jobs are suppressed. **More… → Ownership & bereavement** shows who transferred from and to, when, and why.
 
 ## Patient lifecycle and bereavement
 
-Use **Edit → Patient lifecycle** to review or change **Active**, **Inactive**, **Deceased**, or **Transferred** status. To record a death, choose **Deceased**, enter the date and cause if known, and select **Save pet**. A newly recorded death without a date uses the clinic's current date. Saving cancels upcoming booked or confirmed appointments, suppresses pending appointment messages and open recalls, and keeps past visits. A deceased patient cannot be booked, reserved for boarding, or transferred. Changing the status back does not restore cancelled bookings or suppressed jobs.
+Use **Edit → Patient lifecycle** to review or change **Active**, **Inactive**, **Deceased**, or **Transferred** status. To record a death, choose **Deceased**, enter the date and cause if known, and select **Save pet**. A newly recorded death without a date uses the clinic's current date. Saving cancels upcoming booked or confirmed medical appointments and future scheduled grooming bookings, suppresses pending appointment messages and open recalls, and keeps past records. A deceased patient cannot be booked for medical care, grooming, or boarding, or transferred. Changing the status back does not restore cancelled bookings or suppressed jobs.
 
 For a deceased patient, open **More… → Ownership & bereavement** to log a card sent outside the app or email a message to the current owner's primary email when they have opted in to email reminders and SMTP is configured. The history shows the message, method, and time. If delivery could not be confirmed, check with the client before trying again.
 
