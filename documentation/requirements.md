@@ -212,7 +212,7 @@ See the [Inventory guide](../docs/wiki/Inventory.md) for the shipped IN-4 workfl
 
 | ID | Requirement | Pri |
 |---|---|---|
-| BL-1 | Invoice built automatically from charges entered during the visit (services, treatments, Rx, inventory, bundles); manual line add/edit with permissions | P0 |
+| BL-1 | Done: [Checkout](../docs/wiki/Checkout.md) builds the invoice from visit charges, including catalog-linked treatments, vaccinations, prescriptions, and expanded bundle components. Manual lines remain permission-gated. | P0 |
 | BL-2 | Effective-dated fee schedules by price level (standard, after-hours, staff, shelter/rescue), dispensing fees and minimum charges. Show the price source and apply configured discounts consistently; restrict manual overrides and require reasons. Freeze unit price, discounts and taxes when an estimate is approved or an invoice finalized; catalog changes do not reprice them | P0 |
 | BL-3 | Configure tax categories, rates and exemptions. Use consistent tax and rounding rules across estimates, invoices, refunds and reconciliation; show itemized adjustments and totals on invoices and receipts | P0 |
 | BL-4 | Convert approved estimates to draft invoices without duplicating existing charges. Retain the estimate version link and compare actual quantities, line amounts and totals with the approved range at checkout; flag overages for staff review before finalization | P0 |
@@ -321,7 +321,7 @@ This section summarizes published research and guidance on clinical software usa
 | ID | Requirement |
 |---|---|
 | UX-6 | Default to "normal" for exam body systems so clinicians record only exceptions. Use templates, macros and smart phrases that pull in vitals, weight and patient data. |
-| UX-7 | Entering clinical actions (vaccine, treatment, Rx) records the note, the charge and the inventory use in one step. Never re-enter the same data. |
+| UX-7 | Done: [One-step visit actions](../docs/wiki/Visit-Notes.md#record-one-step-clinical-actions) record treatment, vaccination, or prescription, update the note or signed addendum, and save applicable draft charges and stock usage together. |
 | UX-8 | Autosave drafts continuously. No work is ever lost on timeout, network loss or tab close. |
 | UX-9 | Design for speech: dictation into any text field, and an optional AI scribe (MR-14) that produces a draft the clinician must review. AI-generated content is visually marked until accepted. |
 | UX-10 | Target 3 clicks or fewer for the top 10 tasks. Measure clicks and time on task for each release (see 5.3). |
@@ -332,9 +332,9 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 | ID | Requirement |
 |---|---|
-| UX-11 | Use three alert tiers. *Hard stop* is only for dangerous errors, such as a dose above the maximum or a known allergy. *Interruptive warning* requires a reason to override. *Passive info* is inline and needs no click. |
-| UX-12 | Alert content says what is wrong, why it matters and what to do, with a one-click fix (e.g. "Use 2.5 mg/kg max: set dose"). |
-| UX-13 | Log alert overrides and report override rates per alert. Retire or retune alerts that are overridden more than 90% of the time. |
+| UX-11 | Done: [Prescription alerts](../docs/wiki/Prescriptions-and-Controlled-Drugs.md#review-clinical-alerts) use hard stops for blocking errors, interruptive warnings that require an override reason, and passive inline information. |
+| UX-12 | Done: Alerts explain what happened, why it matters, and what to do, and offer one-click draft corrections where supported by a verified dose boundary. |
+| UX-13 | Done: [Clinical alert analytics](../docs/wiki/Reports.md#clinical-alert-overrides) shows audited overrides, flags rates above 90%, and allows authorized staff to retune or retire non-hard-stop rules. |
 
 **Information display**
 

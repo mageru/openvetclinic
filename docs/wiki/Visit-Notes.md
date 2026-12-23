@@ -8,6 +8,16 @@ Use **Dental chart** to record findings and procedures by tooth and **Anesthesia
 
 Below the **SOAP note**, staff with charge write access can use **Production provider** under **Completed work** to attribute charges and **Missed-charge check** to review and capture unmatched charted procedures. See [Checkout](Checkout).
 
+## Record one-step clinical actions
+
+On a checked-in visit, open **One-step clinical actions** and save any pending SOAP edits first. Choose a treatment, vaccination, or prescription. The action uses the primary patient on a multi-pet visit.
+
+- **Treatment:** Choose a catalog item or bundle and quantity. The action adds a line to **Plan**, captures the draft charge, and records any tracked stock used. If an eligible converted estimate charge already exists for the item, the action links it instead of charging or deducting stock again.
+- **Vaccination:** Record the vaccine, including a selected stock lot for a tracked catalog item and a tag for a rabies vaccine when applicable. The action enters the vaccination in the patient's chart and adds a line to **Objective**. The selected lot loses one dose, not a second dose when the draft charge is added. Signing the vaccination for a certificate remains a separate step.
+- **Prescription:** Review the [prescription safety alerts](Prescriptions-and-Controlled-Drugs#review-clinical-alerts), then issue the prescription and add its directions to **Plan**. A catalog charge is optional. Issuing does not send a prescription to a pharmacy or record controlled dispensing.
+
+An action saves its clinical record, SOAP entry, any charge, and stock changes together. The history shows the note entry, charge status, and stock lots used. If the SOAP note is signed, staff with signing permission add a signed addendum instead of changing the original. If a safety check blocks a prescription, no clinical action is saved; the alert can still appear in the audit history. Review recorded charges in [Checkout](Checkout).
+
 ## Communications and intake
 
 Open **Communications & intake** to review this appointment's communication log and submitted pre-visit forms. If you can write clinical records, **Log communication** adds a visit-linked entry without sending anything. Open the [patient chart](Clients-and-Pets#communication-log) to see patient-only entries and history from other visits.

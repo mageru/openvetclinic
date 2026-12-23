@@ -4,7 +4,7 @@
 
 1. In **Clients & pets**, choose **Chart** for the patient and open **Prescriptions**. Review the patient's identity and active allergies.
 2. Select **Write prescription** (signing permission required). Enter the drug, active ingredients, strength, dose per administration, route, frequency, duration, quantity to dispense, and refills. Select the controlled-substance schedule when applicable. Schedule II prescriptions cannot authorize refills; the API also enforces this when the drug and strength match a registered Schedule II bottle.
-3. Review the final dose, ingredients, and applicable warnings against a current veterinary reference, acknowledge the review if there are warnings, then select **Issue prescription**. The server checks the final directions again. An issued prescription records the prescriber and cannot be edited in place.
+3. Review the final dose, ingredients, and applicable alerts against a current veterinary reference. Resolve any hard stops and give a reason if you override an interruptive warning, then select **Issue prescription**. The server checks the final directions again. An issued prescription records the prescriber and cannot be edited in place.
 4. Select **Print label** from the prescription list to open the printable PDF. Issued prescriptions also appear on the chart timeline. Staff authorized to use **Export record** get issued prescriptions in both the PDF and JSON downloads, filtered by the clinic-local issue date.
 
 Issuing a prescription does not dispense the medication or send it to an outside pharmacy. For a controlled dispense, record a separate entry in the bottle log.
@@ -20,11 +20,23 @@ Staff with clinical signing permission can choose **Approve** or **Deny** on a p
 Open **Dose calculator** in **Prescriptions**, or use **Calculate dose** while writing a prescription. Enter the drug and active ingredients, route and frequency, weight in kg, and intended dose rate in mg/kg. The chart's latest recorded weight is prefilled when available; verify it. The calculator multiplies weight by the rate to return mg per administration and, where available, compares the rate with a reference range for that drug, species, route and frequency. **Use calculated dose** can copy the result into the prescription in mg when it fits the entry field.
 
 - Active chart allergy matches and selected species contraindications block calculation and issuance. The checks recognize some brand, ingredient and drug-class names, but are not a complete allergy or interaction screen.
-- Rates outside an available reference range produce a warning unless a separate safety rule blocks the dose. Unsupported drug/species/route/frequency combinations are flagged as having no verified range, not assigned a default. The starter references are not a formulary.
+- A dose above a verified reference maximum is blocked; a dose below the minimum warns by default. Unsupported drug/species/route/frequency combinations are flagged as having no verified range, not assigned a default. The starter references are not a formulary.
 - At issuance, the server checks the final dose against weight-based references when it can convert the dose to mg. For liquid strengths entered as **% (weight/volume)**, 1% w/v is 10 mg/mL. Some safety rules, such as the feline enrofloxacin daily limit, require a weight and a verifiable dose in mg or units that can be converted to mg.
 - Medication amounts use ISMP-style notation: a leading zero for amounts below one (`0.5 mL`, not `.5 mL`), no trailing zeros (`5 mg`, not `5.0 mg`), explicit units, and spelled-out routes and frequencies. Recognized look-alike names use Tall Man lettering, such as **hydrALAZINE** and **hydrOXYzine**.
 
 See [Visit notes](Visit-Notes) for SOAP rectal temperature advisories.
+
+## Review clinical alerts
+
+The patient chart and [one-step visit prescriptions](Visit-Notes#record-one-step-clinical-actions) use the same three alert tiers:
+
+| Tier | What you do |
+| --- | --- |
+| **Hard stop** | Correct the issue before issuing. Examples include an active chart allergy or a dose above a verified maximum. A hard stop cannot be overridden or retired. |
+| **Interruptive warning** | Correct the issue or record why it is safe to proceed. The override reason is audited. |
+| **Passive info** | Read the inline guidance. No action or acknowledgment is required. |
+
+Alerts explain what happened, why it matters, and what to do. Some offer a one-click correction, such as setting the draft dose to the verified reference maximum. Review the changed directions; applying a fix does not issue the prescription, and the server runs the checks again. Use [Clinical alert overrides](Reports#clinical-alert-overrides) to review what staff override.
 
 ## Record controlled-drug activity
 

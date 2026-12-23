@@ -22,6 +22,7 @@
 - [Clinic settings](Schedule#clinic-settings)
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
+- [One-step clinical actions](Visit-Notes#record-one-step-clinical-actions)
 - [Clinical workflows](Clinical-Workflows)
 - [Communication log](Clients-and-Pets#communication-log)
 - [Pre-visit intake forms](Schedule#pre-visit-intake-forms)
