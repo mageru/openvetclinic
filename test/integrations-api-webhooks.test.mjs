@@ -74,6 +74,8 @@ test('admin-managed public API keys and signed webhook delivery', { timeout: 30_
     assert.equal(listed.last_used_at, null);
     await call('public/me', 401, 'GET', undefined, { cookie });
     await call('public/me', 401, 'GET', undefined, bearer('ovc_live_' + 'x'.repeat(43)));
+    const { rowCount: anonymousDenials } = await db.query("SELECT 1 FROM audit.event WHERE action='public_api.denied'");
+    assert.equal(anonymousDenials, 0);
     assert.equal((await call('public/me', 200, 'GET', undefined, { 'x-api-key': key.key })).data.id, key.id);
     const { data: [firstClient] } = await call('public/clients?limit=1', 200, 'GET', undefined, bearer(key.key));
     assert.ok(firstClient.id);

@@ -10,21 +10,21 @@ import { emitWebhookEvent } from './webhooks.js';
 
 const clientInput = z.object({ name: required(100), email: emailField.default(''), phone: text(40).default('') });
 const pageSize = z.string().regex(/^\d{1,3}$/).transform(Number).pipe(z.int().min(1).max(100)).optional();
-const unknownKeyId = '00000000-0000-0000-0000-000000000000';
-
 async function authorize(req: Request, endpoint: string, requiredScope?: ApiKeyScope) {
   const authorization = req.get('authorization');
   const raw = authorization === undefined ? req.get('x-api-key') : /^Bearer (\S+)$/i.exec(authorization)?.[1];
-  const hash = raw && /^ovc_live_[A-Za-z0-9_-]{43}$/.test(raw) ? hashApiKey(raw) : null;
+  if (!raw || !/^ovc_live_[A-Za-z0-9_-]{43}$/.test(raw)) throw new UnauthorizedException('A valid API key is required.');
+  const hash = hashApiKey(raw);
   const metadata = { method: req.method, endpoint };
   const result = await transaction(async db => {
-    const { rows: [key] } = hash ? await db.query<{
+    const { rows: [key] } = await db.query<{
       id: string; name: string; key_prefix: string; scopes: ApiKeyScope[]; expires_at: Date | null; usable: boolean;
     }>(`SELECT id,name,key_prefix,scopes,expires_at,(revoked_at IS NULL AND (expires_at IS NULL OR expires_at>now())) AS usable
-      FROM integrations.api_key WHERE (tenant_id,location_id,key_hash)=($1,$2,$3) FOR UPDATE`, [...scope, hash]) : { rows: [] };
-    if (!key?.usable || (requiredScope && !key.scopes.includes(requiredScope))) {
-      const reason = key?.usable ? 'missing_scope' : 'invalid_key';
-      await audit(db, null, 'public_api.denied', key?.id ?? unknownKeyId, {
+      FROM integrations.api_key WHERE (tenant_id,location_id,key_hash)=($1,$2,$3) FOR UPDATE`, [...scope, hash]);
+    if (!key) return { reason: 'invalid_key' };
+    if (!key.usable || (requiredScope && !key.scopes.includes(requiredScope))) {
+      const reason = key.usable ? 'missing_scope' : 'invalid_key';
+      await audit(db, null, 'public_api.denied', key.id, {
         outcome: 'denied', subjectType: 'api_key', reason, metadata: { ...metadata, required_scope: requiredScope },
       });
       return { reason };

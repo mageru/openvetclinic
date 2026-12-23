@@ -8,7 +8,7 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 
 In **Administration → Integrations**, a staff member with `integrations.manage` can create, rotate, and revoke scoped API keys and manage webhook subscriptions. Copy the raw key or signing secret when it is issued: it is not shown again. Rotating or revoking an API key invalidates the previous value immediately.
 
-Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTTPS. These routes do not accept staff sessions as credentials. Missing, invalid, expired, and revoked keys return 401; valid keys without the requested scope return 403. Authorization decisions are audited.
+Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTTPS. These routes do not accept staff sessions as credentials. Missing, invalid, expired, and revoked keys return 401; valid keys without the requested scope return 403. Authorization decisions for recognized keys are audited.
 
 | Route | Required scope | Behavior |
 | --- | --- | --- |
