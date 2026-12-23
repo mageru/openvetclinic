@@ -129,11 +129,10 @@ export class InsuranceClaimsController {
       const { rows: [claim] } = await db.query<InsuranceClaim>(`INSERT INTO billing.insurance_claim
         (tenant_id,location_id,invoice_id,policy_id,insurer,policy_number,holder,notes)
         SELECT $1,$2,$3,$4,$5,$6,$7,$8 WHERE NOT EXISTS (
-          SELECT FROM billing.insurance_claim c JOIN billing.insurance_policy p
-            ON (p.tenant_id,p.location_id,p.id)=(c.tenant_id,c.location_id,c.policy_id)
+          SELECT FROM billing.insurance_claim c
           WHERE (c.tenant_id,c.location_id,c.invoice_id)=($1,$2,$3)
-            AND lower(btrim(p.insurer))=lower(btrim($5))
-            AND lower(btrim(p.policy_number))=lower(btrim($6))
+            AND lower(btrim(c.insurer))=lower(btrim($5))
+            AND lower(btrim(c.policy_number))=lower(btrim($6))
         ) ON CONFLICT (tenant_id,location_id,invoice_id,policy_id) DO NOTHING RETURNING ${claimFields}`,
       [...scope, invoiceId, policy.id, policy.insurer, policy.policy_number, policy.holder, notes]);
       if (!claim) throw new ConflictException('A claim already exists for this invoice and policy.');

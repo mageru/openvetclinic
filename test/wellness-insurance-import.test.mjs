@@ -214,6 +214,25 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       await request(path, 'POST', { policy_id: policy.id }, 409);
     });
 
+    await t.test('duplicate claims match the submitted policy snapshot, not the edited policy', async () => {
+      const insurer = 'Snapshot Insurance';
+      const policyPath = 'patients/' + dog.patient_id + '/insurance-policies';
+      const claims = 'invoices/' + receipt.invoice_id + '/insurance-claims';
+      const { data: original } = await request(policyPath, 'POST', { insurer, policy_number: 'SUBMITTED-683' }, 201);
+      const { data: draft } = await request(claims, 'POST', { policy_id: original.id }, 201);
+      await request(claims + '/' + draft.id, 'PUT',
+        { status: 'submitted', version: draft.version, notes: '', claim_reference: '' });
+      await request(policyPath + '/' + original.id, 'PUT', { ...original, policy_number: 'OTHER-683' });
+      const pets = 'clients/' + dog.client_id + '/patients';
+      const { data: duplicate } = await request(pets, 'POST', { name: 'Snapshot duplicate patient', species: 'Dog' }, 201);
+      const sourcePolicies = 'patients/' + duplicate.id + '/insurance-policies';
+      const { data: eligible } = await request(sourcePolicies, 'POST', { insurer, policy_number: 'OTHER-683' }, 201);
+      const { data: alreadyClaimed } = await request(sourcePolicies, 'POST', { insurer, policy_number: 'submitted-683' }, 201);
+      await request(pets + '/' + duplicate.id + '/merge', 'POST', { target_id: dog.patient_id, reason: 'Duplicate patient record' }, 201);
+      await request(claims, 'POST', { policy_id: eligible.id }, 201);
+      await request(claims, 'POST', { policy_id: alreadyClaimed.id }, 409);
+    });
+
     await t.test('CSV mapping, rejected and duplicate rows, dry run, atomic apply, and safe rerun', async () => {
       const clients = '\uFEFFLegacy ID,Full Name,Email\r\nC-9,"Ada ""AJ"", Jones",ada@example.test\r\n';
       const patients = 'source_id,client_source_id,name,species,birth_date,microchip\nP-9,C-9,Luna,Cat,2020-01-02,CSV-CHIP-9';
