@@ -198,7 +198,12 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       assert.equal(upcoming.video_link, video.video_link);
       assert.equal(upcoming.is_telemedicine, true);
       assert.deepEqual(upcoming.patients.map(pet => pet.id), [primary.id, additional.id]);
-      await db.query("UPDATE scheduling.appointment SET starts_at=now()-interval '1 minute', ends_at=now()+interval '19 minutes' WHERE id=$1", [video.id]);
+      const { rows: [activeVisitProvider] } = await db.query(`
+        INSERT INTO identity.staff (tenant_id,location_id,name,email,role)
+        SELECT tenant_id,location_id,'Active visit vet','active-visit@example.test','veterinarian'
+        FROM scheduling.appointment WHERE id=$1 RETURNING id`, [video.id]);
+      await db.query(`UPDATE scheduling.appointment SET provider_id=$2,starts_at=now()-interval '1 minute',
+        ends_at=now()+interval '19 minutes' WHERE id=$1`, [video.id, activeVisitProvider.id]);
       const active = (await call('portal/summary', 200, { cookie: portalCookie })).appointments.find(a => a.id === video.id);
       assert.equal(active.video_link, video.video_link);
       await db.query("UPDATE scheduling.appointment SET starts_at=now()-interval '21 minutes', ends_at=now()-interval '1 minute' WHERE id=$1", [video.id]);
