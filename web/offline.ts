@@ -207,6 +207,8 @@ const queueRead = (scope?: string): QueuedCheckIn[] => {
   try { return scope ? listQueuedCheckIns(localStorage, scope) : []; } catch { return []; }
 };
 
+export const hasQueuedCheckIns = (scope?: string) => queueRead(scope).length > 0;
+
 export function useOfflineWorkspace(user: AuthUser | null | undefined, offline: boolean, refresh: () => void) {
   const scope = user && staffScope(user);
   const owner = useRef(scope);

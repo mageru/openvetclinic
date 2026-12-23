@@ -21,7 +21,7 @@ test('offline reads and check-ins persist within their staff scope and recover s
       clearOfflineReads, displayedAppointment, flushOfflineCheckInQueue, listQueuedCheckIns, offlineSession,
       queueOfflineCheckIn, readOfflineSnapshot, rememberStaffSession, saveOfflineSnapshot, sendCheckIn, staffScope,
       signedOutLocally, signOutOffline, resumeStaffSession,
-      completePendingStaffLogout, markPendingStaffLogout, pendingStaffLogout, pendingStaffLogoutKey,
+      completePendingStaffLogout, hasQueuedCheckIns, markPendingStaffLogout, pendingStaffLogout, pendingStaffLogoutKey,
     } = await vite.ssrLoadModule('/web/offline.ts');
     const user = { id: 'alex', tenant_id: 'tenant', location_id: 'clinic', permissions: ['clinical.read'] };
     const scope = staffScope(user);
@@ -30,6 +30,25 @@ test('offline reads and check-ins persist within their staff scope and recover s
     const queuedAt = '2026-01-01T12:00:00.000Z';
     const queuedItem = (id, version = 2) => ({ ...item(id, version), queuedAt });
     const queue = (storage, scope, request) => queueOfflineCheckIn(storage, scope, request, queuedAt);
+
+    await t.test('sign-out asks about unsynced check-ins even without unsaved drafts', async () => {
+      const { confirmSignOut } = await vite.ssrLoadModule('/web/drafts.ts');
+      Object.defineProperty(globalThis, 'localStorage', { value: new MemoryStorage(), configurable: true });
+      const prompts = [];
+      globalThis.window = { confirm: message => { prompts.push(message); return false; } };
+      try {
+        queue(localStorage, otherScope, item('other'));
+        assert.equal(confirmSignOut(user.id, hasQueuedCheckIns(scope)), true);
+        assert.deepEqual(prompts, []);
+        queue(localStorage, scope, item('one'));
+        assert.equal(confirmSignOut(user.id, hasQueuedCheckIns(scope)), false);
+        assert.match(prompts[0], /discard unsynced check-ins/);
+        assert.equal(listQueuedCheckIns(localStorage, scope).length, 1);
+      } finally {
+        delete globalThis.localStorage;
+        delete globalThis.window;
+      }
+    });
 
     await t.test('a valid session can read its snapshots, including an empty schedule; logout and expiry remove them', sub => {
       sub.mock.method(globalThis, 'fetch', () => { throw new Error('No network read expected'); });

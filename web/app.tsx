@@ -21,7 +21,7 @@ import { InpatientScreen } from './inpatient.js';
 import { LabQueueScreen } from './labs.js';
 import { LoginScreen, TokenScreen } from './login.js';
 import { Marketing } from './marketing.js';
-import { clearOfflineReads, completePendingStaffLogout, displayedAppointment, markPendingStaffLogout, offlineAccountKey, offlineLogoutKey,
+import { clearOfflineReads, completePendingStaffLogout, displayedAppointment, hasQueuedCheckIns, markPendingStaffLogout, offlineAccountKey, offlineLogoutKey,
   offlineSession, OfflineWorkspace, pendingStaffLogout, pendingStaffLogoutKey, readOfflineSnapshot,
   registerServiceWorker, rememberStaffSession, resumeStaffSession, saveOfflineSnapshot, signedOutLocally, signOutOffline,
   staffScope, useOfflineWorkspace, type StaffSession } from './offline.js';
@@ -399,7 +399,7 @@ function App() {
   }, [scope, staffId, appointmentPath, revision, offline]);
 
   async function signOut() {
-    if (user && !confirmSignOut(user.id)) return;
+    if (user && !confirmSignOut(user.id, hasQueuedCheckIns(scope || undefined))) return;
     setError('');
     localSignOut.current = true;
     markPendingStaffLogout();
