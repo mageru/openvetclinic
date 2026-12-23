@@ -57,6 +57,14 @@ flowchart LR
 
 The API sends owner updates and intake invitations directly, rechecking the current owner, deceased status, contact and channel consent before sending. Send attempts record a communication outcome; they do not enqueue reminder jobs. The public intake endpoint verifies an expiring HMAC-SHA256 token and locks the active request on submission so it can be used only once. A submitted form is readable in the chart before check-in; the timeline links to the visit only after attachment. See [API](API#patient-communications-and-owner-status-updates) and [deployment configuration](Admin-Deployment#owner-updates-and-intake-links).
 
+## Wellness, insurance, and registry import
+
+- **Wellness (`038_wellness_plans.sql`):** Location-scoped tiers define catalog service quantities. Enrollments tie the patient, consenting client, and date range to a tier. Plan payments and refunds are a separate ledger included in tender reconciliation. Checkout locks the eligible enrollment and writes redemptions per invoice line in the invoice transaction. Remaining quantities exclude redemptions from voided invoices.
+- **Insurance (`039_pet_insurance.sql`):** Policies belong to patients; a claim links a policy to an invoice and snapshots insurer, policy number, and holder. The API serializes claim creation per invoice and rejects duplicate policy IDs or matching insurer/policy-number snapshots. A policy edit refreshes eligible drafts only if it does not create a duplicate. The PDF reads invoice lines and signed visit content; claim status writes do not update payment or invoice balance.
+- **CSV import (`040_csv_registry_import.sql`):** Preview classifies rows in a read-only, repeatable-read transaction. Apply locks the registry tables, revalidates, and commits new clients, pets, provenance records, and audit together. Source IDs are scoped by tenant, normalized source name, and record kind. Registry merges relink provenance to retained records.
+
+See the API reference for [wellness tiers and enrollments](API#wellness-plan-tiers-and-enrollments), [insurance claims](API#pet-insurance-policies-and-claims), and [CSV import](API#client-and-pet-csv-import).
+
 ## Inventory purchasing
 
 Migration `033_vendors_purchase_orders.sql` adds clinic-wide `inventory.vendor` records and `vendor_item` mappings from the active clinic catalog to supplier SKUs and purchase costs. A `reorder_rule` ties a catalog item to its stock location; the API derives suggestions from unexpired on-hand stock and outstanding ordered quantities.
@@ -75,7 +83,9 @@ Migration `034_staff_credentials_swaps_timeclock.sql` adds `identity.staff_crede
 
 Migration `030_waitlist_recurring_triage_noshow.sql` extends the `scheduling` schema. Bookings in an `appointment_series` commit together after conflict checks; canceling the series leaves past visits and active inpatient admissions alone.
 
-`waitlist_entry` tracks the patient's requested window and optional current appointment; `waitlist_offer` tracks the offered time, delivery, and response without reserving a slot. The reminder worker checks consent and contact preference again before sending. The API revalidates the slot and atomically books or moves the appointment on acceptance.
+Migration `036_clinic_hours_rooms_resources.sql` adds location-scoped hours, closures, rooms and equipment. An appointment type specifies a room category and links to required equipment; a booking stores its room and equipment assignments. The API checks the entire slot in clinic time and locks settings and selected resources during scheduling writes. A PostgreSQL GiST exclusion constraint also blocks overlapping room reservations; equipment overlaps are checked under resource row locks. Hours or closures can be overridden only with `schedules.manage` and an audited reason. Adding a closure flags overlapping booked or confirmed appointments for review rather than moving them. See [Clinic settings](API#clinic-settings).
+
+`waitlist_entry` tracks the patient's requested window and optional current appointment; `waitlist_offer` tracks the offered time, delivery, and response without reserving a slot. The reminder worker checks consent and contact preference again before sending. On acceptance, the API rechecks clinic hours, closures, staff and resources and atomically books or moves the appointment.
 
 Procedure types use `is_procedure`. The appointment stores `drop_off_at`, `pick_up_at`, `pre_op_instructions`, and `fasting_hours`. Per-type rules generate opt-in `pre_op` and `fasting` messages from the visit's current schedule and details.
 

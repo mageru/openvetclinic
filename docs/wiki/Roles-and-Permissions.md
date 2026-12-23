@@ -28,14 +28,17 @@ The role alone does not make a status action available: the current appointment 
 
 | Action | Permission | Default roles |
 | --- | --- | --- |
-| View series, waitlist, triage queue, attendance policy, and attendance history | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| View the day and week calendars, series, waitlist, triage queue, attendance policy, and attendance history | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Read clinic hours, closures, resources, and types via the settings API | Any of `appointments.read`, `schedules.read`, or `branding.manage` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Open **Clinic settings** and edit hours, closures, rooms, equipment, and appointment types | Either `branding.manage` or `schedules.manage` | Admin, Practice Manager |
+| Book or reschedule outside clinic hours or during a closure | Both `appointments.book` and `schedules.manage`; audited reason required | Admin, Practice Manager |
 | Book recurring visits, book or reschedule with procedure details, and manage waitlist entries and offers | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
 | Cancel a series, register and update triage entries, and mark appointments canceled or no-show | `appointments.status` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
 | See vitals and triage notes when viewing the queue | `appointments.read` and `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
 | Edit per-type pre-op and fasting reminder rules or the attendance policy | `reminders.manage` | Admin |
 | Waive an assessed attendance fee | `appointments.status` and `billing.override` | Admin, Practice Manager |
 
-The triage chief complaint is visible to anyone who can view the queue. Viewing an attendance fee does not grant billing or waiver access. See [Schedule](Schedule) for the workflows.
+Staff shift overrides still require an audited reason but do not require `schedules.manage`. An override never allows overlapping room or equipment assignments. The triage chief complaint is visible to anyone who can view the queue. Viewing an attendance fee does not grant billing or waiver access. See [Schedule](Schedule) for the workflows.
 
 ### Staff and roster workflows
 
@@ -101,6 +104,21 @@ Witnessing a client's consent signature is not signing a SOAP note and does not 
 | Send or revoke an intake link, or view an appointment's request status | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
 
 Booking access by itself does not expose intake answers or the communication log. The owner opens and submits an active intake link without signing in. Staff permission to send does not override consent or deceased-patient suppression.
+
+## Wellness plans, insurance, and CSV import
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| View wellness plan tiers | Any of `billing.read`, `billing.write`, `catalog.manage` | Admin, Practice Manager, Veterinarian, Receptionist / CSR, Accounting |
+| Create or archive a wellness plan tier | `catalog.manage` | Admin, Practice Manager |
+| View patient enrollments, insurance policies, or invoice claims via the API | Either `billing.read` or `billing.write` | Admin, Practice Manager, Veterinarian, Receptionist / CSR, Accounting |
+| Enroll or cancel, record plan payments, apply checkout benefits, or create and update policies and claims | `billing.write` | Admin, Practice Manager, Receptionist / CSR |
+| Record a plan refund | Both `billing.write` and `billing.refund` | Admin, Practice Manager |
+| View insurer and policy number in chart demographics | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| Download the claim PDF with signed records | All of `billing.read`, `clinical.read`, `clinical.export` | Admin, Practice Manager, Veterinarian |
+| Preview and apply CSV clinic imports | Both `staff.manage` and `clients.write` | Admin, Practice Manager |
+
+The patient actions live under **More…** in **Clients & pets** and require access to the patient registry in the workspace. Accounting sees billing contacts rather than patient cards; view invoice claims from a receipt.
 
 ## Prescriptions and controlled drugs
 

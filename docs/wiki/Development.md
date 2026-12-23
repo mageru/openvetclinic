@@ -87,11 +87,23 @@ To try statement delivery, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `RE
 
 After building, run `node --test test/ar-accounting-compliance.test.mjs` with the disposable PostgreSQL setup above. It exercises AR aging, statements, collections and client merges, accounting export data, permissions and formula escaping, and the live clinical compliance metrics. It uses an isolated API on `TEST_PORT + 42` (3043 by default).
 
+## Clinic settings and calendar availability
+
+Migration `036_clinic_hours_rooms_resources.sql` adds local hours, closures and resource assignments; `database/demo.sql` seeds examples. Settings are in `server/clinic-settings.ts` and `web/clinic-settings.tsx`. `server/clinic-availability.ts` supplies availability checks to booking, rescheduling and waitlist flows; calendar views and date helpers live in `web/schedule.tsx` and `web/schedule-calendar.ts`.
+
+After building, run `node --test test/clinic-settings.test.mjs test/schedule-calendar.test.mjs`. The settings suite uses disposable PostgreSQL and an API on `TEST_PORT + 58` (3059 by default); the calendar suite tests date range and resource grouping helpers.
+
 ## Communications and intake
 
 Apply `database/037_communications_status_intake.sql` with `npm run db:migrate`. The controllers are `server/communications.ts` and `server/intake-forms.ts`; the shared staff dialogs are in `web/communications.tsx`. The public form is API-rendered and uses `public/intake.css`.
 
 After building, run `node --test test/communications-intake.test.mjs` against the disposable PostgreSQL setup above. The suite uses `TEST_PORT + 43` (3044 by default) and unconfigured delivery providers. To manually verify a message with Mailpit, set SMTP on the API process, not just the reminder worker. See [Admin deployment](Admin-Deployment#owner-updates-and-intake-links) for the local signing-key fallback.
+
+## Wellness plans, insurance, and CSV import
+
+Run `npm run db:migrate` to apply `038_wellness_plans.sql`, `039_pet_insurance.sql`, and `040_csv_registry_import.sql`. The controllers are `server/wellness.ts`, `server/insurance.ts`, and `server/clinic-import.ts`; the corresponding workspace screens are in `web/`. Checkout's benefit calculation is shared in `shared/wellness.ts`, and invoice posting and redemption are in `server/visits.ts`. The import parser is `server/import-csv.ts`.
+
+After building, run `node --test test/wellness-insurance-import.test.mjs` against disposable PostgreSQL for benefit redemption and voids, reconciliation, claim status and PDFs, and import validation and reruns. When running it alongside other suites, use a separate `TEST_PORT` base if ports collide; this suite uses `TEST_PORT + 43` (3044 by default). See the [CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md) for input and cutover examples.
 
 ## Editing the wiki
 

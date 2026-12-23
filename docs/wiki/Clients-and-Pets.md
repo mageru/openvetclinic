@@ -40,6 +40,24 @@ In **Chart → Communications & intake**, filter by channel or select **Log comm
 
 The same chart tab shows submitted pre-visit intake answers. To work with just one appointment's log and forms, use [Visit notes → Communications & intake](Visit-Notes#communications-and-intake).
 
+## Wellness plans
+
+In the sidebar, open **Wellness plans** to see tiers. Staff with catalog management access can create a tier with a price, term in days, optional species restriction, renewal and cancellation terms, and quantities of active catalog services. Archive a tier to stop new enrollments without ending existing benefits. Renewal terms are recorded for staff; the app does not renew or collect fees automatically.
+
+On the patient's row, choose **More… → Wellness plan**. Select an eligible tier for an active patient, verify the current owner, record the consenting owner's name, confirm agreement to the terms, and choose **Enroll patient**. Enrollment starts on the clinic's current date. Overlapping enrollments are blocked.
+
+The dialog shows remaining service units, plan balance and transaction history. Use **Record plan payment** or, with refund access, **Record plan refund** for money already exchanged outside the app; enter the method and a receipt reference or reason, never card details. **Cancel enrollment** requires a reason and stops benefits without refunding automatically. Plan payments and refunds are separate from invoice payments. See [Checkout](Checkout#apply-wellness-benefits) for how to redeem benefits.
+
+## Pet insurance policies
+
+On the patient's row, choose **More… → Pet insurance policies**. With billing write access, choose **Add policy** or **Edit policy** and enter the insurer, policy number, optional holder and coverage dates. For clinical readers, **Chart → Demographics** shows recorded insurers and policy numbers. To create or track a claim for a particular visit, open the [posted invoice](Checkout#pet-insurance-claims).
+
+## CSV clinic import
+
+Admins and practice managers can open **CSV clinic import** from the sidebar. Enter a stable **Source name**, choose the UTF-8 client or pet CSVs, and map any different headers. Select **Preview import** to see **Ready**, **Duplicate**, **Rejected**, and **Already imported** rows without changing the registry. Fix duplicates and rejected rows before choosing **Apply import**. Previously imported IDs are skipped; no existing record is updated.
+
+See the [client and pet CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md) for headers, how pet rows identify their owners, and cutover and recovery steps.
+
 ## Merge duplicate records
 
 Start from the duplicate you want to remove: choose **Merge client** on its client card or **More… → Merge patient** on its pet row. Select the record to keep and enter a reason. A merge moves linked records, removes the source, and keeps an audit trail. It cannot be undone. See [Roles and permissions](Roles-and-Permissions) for who can merge.
@@ -48,6 +66,8 @@ Start from the duplicate you want to remove: choose **Merge client** on its clie
 - **Patient merge:** both records must belong to the same client and agree on deceased status. If both have a microchip, the numbers must match. The retained record can inherit a missing microchip, and gets the linked clinical and booking history. Resolve any conflicting active stays or booking overlaps before retrying.
 
 Both kinds of merge preserve communication history and intake records on the retained record. A client merge revokes outstanding intake links issued to the source client.
+
+Merges also preserve CSV source-ID links and wellness enrollment history; conflicting enrollments must be resolved first. A patient merge moves insurance policies to the retained chart and keeps existing invoice claims.
 
 ## Transfer ownership
 
