@@ -43,6 +43,10 @@ self.addEventListener('fetch', event => {
     event.respondWith((async () => {
       try {
         const response = await fetch(request);
+        if ([502, 503, 504].includes(response.status)) {
+          const cached = await (await caches.open(shellCache)).match(url.pathname);
+          return cached ?? response;
+        }
         await cacheShell(response).catch(() => {});
         return response;
       } catch {

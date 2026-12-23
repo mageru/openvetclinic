@@ -534,6 +534,10 @@ export async function api<T>(path: string, method = 'GET', body?: unknown, { pas
     window.dispatchEvent(new Event('ovc:network-unavailable'));
     throw new ApiNetworkError(cause);
   });
+  if (path === 'auth/me' && [502, 503, 504].includes(response.status)) {
+    window.dispatchEvent(new Event('ovc:network-unavailable'));
+    throw new ApiNetworkError(new Error('Staff session gateway unavailable.'));
+  }
   return jsonResponse<T>(response);
 }
 
