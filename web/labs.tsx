@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { followupChannels, labFlags, labPanels, labProviders, labStatuses, type LabFlag, type PanelAnalyte } from '../shared/labs.js';
+import { followupChannels, labFlags, labMeasurement, labPanels, labProviders, labStatuses, type LabFlag, type PanelAnalyte } from '../shared/labs.js';
 import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
 import { Alert, Dialog, Empty, formValues } from './ui.js';
@@ -125,7 +125,7 @@ function Results({ results, clinic }: { results: Result[]; clinic: Clinic }) {
   return <div className="table-scroll"><table className="lab-results"><thead><tr>
     <th>Analyte</th><th>Result</th><th>Reference range</th><th>Flag</th><th>Observed</th>
   </tr></thead><tbody>{results.map(result => <tr key={result.id}>
-    <th scope="row">{result.analyte_name}</th><td>{result.value_text} {result.unit}</td>
+    <th scope="row">{result.analyte_name}</th><td>{labMeasurement(result.value_numeric, result.value_text, result.unit)}</td>
     <td>{[range(result.ref_low, result.ref_high, result.unit), result.ref_text].filter(Boolean).join(' · ') || 'Not provided'}</td>
     <td><Flag flag={result.flag} /></td><td>{stamp(result.observed_at, clinic)}</td>
   </tr>)}</tbody></table></div>;
@@ -160,7 +160,7 @@ function Trend({ series, clinic }: { series: Series; clinic: Clinic }) {
         fill="none" stroke="#286956" strokeWidth="2" />
       {points.map((p, i) => {
         const px = x(times[i], i), py = y(p.value_numeric);
-        const label = `${stamp(p.observed_at, clinic)}: ${p.value_text} ${series.unit}, ${labFlags[p.flag]}`;
+        const label = `${stamp(p.observed_at, clinic)}: ${labMeasurement(p.value_numeric, p.value_text, series.unit)}, ${labFlags[p.flag]}`;
         return p.flag === 'normal'
           ? <circle key={i} cx={px} cy={py} r="4" fill="#286956"><title>{label}</title></circle>
           : <path key={i} d={`M${px} ${py - 7} l7 13 h-14 z`} fill={p.flag.startsWith('critical') ? '#a03327' : '#8e5108'}>
@@ -170,7 +170,7 @@ function Trend({ series, clinic }: { series: Series; clinic: Clinic }) {
       {start !== end && <text x="474" y="163" textAnchor="end">{formatDay(points.at(-1)!.observed_at, clinic.time_zone)}</text>}
     </svg>
     <details><summary>Trend values</summary><ul className="chart-items">{points.map((p, i) => <li key={i}>
-      {stamp(p.observed_at, clinic)} · {p.value_text} {series.unit} · <Flag flag={p.flag} />
+      {stamp(p.observed_at, clinic)} · {labMeasurement(p.value_numeric, p.value_text, series.unit)} · <Flag flag={p.flag} />
       {range(p.ref_low, p.ref_high, series.unit) && <small>Reference: {range(p.ref_low, p.ref_high, series.unit)}</small>}
     </li>)}</ul></details>
   </figure>;

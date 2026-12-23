@@ -35,6 +35,14 @@ export function computeLabFlag(value: number | null, low: number | null, high: n
   return 'normal';
 }
 
+export function labMeasurement(value: number | null, text: string, unit: string) {
+  const suffix = unit ? ' ' + unit : '';
+  if (value === null) return text + suffix;
+  const number = String(value);
+  const comment = text && text !== number ? ' (' + text + ')' : '';
+  return number + suffix + comment;
+}
+
 export const attachmentCategories = {
   photo: 'Photo', pdf: 'PDF', lab_report: 'Lab report', radiograph: 'Radiograph', consent: 'Consent', other: 'Other',
 } as const;

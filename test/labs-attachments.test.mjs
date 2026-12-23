@@ -6,6 +6,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 import { extractText } from 'unpdf';
+import { labMeasurement } from '../dist/shared/labs.js';
+
+test('lab measurement text preserves numeric and qualitative observations', () => {
+  assert.equal(labMeasurement(145, 'Repeat advised', 'mg/dL'), '145 mg/dL (Repeat advised)');
+  assert.equal(labMeasurement(145, '145', 'mg/dL'), '145 mg/dL');
+  assert.equal(labMeasurement(0, '', ''), '0');
+  assert.equal(labMeasurement(null, 'Not detected', ''), 'Not detected');
+});
 
 test('lab orders, doctor review, client follow-up and clinical attachments', { timeout: 30000 }, async t => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
