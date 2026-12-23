@@ -1,5 +1,5 @@
 import type { ClinicBranding } from '../shared/branding.js';
-import type { PaymentMethod, Price } from '../shared/billing.js';
+import type { Charge, PaymentMethod, Price } from '../shared/billing.js';
 import type { Exam, Vitals } from '../shared/clinical.js';
 import type { Permission, PermissionGrant, Role } from '../shared/rbac.js';
 
@@ -79,17 +79,25 @@ export interface Clinic {
   kennel_staff: ClinicStaffOption[];
   types: AppointmentTypeOption[];
 }
+export type PatientStatus = 'active' | 'inactive' | 'deceased' | 'transferred';
 export interface Patient {
   id: string; client_id: string; name: string; species: string; breed: string;
   sex: string; birth_date: string | null; microchip: string; alerts: string; deceased: boolean;
+  status: PatientStatus; deceased_on: string | null; deceased_cause: string;
   reproductive_status: string; estimated_age_months: number | null; estimated_age_on: string | null;
   markings: string; rabies_tag: string; insurer: string; insurance_policy: string;
 }
+export type HouseholdRole = 'primary' | 'authorized_treatment' | 'authorized_pickup';
+export interface HouseholdMember { name: string; phone: string; email: string; roles: HouseholdRole[] }
 export interface Client {
   id: string; name: string; phone: string; email: string; patients: Patient[];
   version: number;
   reminder_email: boolean; reminder_sms: boolean;
   appointment_contact: 'any' | 'email' | 'sms';
+  additional_phones: string[]; additional_emails: string[]; addresses: string[];
+  preferred_contact: 'none' | 'phone' | 'email' | 'sms' | 'mail'; marketing_consent: boolean;
+  notes: string; alerts: string; referral_source: string; referring_clinic: string; referring_vet: string;
+  tags: string[]; household: HouseholdMember[];
 }
 export type Status = 'booked' | 'confirmed' | 'checked_in' | 'in_room' | 'with_doctor' | 'ready_for_checkout' | 'checked_out' | 'no_show' | 'cancelled';
 export const labels: Record<Status, string> = {
@@ -152,6 +160,28 @@ export interface Kennel {
   daily_rate_minor: string;
   active: boolean;
   notes: string;
+}
+
+export interface WardPatient {
+  id: string; patient_id: string; patient: string; ward: string; kennel: string; kennel_code: string;
+  attending_vet: string; assigned_tech: string | null; overdue_count: number;
+}
+export interface Admission extends WardPatient {
+  appointment_id: string; client: string; reason: string; status: 'admitted' | 'discharged'; expected_discharge_on: string;
+  estimate_version: number | null; deposit_amount_minor: string | null; discharge_notes: string | null;
+}
+export type TreatmentCategory = 'medication' | 'fluids' | 'feeding' | 'walk' | 'vitals' | 'procedure';
+export interface TreatmentOrder {
+  id: string; category: TreatmentCategory; title: string; instructions: string;
+  scheduled_hours: number[]; catalog_item_id: string | null; quantity: number; active: boolean;
+}
+export interface TreatmentSlot {
+  order_id: string; hour: number; scheduled_for: string; status: 'scheduled' | 'done' | 'skipped';
+  notes: string | null; vitals: Vitals | null; overdue: boolean; charge_id: string | null;
+  charge?: Charge | null;
+}
+export interface InpatientFlowsheet {
+  admission: Admission; orders: TreatmentOrder[]; entries: TreatmentSlot[];
 }
 export interface BoardingReservation {
   id: string;

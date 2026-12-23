@@ -4,6 +4,7 @@ import { entryKinds, photoDataUrl, safetyKinds } from '../shared/clinical.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
+import { recentLabOrders } from './labs.js';
 import { listRecalls } from './recalls.js';
 import { patientFields } from './registry.js';
 import { date, found, id, parse, required, text } from './validation.js';
@@ -18,7 +19,7 @@ const entrySchema = z.object({
 }).refine(e => Boolean(e.venom_code) === (e.kind === 'problem' || e.kind === 'diagnosis'),
   { message: 'Enter a VeNom code for a problem or diagnosis only.' })
   .refine(e => !e.image_data_url || e.kind === 'image', { message: 'Attach images to imaging records only.' });
-const timelineKinds = ['visit', 'note', 'invoice', 'recall', ...kinds] as const;
+const timelineKinds = ['visit', 'note', 'invoice', 'recall', 'attachment', ...kinds] as const;
 
 const entries = `id,kind,title,detail,venom_code,occurred_on::text,appointment_id,resolved_at`;
 const patientQuery = `SELECT p.*, c.name AS client FROM
@@ -80,9 +81,10 @@ export class PatientChartController {
       const history = (await db.query(weights, args)).rows;
       const vaccinations = await listVaccinations(db, patientId);
       const recalls = await listRecalls(db, { patient_id: patientId, status: 'open' });
+      const recent_labs = await recentLabOrders(db, patientId);
       await audit(db, user.id, 'chart.viewed', patientId);
       const { photo_data_url: _photo, ...demographics } = patient;
-      return { patient: demographics, visits, reminders, entries: summary, weights: history, vaccinations, recalls };
+      return { patient: demographics, visits, reminders, entries: summary, weights: history, vaccinations, recalls, recent_labs };
     });
   }
 
@@ -123,9 +125,29 @@ export class PatientChartController {
         UNION ALL SELECT id,'vaccine',vaccine_name,CASE WHEN signed_at IS NULL THEN 'Unsigned vaccination' ELSE 'Signed vaccination' END,
           NULL,administered_on,appointment_id,NULL,created_at
           FROM clinical.vaccination WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3
+        UNION ALL SELECT r.id,'prescription',r.drug,'Issued prescription',NULL,
+          (r.created_at AT TIME ZONE l.time_zone)::date,NULL,NULL,r.created_at FROM clinical.prescription r
+          JOIN identity.location l ON (l.tenant_id,l.id)=(r.tenant_id,r.location_id)
+          WHERE r.tenant_id=$1 AND r.location_id=$2 AND r.patient_id=$3
         UNION ALL SELECT id,'recall',title,'Preventive care due',NULL,due_on,NULL,NULL,created_at
           FROM scheduling.patient_recall WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND status='open'
         UNION ALL SELECT id,'visit',reason,'',NULL,occurred_on,appointment_id,NULL,starts_at FROM encounters
+        UNION ALL SELECT o.id,'lab',o.panel_name,concat(o.provider_name,' · ',replace(o.status,'_',' ')),NULL,
+          (COALESCE(o.resulted_at,o.ordered_at) AT TIME ZONE l.time_zone)::date,o.appointment_id,NULL,COALESCE(o.resulted_at,o.ordered_at)
+          FROM clinical.lab_order o JOIN identity.location l ON (l.tenant_id,l.id)=(o.tenant_id,o.location_id)
+          WHERE o.tenant_id=$1 AND o.location_id=$2 AND o.patient_id=$3
+        UNION ALL SELECT a.id,'attachment',a.title,a.notes,NULL,(a.created_at AT TIME ZONE l.time_zone)::date,
+          a.appointment_id,NULL,a.created_at
+          FROM clinical.attachment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
+          WHERE a.tenant_id=$1 AND a.location_id=$2 AND a.patient_id=$3
+        UNION ALL SELECT f.id,'communication','Lab client follow-up: ' || o.panel_name,
+          concat(replace(f.channel,'_',' '),' · ',s.name,' — ',f.summary),NULL,
+          (f.logged_at AT TIME ZONE l.time_zone)::date,o.appointment_id,NULL,f.logged_at
+          FROM clinical.lab_followup f
+          JOIN clinical.lab_order o ON (o.tenant_id,o.location_id,o.id)=(f.tenant_id,f.location_id,f.order_id)
+          JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(f.tenant_id,f.location_id,f.staff_id)
+          JOIN identity.location l ON (l.tenant_id,l.id)=(f.tenant_id,f.location_id)
+          WHERE o.tenant_id=$1 AND o.location_id=$2 AND o.patient_id=$3
         UNION ALL SELECT e.id,'note',CASE WHEN n.signed_at IS NULL THEN 'SOAP draft' ELSE 'Signed SOAP note' END,
           '',NULL,e.occurred_on,e.appointment_id,NULL,n.updated_at FROM encounters e
           JOIN clinical.note n ON n.tenant_id=$1 AND n.location_id=$2 AND n.visit_id=e.id
@@ -161,7 +183,8 @@ export class PatientChartController {
     }
     return transaction(async db => {
       const args = [...scope, patientId];
-      found((await db.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2', [args[0], patientId])).rows[0], 'Patient');
+      found((await db.query('SELECT id FROM registry.patient WHERE tenant_id=$1 AND id=$2'
+        + (entry.kind === 'allergy' ? ' FOR UPDATE' : ''), [args[0], patientId])).rows[0], 'Patient');
       if (entry.appointment_id) {
         found((await db.query(`SELECT id FROM clinical.visit
           WHERE tenant_id=$1 AND location_id=$2 AND patient_id=$3 AND appointment_id=$4`, [...args, entry.appointment_id])).rows[0], 'Patient visit');

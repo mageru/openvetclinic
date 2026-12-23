@@ -208,15 +208,17 @@ async function estimates(db: PoolClient, appointmentId: string, today: string) {
   return (await db.query<Estimate>(`
     SELECT e.version,e.currency,e.expires_on::text,e.lines,e.tax_exempt,
       COALESCE(d.status,CASE WHEN e.expires_on < $4 THEN 'expired' ELSE 'draft' END) AS status,
+      e.version <= a.transferred_estimate_version AS superseded_by_transfer,
       d.signer,d.decided_at,d.selected_optional
     FROM billing.estimate_revision e LEFT JOIN billing.estimate_decision d USING (tenant_id,location_id,appointment_id,version)
+    JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(e.tenant_id,e.location_id,e.appointment_id)
     WHERE e.tenant_id=$1 AND e.location_id=$2 AND e.appointment_id=$3 ORDER BY e.version DESC`,
   [...scope, appointmentId, today])).rows;
 }
 
 export async function currentEstimate(db: PoolClient, appointmentId: string, today: string) {
   const [current] = await estimates(db, appointmentId, today);
-  return current?.status === 'approved' && current.expires_on >= today ? current : null;
+  return current?.status === 'approved' && !current.superseded_by_transfer && current.expires_on >= today ? current : null;
 }
 
 export async function charges(db: PoolClient, appointmentId: string) {
@@ -236,9 +238,35 @@ async function insertCharge(db: PoolClient, appointmentId: string, itemId: strin
     ON CONFLICT (tenant_id,location_id,appointment_id,source_action) DO NOTHING
     RETURNING id,item_id,quantity,price,estimate_version`,
   [...scope, appointmentId, itemId, qty, price, estimateVersion, source])).rows[0];
+  if (!row) {
+    const existing = found((await db.query<Charge>(`
+      SELECT id,item_id,quantity,price,estimate_version FROM billing.charge
+      WHERE (tenant_id,location_id,appointment_id,source_action)=($1,$2,$3,$4)`,
+    [...scope, appointmentId, source])).rows[0], 'Charge');
+    if (existing.item_id !== itemId || existing.quantity !== qty) {
+      throw new ConflictException('That source action already has a different charge.');
+    }
+    return existing;
+  }
   if (price.components?.length) {
     for (const part of price.components) await consumeChargeStock(db, appointmentId, part.item_id, part.quantity * qty, today, actor, row.id);
   } else await consumeChargeStock(db, appointmentId, itemId, qty, today, actor, row.id);
+  return row;
+}
+
+export async function validateInpatientTreatmentPrice(db: PoolClient, appointmentId: string, itemId: string) {
+  const { today } = await appointment(db, appointmentId);
+  await pricing(db, itemId, 'standard', today);
+}
+
+export async function chargeInpatientTreatment(db: PoolClient, appointmentId: string, itemId: string,
+  qty: number, source: string, actor: string) {
+  const { today, has_visit } = await appointment(db, appointmentId, true);
+  if (!has_visit) throw new ConflictException('Check the patient in before recording completed work.');
+  await lockStock(db);
+  const price = await pricing(db, itemId, 'standard', today);
+  const row = await insertCharge(db, appointmentId, itemId, qty, price, null, source, actor, today);
+  await audit(db, actor, 'charge.completed', row.id);
   return row;
 }
 
@@ -279,6 +307,9 @@ export class EstimateController {
     return transaction(async db => {
       const { today } = await appointment(db, appointmentId, true);
       const [current] = await estimates(db, appointmentId, today);
+      if (current?.version === input.version && current.superseded_by_transfer) {
+        throw new ConflictException('Create a new estimate for the current owner before recording a decision.');
+      }
       if (current?.version !== input.version || current.status !== 'draft') {
         throw new ConflictException('Only the current, unexpired draft can be approved or declined.');
       }

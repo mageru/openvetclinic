@@ -1,6 +1,6 @@
 # OpenVetClinic
 
-OpenVetClinic is a browser workspace for a single veterinary clinic. Use the local demo to follow a patient from booking and arrival through SOAP notes, [consent, discharge, and staff follow-up](Clinical-Workflows), checkout, and receipt.
+OpenVetClinic is a browser workspace for a single veterinary clinic. Use the local demo to follow a patient from booking and arrival through SOAP notes, [consent, discharge, and staff follow-up](Clinical-Workflows), checkout, and receipt, or try [Inventory](Inventory) to track stock and review the stock report.
 
 - **Clinic staff:** [Getting started](Getting-Started), [roles and permissions](Roles-and-Permissions), and the workflow pages in the sidebar.
 - **Developers:** [Development](Development), [architecture](Architecture), and [API reference](API).

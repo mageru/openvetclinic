@@ -199,12 +199,12 @@ export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser
 
 const emptyLine = (key: number) => ({ key, item_id: '', low_quantity: 1, high_quantity: 1, optional: false });
 
-export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clinic; user: AuthUser }) {
+export function EstimateScreen({ id, clinic, user, initialVersion }: { id: string; clinic: Clinic; user: AuthUser; initialVersion?: number }) {
   const path = 'appointments/' + id;
   const [appointment, setAppointment] = useState<Appointment>();
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [history, setHistory] = useState<Estimate[]>([]);
-  const [selected, setSelected] = useState<number>();
+  const [selected, setSelected] = useState(initialVersion);
   const [editing, setEditing] = useState(false);
   const [lines, setLines] = useState([emptyLine(1)]);
   const [level, setLevel] = useState<FeeLevel>('standard');
@@ -286,11 +286,12 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
     </section>}
     {show && !editable && <section className="panel detail-panel">
       <div className="panel-head"><div><h2>Version {show.version} · {show.status}</h2>
-        <p>Expires {show.expires_on}{show.signer && ' · ' + show.signer + ' · ' + new Date(show.decided_at!).toLocaleString()}</p></div>
+        <p>Expires {show.expires_on}{show.signer && ' · ' + show.signer + ' · ' + new Date(show.decided_at!).toLocaleString()}</p>
+        {show.superseded_by_transfer && <p>Superseded by ownership transfer. This estimate cannot be used for the current owner.</p>}</div>
         {history.length > 1 && <label>Revision<select value={show.version} onChange={e => setSelected(Number(e.target.value))}>
           {history.map(row => <option key={row.version} value={row.version}>Version {row.version} · {row.status}</option>)}</select></label>}</div>
       <EstimateTable estimate={show} />
-      {!closed && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' &&
+      {!closed && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' && !show.superseded_by_transfer &&
         <form key={show.version} className="detail-form billing-stack" onSubmit={e => e.preventDefault()}>
           <h3>Record the client’s decision</h3>
           {show.lines.filter(row => row.optional).map(row => <label className="billing-check" key={row.item_id}>

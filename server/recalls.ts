@@ -29,6 +29,9 @@ export async function getRecallPatient(db: PoolClient, patientId: string, lock =
 export async function suppressPatientRecalls(db: PoolClient, patientId: string) {
   await db.query("UPDATE scheduling.patient_recall SET status='suppressed',status_reason=$3,resolved_at=now()"
     + " WHERE tenant_id=$1 AND patient_id=$2 AND status='open'", [tenant, patientId, deceasedReason]);
+  await db.query(`UPDATE scheduling.recall_delivery d SET status='suppressed',detail=$3
+    FROM scheduling.patient_recall r WHERE (r.tenant_id,r.location_id,r.id)=(d.tenant_id,d.location_id,d.recall_id)
+      AND r.tenant_id=$1 AND r.patient_id=$2 AND d.status='queued'`, [tenant, patientId, deceasedReason]);
 }
 
 export async function activeRecallRule(db: PoolClient, itemId: string | null | undefined, performedOn: string) {

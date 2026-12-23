@@ -47,7 +47,7 @@ export async function buildReport(db: PoolClient, scope: string[], user: Pick<Au
   return { ...ctx, kind, sections };
 }
 
-function csvCell(value: ReportValue, numeric = false) {
+export function csvCell(value: ReportValue, numeric = false) {
   const text = String(value ?? '');
   const safe = !numeric && (/^[\s\uFEFF]*[=+\-@＝＋－＠]|^[\t\r\n]/u.test(text)) ? "'" + text : text;
   return '"' + safe.replaceAll('"', '""') + '"';
