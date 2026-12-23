@@ -2,7 +2,7 @@
 
 **Status:** Proposed · **Scope:** Single-clinic MVP and path to v1 · **Input:** [Product requirements v0.3](requirements.md)
 
-Start with a **modular monolith on PostgreSQL**. Run a web API and a separate worker from the same TypeScript codebase. Keep charting, charges, and stock in one database transaction; isolate vendor calls and background work so they cannot block that transaction. Keep clinic and location boundaries in the data model without building a multi-location product (AD-2, NF-11).
+Start with a **modular monolith on PostgreSQL**. Run a web API and a separate worker from the same TypeScript codebase. Keep stock writes in the same transaction as the completed charge or vaccination that caused them; isolate vendor calls and background work so they cannot block that transaction. Keep clinic and location boundaries in the data model without building a multi-location product (AD-2, NF-11).
 
 ## 1. Decisions at a glance
 
@@ -60,8 +60,8 @@ The API is authoritative for permissions, business rules and durable writes. The
 | Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
 | Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, vitals, orders, prescriptions, vaccines, tasks, attachments | Chart and clinical action commands; `ClinicalActionRecorded` |
 | Inpatient / `inpatient` | Admissions, cages and treatment schedules (v1) | Admission and execution commands; reuses clinical action and board contracts |
-| Inventory / `inventory` | Product/service catalog, bundles, stock ledger, lots (v1), receiving and controlled drug register (v1) | Catalog snapshots and stock consumption; item/bottle movements |
-| Billing / `billing` | Price levels, estimates, invoices, taxes, payments, credits and refunds | Estimate and checkout commands; charge, allocation and reconciliation interfaces |
+| Inventory / `inventory` | Per-location lot balances, expiry, receiving, counts, adjustments, transfers and append-only movements; controlled drug register (planned) | Lot selection, stock consumption and reversal, and location-scoped stock reports |
+| Billing / `billing` | Catalog and bundle components, price levels, estimates, invoices, taxes, payments, credits and refunds | Component price snapshots; estimate, charge, checkout, allocation and reconciliation commands |
 | Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
 | Integrations / `integrations` | Provider adapters, external IDs, inbound receipt/dedupe, import staging | Payment, messaging, lab and accounting adapters; provider events normalized into domain commands |
 | Reporting / `reporting` | Read models and export jobs | Clinic dashboards and authorized reports; no transactional writes |
@@ -78,8 +78,11 @@ flowchart LR
     Inpatient --> Clinical
     Inpatient --> Schedule
     Clinical --> Charge["Visit action coordinator"]
-    Charge --> Stock["Inventory"]
+    API --> Stock["Inventory lots and movement ledger"]
+    Clinical -->|Tracked vaccination uses selected lot| Stock
     Charge --> Billing["Billing"]
+    Billing -->|Completed charge uses stock or links prior dose| Stock
+    Reporting -->|Stock balances and expiry| Stock
     Charge --> Audit["Audit"]
     Charge --> Events[("Outbox")]
     Registry --> Events
@@ -118,8 +121,8 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Scheduling | `shift` references staff/location; `appointment` belongs to a location and client, joins to one or more patients, type, provider and resource reservations; transitions timestamped |
 | Clinical | `visit` references patient and location. The demo stores one versioned SOAP note per visit in `clinical.note` (including vitals and structured exam findings), zero or more `clinical.note_addendum` rows linked to that note, and one `clinical.soap_template` per tenant/location/appointment type. The broader model includes orders and attachments; vaccine administration can reference a stock lot. |
 | Inpatient | `hospitalization` references a visit and cage resource; 1:N `treatment_sheet_item`, linked to a clinical action once performed |
-| Inventory | `product` represents stock or service items; `bundle` expands to product/service quantities; `stock_item` scoped to location and optional lot/expiry, with append-only `stock_movement` as history |
-| Billing | `price_level` and effective-dated prices reference catalog IDs; `estimate` can convert to `invoice`; `invoice_line` records patient, provider, product, source action and price/tax snapshots; `payment` allocations support splits, credits and deposits; `refund` references the original payment |
+| Inventory | `inventory.lot` identifies a catalog product's lot number and optional expiry. `inventory.movement` records signed dispense-unit deltas per stock location, with actor, reason and optional count, transfer, charge or vaccination reference. `clinical.vaccination.stock_lot_id` records the administered lot; `inventory.vaccination_charge` links each already-consumed dose to at most one charge. |
+| Billing | `billing.catalog_item` stores barcode, track-stock flag, purchase unit, conversion, cost and markup. `billing.bundle_component` links bundles to quantities of products or services. Estimates and charges snapshot prices; `billing.invoice_line.charge_component` distinguishes lines expanded from the same charge. Payment allocations support splits, credits and deposits; refunds reference the original payment. |
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
 
@@ -127,9 +130,9 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 
 - Seed one tenant and one location. Carry `tenant_id` on all clinic-owned rows and `location_id` on site-scoped rows (appointments, visits, stock, invoices, shifts); keep clients and patients tenant-wide. Composite tenant-aware foreign keys prevent cross-tenant references; location-aware constraints apply where the association must be site-local. Resolve scope from the authenticated actor, never just the request body.
 - MVP hosts one clinic per deployment/database. Keep application-level authorization mandatory; PostgreSQL row-level security (RLS) is optional for MVP. Before any pooled SaaS launch, require RLS or an equivalently tested isolation design, including jobs, storage prefixes, exports and support tooling.
-- Use UUIDs for immutable entity identifiers, `bigint` minor units and currency codes for money, and `numeric` for weights in kg, unit conversions, fractional stock quantities and tax rates. Define tax rounding centrally and snapshot final amounts/rates on posted lines. Store events as `timestamptz`; retain the location's IANA time zone for calendar recurrence and local business days.
+- Use UUIDs for immutable entity identifiers, minor units and currency codes for money, and `numeric` where fractional precision is needed (for example, weights in kg). Inventory uses integer dispense quantities and whole-number purchase-to-dispense conversions. Define tax rounding centrally and snapshot final amounts/rates on posted lines. Store events as `timestamptz`; retain the location's IANA time zone for calendar recurrence and local business days.
 - Validate staff availability and book reservations in one transaction. Use overlap constraints on exclusive resources; any permitted double-booking or off-hours override must be permissioned, explicit and audited (AP-4). Test rescheduling across daylight-saving changes.
-- Unique constraints guard source-action charge and stock movement creation, processor event IDs and invoice numbers within their numbering scope. Use aggregate versions for editable documents and row-level concurrency controls for invoice finalization, stock balances and payment allocations.
+- Unique constraints guard the vaccination-to-charge link, processor event IDs and invoice numbers within their numbering scope. Use aggregate versions for editable documents and row-level concurrency controls for invoice finalization and payment allocations. Inventory writers serialize with a transaction-scoped PostgreSQL advisory lock keyed by tenant and active catalog location.
 - In RX-4, record per-bottle receipts, dispensing, waste, witness and corrections as movements. Lock the bottle balance while appending movements, retain the history and flag discrepancies. Verify reports and state-specific retention with clinic/legal reviewers; architecture is not a compliance certification.
 
 ### Search and reporting
@@ -140,7 +143,7 @@ Start with reporting views over approved read models; use materialized views for
 
 #### Shipped daily reporting
 
-The following describes the current implementation (RP-1–RP-4, RP-6), not the proposed materialized views and queued exports above. **Overview** and **Reports** use the same clinic-scoped daily metrics. REST report reads and on-demand CSV exports query PostgreSQL directly in a repeatable-read transaction. Live patient counts, receivables aging, and unsigned records are current-state reads; period-based metrics use clinic-local dates.
+The following describes the current implementation (RP-1–RP-4, RP-6), not the proposed materialized views and queued exports above. **Overview** and **Reports** use the same clinic-scoped daily metrics. REST report reads and on-demand CSV exports query PostgreSQL directly in a repeatable-read transaction. Live patient counts, overdue tasks, receivables aging, and unsigned records are current-state reads; period-based metrics use clinic-local dates.
 
 ```mermaid
 flowchart LR
@@ -160,14 +163,14 @@ Migration `021_reporting.sql` adds personal subscriptions keyed by clinic locati
 |---|---|
 | Appointment | A command moves the appointment through explicit status transitions (AP-5). Keep the current state for board reads and append transitions with actor/time and any required reason. Check-in and room changes update the board revision in the same transaction. |
 | Clinical note | Draft writes check the expected version; an acknowledged write advances it, and a repeated write ID can reconcile a lost response. Signing freezes the note with the signer's identity, name and time. Corrections append independently attributed and timestamped addenda. Database triggers require a signed parent and prevent changes or deletions of signed notes and addenda. |
-| Inventory | A locked balance row supports fast available-quantity checks. Append a corresponding movement in the same transaction so the balance can be reconciled back to history. Convert buy/dispense quantities before posting. |
+| Inventory | Sum immutable movement rows for a lot at a stock location; no mutable balance row. Convert purchase quantities to dispense units on receipt. Counts append the difference; adjustments append a signed delta; transfers append paired deltas with a common ID. Reject negative resulting balances and reverse charge usage with compensating entries. |
 | Estimate and invoice | Preserve the client-approved estimate version for checkout variance. Finalization freezes prices, tax and discounts; corrections post a reversal or credit note against the original. |
 | Payment | Separate processor attempt status from allocations to an invoice. Lock the invoice or credit balance when allocating deposits or split payments so concurrent requests cannot apply the same funds twice. |
 | Reminder | Persist eligibility, due time and delivery outcome separately. Use uniqueness for each reminder/rule/delivery stage, and let staff see failed or suppressed messages without re-sending on page refresh. |
 
 ## 5. Key flow: wellness visit and checkout
 
-MVP starts with staff booking; both phases send appointment confirmations and reminders. In v1, mobile booking creates the appointment through the same scheduling command, and pre-visit forms populate the chart before arrival (AP-9, AP-10, CM-5). The shared flow below begins at check-in.
+MVP starts with staff booking; both phases send appointment confirmations and reminders. In v1, mobile booking creates the appointment through the same scheduling command, and pre-visit forms populate the chart before arrival (AP-9, AP-10, CM-5). The flow below begins at check-in and shows the implemented stock writes separately from the proposed processor integration.
 
 ```mermaid
 sequenceDiagram
@@ -186,18 +189,23 @@ sequenceDiagram
         DVM->>API: Autosave SOAP, vitals and exam (expected version and write ID)
         API->>PG: Save draft if version matches and note is unsigned
     end
-    DVM->>API: Record vaccine administration
-    API->>PG: Commit note entry, charge, stock movement, audit and outbox
+    DVM->>API: Record tracked vaccine administration and select lot
+    API->>PG: Commit vaccination record and lot usage
     PG-->>API: Commit
-    API-->>DVM: Refreshed chart and invoice preview
+    API-->>DVM: Refreshed vaccination history
+    DVM->>API: Record completed catalog work
+    API->>PG: Commit charge and stock usage or link prior vaccination
     DVM->>API: Sign note with expected version
     API->>PG: Freeze note and signer/time; append signing audit
     CSR->>API: Review estimate variance and finalize invoice
-    API->>PG: Save invoice snapshot and payment attempt
-    CSR->>PSP: Pay via terminal or hosted fields
-    PSP->>API: Verified payment event
-    API->>PG: Persist incoming event and acknowledge receipt
-    W->>PG: Deduplicate, post allocation and queue receipt
+    API->>PG: Post component invoice lines without deducting stock again
+    opt Proposed processor integration
+        API->>PG: Save payment attempt
+        CSR->>PSP: Pay via terminal or hosted fields
+        PSP->>API: Verified payment event
+        API->>PG: Persist incoming event and acknowledge receipt
+        W->>PG: Deduplicate, post allocation and queue receipt
+    end
     W->>PG: Claim receipt, vaccine certificate and reminder jobs
     CSR->>API: Refresh checkout status and receipt link
     API-->>CSR: Posted payment and receipt when ready
@@ -207,10 +215,14 @@ sequenceDiagram
     end
 ```
 
-- **One clinical action, one transaction (UX-7, BL-1, PS-4):** A coordinator writes the structured note entry, draft invoice line and any relevant stock movement using one idempotent command. The clinician confirms patient, quantity, and units. An administered vaccine or dispensed medication consumes stock; a service-only lab order can create a charge without stock, and an unfilled Rx does not deplete inventory. Correct via addenda and reversing entries, not edits to signed notes or posted invoices.
+- **One deduction per use (IN-2–IN-3, BL-1):** A completed charge consumes eligible stock in the charge transaction, earliest expiry first. Saving a tracked vaccination separately consumes one dispense unit from the selected lot in the vaccination transaction. Record administration before billing: the charge links an eligible vaccination once and deducts only any remaining charge quantity. Excluding a charge reverses only its own stock movement, never vaccination usage. Checkout does not use stock. The broader goal of recording notes, orders and charges through a single clinical action remains a proposal (UX-7, PS-4).
 - **Reconciliation (BL-12, v1):** Compare expected billable actions with their linked invoice lines and surface unmatched actions at checkout, including already-performed work documented without a charge. Distinguish a missing line from an intentional non-billable action or write-off with recorded reason and actor. Evaluate free-text-only actions separately from deterministic structured matches.
 - **External settlement (BL-5–BL-7, BL-13, NF-5):** Keep a durable local attempt before provider calls; never hold a database transaction open across the network. Verify webhook signatures with the provider library, dedupe deliveries and verify amount/currency and payment state before allocating funds. Do not infer settlement from a browser redirect or a terminal timeout. Reconcile uncertain attempts with the processor; record cash/check locally. Refunds and voids are permissioned reversals, not deletions. Hosted fields/terminals handle card data; store only needed provider references and allowed display metadata.
-- **Follow-through (PT-6, CM-1–CM-2):** Generate the signed certificate from the vaccine record; delivery and reminders retry independently. For MVP, support traceability from the administered vaccine; full lot inventory/expiry workflows and recall reporting are P1 (IN-3).
+- **Follow-through (PT-6, CM-1–CM-2):** Generate the signed certificate from the vaccine record; delivery and reminders retry independently. Tracked vaccinations retain the lot and expiry for traceability; broader lot recall reporting remains planned (IN-3).
+
+### Implemented stock reporting
+
+Migrations `024_inventory.sql` and `025_vaccination_charge.sql` add the stock ledger and the links to billing and vaccinations. `server/inventory.ts` exposes location stock, movements, clinical lot lookup, and the stock report. The report reads a repeatable snapshot of movements using the stock location's local calendar date. It derives opening and closing balances, values closing stock and negative counts/adjustments at current catalog purchase cost per dispense unit, computes turnover as net use divided by average opening and closing units, and flags positive-balance lots expired or due within 30 days of the closing date.
 
 For surgery, approval and deposit precede admission; inpatient execution uses the same action API. A lab result attaches to the original order and enters the clinician's review queue (LB-1–LB-2), not a new billable action. For deceased patients, cancel applicable scheduled messages and suppress automated delivery even if a job was already queued (PT-4, CM-8, UX-32).
 
@@ -273,14 +285,14 @@ Apply schema migrations separately from API startup. Use additive migrations and
 
 | Phase | Architectural scope |
 |---|---|
-| **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx and stock/bundles, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, waitlist, roster enhancements and time off, inpatient sheets and TV board, purchasing and full lot tracking, controlled drugs, missed-charge flags, lab results, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
+| **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
+| **v1 / P1** | Online booking/portal/forms, waitlist, roster enhancements and time off, inpatient sheets and TV board, purchase orders and vendor catalogs, controlled drugs, missed-charge flags, lab results, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
 | **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, dental/anesthesia, AI drafts, boarding, telemedicine, insurance, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
 
 ### MVP build order
 
 1. **Book and find a patient.** Seed a clinic, assign permissions and configure bookable staff and resources. Deliver client/patient search, calendar, check-in and the board with audit events.
-2. **Document and charge a visit.** Add the chart, vitals, draft/signing, prescriptions and the transaction that creates a charge and decrements applicable stock. Exercise retries and corrections before adding a live payment adapter.
+2. **Document and charge a visit.** Add the chart, vitals, draft/signing and prescriptions. Exercise completed-charge stock use, separate tracked vaccination use, and charge corrections before adding a live payment adapter.
 3. **Close the visit and the day.** Finalize and reconcile invoices, integrate the pilot terminal/hosted processor, and deliver receipts, certificates and reminders independently of checkout.
 4. **Prove degraded operation.** Test offline check-in, unsynced drafts, restore, vendor failure, authorization and accessibility on pilot devices using the full visit flow.
 

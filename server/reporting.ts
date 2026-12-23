@@ -42,11 +42,12 @@ export async function buildReport(db: PoolClient, scope: string[], user: Pick<Au
   const ctx = { ...clinic, from, to };
   const sections = kind === 'daily' ? await dailyMetrics(db, scope, ctx, {
     appointments: user.permissions.includes('appointments.read'), revenue: user.permissions.includes('reports.financial'),
+    tasks: user.permissions.includes('clinical.tasks'),
   }) : await ({ financial: financialMetrics, operational: operationalMetrics, clinical: clinicalMetrics })[kind](db, scope, ctx);
   return { ...ctx, kind, sections };
 }
 
-function csvCell(value: ReportValue, numeric = false) {
+export function csvCell(value: ReportValue, numeric = false) {
   const text = String(value ?? '');
   const safe = !numeric && (/^[\s\uFEFF]*[=+\-@＝＋－＠]|^[\t\r\n]/u.test(text)) ? "'" + text : text;
   return '"' + safe.replaceAll('"', '""') + '"';

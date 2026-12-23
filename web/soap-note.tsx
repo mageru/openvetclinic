@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { defaultExam, examSystems, examStatuses, hasExamExceptions, vitalsFields, type ExamStatus, type NoteAddendum, type SoapText, type VitalKey, type Vitals } from '../shared/clinical.js';
+import { amountText, rectalTemperature } from '../shared/medication.js';
 import { isWeightWarning, parseWeight, weightDeviation } from '../shared/weight.js';
 import { api, can, errorText, formatDay, formatTime, type Appointment, type AuthUser, type Clinic, type Note } from './api.js';
 import { draftKeys, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
@@ -21,6 +22,7 @@ export function SoapNote({ appointment, user, clinic, onSave }: {
   appointment: Appointment; user: AuthUser; clinic: Clinic; onSave: () => void;
 }) {
   const path = 'appointments/' + appointment.id + '/visit';
+  const temperatureRange = rectalTemperature(appointment.species);
   const prefix = 'ovc:' + user.id + ':clinical:' + user.tenant_id + ':' + user.location_id + ':' + appointment.id + ':';
   const canWrite = can(user, 'clinical.write');
   const canSign = canWrite && can(user, 'clinical.sign');
@@ -124,8 +126,15 @@ export function SoapNote({ appointment, user, clinic, onSave }: {
             onChange={e => edit({ ...note, weight_kg: e.target.value || null })} /></label>
           {(Object.keys(vitalsFields) as VitalKey[]).map(key => {
             const { label, min, max, step } = vitalsFields[key];
+            const measured = note.vitals?.[key];
+            const range = key === 'temperature_c' ? temperatureRange : undefined;
+            const outside = range && measured !== undefined && (measured < range[0] || measured > range[1]);
             return <label key={key}>{label}<input type="number" min={min} max={max} step={step}
-              value={note.vitals?.[key] ?? ''} readOnly={editingLocked} onChange={e => editVital(key, e.target.value)} /></label>;
+              value={measured ?? ''} readOnly={editingLocked} aria-describedby={range ? 'normal-temperature' : undefined}
+              onChange={e => editVital(key, e.target.value)} />
+              {range && <small id="normal-temperature" className={outside ? 'reconnecting' : 'muted'} role={outside ? 'alert' : undefined}>
+                {outside ? 'Outside normal rectal range: ' : 'Normal rectal range: '}
+                {amountText(range[0], '°C')} to {amountText(range[1], '°C')}</small>}</label>;
           })}
           <label>Mucous membranes<input maxLength={100} value={note.vitals?.mucous_membranes ?? ''} readOnly={editingLocked}
             onChange={e => editVital('mucous_membranes', e.target.value)} /></label>

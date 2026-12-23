@@ -3,11 +3,17 @@ import { amount, paymentMethods, variance, type Charge, type Estimate, type Paym
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
+import { ClinicalAttachments } from './attachments.js';
 import { ChargeEditor } from './billing.js';
+import { TaskWorkspace, VisitDocuments } from './clinical-tools.js';
 import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
+
+const visitSections = [['notes', 'SOAP note'], ['consent', 'Consent forms'], ['discharge', 'Discharge instructions'],
+  ['tasks', 'Staff tasks'], ['attachments', 'Attachments']] as const;
+type VisitSection = typeof visitSections[number][0];
 
 export function VisitScreen({ id, clinic, user, branding, mode, revision, onChange }: {
   id: string; clinic: Clinic; user: AuthUser; branding?: ClinicBranding; mode: 'visit' | 'checkout'; revision: number; onChange: () => void;
@@ -16,6 +22,12 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
   const [error, setError] = useState('');
   const [focused, setFocused] = useState(0);
   const [identityRevision, refreshIdentity] = useState(0);
+  const [section, setSection] = useState<VisitSection>('notes');
+  const [openedSections, setOpenedSections] = useState<ReadonlySet<VisitSection>>(() => new Set(['notes']));
+  const openSection = (next: VisitSection) => {
+    setOpenedSections(opened => opened.has(next) ? opened : new Set([...opened, next]));
+    setSection(next);
+  };
   const checkoutRevision = mode === 'checkout' ? revision : 0;
   useEffect(() => {
     if (mode !== 'checkout') return;
@@ -40,8 +52,27 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
       <PatientBanner id={appointment.patient_id} name={appointment.patient} species={appointment.species} status={appointment.status}
         revision={identityRevision + checkoutRevision + focused} chartLink={can(user, 'clinical.read')}
         showDetails={can(user, 'clients.read') && (user.role !== 'accounting' || patientRegistryPermissions.some(permission => can(user, permission)))} />
-      {mode === 'visit' ? <div className="billing-stack"><SoapNote key={user.id} appointment={appointment} user={user} clinic={clinic} onSave={() => refreshIdentity(value => value + 1)} />
-        {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
+      {mode === 'visit' ? <>
+        {appointment.has_visit && <nav className="chart-sections" aria-label="Visit sections">
+          {visitSections
+            .filter(([key]) => key !== 'tasks' || can(user, 'clinical.tasks')).map(([key, label]) =>
+              <button key={key} type="button" className="btn" aria-current={section === key ? 'page' : undefined}
+                onClick={() => openSection(key)}>{label}</button>)}
+        </nav>}
+        <div hidden={section !== 'notes'}>
+          <div className="billing-stack"><SoapNote key={user.id} appointment={appointment} user={user} clinic={clinic}
+            onSave={() => refreshIdentity(value => value + 1)} />
+          {can(user, 'charges.write') && <VisitCharges appointment={appointment} clinic={clinic} user={user} revision={revision} />}</div>
+        </div>
+        {(['consent', 'discharge'] as const).map(kind => openedSections.has(kind) && <div key={kind} hidden={section !== kind}>
+          <VisitDocuments kind={kind} appointmentId={appointment.id} patient={appointment.patient} clinic={clinic} user={user} />
+        </div>)}
+        {openedSections.has('tasks') && can(user, 'clinical.tasks') && <div hidden={section !== 'tasks'}>
+          <TaskWorkspace appointmentId={appointment.id} today={clinic.today} user={user} onChange={onChange} />
+        </div>}
+        {section === 'attachments' && <ClinicalAttachments id={appointment.patient_id} patient={appointment.patient}
+          appointmentId={appointment.id} clinic={clinic} user={user} />}
+      </>
         : <Checkout appointment={appointment} clinic={clinic} user={user} branding={branding}
           revision={checkoutRevision + focused} onPaid={() => {
           setAppointment({ ...appointment, status: 'checked_out' }); onChange();
@@ -165,7 +196,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const applicable = Math.min(remaining, Math.max(0, availableCredit - (payments ? usedCredit : 0)));
   const paymentError = total === null || total === 0 ? '' : totalPayment > total ? 'Payments cannot exceed the invoice balance due.'
     : usedCredit > availableCredit ? 'The selected payments exceed available account credit.' : '';
-  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || charges.length + lines.length > 50
+  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError
     || (!!review?.overage && acceptedReview !== reviewKey) || Boolean(paymentError)
     || (total !== 0 && payments !== null && intended.length !== payments.length);
   async function pay(acknowledgeUnsigned = false) {
@@ -238,7 +269,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
           <button type="button" className="btn icon-btn" aria-label={'Remove line ' + (i + 1)}
             onClick={() => setLines(lines.filter(item => item.id !== line.id))}><Icon name="trash" /></button>
         </div>)}
-        {canOverride && <button type="button" className="btn" disabled={lines.length + charges.length >= 50}
+        {canOverride && <button type="button" className="btn" disabled={lines.length >= 50}
           onClick={() => setLines([...lines, makeLine((lines.at(-1)?.id ?? 0) + 1)])}>
           <Icon name="plus" size={17} /> Add custom line</button>}
         {stale && <Alert error="Exclude lines from a superseded or expired estimate before recording payment." />}
