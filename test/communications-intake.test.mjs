@@ -162,13 +162,14 @@ test('patient and visit communications, consent-checked owner updates, and signe
         FROM boarding.kennel k WHERE (k.tenant_id,k.location_id,k.code)=($1,$2,'K-1') RETURNING id`,
       [...context, owner.id, patient.id, appt.id, clinic.doctors[0].id, sent.created_by]);
       const inpatient = 'inpatient/admissions/' + admission.id + '/status-updates';
+      await call(inpatient, 403, 'GET', undefined, front);
       await call(inpatient, 403, 'POST', { channel: 'email', body: 'Not authorized' }, front);
       assert.deepEqual((await call(inpatient)).updates, []);
       const emailed = await call(inpatient, 201, 'POST', { channel: 'email', body: 'Maple is ready for pickup.' });
       assert.equal(emailed.inpatient_admission_id, admission.id);
       assert.equal(emailed.delivery_status, 'sent');
       assert.equal((await call(inpatient)).updates[0].id, emailed.id);
-      assert.equal((await call(statusPath)).updates.length, 2);
+      assert.deepEqual((await call(statusPath, 200, 'GET', undefined, front)).updates.map(row => row.id), [sent.id]);
 
       await db.query('INSERT INTO scheduling.sms_opt_out (tenant_id,phone) VALUES ($1,$2)', [appt.tenant_id, '+13125550187']);
       const smsBlocked = await call(statusPath, 409, 'POST', { channel: 'sms', body: 'Do not send' });
@@ -181,7 +182,7 @@ test('patient and visit communications, consent-checked owner updates, and signe
       const blocked = await call(statusPath, 409, 'POST', { channel: 'email', body: 'Do not send' });
       assert.match(blocked.message, /deceased/);
       await call(forms, 409, 'POST', { form_type: 'new_client' });
-      assert.equal((await call(statusPath)).updates.length, 2);
+      assert.deepEqual((await call(statusPath)).updates.map(row => row.id), [sent.id]);
       const { rows } = await db.query("SELECT action FROM audit.event WHERE action IN ('communication.status_update','intake.submitted')");
       assert.equal(rows.filter(row => row.action === 'communication.status_update').length, 2);
       assert.equal(rows.filter(row => row.action === 'intake.submitted').length, 2);

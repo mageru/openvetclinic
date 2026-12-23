@@ -181,6 +181,7 @@ export class CommunicationsController {
         FROM clinical.patient_communications
         WHERE (tenant_id,location_id,${target === 'admission' ? 'inpatient_admission_id' : 'appointment_id'})=($1,$2,$3)
           AND category='status_update' AND client_id=$4
+          ${target === 'appointment' ? 'AND inpatient_admission_id IS NULL' : ''}
         ORDER BY occurred_at DESC,id LIMIT 10`, [...scope, targetId, contact.client_id]);
       await audit(db, user.id, 'communication.status_updates.viewed', targetId, { subjectType: target });
       return { patient: contact.patient, blocked: { sms: ownerBlock(contact, 'sms'), email: ownerBlock(contact, 'email') }, updates: rows };
