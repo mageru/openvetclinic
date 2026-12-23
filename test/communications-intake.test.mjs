@@ -96,7 +96,10 @@ test('patient and visit communications, consent-checked owner updates, and signe
       const html = await fetch(request.link);
       assert.equal(html.status, 200);
       assert.equal(html.headers.get('referrer-policy'), 'no-referrer');
-      assert.match(await html.text(), /<form method="post">/);
+      const page = await html.text();
+      assert.match(page, /<form method="post">/);
+      assert.match(page, /For <strong>Maple<\/strong>/);
+      assert.match(page, /Appointment: <time datetime="[^"]+">[^<]*3:00 AM<\/time> \(clinic time\)/);
       const metadata = await (await fetch(request.link, { headers: jsonHeaders })).json();
       assert.equal(metadata.form_type, 'history_questionnaire');
       assert.ok(metadata.fields.some(field => field.key === 'concerns' && field.required));

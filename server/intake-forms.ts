@@ -32,7 +32,8 @@ const forms = {
   ],
 } as const satisfies Record<string, readonly { key: string; label: string; max: number; required?: boolean; multiline?: boolean }[]>;
 type FormType = keyof typeof forms;
-type ActiveForm = { id: string; form_type: FormType; title: string; appointment_id: string; visit_id: string | null; expires_at: Date };
+type IntakeRequest = { id: string; form_type: FormType; title: string; appointment_id: string; visit_id: string | null; expires_at: Date };
+type ActiveForm = IntakeRequest & { patient_name: string; starts_at: Date; time_zone: string };
 type Filter = { appointmentId?: string; patientId?: string; visitId?: string };
 const createRequest = z.object({
   form_type: z.enum(['new_client', 'history_questionnaire']),
@@ -95,11 +96,12 @@ async function activeForm(db: PoolClient, token: string, lock = false) {
     ON (a.tenant_id,a.location_id,a.id)=(f.tenant_id,f.location_id,f.appointment_id)
     WHERE (f.tenant_id,f.location_id,f.id)=($1,$2,$3) FOR SHARE OF a`, [...scope, requestId]);
   const { rows: [form] } = await db.query<ActiveForm>(`
-    SELECT f.id,f.form_type,f.title,f.appointment_id,v.id AS visit_id,f.expires_at
+    SELECT f.id,f.form_type,f.title,f.appointment_id,v.id AS visit_id,f.expires_at,p.name AS patient_name,a.starts_at,l.time_zone
     FROM clinical.intake_form_requests f
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id,a.client_id,a.patient_id)=
       (f.tenant_id,f.location_id,f.appointment_id,f.client_id,f.patient_id)
     JOIN registry.patient p ON (p.tenant_id,p.id,p.client_id)=(f.tenant_id,f.patient_id,f.client_id)
+    JOIN identity.location l ON (l.tenant_id,l.id)=(f.tenant_id,f.location_id)
     LEFT JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.appointment_id)=(f.tenant_id,f.location_id,f.appointment_id)
     WHERE (f.tenant_id,f.location_id,f.id)=($1,$2,$3) AND f.status='sent' AND NOT p.deceased
       AND a.status NOT IN ('cancelled','no_show')
@@ -122,6 +124,9 @@ function render(res: Response, title: string, content: string, status = 200) {
 }
 
 function renderForm(res: Response, form: ActiveForm, values: Record<string, unknown> = {}, error?: string) {
+  const appointment = new Intl.DateTimeFormat('en-US', {
+    dateStyle: 'long', timeStyle: 'short', timeZone: form.time_zone,
+  }).format(form.starts_at);
   const fields: readonly { key: string; label: string; max: number; required?: boolean; multiline?: boolean }[] = forms[form.form_type];
   const inputs = fields.map(field => {
     const attrs = `name="${field.key}" maxlength="${field.max}"${field.required ? ' required' : ''}`;
@@ -130,7 +135,8 @@ function renderForm(res: Response, form: ActiveForm, values: Record<string, unkn
     return `<label>${field.label}${field.required ? ' <span>(required)</span>' : ''}
       ${field.multiline ? `<textarea ${attrs} rows="3">${value}</textarea>` : `<input ${attrs} value="${value}">`}</label>`;
   }).join('');
-  render(res, form.title, `<p>Complete this form before your appointment. Your answers go to your clinic’s care team.</p>
+  render(res, form.title, `<p>For <strong>${escapeHtml(form.patient_name)}</strong> · Appointment: <time datetime="${form.starts_at.toISOString()}">${escapeHtml(appointment)}</time> (clinic time)</p>
+    <p>Complete this form before your appointment. Your answers go to your clinic’s care team.</p>
     ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}<form method="post">${inputs}
     <button type="submit">Submit intake form</button></form>`, error ? 400 : 200);
 }
@@ -163,7 +169,7 @@ export class IntakeFormsController {
       const blocked = ownerBlock(contact, request.channel === 'link' ? undefined : request.channel);
       if (blocked) throw new ConflictException(blocked);
       const to = request.channel === 'email' ? contact.email : request.channel === 'sms' ? contact.phone : null;
-      const { rows: [form] } = await db.query<ActiveForm>(`
+      const { rows: [form] } = await db.query<IntakeRequest>(`
         INSERT INTO clinical.intake_form_requests (tenant_id,location_id,appointment_id,visit_id,patient_id,
           client_id,form_type,title,expires_at,sent_channel,sent_to,created_by)
         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()+make_interval(hours => $9),$10,$11,$12)
