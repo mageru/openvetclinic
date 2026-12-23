@@ -64,7 +64,7 @@ On the patient's row, choose **More… → Pet insurance policies**. With billin
 
 Admins and practice managers can open **CSV clinic import** from the sidebar. Enter a stable **Source name**, choose the UTF-8 client or pet CSVs, and map any different headers. Select **Preview import** to see **Ready**, **Duplicate**, **Rejected**, and **Already imported** rows without changing the registry. Fix duplicates and rejected rows before choosing **Apply import**. Previously imported IDs are skipped; no existing record is updated.
 
-See the [client and pet CSV import runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md) for headers, how pet rows identify their owners, and cutover and recovery steps.
+See the [client and pet CSV import runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md) for headers, how pet rows identify their owners, and cutover and recovery steps.
 
 Bulk import does not emit `client.created` or `patient.created` [webhooks](Integrations#set-up-webhooks) for imported rows.
 

@@ -700,7 +700,7 @@ Allowed transitions are draft → submitted, submitted → approved or denied, a
 | `POST /clinic-import/preview` | Both `staff.manage` and `clients.write` | Read-only dry run. |
 | `POST /clinic-import/apply` | Both `staff.manage` and `clients.write` | Revalidates the upload and creates ready rows in one transaction; duplicates or rejections return 409 without writing any records. |
 
-Both accept JSON with `source`, CSV text in `clients` and/or `patients`, and optional `mapping`. The mapping has optional `clients` and `patients` objects, each mapping a canonical field name (such as `source_id`) to an uploaded CSV header. Each file accepts up to 1,000 data rows and 500,000 characters; see the [runbook](https://github.com/mageru/openvetclinic/blob/main/documentation/clinic-csv-import.md) for default headers.
+Both accept JSON with `source`, CSV text in `clients` and/or `patients`, and optional `mapping`. The mapping has optional `clients` and `patients` objects, each mapping a canonical field name (such as `source_id`) to an uploaded CSV header. Each file accepts up to 1,000 data rows and 500,000 characters; see the [runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md) for default headers.
 
 Both return `{ clients, patients, can_apply, batch_id, created }`. Each row has `line`, `source_id`, `name`, `status` (`ready`, `duplicate`, `rejected`, or `already imported`), and `messages`. Only an apply that creates records returns a `batch_id`; `created` gives the new client and patient counts. Reruns key on tenant, normalized source name, record kind, and source ID. They do not update existing records.
 

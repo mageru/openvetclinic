@@ -46,4 +46,4 @@ The worker checks that the recipient is still active and has both report and exp
 
 ## Screenshots
 
-[PR #17](https://github.com/mageru/openvetclinic/pull/17) shows the original daily and date-filtered reports, a CSV download, the email schedule form and local Mailpit delivery, all using fictional clinic data. These screenshots predate the overdue-task count.
+[PR #17](https://github.com/openvetclinic/openvetclinic/pull/17) shows the original daily and date-filtered reports, a CSV download, the email schedule form and local Mailpit delivery, all using fictional clinic data. These screenshots predate the overdue-task count.

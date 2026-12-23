@@ -49,4 +49,4 @@ Choose **Export bottle report** to download a per-bottle inspection CSV. It incl
 
 Controlled-substance compliance support is partial. The log and CSV support inspection preparation but do not certify DEA or state compliance or file reports. Validate clinic-specific recordkeeping, retention, reconciliation, and filing procedures before using the log operationally.
 
-See [Roles and permissions](Roles-and-Permissions) for who can issue, record, witness and export. [PR #24](https://github.com/mageru/openvetclinic/pull/24) shows prescription entry, an allergy block, and the witnessed bottle ledger.
+See [Roles and permissions](Roles-and-Permissions) for who can issue, record, witness and export. [PR #24](https://github.com/openvetclinic/openvetclinic/pull/24) shows prescription entry, an allergy block, and the witnessed bottle ledger.
