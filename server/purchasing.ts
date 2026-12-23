@@ -261,9 +261,9 @@ export class PurchasingController {
       await lockStock(db);
       const order = await orderForUpdate(db, orderId, ['draft']);
       if (input.location_id !== undefined) await locationRow(db, input.location_id);
-      if (input.vendor_id !== undefined) await activeVendor(db, input.vendor_id);
-      if (input.vendor_id && input.vendor_id !== order.vendor_id && !input.lines) {
-        throw new BadRequestException('Review the order lines when changing the vendor.');
+      if (input.vendor_id !== undefined && input.vendor_id !== order.vendor_id) {
+        await activeVendor(db, input.vendor_id);
+        if (!input.lines) throw new BadRequestException('Review the order lines when changing the vendor.');
       }
       await db.query(`UPDATE inventory.purchase_order SET location_id=COALESCE($4,location_id),vendor_id=COALESCE($5,vendor_id),
         expected_on=CASE WHEN $6 THEN $7 ELSE expected_on END,notes=CASE WHEN $8 THEN $9 ELSE notes END,updated_at=now()

@@ -157,7 +157,15 @@ test('vendor catalogs, location reorder suggestions and purchase order receiving
   await request(cancelPath + '/order', 409, 'POST');
   await request(supplierItems + '/' + item, 200, 'DELETE');
   assert.deepEqual(await request(supplierItems), []);
+  const pending = await request(purchase, 201, 'POST', orderInput);
   await request(vendors + '/' + supplier.id, 200, 'PATCH', { active: false });
+  const pendingPath = purchase + '/' + pending.id;
+  const saved = await request(pendingPath, 200, 'PATCH', { ...orderInput, notes: 'Supplier inactive' });
+  assert.equal(saved.vendor_id, supplier.id);
+  assert.equal(saved.notes, 'Supplier inactive');
+  const inactiveOrder = await request(pendingPath + '/order', 400, 'POST');
+  assert.equal(inactiveOrder.message, 'Select an active vendor.');
+  await request(pendingPath, 400, 'PATCH', { ...orderInput, vendor_id: vendor.id });
   const updatedRule = await request(reorder + '/' + item, 200, 'PUT', { ...rule, reorder_point: 16 });
   assert.equal(updatedRule.preferred_vendor_id, supplier.id);
   assert.equal(updatedRule.reorder_point, 16);
