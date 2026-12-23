@@ -337,20 +337,24 @@ function useKennelMatches(patient: string, checkIn: string, checkOut: string, pr
     patient_id: patient, check_in_date: checkIn, check_out_date: checkOut, ...(reservation ? { reservation_id: reservation } : {}),
   }).toString() : '';
   const [result, setResult] = useState<{ params: string; matches?: KennelMatches; error?: string }>();
-  const [selection, select] = useState<{ params: string; kennel: string }>();
+  const [selection, select] = useState(preferred ?? '');
   useEffect(() => {
     if (!params) return;
     const controller = new AbortController();
     api<KennelMatches>('boarding/kennels/match?' + params, 'GET', undefined, { signal: controller.signal })
-      .then(matches => { if (!controller.signal.aborted) setResult({ params, matches }); })
+      .then(matches => {
+        if (controller.signal.aborted) return;
+        select(current => matches.kennels.some(k => k.id === current) ? current : reservation ? '' : matches.kennels[0]?.id ?? '');
+        setResult({ params, matches });
+      })
       .catch(e => { if (!controller.signal.aborted) setResult({ params, error: errorText(e) }); });
     return () => controller.abort();
-  }, [params]);
+  }, [params, reservation]);
   const current = result?.params === params ? result : undefined;
   const matches = current?.matches;
-  const choice = selection?.params === params ? selection.kennel : preferred;
-  const kennel = matches?.kennels.find(k => k.id === choice)?.id ?? (reservation ? '' : matches?.kennels[0]?.id ?? '');
-  return { matches, kennel, selectKennel: (value: string) => select({ params, kennel: value }),
+  const kennel = matches?.kennels.find(k => k.id === selection)?.id ?? '';
+  return { matches, kennel, selectKennel: select,
+    reset: () => { select(preferred ?? ''); setResult(undefined); },
     loading: !!params && !current, error: current?.error ?? '' };
 }
 
@@ -584,7 +588,9 @@ function ReservationDetailDialog({ reservation: r, staff, canManage, onClose, on
           </label>
           <label>Notes<textarea name="notes" rows={2} maxLength={500} defaultValue={r.notes} /></label>
           <div className="dialog-actions">
-            <button type="button" className="btn" disabled={busy} onClick={() => { setEditing(false); setCheckIn(r.check_in_date); setCheckOut(r.check_out_date); }}>Back</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => {
+              setEditing(false); setCheckIn(r.check_in_date); setCheckOut(r.check_out_date); match.reset();
+            }}>Back</button>
             <button className="btn primary" disabled={busy || !match.kennel}>{busy ? 'Saving…' : 'Save changes'}</button>
           </div>
         </form>
