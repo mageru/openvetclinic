@@ -57,7 +57,16 @@ function PolicyForm({ policy, edit, busy, onSave }: { policy: RetentionPolicy; e
   </form>;
 }
 
-function ComplianceDialog({ modal, subjects, busy, error, close, save }: { modal: Modal; subjects: ComplianceOverview['subjects'];
+function clientLabel(client: { id: string; name: string; email?: string; phone?: string }) {
+  return [client.name, client.email, client.phone, 'ID ' + client.id.slice(0, 8)].filter(Boolean).join(' · ');
+}
+
+function requestClientLabel(request: ComplianceRequest, subjects: ComplianceOverview['subjects']) {
+  return clientLabel(subjects.find(subject => subject.id === request.client_id) ??
+    { id: request.client_id, name: request.client_name });
+}
+
+export function ComplianceDialog({ modal, subjects, busy, error, close, save }: { modal: Modal; subjects: ComplianceOverview['subjects'];
   busy: boolean; error: string; close: () => void; save: (action: () => Promise<unknown>, message: string) => void }) {
   const [scope, setScope] = useState('clinic');
   const [verified, setVerified] = useState(false);
@@ -109,10 +118,10 @@ function ComplianceDialog({ modal, subjects, busy, error, close, save }: { modal
           <option value="clinic">Entire clinic</option><option value="client">Client</option><option value="patient">Patient</option>
         </select></label>
         {scope === 'client' && <label>Client<select name="client_id" required defaultValue=""><option value="">Select a client</option>
-          {subjects.map(subject => <option value={subject.id} key={subject.id}>{subject.name}</option>)}
+          {subjects.map(subject => <option value={subject.id} key={subject.id}>{clientLabel(subject)}</option>)}
         </select></label>}
         {scope === 'patient' && <label>Patient<select name="patient_id" required defaultValue=""><option value="">Select a patient</option>
-          {subjects.flatMap(subject => subject.patients.map(p => <option value={p.id} key={p.id}>{p.name} · {subject.name}</option>))}
+          {subjects.flatMap(subject => subject.patients.map(p => <option value={p.id} key={p.id}>{p.name} · {clientLabel(subject)}</option>))}
         </select></label>}
         <label>Case reference<input name="case_reference" required maxLength={120} /></label>
         <label>Reason<textarea name="reason" required rows={3} maxLength={3000} /></label>
@@ -140,7 +149,7 @@ function ComplianceDialog({ modal, subjects, busy, error, close, save }: { modal
       </>}
       {modal.kind === 'request' && <>
         <label>Client<select name="client_id" required defaultValue=""><option value="">Select a client</option>
-          {subjects.map(subject => <option value={subject.id} key={subject.id}>{subject.name}</option>)}
+          {subjects.map(subject => <option value={subject.id} key={subject.id}>{clientLabel(subject)}</option>)}
         </select></label>
         <div className="form-grid">
           <label>Request type<select name="request_type"><Options values={['export', 'deletion']} /></select></label>
@@ -152,7 +161,7 @@ function ComplianceDialog({ modal, subjects, busy, error, close, save }: { modal
         <label>Notes<textarea name="notes" rows={3} maxLength={3000} /></label>
       </>}
       {modal.kind === 'delete' && <>
-        <p>Anonymize contact data for <strong>{modal.request.client_name}</strong>? This cannot be undone.
+        <p className="clinical-body">Anonymize contact data for <strong>{requestClientLabel(modal.request, subjects)}</strong>? This cannot be undone.
           Active legal holds block the operation. Protected clinical, controlled-drug, and billing records are preserved.</p>
         <div className="reminder-options"><label><input type="checkbox" checked={verified}
           onChange={e => setVerified(e.target.checked)} required /> I verified the requester’s identity and authority.</label></div>
@@ -305,6 +314,7 @@ export function ComplianceScreen({ user }: { user: AuthUser }) {
         {!data.privacy_requests.length && <Empty>No privacy requests recorded.</Empty>}
         {data.privacy_requests.map(request => <article className="panel chart-card outreach-form" key={request.id}>
           <div className="outreach-title"><h2>{words(request.request_type)} · {request.client_name}</h2><StateBadge value={request.status} /></div>
+          <p className="muted clinical-body">{requestClientLabel(request, data.subjects)}</p>
           <p className="muted">{words(request.regulation)} · Submitted {day(request.created_at)}
             {request.due_at && ` · Due ${day(request.due_at)}`}</p>
           {(request.requester_name || request.requester_email) && <p className="clinical-body">

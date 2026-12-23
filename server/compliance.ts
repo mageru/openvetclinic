@@ -85,7 +85,7 @@ export class ComplianceController {
       pool.query(`SELECT r.*,r.due_at::text AS due_at,c.name AS client_name FROM compliance.privacy_request r
         JOIN registry.client c ON (c.tenant_id,c.id)=(r.tenant_id,r.client_id)
         WHERE (r.tenant_id,r.location_id)=($1,$2) ORDER BY r.created_at DESC`, scope),
-      user.permissions.includes('compliance.manage') ? pool.query(`SELECT c.id,c.name,
+      user.permissions.includes('compliance.manage') ? pool.query(`SELECT c.id,c.name,c.email,c.phone,
         COALESCE((SELECT jsonb_agg(jsonb_build_object('id',p.id,'name',p.name) ORDER BY p.name,p.id)
           FROM registry.patient p WHERE (p.tenant_id,p.client_id)=(c.tenant_id,c.id)
           AND NOT EXISTS (SELECT 1 FROM registry.record_merge m WHERE (m.tenant_id,m.kind,m.source_id)=(p.tenant_id,'patient',p.id))), '[]') AS patients

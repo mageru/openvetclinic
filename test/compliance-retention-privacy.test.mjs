@@ -5,6 +5,9 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createServer } from 'vite';
 
 test('compliance checklist, retention, legal holds, incident reviews and privacy rights', { timeout: 60000 }, async t => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
@@ -52,6 +55,32 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
     const overview = cookie => call(cookie, 'compliance/overview');
     const root = 'compliance/';
     const privacy = root + 'privacy-requests';
+
+    await t.test('deletion selection and confirmation distinguish clients who share a name', async () => {
+      const { rows: [first, second, noContact] } = await db.query(`INSERT INTO registry.client (tenant_id,name,email,phone)
+        VALUES ($1,'Same Name','first@example.test','555-0111'),($1,'Same Name','second@example.test','555-0112'),
+          ($1,'Same Name','','') RETURNING id`, [client.tenant_id]);
+      const request = await call(manager, privacy, 201, 'POST',
+        { client_id: second.id, request_type: 'deletion', regulation: 'gdpr' });
+      const data = await overview(manager);
+      const selected = data.privacy_requests.find(row => row.id === request.id);
+      const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true },
+        server: { middlewareMode: true, ws: false } });
+      try {
+        const { ComplianceDialog } = await vite.ssrLoadModule('/web/compliance.tsx');
+        const render = (modal, subjects = data.subjects) => renderToStaticMarkup(createElement(ComplianceDialog, {
+          modal, subjects, busy: false, error: '', close() {}, save() {},
+        }));
+        const options = render({ kind: 'request' });
+        assert.ok(options.includes(`Same Name · first@example.test · 555-0111 · ID ${first.id.slice(0, 8)}`));
+        assert.ok(options.includes(`Same Name · second@example.test · 555-0112 · ID ${second.id.slice(0, 8)}`));
+        assert.ok(options.includes(`Same Name · ID ${noContact.id.slice(0, 8)}`));
+        const confirm = render({ kind: 'delete', request: selected });
+        assert.ok(confirm.includes(`Same Name · second@example.test · 555-0112 · ID ${second.id.slice(0, 8)}`));
+        assert.doesNotMatch(confirm, /first@example\.test/);
+        assert.ok(render({ kind: 'delete', request: selected }, []).includes(`Same Name · ID ${second.id.slice(0, 8)}`));
+      } finally { await vite.close(); }
+    });
 
     await t.test('role permissions, location defaults, checklist and policy validation', async () => {
       await call('', root + 'overview', 401);

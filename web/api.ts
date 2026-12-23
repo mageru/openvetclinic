@@ -582,6 +582,7 @@ export interface ComplianceIncident {
 
 export interface ComplianceRequest {
   id: string;
+  client_id: string;
   client_name: string;
   request_type: 'export' | 'deletion';
   regulation: string;
@@ -601,7 +602,7 @@ export interface ComplianceOverview {
   legal_holds: ComplianceHold[];
   incidents: ComplianceIncident[];
   privacy_requests: ComplianceRequest[];
-  subjects: { id: string; name: string; patients: { id: string; name: string }[] }[];
+  subjects: { id: string; name: string; email: string; phone: string; patients: { id: string; name: string }[] }[];
   retention_summary: { clinical_visits: number; controlled_drug_entries: number; invoices: number };
 }
 
