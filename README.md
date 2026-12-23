@@ -136,7 +136,9 @@ Record and sign vaccinations in the patient chart, download certificates, and tr
 
 ## Try the demo
 
-Install Node.js 22.12+ and Docker with Compose v2. From the project root:
+[Try the live demo](https://demo.openvetclinic.com/) to explore OpenVetClinic with fictional clinic data. The hosted demo resets nightly, so changes are not kept.
+
+To run the demo locally, install Node.js 22.12+ and Docker with Compose v2. From the project root:
 
 ```sh
 npm ci && npm run demo
