@@ -195,6 +195,11 @@ test('staff identity, scoped permissions, sessions and audit review', { timeout:
     const { rows: [patient] } = await db.query('SELECT patient_id FROM scheduling.appointment WHERE id=$1', [ready.id]);
     const patientPath = 'patients/' + patient.patient_id;
     await call(accountant.cookie, patientPath + '/identity', 403);
+    await call(admin.cookie, patientPath + '/insurance-policies', 201, 'POST', { insurer: 'Test Insurance', policy_number: 'TEST-53' });
+    const { result: claims } = await call(accountant.cookie, 'invoices/' + result.receipt.invoice_id + '/insurance-claims');
+    assert.equal(claims.patient_id, patient.patient_id);
+    const { result: policies } = await call(accountant.cookie, 'patients/' + claims.patient_id + '/insurance-policies');
+    assert.ok(policies.some(policy => policy.policy_number === 'TEST-53'));
     const veterinarian = await login('maya@willowcreek.vet');
     const invoices = patientPath + '/chart/timeline?kind=invoice';
     assert.ok((await call(veterinarian.cookie, invoices)).result.length > 0);

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { amount, paymentMethods, variance, type Charge, type Estimate, type MissedCharge, type PaymentMethod } from '../shared/billing.js';
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
+import { wellnessRedemptions, type WellnessContext } from '../shared/wellness.js';
 import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
@@ -9,6 +10,7 @@ import { ChargeEditor, MissedChargeCheck, ProviderOptions } from './billing.js';
 import { TaskWorkspace, VisitDocuments } from './clinical-tools.js';
 import { CommunicationLog, IntakeAction, SubmittedIntake } from './communications.js';
 import { AnesthesiaWorkspace, DentalWorkspace } from './dental-anesthesia.js';
+import { InvoiceInsurance } from './insurance.js';
 import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
@@ -147,7 +149,7 @@ function minor(value: string) {
 
 type Tender = { id: number; method: PaymentMethod; amount: string; payer: string; reference: string };
 type CheckoutStatus = { receipt: Receipt | null; note_signed: boolean; tax_exempt: boolean; available_credit_minor: string;
-  estimate_version?: number | null; missed_charges: MissedCharge[] };
+  estimate_version?: number | null; missed_charges: MissedCharge[]; wellness: WellnessContext | null };
 const nextTender = (rows: Tender[], method: PaymentMethod = 'cash', amount = '') =>
   [...rows, { id: (rows.at(-1)?.id ?? 0) + 1, method, amount, payer: '', reference: '' }];
 
@@ -172,6 +174,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const [payments, setPayments] = useState<Tender[] | null>(null);
   const [availableCredit, setAvailableCredit] = useState(0);
   const [taxExempt, setTaxExempt] = useState(false);
+  const [wellness, setWellness] = useState<WellnessContext | null>(null);
+  const [acceptedWellness, setAcceptedWellness] = useState('');
   const [noteSigned, setNoteSigned] = useState(false);
   const [estimateVersion, setEstimateVersion] = useState<number | null>(null);
   const [confirm, setConfirm] = useState(false);
@@ -192,6 +196,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       setReceipt(result.receipt); setNoteSigned(result.note_signed);
       setMissed(result.missed_charges);
       setTaxExempt(result.tax_exempt); setAvailableCredit(Number(result.available_credit_minor));
+      setWellness(result.wellness);
       setEstimateVersion(result.estimate_version ?? null);
       if (result.receipt) writeDraft(draftKey);
     })
@@ -222,8 +227,13 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const reviewKey = JSON.stringify([approved?.version, charges.map(row => row.id), invoiceLines, taxExempt]);
   const currentEstimateVersion = can(user, 'estimate.read') ? approved?.version ?? null : estimateVersion;
   const stale = charges.some(row => row.estimate_version !== null && row.estimate_version !== currentEstimateVersion);
+  const eligible = wellness ? wellnessRedemptions(wellness, charges, taxExempt) : [];
+  const wellnessKey = JSON.stringify([wellness?.enrollment_id, eligible]);
+  const applyWellness = Boolean(eligible.length && acceptedWellness === wellnessKey);
+  const savings = eligible.reduce((sum, row) => sum + row.savings_minor, 0);
   const total = recorded && invoiceLines.length === lines.length
-    ? charges.reduce((sum, row) => sum + amount(row.price, row.quantity, { taxExempt }).total_minor, customTotal) : null;
+    ? charges.reduce((sum, row) => sum + amount(row.price, row.quantity, { taxExempt }).total_minor, customTotal)
+      - (applyWellness ? savings : 0) : null;
   const intended = payments?.flatMap(row => {
     const amount_minor = positiveMinor(row.amount);
     return amount_minor === null ? [] : [{ method: row.method, amount_minor, payer_name: row.payer || undefined,
@@ -253,6 +263,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         charge_ids: charges.map(row => row.id), estimate_version: currentEstimateVersion,
         acknowledge_variance: acceptedReview === reviewKey,
         acknowledge_missed_charges: acceptedMissed === missedKey,
+        wellness: wellness && applyWellness ? { enrollment_id: wellness.enrollment_id, redemptions: eligible } : undefined,
       }));
       writeDraft(draftKey);
       onPaid();
@@ -277,6 +288,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
         {line.provider_name && <small className="price-source">Provider: {line.provider_name}</small>}
         {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {line.price_snapshot.effective_on}</small>}
+        {!!line.wellness_quantity && <small className="price-source">Wellness benefit: {line.wellness_quantity} included · {money(line.wellness_savings_minor ?? 0, receipt.currency)} saved</small>}
         {line.override_reason && <small className="price-source">Override: {line.override_reason}</small>}</td><td>{line.quantity}</td>
         <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.total_minor, receipt.currency)}
           <small className="price-source">Fee {money(line.fee_minor, receipt.currency)} · Discount {money(line.discount_minor, receipt.currency)} · Tax {money(line.tax_minor, receipt.currency)}
@@ -288,6 +300,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
       setReceipt(result.receipt);
       setAvailableCredit(Number(result.available_credit_minor));
     }} />
+    <InvoiceInsurance key={receipt.invoice_id} invoice={receipt.invoice_id} patientName={appointment.patient}
+      user={user} voided={Boolean(receipt.voided_at)} />
   </section>;
   if (!canWrite) {
     return <div className="billing-stack"><p className="reconnecting" role="status">Read-only payment view. Only receptionists, practice managers, or admins can create invoices and record payments.</p>
@@ -333,6 +347,17 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
           {review.custom_count > 0 && <p>Unquoted custom charges: {money(review.custom_total, clinic.currency)}</p>}
           {review.overage && <label className="billing-check"><input type="checkbox" checked={acceptedReview === reviewKey}
             onChange={e => setAcceptedReview(e.target.checked ? reviewKey : '')} /> I reviewed the overage or unquoted charges.</label>}
+        </div>}
+        {wellness && <div className="variance-review">
+          <h3>Wellness benefits · {wellness.name}</h3>
+          <dl className="billing-facts benefit-balances">{wellness.services.map(service => <div key={service.item_id}>
+            <dt>{service.description}</dt><dd>{service.remaining} of {service.quantity} remaining</dd>
+          </div>)}</dl>
+          {eligible.length ? <>
+            <label className="billing-check"><input type="checkbox" checked={applyWellness}
+              onChange={e => setAcceptedWellness(e.target.checked ? wellnessKey : '')} /> Apply wellness benefits · {money(savings, clinic.currency)} savings</label>
+            <p className="muted">{eligible.map(row => row.quantity + ' × ' + row.description).join(' · ')}</p>
+          </> : <p className="muted">No invoice services can be covered by the remaining benefits.</p>}
         </div>}
         <div className="invoice-total"><span>Total due</span>
           {total === null ? <small>Complete all line items to see the total.</small> : <strong>{money(total, clinic.currency)}</strong>}</div>
