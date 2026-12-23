@@ -22,15 +22,12 @@ const action = z.discriminatedUnion('kind', [
   common.extend({ kind: z.literal('prescription'), prescription }),
 ]);
 
-async function claimEstimateCharge(db: PoolClient, appointmentId: string, item: string, quantity: number, source: string) {
-  const { rows: [existing] } = await db.query<{ id: string; price: Price; quantity: number }>(`SELECT id,price,quantity
+async function claimEstimateCharge(db: PoolClient, appointmentId: string, item: string, source: string) {
+  const { rows: [existing] } = await db.query<{ id: string; price: Price }>(`SELECT id,price
     FROM billing.charge WHERE (tenant_id,location_id,appointment_id,item_id)=($1,$2,$3,$4)
       AND excluded_at IS NULL AND estimate_version IS NOT NULL AND source_action IS NULL FOR UPDATE`,
   [...scope, appointmentId, item]);
   if (!existing) return;
-  if (existing.quantity !== quantity) {
-    throw new ConflictException(`The converted estimate already charges ${existing.quantity} units. Match that quantity or reconcile the draft charge first.`);
-  }
   await db.query('UPDATE billing.charge SET source_action=$4 WHERE (tenant_id,location_id,id)=($1,$2,$3)',
     [...scope, existing.id, source]);
   return existing;
@@ -133,7 +130,7 @@ export class VisitActionsController {
       if (item) {
         await lockStock(db);
         const source = 'visit_action:' + actionId;
-        const existing = input.kind === 'treatment' ? await claimEstimateCharge(db, appointmentId, item, input.quantity, source) : undefined;
+        const existing = input.kind === 'treatment' ? await claimEstimateCharge(db, appointmentId, item, source) : undefined;
         const charge = existing ?? await insertCharge(db, appointmentId, item, input.quantity,
           await pricing(db, item, 'standard', visit.today), null, source, user.id, visit.today, visit.provider_id, vaccinationId);
         chargeId = charge.id;

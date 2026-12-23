@@ -140,24 +140,32 @@ test('one-step visit actions and clinical alert overrides', { timeout: 45000 }, 
     });
     await t.test('one-step treatment claims a converted estimate charge and its original stock movement', async () => {
       const visitPath = path(dog);
-      const treatment = { kind: 'treatment', catalog_item_id: product };
+      const { id: item } = await catalog({ code: 'EST-DOSE', description: 'Estimated treatment', kind: 'product',
+        category: 'Treatments', unit: 'dose', track_stock: true, purchase_cost_minor: 1000, markup_bps: 2000 });
+      await request('inventory/movements', 201, 'POST', { location_id: location, kind: 'receive', item_id: item,
+        lot_number: 'EST-LOT', quantity: 3, reason: 'Integration fixture' }, manager);
+      const onHand = async () => (await request(actions(dog))).lots.find(lot => lot.item_id === item).on_hand;
+      const treatment = { kind: 'treatment', catalog_item_id: item };
       await request(visitPath + '/estimates', 201, 'POST', { version: 0, expires_on: today, level: 'standard',
-        lines: [{ item_id: product, optional: false, low_quantity: 1, high_quantity: 1 }] });
+        lines: [{ item_id: item, optional: false, low_quantity: 1, high_quantity: 1 }] });
       await request(visitPath + '/estimates/decision', 201, 'POST', { version: 1, status: 'approved', signer: 'Test',
         signature: 'Test', selected_optional: [], authorized: true });
-      const [converted] = await request(visitPath + '/charges/convert', 201, 'POST', {
-        version: 1, lines: [{ item_id: product, quantity: 1 }],
+      const charges = await request(visitPath + '/charges/convert', 201, 'POST', {
+        version: 1, lines: [{ item_id: item, quantity: 1 }],
       });
+      const converted = charges.find(charge => charge.item_id === item);
+      assert.equal(converted.estimate_version, 1);
       const { rows: [move] } = await db.query('SELECT id FROM inventory.movement WHERE charge_id=$1', [converted.id]);
-      const onHand = (await stock()).on_hand;
-      await submit(dog, { ...treatment, quantity: 2 }, 409);
+      assert.equal(await onHand(), 2);
       const linked = await submit(dog, treatment);
       assert.equal(linked.charge_id, converted.id);
       assert.deepEqual(linked.stock_summary.map(entry => entry.id), [move.id]);
-      assert.equal((await stock()).on_hand, onHand);
-      const { rows } = await db.query('SELECT source_action FROM billing.charge WHERE appointment_id=$1 AND item_id=$2 AND estimate_version IS NOT NULL',
-        [dog.id, product]);
+      assert.equal(await onHand(), 2);
+      const { rows } = await db.query('SELECT source_action FROM billing.charge WHERE appointment_id=$1 AND item_id=$2',
+        [dog.id, item]);
       assert.deepEqual(rows, [{ source_action: 'visit_action:' + linked.id }]);
+      assert.notEqual((await submit(dog, treatment)).charge_id, converted.id);
+      assert.equal(await onHand(), 1);
     });
     const prescribe = (row, values, status, cookie) => submit(row, { kind: 'prescription', prescription: { ...rx, ...values } }, status, cookie);
     await t.test('fix events require write permission and a recent alert for the same patient and code', async () => {
