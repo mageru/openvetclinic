@@ -25,6 +25,7 @@ import { ControlledDrugsController } from './controlled-drugs.js';
 import { DentalAnesthesiaController } from './dental-anesthesia.js';
 import { GroomingController } from './grooming.js';
 import { InventoryController } from './inventory.js';
+import { IntegrationsController } from './integrations.js';
 import { InsuranceClaimsController, InsurancePoliciesController } from './insurance.js';
 import { PurchasingController } from './purchasing.js';
 import { InpatientController } from './inpatient.js';
@@ -36,6 +37,7 @@ import { PortalAppointmentsController } from './portal-appointments.js';
 import { PortalController } from './portal.js';
 import { RefillsController } from './refills.js';
 import { PrescriptionsController } from './prescriptions.js';
+import { PublicApiController } from './public-api.js';
 import { RecallRulesController, RecallsController } from './recalls.js';
 import { RegistryController } from './registry.js';
 import { ReminderSettingsController } from './reminder-settings.js';
@@ -53,6 +55,7 @@ import { AttendanceController } from './attendance.js';
 import { TriageController } from './triage.js';
 import { WaitlistController } from './waitlist.js';
 import { WellnessEnrollmentsController, WellnessPlansController } from './wellness.js';
+import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js';
 
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
@@ -64,7 +67,8 @@ import { WellnessEnrollmentsController, WellnessPlansController } from './wellne
     CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
     SpeciesController, GroomingController,
     PortalController, PortalAppointmentsController, RefillsController,
-    InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController],
+    InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
+    IntegrationsController, PublicApiController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}
@@ -88,7 +92,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       req.path.startsWith(path + '/') && /^[a-f0-9-]{36}\.[0-9]{10}\.[A-Za-z0-9_-]{43}$/.test(req.path.slice(path.length + 1)));
     const accepted = provider || (messageForm && !crossSite)
       ? req.is('application/x-www-form-urlencoded')
-      : !publicPath && !crossSite && (req.is('application/json') || ((intakeForm || feedbackForm) && req.is('application/x-www-form-urlencoded')));
+      : req.path.toLowerCase().startsWith('/api/v1/public/') ? req.is('application/json')
+        : !publicPath && !crossSite && (req.is('application/json') || ((intakeForm || feedbackForm) && req.is('application/x-www-form-urlencoded')));
     if (!safeMethod && !accepted) {
       res.status(415).json({ message: 'Use a same-origin JSON request.' });
       return;
@@ -101,3 +106,4 @@ SwaggerModule.setup('api/docs', app, () => SwaggerModule.createDocument(app,
   new DocumentBuilder().setTitle('OpenVetClinic API').setVersion('1').build()));
 await listenForBoardChanges();
 await app.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? '127.0.0.1');
+setInterval(() => void processDueWebhookDeliveries().catch(reportDeliveryError), 1_000).unref();

@@ -10,6 +10,7 @@ import { applyBereavement, mergeRecord, patientAlertLimit, patientHistory, recor
 import { billingContactsOnly, clientMatch, contactMatch, invoiceAppointmentJoin, searchTerms } from './search.js';
 import { lockSmsNumber, smsPhone } from './sms-inbox.js';
 import { date, found, id, parse, required, text } from './validation.js';
+import { emitWebhookEvent } from './webhooks.js';
 
 const client = z.object({
   ...profileFields.shape,
@@ -98,6 +99,7 @@ export class RegistryController {
       if (appointment_contact) await audit(db, user.id, 'client.appointment_contact.' + appointment_contact, row.id);
       await saveClientProfile(db, user.id, row.id, profile);
       await saveMarketingConsent(db, user.id, row.id, { marketing_email, marketing_sms }, { email: false, sms: false });
+      await emitWebhookEvent('client.created', { id: row.id }, db);
       return { ...row, ...await getClientProfile(db, row.id) };
     });
   }
@@ -248,6 +250,7 @@ export class RegistryController {
       if (row.deceased && current?.status !== 'deceased') await applyBereavement(db, actorId, row.id);
       if (status !== (current?.status ?? 'active')) await audit(db, actorId, 'patient.status.' + status, row.id);
       await audit(db, actorId, patientId ? 'patient.updated' : 'patient.created', row.id);
+      if (!patientId) await emitWebhookEvent('patient.created', { id: row.id, client_id: row.client_id }, db);
       return row;
     }).catch((error: { constraint?: string; code?: string }) => {
       if (error.constraint === 'unique_patient_microchip') {

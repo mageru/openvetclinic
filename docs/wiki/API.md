@@ -2,7 +2,32 @@
 
 With the local server running, see [Swagger UI](http://localhost:3000/api/docs) for the REST route reference. The base URL is `http://localhost:3000/api/v1`. The paths below are relative to that base.
 
-`POST /auth/login` accepts a JSON email and password and sets an HTTP-only `ovc_session` cookie. Keep and send that cookie for protected requests. The API expects same-origin JSON for writes. An unauthenticated request to a protected route returns 401; a signed-in account without the required permission receives 403. `GET /branding` and login are public.
+`POST /auth/login` accepts a JSON email and password and sets an HTTP-only `ovc_session` cookie. Keep and send that cookie for protected staff requests. Staff writes expect same-origin JSON. An unauthenticated request to a protected route returns 401; a signed-in account without the required permission receives 403. `GET /branding` and login are public.
+
+## Public integrations
+
+In **Administration → Integrations**, a staff member with `integrations.manage` can create, rotate, and revoke scoped API keys and manage webhook subscriptions. Copy the raw key or signing secret when it is issued: it is not shown again. Rotating or revoking an API key invalidates the previous value immediately.
+
+Send the API key as `Authorization: Bearer <key>` or `X-API-Key: <key>` over HTTPS. These routes do not accept staff sessions as credentials. Missing, invalid, expired, and revoked keys return 401; valid keys without the requested scope return 403. Authorization decisions are audited.
+
+| Route | Required scope | Behavior |
+| --- | --- | --- |
+| `GET /public/me` | Any valid key | Returns the key's ID, name, prefix, scopes, and expiry. |
+| `GET /public/clients` | `clients:read` | Lists client IDs and primary contact information. |
+| `POST /public/clients` | `clients:write` | Creates a client with JSON `name` and optional `email` and `phone`. |
+| `GET /public/patients` | `patients:read` | Lists patients and their owner IDs. |
+| `GET /public/appointments` | `appointments:read` | Lists clinic-location appointments. |
+| `GET /public/invoices` | `billing:read` | Lists clinic-location invoices. |
+
+List routes return a JSON array sorted by ID, with at most `limit` rows (1–100, default 100). To read the next page, pass the last row's ID as `after`.
+
+### Webhook receivers
+
+Subscriptions send JSON POSTs to HTTPS destinations that resolve to public IP addresses. Redirects are not followed. An event has `id`, `type`, `occurred_at`, and `data`. The headers `X-OVC-Event` and `X-OVC-Event-Id` repeat the type and event ID. Supported operational events are `client.created`, `patient.created`, `appointment.booked`, `appointment.status_changed`, `invoice.created`, and `payment.recorded`. The **Test** action sends a `webhook.test` event to the selected subscription, including a paused one.
+
+`X-OVC-Signature` has the format `t=<Unix seconds>,v1=<hex digest>`. Verify the HMAC-SHA256 over the timestamp, a literal period, and the exact request body bytes (not re-serialized JSON), using the issued signing secret as the key. Compare signatures in constant time and reject stale timestamps. Deduplicate by event ID: retries keep the same ID and body, with a fresh timestamp and signature for each attempt.
+
+A 2xx response completes delivery. Other responses and network failures retry with exponential backoff starting at 30 seconds, up to the subscription's configured retry count. Staff can inspect and retry deliveries in **Delivery logs**; pausing a subscription stops its operational deliveries until it is re-enabled.
 
 ## Reporting
 
