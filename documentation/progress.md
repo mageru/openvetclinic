@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **102 Done**, **49 Partial**, **14 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **104 Done**, **49 Partial**, **12 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -265,7 +265,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | UX-28 | Working day-one defaults | Done | `database/demo.sql`, `README.md`, `test/workflow.test.mjs`: seeded clinic can book, chart and check out without extra configuration. |
-| UX-29 | In-app role tours and contextual onboarding | Missing | `web/login.tsx` offers demo accounts and role summaries, not guided workflow tours or training evidence. |
+| UX-29 | In-app role tours and contextual onboarding | Done | `shared/onboarding.ts`, `web/onboarding.tsx`: tours for all seven roles, contextual help, and a 25-minute check-in-to-checkout walkthrough. `server/onboarding.ts` records individual progress and exposes team completion; `test/onboarding-and-backups.test.mjs` exercises progression and reset. |
 | UX-30 | Reusable design and veterinary terminology | Done | `web/ui.tsx`, `web/style.css`, `web/app.tsx`: shared controls, spacing/theme and clinic terms across implemented workspace screens. |
 
 ### Client-facing UX
@@ -286,7 +286,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | NF-5 | Processor separation and no stored raw card data | Partial | `server/validation.ts`, `server/payments.ts`, `server/visits.ts`: no card fields; payment entry rejects card-number-like strings and accepts external references. Rejection tested in `test/payment-ledger.test.mjs`; no embedded processor integration or PCI attestation. |
 | NF-6 | Configurable medical and controlled-drug retention | Done | `database/050_compliance_retention_privacy.sql` stores location policies with a two-year controlled-drug minimum. `server/compliance-subject.ts` applies the recorded policy during privacy deletion review, using the last visit for medical records. `web/compliance.tsx` edits policy; `test/compliance-retention-privacy.test.mjs` verifies validation and record preservation. Expiration does not trigger automatic purges. |
 | NF-7 | Privacy requests, exports/deletion and legal exceptions | Done | `server/compliance.ts`, `server/compliance-subject.ts`, and `web/compliance.tsx` support audited, clinic-scoped subject-data exports and client contact anonymization with portal access removal, legal-hold blocks, and clinical, controlled-drug, and billing retention exceptions. Covered by `test/compliance-retention-privacy.test.mjs`. |
-| NF-8 | Backups, PITR and measured recovery drills | Missing | `compose.yaml` has a persistent volume only; no backup/restore automation or recovery evidence. |
+| NF-8 | Backups, PITR and measured recovery drills | Done | `scripts/backup.mjs`, `scripts/restore.mjs`, `scripts/recovery-drill.mjs`: daily backup automation, isolated restore with a delivery/billing hold, and measured RPO/RTO and integrity results in Backups & Recovery. `docs/wiki/Admin-Deployment.md` documents WAL/PITR configuration and sign-off; `test/onboarding-and-backups.test.mjs` exercises real logical restore and drill behavior. |
 | NF-9 | WCAG 2.1 AA staff and client UI | Partial | `web/ui.tsx`, `web/style.css`, `test/board.test.mjs` cover selected keyboard/focus behavior; no AA audit or client-facing UI. |
 | NF-10 | At most three screens and full front-desk shortcuts | Partial | `web/schedule.tsx`, `web/visit.tsx`: compact flows and board keyboard moves; no task measurement or comprehensive shortcuts. |
 | NF-11 | Location-aware model and measured clinic capacity | Partial | `database/001_foundation.sql`: location-scoped keys; 15 vets/50 users not validated. |
