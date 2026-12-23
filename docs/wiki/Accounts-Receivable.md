@@ -21,4 +21,10 @@ In **Account details**, choose **Flag for collections** or **Remove collections 
 
 Under **Collections follow-up log**, choose a channel (phone, email, letter, or note), enter an outcome and note, optionally select a next follow-up date, and choose **Log follow-up**. The entry records who logged it and when. **Next follow-up** reflects the latest entry, not a scheduled reminder.
 
-A [client merge](Clients-and-Pets#merge-duplicate-records) retains the open invoices, statement history, collections flag, and follow-up entries on the surviving account. Payment plans and interest or late fees are not implemented.
+## Track payment plans and late fees
+
+In **Account details → Payment plans**, choose an invoice or the client balance, enter the total, installment count, cadence, and first due date, then select **Create payment plan**. Use **Pay** to record a full or partial installment payment received outside the app. **Cancel plan** preserves payments already recorded. Installment records do not post invoice payments.
+
+Use **Late fee policy** to set a grace period and a flat fee or monthly interest rate. In **Account details → Late fees & waivers**, assess a fee using the policy or enter a custom amount. Fees are assessed by staff, not automatically. Use **Mark paid** after receiving payment, or **Waive** and give a reason. Fees are tracked separately from invoice aging.
+
+A [client merge](Clients-and-Pets#merge-duplicate-records) retains the open invoices, statement history, collections flag, and follow-up entries on the surviving account.

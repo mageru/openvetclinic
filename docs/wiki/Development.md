@@ -34,10 +34,10 @@ npm start
 ```sh
 docker compose up -d --wait
 npm run build
-npm test
+node --test --test-concurrency=1 test/*.test.mjs
 ```
 
-The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), and authentication, roles, staff, and branding. `test/payment-ledger.test.mjs` covers deposits, split payments and credit limits, tax and corrections, reconciliation, permissions, and immutable ledger records. The labs and attachments suite covers the order lifecycle, review and follow-up permissions, trends, record export, and visit-scoped uploads and validation. Integration suites create temporary PostgreSQL databases and launch isolated APIs on suite-specific ports between 3001 and 3016 by default; `TEST_PORT` sets the base port; the labs and attachments suite uses the base plus 14. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
+The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), and authentication, roles, staff, and branding. `test/payment-ledger.test.mjs` covers deposits, split payments and credit limits, tax and corrections, reconciliation, permissions, and immutable ledger records. The labs and attachments suite covers the order lifecycle, review and follow-up permissions, trends, record export, and visit-scoped uploads and validation. Integration suites create temporary PostgreSQL databases and launch isolated APIs on ports from 3001 through 3095 by default. Run the full suite serially as shown above because some suites reuse offsets. `TEST_PORT` sets the base port; the labs and attachments suite uses the base plus 14. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
 
 After building, run `node --test test/registry-lifecycle.test.mjs` to test profiles, role checks, transactional merges, ownership transfers, and bereavement in isolation (default port 3016, or `TEST_PORT + 15`). To try sympathy card email in the demo, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `REMINDER_EMAIL_FROM=care@example.test` when starting the API, then open [Mailpit](http://localhost:8025). A reminder worker is not required to send a card.
 

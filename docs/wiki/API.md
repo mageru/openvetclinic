@@ -137,21 +137,29 @@ The accounting attachment is named `accounting-<format>-<from>-<to>.csv`. CSV te
 | `GET /ar/clients/:clientId/collections` | `billing.read` | Returns the latest-first follow-up log (200). |
 | `POST /ar/clients/:clientId/collections` | `billing.write` | Send `channel` (`phone`, `email`, `letter`, or `note`), `outcome` (up to 120 characters), `note` (up to 2,000), and optional nullable `next_follow_up_on` (`YYYY-MM-DD`). Returns the new entry (201). |
 | `PATCH /ar/clients/:clientId/collections-flag` | `billing.write` | Send `{"collections_flag":true}` or `{"collections_flag":false}`; returns the resulting flag (200). |
+| `GET /ar/late-fee-policy`, `PUT /ar/late-fee-policy` | GET: `billing.read`; PUT: `billing.write` | Read or save location settings: `enabled`, `grace_days` (0–365), `fee_type` (`flat` or `percent`), `flat_fee_minor`, and `monthly_interest_bps`. |
+| `GET /ar/clients/:clientId/payment-plans`, `POST /ar/clients/:clientId/payment-plans` | GET: `billing.read`; POST: `billing.write` | List plans and installments, or create a plan with `total_minor`, `installment_count` (2–60), `start_date`, and optional `invoice_id`, `title`, `cadence` (`weekly`, `biweekly`, or `monthly`), and `notes`. |
+| `POST /ar/payment-plans/:planId/installments/:installmentId/pay`, `PATCH /ar/payment-plans/:planId/cancel` | `billing.write` | Record `amount_minor` and optional `payment_reference` on an active plan, or cancel an active plan without removing payment history. Both return the updated plan. |
+| `GET /ar/clients/:clientId/late-fees`, `POST /ar/clients/:clientId/late-fees` | GET: `billing.read`; POST: `billing.write` | List fees or assess one against an optional `invoice_id`. Send both `amount_minor` and `fee_type` for a custom fee, or omit both to use the policy. Optional `reason`. |
+| `POST /ar/late-fees/:feeId/pay`, `POST /ar/late-fees/:feeId/waive` | `billing.write` | Mark an assessed fee paid or waive it with a nonblank `reason`. Returns the updated fee. |
 
 Aging returns `as_of_date`, `currency`, `buckets_minor`, `total_due_minor`, and `clients`. The bucket totals are strings in minor units, ordered youngest to oldest. Filters apply to the client list only. Each client includes contact details, its full aging totals, `open_invoices`, `open_invoice_count`, `available_credit_minor`, `collections_flag`, `last_statement_on`, and `next_follow_up_on`. Each open invoice includes its posting date (`posted_on`), `balance_due_minor`, and zero-based `bucket`.
 
 Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, and `recorded_at`. Statement downloads, accepted emails, new follow-ups, and actual flag changes respectively record `ar.statement_generated`, `ar.statement_emailed`, `ar.follow_up_logged`, and `ar.collections_flag_updated`.
+
+Each aging client also includes `active_plan_count`, `next_installment_due_on`, and `late_fees_due_minor`. Installment and fee payments are recorded separately from invoice payments. A non-waived fee linked to the same invoice in the same billing month prevents another assessment (409).
 
 ## Other route groups
 
 | Area | Routes |
 | --- | --- |
 | Session | `POST /auth/login`, `GET /auth/me`, `PATCH /auth/preferences`, `POST /auth/logout`, `POST /auth/password` |
+| Staff access and audit | See [Staff identity, audit, and localization](#staff-identity-audit-and-localization) |
 | Client portal | See [Client portal](#client-portal) and [Staff portal request queues](#staff-portal-request-queues) |
 | Workspace search | [`GET /search?q=…`](#workspace-search) |
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) and [species and breeds](#species-and-breeds) |
 | Clinic and scheduling | See [Clinic settings](#clinic-settings), [appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
-| Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
+| Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events, and `GET /board/on-site` for physical locations and on-site patients |
 | Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), [rotations and coverage](#staff-rotations-and-coverage-rules), [on-call and personal roster](#on-call-rota-and-personal-roster), and [time clock](#time-clock-and-payroll) |
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [one-step visit actions](#one-step-visit-actions), [clinical alerts](#clinical-alerts), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
 | Controlled drugs | See [controlled-drug log](#controlled-drug-log) |
@@ -174,6 +182,19 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
 
+## Staff identity, audit, and localization
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /auth/sessions`, `POST /auth/sessions/revoke-others` | Signed-in staff | List your active sessions, or revoke all other sessions and return `{revoked}` without revoking the current one. |
+| `GET /auth/token-info`, `POST /auth/complete-token` | Public; valid one-time token | Inspect `?token=…` for purpose and expiry, or send `token` and a new `password` to complete an invitation or recovery and end existing sessions. |
+| `PUT /staff/:staffId/grants` | Admin with `staff.manage` | Replace a non-Admin's location-scoped grants. Send `{grants: [{permission, effect, reason}]}`, or an empty list to clear them. |
+| `POST /staff/:staffId/tokens` | `staff.manage`; non-Admins must hold all target permissions and cannot manage Admins | Send `purpose: "invite"` for an inactive account or `"recovery"` for an active account. Returns a private 24-hour link and token; keep both out of logs. |
+| `POST /staff/:staffId/sessions/revoke` | Same as staff token creation | Revoke the target's sessions and return `{revoked}`. |
+| `GET /audit`, `GET /audit/export` | `audit.read` for list; `audit.export` for CSV | Filter by `action`, `actor_id`, `outcome`, `subject_id`, `from`, `to`, or `q`. The list returns `{total, items}` and accepts `limit` and `offset`. |
+| `GET /clinic/localization`, `PUT /clinic/localization` | `branding.manage` | Read or save the location's `locale`, `currency` (ISO code with two decimal places), `time_zone` (IANA), `date_format`, `time_format`, and `weight_unit`. |
+| `GET /branding`, `PUT /branding` | GET: public; PUT: `branding.manage` | Read or update clinic branding. PUT returns 400 if any checked text/background color pair is below the WCAG AA minimum of 4.5:1. |
+
 ## Client portal
 
 The portal is independent of staff authentication. Protected portal routes require the `ovc_portal_session` HttpOnly, SameSite=Lax cookie scoped to `/api/v1/portal`; HTTPS sets Secure. A staff `ovc_session` cookie is not a substitute. The API scopes records to the verified household and clinic location, and rechecks contact eligibility when validating the session.
@@ -188,6 +209,8 @@ The portal is independent of staff authentication. Protected portal routes requi
 | `POST /portal/appointment-requests` | Send `patient_id`, `appointment_type` (active type ID), `preferred_date` (clinic-local today or later), and `reason`. Optional: `preferred_window` (`any`, `morning`, or `afternoon`) and `notes`. Returns a pending `{id, status}`, not a booking. |
 | `POST /portal/refill-requests` | Send `prescription_id` and optional `notes`. Returns pending `{id, status}`. A deceased pet, exhausted refills, or an existing pending request returns 409. |
 | `POST /portal/appointment-requests/:id/cancel`, `POST /portal/refill-requests/:id/cancel` | Cancels a pending request for the household and returns `{id, status}`. A request that is no longer pending returns 409. |
+| `GET /portal/messages`, `POST /portal/messages` | Lists household messages or sends a message with `body` (up to 4,000 characters) and optional `patient_id` from the household. |
+| `GET /portal/patients/:patientId/attachments`, `POST /portal/patients/:patientId/attachments` | Lists the household's own upload metadata or uploads a file for a pet in the household. Send the file fields in [Clinical attachments](#clinical-attachments), without links to a visit, appointment, or lab order. |
 
 The client's primary and additional account emails qualify, as does a household member's email with the **Primary contact** role. The same email on multiple active client accounts cannot be used to request a link. See [Client portal](Client-Portal) for user steps and [SMTP configuration](Admin-Deployment#configure-email-smtp) for delivery settings.
 
@@ -199,6 +222,7 @@ The client's primary and additional account emails qualify, as does a household 
 | `POST /portal-requests/appointments/:id/decide` | `appointments.book` | Send `status: "scheduled"` with a matching `appointment_id`, or `status: "declined"` without one. Optional `review_notes`. Records an audited decision; it does not create an appointment. |
 | `GET /refill-requests?status=pending` | `clinical.read` | Lists location refill requests, with prescription, client and patient details, remaining refills, and available decision fields. The filter defaults to `pending`; also accepts `approved`, `denied`, `cancelled`, and `all`. |
 | `POST /refill-requests/:id/approve`, `POST /refill-requests/:id/deny` | `clinical.sign` | Send `decision_notes` (optional on approval, required on denial). Returns the updated request decision and records an audit event. Approval validates the living patient, current household and allowance, then reserves one authorized refill. It does not dispense medication. |
+| `GET /clients/:clientId/portal-messages`, `POST /clients/:clientId/portal-messages` | GET: `clinical.read`; POST: `clinical.write` | List household messages or post a staff reply with `body` and optional `patient_id`. |
 
 Stale decisions, mismatched or already linked appointment bookings, and approvals with no remaining refills return 409.
 
@@ -215,7 +239,7 @@ Read with any of `appointments.read`, `schedules.read`, or `branding.manage`. Al
 | `POST /clinic-settings/resources`, `PATCH /clinic-settings/resources/:id` | Create with `name`, `kind` (`room` or `equipment`), and optional `category`, `active`, `notes`. PATCH accepts only the fields to change. Returns the saved resource. Use `active: false` to retire it; an assigned resource cannot change kind. |
 | `POST /clinic-settings/appointment-types`, `PATCH /clinic-settings/appointment-types/:id` | Create with `id`, `name`, and `duration_minutes` (5–480). Optional fields: `provider_role` (`veterinarian` or `technician`), `requires_technician`, `color` (`#RRGGBB`), `is_procedure`, nullable `required_room_category`, `required_equipment_ids` (active equipment IDs), and `active`. PATCH accepts only the fields to change and does not change the ID. Both return the saved type. |
 
-Appointment type writes also accept `is_telemedicine`, `online_bookable`, `online_allow_new_clients`, `online_lead_time_hours` (0–168), `online_max_days_ahead` (1–180), `online_deposit_cents` (nonnegative integer cents), and `online_provider_ids`. An empty allowlist permits any active provider in the type’s role, subject to availability.
+Appointment type writes accept `eligible_provider_ids` (up to 100 active staff IDs) for primary and assisting staff. An empty list adds no restriction beyond role and availability rules. Writes also accept `is_telemedicine`, `online_bookable`, `online_allow_new_clients`, `online_lead_time_hours` (0–168), `online_max_days_ahead` (1–180), `online_deposit_cents` (nonnegative integer cents), and `online_provider_ids`. The online list is an additional primary-provider filter; leaving it empty does not bypass general eligibility.
 
 ## Appointments and procedure reminders
 
@@ -231,6 +255,9 @@ Appointment type writes also accept `is_telemedicine`, `online_bookable`, `onlin
 | `POST /appointments/:appointmentId/resolve-review` | `appointments.book` | Send the current `version`. Audits and clears the review flag without moving the appointment; returns `id`, `status`, the new `version`, and `needs_scheduling_review`. |
 | `POST /appointments/:appointmentId/status` | `appointments.status`; also `billing.override` for `waive_fee: true` | A qualifying `no_show` or `cancelled` transition records attendance. A cancellation requires a `reason` and can offer the opened slot to the waitlist. |
 | `GET /appointments/:appointmentId/reminders` | `appointments.read` | Message history can include `pre_op` and `fasting` kinds. |
+| `GET /board/on-site` | `appointments.read` | Returns `{locations, patients}` for current on-site appointments, boarding stays, and inpatient admissions. |
+| `PATCH /appointments/:appointmentId/location` | `appointments.status` | Set `physical_location` to an active location name or `null` to clear the assignment. The appointment must be on-site. |
+| `POST /appointments/:appointmentId/status/undo` | `appointments.status` | Send the current `version` to undo your last eligible status move within 20 seconds. Returns the restored status and new version, or 409 if no longer available. |
 | `GET /reminder-settings`, `PUT /reminder-settings/:typeId` | `reminders.manage` | Reads or saves per-type rules. The list identifies procedure types with `is_procedure`. In addition to the existing rule fields, accept `pre_op_email`, `pre_op_sms`, `pre_op_lead_minutes`, `pre_op_template`, and the corresponding `fasting_*` fields. Each lead time is 1–10,080 minutes and each template is at most 320 characters. |
 
 Queued check-ins replay through `POST /appointments/:appointmentId/status` with `status: "checked_in"`, the cached `version`, the recorded arrival time as `arrived_at`, and `acknowledge_future` when the user confirmed an early arrival. After a 409, the browser reads `GET /appointments/:appointmentId` and reconciles a visit when `has_visit` is true and the appointment is neither cancelled nor a no-show. The API does not expose a separate offline queue route. See [Offline schedule and check-in](Offline-Check-In).
@@ -534,8 +561,14 @@ The boarding status route (`POST /boarding/reservations/:reservationId/status`, 
 
 | Method and path | Permission | Request and response |
 | --- | --- | --- |
+| `GET /boarding/kennels` | `boarding.read` | Lists kennels at the clinic location. |
+| `POST /boarding/kennels`, `PATCH /boarding/kennels/:kennelId` | `schedules.manage` | Create or replace kennel settings with `code`, `name`, `size`, and optional `species_allowed`, `daily_rate_minor`, `active`, and `notes`. |
+| `GET /boarding/calendar` | `boarding.read` | Lists kennels, reservations, blocks, and today's occupancy statistics. Optional `start` and exclusive `end` dates default to clinic-local today and seven days after the start. |
 | `GET /boarding/kennels/match` | `boarding.read` | Query with `patient_id`, `check_in_date`, and `check_out_date` (YYYY-MM-DD; checkout exclusive). Pass optional `reservation_id` when editing to exclude the patient's current reserved or checked-in stay from the conflict check. Returns `{species, weight_kg, size_tier, kennels}`. Weight and tier can be null; `kennels` is a ranked array of `{id, name, code, size, species_allowed, active}` and can be empty. |
 | `POST /boarding/reservations`, `PATCH /boarding/reservations/:reservationId` | `boarding.manage` | Send the chosen `kennel_id`, dates, and optional `assigned_staff_id`, `feeding_instructions`, `medication_instructions`, `belongings`, `emergency_contact`, `vaccines_verified`, and `notes`. POST requires `patient_id`; PATCH retains the patient and requires the current `version`. |
+| `POST /boarding/reservations/:reservationId/status` | `boarding.manage` | Send `version` and `status` (`checked_in`, `checked_out`, or `cancelled`). Cancellation requires `cancel_reason`. |
+| `GET /boarding/reservations/:reservationId/care-logs`, `POST /boarding/reservations/:reservationId/care-logs` | GET: `boarding.read`; POST: `boarding.manage` | List recent care entries or add one with `category`, optional `status` (`completed` or `skipped`), and optional `notes`. |
+| `POST /boarding/blocks`, `DELETE /boarding/blocks/:blockId` | `boarding.manage` | Create a block with `kennel_id`, `starts_on`, exclusive `ends_on`, `block_type`, and optional `reason`, or remove a block not held by an inpatient admission. |
 
 Eligible matches are recommendations, not holds. Create and update recheck species and size fit and availability. Incompatible selection returns 400; conflicting reservations or blocks and stale edits return 409. See [Boarding](Boarding#book-a-stay) for ranking and sizing.
 
@@ -566,6 +599,7 @@ Document templates are scoped to the clinic location, not an appointment. The st
 | `GET /appointments/:appointmentId/clinical-documents/consent/:formId/archive.pdf` | `clinical.read` | Downloads the stored PDF; returns 409 until signed. |
 | `POST /appointments/:appointmentId/clinical-documents/discharge` | `clinical.write` | Saves an immutable copy of `title` and `body`. |
 | `POST /appointments/:appointmentId/clinical-documents/discharge/:instructionId/email` | `clinical.write` | Sends the saved copy over SMTP to `recipient`, which must match the current client email. Returns 409 if the address changed or an attempt already exists, and 503 if email is not configured or provider acceptance cannot be confirmed. |
+| `POST /appointments/:appointmentId/clinical-documents/discharge/:instructionId/sms` | `clinical.write` | Sends a private 30-day link to `recipient`, the current client phone in international format. Requires API Twilio settings, a public message origin, and no SMS opt-out. Allows one attempt per saved copy on this channel. |
 | `GET /client-discharge/:token` | Public (valid link required) | Shows just that saved copy as HTML. Invalid or expired links return 404; issued links expire after 30 days. |
 
 ## Staff tasks
@@ -618,6 +652,9 @@ Send fractional medication values, weights and dose rates as decimal strings. Du
 | `GET /labs/queue` | `clinical.read` | Accepts `scope=mine\|all` (default `mine`), `status=pending_review\|needs_followup\|all` (default `pending_review`) and `abnormal_only=true\|false` (default `false`). Only resulted and reviewed orders are eligible; `needs_followup` selects reviewed orders with no client follow-up logged. |
 | `POST /labs/orders/:orderId/review` | `clinical.sign` and Admin or Veterinarian role | Sets a resulted order to `reviewed`. Send optional `notes` and all `expected_result_ids` that were reviewed. A changed result set or wrong state returns 409. |
 | `POST /labs/orders/:orderId/client-followup` | `clinical.write` | Records contact on a reviewed order. Send `channel` (`phone`, `sms`, `email`, `in_person`, or `portal`) and a nonempty `summary`. Each entry is retained; the order shows the latest. Does not send a message. |
+| `POST /labs/orders/:orderId/send-followup` | `clinical.write` and Admin or Veterinarian role | Send `channel` (`email` or `sms`), `body` (up to 600 characters), and optionally `expected_client_id` to reject an ownership change. Requires a reviewed order, eligible contact, and a configured API provider. Returns the communication record; only a send accepted by the provider completes follow-up. |
+
+The staff workspace opens the queue at **Pending review**, using **My queue** for staff who can sign off and explicitly requesting **All doctors** for other staff.
 
 Each analyte requires `analyte_code`, `analyte_name`, and a numeric or text value (`value_numeric` or `value_text`). Optional fields include `unit`, `ref_low`, `ref_high`, `ref_text`, and `observed_at` (ISO timestamp with offset; defaults to recording time). An explicit non-normal `flag` is preserved: `low`, `high`, `critical_low`, `critical_high`, or `abnormal`. If omitted or set to `normal`, the server computes `low`, `high`, or `normal` from the numeric value and limits.
 
@@ -685,6 +722,9 @@ All fee fields are required when supplying a fee. `level` is `standard`, `after_
 | `GET /inventory/clinical-lots?item_id=…` | `clinical.write` | Lists positive-balance, unexpired lots for that catalog item at the active location. |
 | `GET /inventory/report?from=YYYY-MM-DD&to=YYYY-MM-DD&location_id=…` | `reports.financial` | Returns `location`, `locations`, valuation/turnover/shrinkage `rows`, and `expiring` lots. Location is optional; dates are inclusive and the end date cannot be in the future at the selected location. |
 | `GET /appointments/:appointmentId/estimates`, `POST /appointments/:appointmentId/estimates` | `estimate.read` for GET; `estimate.write` for POST | Reads or saves versioned estimates, with component price snapshots for bundles. Estimates alone do not deduct stock. |
+| `POST /appointments/:appointmentId/estimates/decision` | `estimate.decide` | Decide the current draft with `version`, `status` (`approved` or `declined`), `signer`, `signature`, `selected_optional` (array of item IDs), and `authorized: true`. |
+| `POST /appointments/:appointmentId/estimates/share` | `estimate.write` and `estimate.decide` | Send the current draft `version`. Returns `{url, expires_at}` for private sharing; requires the public origin and signing key on the API. |
+| `GET /client-estimates/:token`, `POST /client-estimates/:token/decision` | Public; valid signed link | Displays the draft and accepts one authorized decision through the HTML form. The link expires after at most seven days and no later than the estimate's expiry day in clinic time. |
 | `GET /appointments/:appointmentId/charges` | Any of `billing.read`, `billing.write`, `charges.write` | Returns `{charges, providers, approved, tax_exempt}` (200). The included charges have `id`, `item_id`, `quantity`, `price` (including frozen bundle components), `estimate_version`, `provider_id`, and `provider_name`. Providers are active location staff (`{id, name}`); `approved` is null without `estimate.read` or a current approved estimate. |
 | `POST /appointments/:appointmentId/charges` | `charges.write`; also `billing.override` for a price override | Send `{item_id, quantity, level, source_action?, provider_id?, override?}`. The override is `{unit_price_minor, reason}` and cannot apply to a bundle with components. Returns the charge without `provider_name` (201). |
 | `PATCH /appointments/:appointmentId/charges/:chargeId` | `charges.write` | Send `{provider_id}` (location staff UUID, or null to reset to the appointment provider). Returns the charge without `provider_name` (200). |

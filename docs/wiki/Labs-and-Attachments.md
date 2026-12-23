@@ -16,9 +16,10 @@ The default flag compares the numeric value with any supplied numeric limits and
 
 ## Review results and log client follow-up
 
-1. In the staff sidebar, select **Lab results** (`#labs`). The queue opens to **My queue** and **Pending review**. Use **All doctors** for the clinic-wide queue, **Abnormal only** to narrow the results, or **Needs client follow-up** to find reviewed orders with no contact logged.
+1. In the staff sidebar, select **Lab results** (`#labs`). The queue opens to **Pending review**. Staff who can sign off start in **My queue**; other staff start in **All doctors**. Use **All doctors** for the clinic-wide queue, **Abnormal only** to narrow the results, or **Needs client follow-up** to find reviewed orders with no contact logged.
 2. An Admin or veterinarian with `clinical.sign` can select **Review & sign off** from the queue or the chart's **Labs** tab. Check the results, add optional review notes, and select **Sign off**. The app records who reviewed the order and when; if new results arrived after the dialog opened, refresh and review them before signing.
 3. After sign-off, staff with `clinical.write` can select **Log client follow-up**. Choose phone, SMS, email, in person, or portal, and enter a summary of the contact. This records communication already made; it does not send a message. The first entry removes the order from **Needs client follow-up**. Later entries are retained, and the order shows the most recent.
+4. An Admin or veterinarian with `clinical.write` can also choose **Send email** or **Send SMS** in the queue after sign-off. Check the recipient, enter a message, and send. The API needs the matching provider configured and an eligible contact. Accepted sends count as follow-up; an unconfirmed send appears in the communication log but does not mark follow-up complete. Check with the owner before retrying.
 
 ![Lab results queue filtered to My queue and Pending review, with abnormal results and a Review and sign off button](images/lab-results-queue.png)
 
