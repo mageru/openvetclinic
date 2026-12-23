@@ -120,6 +120,12 @@ async function assertNoKennelBlocks(db: PoolClient, kennelId: string, checkIn: s
   }
 }
 
+async function assertKennelHasNoInpatient(db: PoolClient, kennelId: string) {
+  const inpatient = await db.query(`SELECT 1 FROM inpatient.admission
+    WHERE (tenant_id,location_id,kennel_id)=($1,$2,$3) AND status='admitted'`, [...scope, kennelId]);
+  if (inpatient.rowCount) throw new ConflictException('This kennel is still occupied by an inpatient.');
+}
+
 @Controller('boarding')
 export class BoardingController {
   @RequirePermission('boarding.read')
@@ -329,6 +335,7 @@ export class BoardingController {
       const k = found(kennel, 'Kennel');
       if (!k.active && k.id !== res.kennel_id) throw new BadRequestException(`Kennel ${k.code} is inactive.`);
       checkSpeciesCompatible(k.code, k.species_allowed, res.species);
+      await assertKennelHasNoInpatient(db, k.id);
 
       if (input.assigned_staff_id) {
         const { rows: [staff] } = await db.query<{ id: string; active: boolean }>(
@@ -367,8 +374,8 @@ export class BoardingController {
     const reservationId = parse(id, rawId);
     const input = parse(reservationStatusSchema, raw);
     return transaction(async db => {
-      const { rows: [existing] } = await db.query<{ id: string; kennel_id: string; status: string; version: number }>(
-        'SELECT id, kennel_id, status, version FROM boarding.reservation WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+      const { rows: [existing] } = await db.query<{ id: string; kennel_id: string; patient_id: string; status: string; version: number }>(
+        'SELECT id, kennel_id, patient_id, status, version FROM boarding.reservation WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [...scope, reservationId],
       );
       const res = found(existing, 'Boarding reservation');
@@ -383,9 +390,11 @@ export class BoardingController {
           'SELECT id, code FROM boarding.kennel WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
           [...scope, res.kennel_id],
         );
+        await assertKennelHasNoInpatient(db, res.kennel_id);
+        await db.query('SELECT id FROM registry.patient WHERE (tenant_id,id)=($1,$2) FOR NO KEY UPDATE', [scope[0], res.patient_id]);
         const inpatient = await db.query(`SELECT 1 FROM inpatient.admission
-          WHERE (tenant_id,location_id,kennel_id)=($1,$2,$3) AND status='admitted'`, [...scope, res.kennel_id]);
-        if (inpatient.rowCount) throw new ConflictException('This kennel is still occupied by an inpatient.');
+          WHERE (tenant_id,location_id,patient_id)=($1,$2,$3) AND status='admitted'`, [...scope, res.patient_id]);
+        if (inpatient.rowCount) throw new ConflictException('Discharge the inpatient before checking this patient into boarding.');
         const { rows: [occupant] } = await db.query<{ patient: string }>(
           `SELECT p.name AS patient
            FROM boarding.reservation r

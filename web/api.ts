@@ -165,7 +165,7 @@ export interface Admission extends WardPatient {
 export type TreatmentCategory = 'medication' | 'fluids' | 'feeding' | 'walk' | 'vitals' | 'procedure';
 export interface TreatmentOrder {
   id: string; category: TreatmentCategory; title: string; instructions: string;
-  scheduled_hours: number[]; catalog_item_id: string | null; quantity: number;
+  scheduled_hours: number[]; catalog_item_id: string | null; quantity: number; active: boolean;
 }
 export interface TreatmentSlot {
   order_id: string; hour: number; scheduled_for: string; status: 'scheduled' | 'done' | 'skipped';

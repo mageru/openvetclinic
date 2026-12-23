@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { depositMethods } from '../shared/billing.js';
 import { vitalsFields } from '../shared/clinical.js';
 import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
-import { chargeInpatientTreatment } from './billing.js';
+import { chargeInpatientTreatment, validateInpatientTreatmentPrice } from './billing.js';
 import { checkSpeciesCompatible } from './boarding.js';
 import { audit, pool, scope, transaction } from './db.js';
 import { clientAccountSettings } from './payments.js';
@@ -45,7 +45,7 @@ const slotExists = `${slotInstant} AT TIME ZONE l.time_zone = ${slotTime}
 const treatments = `FROM inpatient.treatment_order o CROSS JOIN unnest(o.scheduled_hours) h(hour)
   LEFT JOIN inpatient.treatment_entry e ON (e.tenant_id,e.location_id,e.order_id)=(o.tenant_id,o.location_id,o.id)
     AND e.scheduled_for=${slotInstant}
-  WHERE (o.tenant_id,o.location_id,o.admission_id)=(a.tenant_id,a.location_id,a.id) AND o.active AND ${slotExists}`;
+  WHERE (o.tenant_id,o.location_id,o.admission_id)=(a.tenant_id,a.location_id,a.id) AND ${slotExists}`;
 const admissionFrom = `FROM inpatient.admission a
   JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
   JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
@@ -56,14 +56,14 @@ const staffFields = 'p.name AS patient,k.code AS kennel_code,k.name AS kennel,ve
 const overdue = `CASE WHEN a.status='admitted' THEN (SELECT count(*)::int
   FROM generate_series((a.admitted_at AT TIME ZONE l.time_zone)::date::timestamp,
     (now() AT TIME ZONE l.time_zone)::date::timestamp,interval '1 day') day(local_day)
-  CROSS JOIN LATERAL (SELECT 1 ${treatments} AND ${slotInstant} < now()
+  CROSS JOIN LATERAL (SELECT 1 ${treatments} AND o.active AND ${slotInstant} < now()
     AND COALESCE(e.status,'scheduled')='scheduled') missed) ELSE 0 END AS overdue_count`;
 const admissionView = `SELECT a.*, ${staffFields},c.name AS client,d.amount_minor AS deposit_amount_minor,
   ${overdue} ${admissionFrom}
   JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
   LEFT JOIN billing.deposit d ON (d.tenant_id,d.location_id,d.id)=(a.tenant_id,a.location_id,a.deposit_id)
   WHERE (a.tenant_id,a.location_id)=($1,$2)`;
-const orderFields = 'id,category,title,instructions,catalog_item_id,quantity,scheduled_hours';
+const orderFields = 'id,category,title,instructions,catalog_item_id,quantity,scheduled_hours,active';
 
 async function activeAdmission(db: PoolClient, admissionId: string) {
   const current = found((await db.query<{ status: string; appointment_id: string; kennel_id: string; kennel_block_id: string | null }>(`
@@ -121,7 +121,7 @@ export class InpatientController {
 
   @RequirePermission('clinical.write')
   @Get('admission-options/:appointmentId')
-  async links(@Param('appointmentId') rawId: string) {
+  async links(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
     const { client_id } = found((await pool.query<{ client_id: string }>(`
       SELECT a.client_id FROM scheduling.appointment a WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3) AND ${openVisit}`,
@@ -129,8 +129,10 @@ export class InpatientController {
     const [{ rows: estimates }, { rows: deposits }] = await Promise.all([
       pool.query(`SELECT version,expires_on::text FROM billing.estimate_revision
         WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3) ORDER BY version DESC`, [...scope, appointmentId]),
-      pool.query(`SELECT id,amount_minor,method,recorded_at FROM billing.deposit
-        WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY recorded_at DESC`, [...scope, client_id]),
+      user.permissions.includes('billing.read')
+        ? pool.query(`SELECT id,amount_minor,method,recorded_at FROM billing.deposit
+          WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY recorded_at DESC`, [...scope, client_id])
+        : { rows: [] },
     ]);
     return { estimates, deposits };
   }
@@ -157,6 +159,7 @@ export class InpatientController {
         SELECT code,species_allowed FROM boarding.kennel WHERE (tenant_id,location_id,id)=($1,$2,$3) AND active FOR UPDATE`,
       [...scope, input.kennel_id])).rows[0], 'Active kennel');
       checkSpeciesCompatible(kennel.code, kennel.species_allowed, appt.species);
+      await db.query('SELECT id FROM registry.patient WHERE (tenant_id,id)=($1,$2) FOR NO KEY UPDATE', [scope[0], input.patient_id]);
       const staff = (await db.query<{ id: string; role: string }>(`
         SELECT id,role FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND active AND id=ANY($3::uuid[])`,
       [...scope, [input.attending_vet_id, ...(input.assigned_tech_id ? [input.assigned_tech_id] : [])]])).rows;
@@ -238,16 +241,33 @@ export class InpatientController {
     const [{ rows: [admission] }, { rows: orders }, { rows: entries }] = await Promise.all([
       pool.query(`${admissionView} AND a.id=$3`, key),
       pool.query(`SELECT ${orderFields} FROM inpatient.treatment_order WHERE (tenant_id,location_id,admission_id)=($1,$2,$3)
-        AND active ORDER BY created_at,id`, key),
+        ORDER BY created_at,id`, key),
       pool.query(`SELECT s.* FROM inpatient.admission a
         JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
         CROSS JOIN (SELECT $4::date AS local_day) day
         CROSS JOIN LATERAL (SELECT e.id,o.id AS order_id,h.hour,${slotInstant} AS scheduled_for,
           COALESCE(e.status,'scheduled') AS status,e.notes,e.vitals,e.completed_by,e.completed_at,e.charge_id,
-          a.status='admitted' AND COALESCE(e.status,'scheduled')='scheduled' AND ${slotInstant} < now() AS overdue
-          ${treatments}) s WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3) ORDER BY s.scheduled_for,s.order_id`, [...key, day]),
+          a.status='admitted' AND o.active AND COALESCE(e.status,'scheduled')='scheduled' AND ${slotInstant} < now() AS overdue
+          ${treatments} AND (o.active OR e.status IN ('done','skipped'))) s
+        WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3) ORDER BY s.scheduled_for,s.order_id`, [...key, day]),
     ]);
     return { admission: found(admission, 'Admission'), orders, entries };
+  }
+
+  @RequirePermission('clinical.write')
+  @Post('admissions/:admissionId/orders/:orderId/stop')
+  async stopOrder(@CurrentUser() user: AuthUser, @Param('admissionId') rawId: string, @Param('orderId') rawOrder: string) {
+    const admissionId = parse(id, rawId);
+    const orderId = parse(id, rawOrder);
+    return transaction(async db => {
+      await activeAdmission(db, admissionId);
+      const stopped = found((await db.query(`UPDATE inpatient.treatment_order SET active=false
+        WHERE (tenant_id,location_id,admission_id,id)=($1,$2,$3,$4) AND active RETURNING ${orderFields}`,
+      [...scope, admissionId, orderId])).rows[0], 'Active treatment order');
+      await audit(db, user.id, 'inpatient.order_stopped', orderId, { metadata: { admission_id: admissionId } });
+      await publishBoardChange(db);
+      return stopped;
+    });
   }
 
   @RequirePermission('clinical.write')
@@ -256,10 +276,13 @@ export class InpatientController {
     const admissionId = parse(id, rawId);
     const input = parse(order, raw);
     return transaction(async db => {
-      await activeAdmission(db, admissionId);
-      if (input.catalog_item_id) found((await db.query(`
-        SELECT id FROM billing.catalog_item WHERE (tenant_id,location_id,id)=($1,$2,$3) AND active`,
-      [...scope, input.catalog_item_id])).rows[0], 'Active catalog item');
+      const admission = await activeAdmission(db, admissionId);
+      if (input.catalog_item_id) {
+        found((await db.query(`
+          SELECT id FROM billing.catalog_item WHERE (tenant_id,location_id,id)=($1,$2,$3) AND active`,
+        [...scope, input.catalog_item_id])).rows[0], 'Active catalog item');
+        await validateInpatientTreatmentPrice(db, admission.appointment_id, input.catalog_item_id);
+      }
       const { rows: [created] } = await db.query<{ id: string }>(`
         INSERT INTO inpatient.treatment_order (tenant_id,location_id,admission_id,category,title,instructions,
           scheduled_hours,catalog_item_id,quantity,created_by)
@@ -274,21 +297,24 @@ export class InpatientController {
 
   @RequirePermission('clinical.write')
   @Post('admissions/:admissionId/entries')
-  async entry(@CurrentUser() user: AuthUser, @Param('admissionId') rawId: string, @Body() raw: unknown) {
+  async entry(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest, @Param('admissionId') rawId: string, @Body() raw: unknown) {
     const admissionId = parse(id, rawId);
     const input = parse(entry, raw);
     return transaction(async db => {
       const admission = await activeAdmission(db, admissionId);
-      const scheduled = (await db.query<{ category: string; catalog_item_id: string | null; quantity: number }>(`
+      const scheduled = (await db.query<{ category: string; catalog_item_id: string | null; quantity: number; charge_id: string | null }>(`
         SELECT s.* FROM inpatient.admission a
         JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
         CROSS JOIN LATERAL (SELECT ($5::timestamptz AT TIME ZONE l.time_zone)::date AS local_day) day
-        CROSS JOIN LATERAL (SELECT o.category,o.catalog_item_id,o.quantity ${treatments}
-          AND o.id=$4 AND ${slotInstant}=$5::timestamptz AND ${slotInstant} <= now()) s
+        CROSS JOIN LATERAL (SELECT o.category,o.catalog_item_id,o.quantity,e.charge_id ${treatments}
+          AND o.active AND o.id=$4 AND ${slotInstant}=$5::timestamptz AND ${slotInstant} <= now()) s
         WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)`,
       [...scope, admissionId, input.order_id, input.scheduled_for])).rows[0];
       if (!scheduled) throw new BadRequestException('Select a scheduled treatment hour that has started for this admission.');
       if (input.vitals && scheduled.category !== 'vitals') throw new BadRequestException('Vitals belong on a vitals treatment order.');
+      if (input.status === 'done' && scheduled.catalog_item_id && !scheduled.charge_id && !user.permissions.includes('charges.write')) {
+        throw new ForbiddenException('Completing this treatment requires permission to record charges.');
+      }
       const { rows: [saved] } = await db.query<{ id: string; charge_id: string | null }>(`
         INSERT INTO inpatient.treatment_entry (tenant_id,location_id,admission_id,order_id,scheduled_for,status,notes,vitals,
           completed_by,completed_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
@@ -309,6 +335,9 @@ export class InpatientController {
       await audit(db, user.id, 'inpatient.treatment_' + input.status, saved.id, { metadata: { admission_id: admissionId } });
       await publishBoardChange(db);
       return { ...saved, charge };
+    }).catch(async error => {
+      if (error instanceof ForbiddenException) await auditPermissionDenied(user, 'charges.write', req.method, req.path);
+      throw error;
     });
   }
 }

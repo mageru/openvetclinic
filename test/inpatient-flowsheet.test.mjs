@@ -47,8 +47,9 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
 
     const clinic = await call('clinic');
     const { today } = clinic;
-    const { rows: [{ yesterday, tomorrow, after_tomorrow }] } = await db.query(
-      'SELECT ($1::date-1)::text AS yesterday,($1::date+1)::text AS tomorrow,($1::date+2)::text AS after_tomorrow', [today]);
+    const { rows: [{ yesterday, tomorrow, after_tomorrow, four_days_out }] } = await db.query(
+      'SELECT ($1::date-1)::text AS yesterday,($1::date+1)::text AS tomorrow,($1::date+2)::text AS after_tomorrow,($1::date+4)::text AS four_days_out',
+      [today]);
     const root = 'inpatient/admissions';
     const ops = 'inpatient/admission-options';
     await call(root, 401, 'GET', undefined, '');
@@ -97,9 +98,30 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
     const linkedOptions = await call(ops + '/' + appt.id);
     assert.equal(linkedOptions.estimates[0].version, estimate.version);
     assert.ok(linkedOptions.deposits.some(row => row.id === admitted.deposit_id));
+    const clinicalOptions = await call(ops + '/' + appt.id, 200, 'GET', undefined, tech);
+    assert.deepEqual(clinicalOptions.deposits, []);
+    assert.deepEqual(clinicalOptions.estimates, linkedOptions.estimates);
     await call(root, 409, 'POST', { ...input, kennel_id: otherKennel });
     const second = appointments.find(row => row.patient === 'Juniper');
     await call(root, 409, 'POST', { ...input, appointment_id: second.id, patient_id: second.patient_id, estimate_version: null });
+    const boardDates = { check_in_date: after_tomorrow, check_out_date: four_days_out };
+    const inpatientReservation = await call('boarding/reservations', 201, 'POST', {
+      ...boardDates, patient_id: appt.patient_id, kennel_id: otherKennel,
+    });
+    assert.match((await call('boarding/reservations/' + inpatientReservation.id + '/status', 409, 'POST', {
+      version: inpatientReservation.version, status: 'checked_in',
+    })).message, /Discharge the inpatient/);
+    const boarder = await call('clients/' + client.id + '/patients', 201, 'POST', { name: 'Boarding test patient', species: 'Dog' });
+    const { id: thirdKennel } = await call('boarding/kennels', 201, 'POST', {
+      code: 'TEST-BOARD', name: 'Test Boarding', size: 'medium', species_allowed: 'any',
+    });
+    const reservation = await call('boarding/reservations', 201, 'POST', {
+      ...boardDates, patient_id: boarder.id, kennel_id: thirdKennel,
+    });
+    const transfer = 'boarding/reservations/' + reservation.id;
+    const boarded = await call(transfer + '/status', 200, 'POST', { version: reservation.version, status: 'checked_in' });
+    assert.match((await call(transfer, 409, 'PATCH', { ...boardDates, version: boarded.version, kennel_id: kennel })).message,
+      /still occupied by an inpatient/);
     await call('boarding/blocks/' + admitted.kennel_block_id, 409, 'DELETE', {});
     await call(appointment + '/status', 409, 'POST', { version: appt.version, status: 'cancelled', reason: 'Cancelled' });
     const wall = (await call('inpatient/wall', 200, 'GET', undefined, front)).find(row => row.id === admitted.id);
@@ -117,6 +139,11 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
     await call(path + '/orders', 403, 'POST', newOrder, front);
     await call(path + '/orders', 400, 'POST', { ...newOrder, scheduled_hours: [] }, tech);
     await call(path + '/orders', 400, 'POST', { ...newOrder, scheduled_hours: [24] }, tech);
+    const unpriced = await call('catalog', 201, 'POST', {
+      code: 'NO-FEE', description: 'Service without a fee', kind: 'service', category: 'Inpatient', unit: 'treatment',
+    });
+    assert.match((await call(path + '/orders', 400, 'POST', { ...newOrder, catalog_item_id: unpriced.id }, tech)).message,
+      /current fee/);
     const order = await call(path + '/orders', 201, 'POST', newOrder, tech);
     const vitalOrder = await call(path + '/orders', 201, 'POST', { category: 'vitals', title: 'Vitals', scheduled_hours: [6] }, tech);
     await db.query(`UPDATE inpatient.admission SET admitted_at=now()-interval '3 days' WHERE id=$1`, [admitted.id]);
@@ -131,6 +158,13 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
     const treatment = { order_id: order.id, scheduled_for: doneSlot.scheduled_for, status: 'done', notes: 'Administered' };
     const record = (input, status = 201, cookie = tech) => call(path + '/entries', status, 'POST', input, cookie);
     await record(treatment, 403, front);
+    const techGrants = 'staff/' + clinic.technicians[0].id + '/grants';
+    await call(techGrants, 200, 'PUT', { grants: [{ permission: 'charges.write', effect: 'revoke' }] });
+    assert.match((await record(treatment, 403)).message, /permission to record charges/);
+    assert.equal((await call(sheet(yesterday))).entries.find(row => row.order_id === order.id && row.scheduled_for === doneSlot.scheduled_for).status,
+      'scheduled');
+    assert.deepEqual((await call(appointment + '/charges')).charges, []);
+    await call(techGrants, 200, 'PUT', { grants: [] });
     await record({ ...treatment, scheduled_for: futureSlot.scheduled_for }, 400);
     await record({ ...treatment, scheduled_for: new Date(Date.parse(doneSlot.scheduled_for) + 60000).toISOString() }, 400);
     const [done, savedAgain] = await Promise.all([record(treatment), record(treatment)]);
@@ -154,6 +188,21 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
     const { rows: [source] } = await db.query('SELECT source_action FROM billing.charge WHERE id=$1', [done.charge_id]);
     assert.equal(source.source_action, done.id);
 
+    const stopPath = path + '/orders/' + order.id + '/stop';
+    await call(stopPath, 403, 'POST', {}, front);
+    const stopped = await call(stopPath, 201, 'POST', {}, tech);
+    assert.equal(stopped.active, false);
+    await call(stopPath, 404, 'POST', {}, tech);
+    const stoppedGrid = await call(sheet(yesterday));
+    assert.equal(stoppedGrid.orders.find(row => row.id === order.id).active, false);
+    const history = stoppedGrid.entries.filter(row => row.order_id === order.id);
+    assert.deepEqual(history.map(row => [row.status, row.charge_id, row.overdue]), [
+      ['done', done.charge_id, false], ['skipped', null, false],
+    ]);
+    assert.ok(!(await call(sheet(tomorrow))).entries.some(row => row.order_id === order.id));
+    const wardStopped = (await call('inpatient/wall')).find(row => row.id === admitted.id);
+    assert.ok(wardStopped.overdue_count < wardAfter.overdue_count);
+    await record(treatment, 400);
     const inCare = await call(appointment + '/status', 200, 'POST', { version: appt.version, status: 'with_doctor' });
     const ready = await call(appointment + '/status', 200, 'POST', { version: inCare.version, status: 'ready_for_checkout' });
     const checkout = { version: ready.version, charge_ids: [done.charge_id], acknowledge_unsigned: true, payments: [] };
@@ -175,7 +224,8 @@ test('inpatient admission, hourly care, invoice capture, discharge, and wall boa
     assert.equal(receipt.lines[0].quantity, 2);
     const { rows: audited } = await db.query("SELECT DISTINCT action FROM audit.event WHERE action LIKE 'inpatient.%'");
     assert.deepEqual(new Set(audited.map(row => row.action)), new Set([
-      'inpatient.admitted', 'inpatient.discharged', 'inpatient.order_created', 'inpatient.treatment_done', 'inpatient.treatment_skipped',
+      'inpatient.admitted', 'inpatient.discharged', 'inpatient.order_created', 'inpatient.order_stopped',
+      'inpatient.treatment_done', 'inpatient.treatment_skipped',
     ]));
   } finally {
     if (server && server.exitCode === null) {

@@ -252,6 +252,11 @@ async function insertCharge(db: PoolClient, appointmentId: string, itemId: strin
   return row;
 }
 
+export async function validateInpatientTreatmentPrice(db: PoolClient, appointmentId: string, itemId: string) {
+  const { today } = await appointment(db, appointmentId);
+  await pricing(db, itemId, 'standard', today);
+}
+
 export async function chargeInpatientTreatment(db: PoolClient, appointmentId: string, itemId: string,
   qty: number, source: string, actor: string) {
   const { today, has_visit } = await appointment(db, appointmentId, true);

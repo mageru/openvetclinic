@@ -109,7 +109,7 @@ function AdmitDialog({ clinic, user, onClose, onSave }: {
       <label>Admission reason<textarea name="reason" maxLength={500} required rows={2} /></label>
       <label>Deposit<select value={depositMode} disabled={!appt} onChange={e => setDepositMode(e.target.value)}>
         <option value="">No deposit</option>
-        <option value="link" disabled={!links?.deposits.length}>Link an existing deposit</option>
+        {can(user, 'billing.read') && <option value="link" disabled={!links?.deposits.length}>Link an existing deposit</option>}
         {can(user, 'billing.write') && <option value="new">Record a new deposit</option>}
       </select></label>
       {depositMode === 'link' && <label>Existing deposit<select name="deposit_id" required><option value="">Select a deposit</option>
@@ -186,10 +186,28 @@ function OrderDialog({ admissionId, user, onClose, onSave }: { admissionId: stri
   </Dialog>;
 }
 
-function SlotDialog({ admissionId, order, slot, editable, onClose, onSave }: {
-  admissionId: string; order: TreatmentOrder; slot: TreatmentSlot; editable: boolean; onClose: () => void; onSave: () => void;
+function StopOrderDialog({ admissionId, order, onClose, onSave }: {
+  admissionId: string; order: TreatmentOrder; onClose: () => void; onSave: () => void;
 }) {
-  const [status, setStatus] = useState(slot.status === 'skipped' ? 'skipped' : 'done');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError('');
+    try { await api(admissionsPath + '/' + admissionId + '/orders/' + order.id + '/stop', 'POST'); onSave(); }
+    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  return <Dialog title={'Stop ' + order.title} hint="Pending slots and overdue alerts will be removed. Recorded treatments and any charges will stay on the chart." onClose={onClose}>
+    <form onSubmit={save}><Alert error={error} /><SaveActions busy={busy} onClose={onClose} label="Stop order" /></form>
+  </Dialog>;
+}
+
+function SlotDialog({ admissionId, order, slot, editable, canCharge, onClose, onSave }: {
+  admissionId: string; order: TreatmentOrder; slot: TreatmentSlot; editable: boolean; canCharge: boolean; onClose: () => void; onSave: () => void;
+}) {
+  const requiresChargePermission = Boolean(order.catalog_item_id && !slot.charge_id && !canCharge);
+  const [status, setStatus] = useState(slot.status === 'skipped' || requiresChargePermission ? 'skipped' : 'done');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -210,9 +228,10 @@ function SlotDialog({ admissionId, order, slot, editable, onClose, onSave }: {
     <form onSubmit={save}>
       <Alert error={error} />
       {slot.charge_id ? <p className="inpatient-chip inpatient-clear">Charged to the visit</p>
-        : editable && order.catalog_item_id && <p className="muted">Marking Done adds a charge to this visit.</p>}
+        : editable && order.catalog_item_id && <p className="muted">{requiresChargePermission
+          ? 'Marking Done requires permission to record the charge.' : 'Marking Done adds a charge to this visit.'}</p>}
       {editable ? <label>Status<select value={status} onChange={e => setStatus(e.target.value)}>
-        <option value="done">Done</option><option value="skipped" disabled={Boolean(slot.charge_id)}>Skipped</option></select></label>
+        <option value="done" disabled={requiresChargePermission}>Done</option><option value="skipped" disabled={Boolean(slot.charge_id)}>Skipped</option></select></label>
         : <p>Status: {slot.status === 'scheduled' ? (slot.overdue ? 'Overdue' : 'Scheduled') : slot.status === 'done' ? 'Done' : 'Skipped'}</p>}
       <label>Notes<textarea name="notes" defaultValue={slot.notes ?? ''} maxLength={2000} rows={3} readOnly={!editable} /></label>
       {order.category === 'vitals' && <div className="form-grid">
@@ -231,12 +250,13 @@ function Flowsheet({ clinic, user, id, revision, onChange }: {
 }) {
   const [day, setDay] = useState(clinic.today);
   const [add, setAdd] = useState(false);
+  const [stop, setStop] = useState<TreatmentOrder>();
   const [slot, setSlot] = useState<{ order: TreatmentOrder; entry: TreatmentSlot }>();
   const [discharge, setDischarge] = useState(false);
   const { data: sheet, error } = useInpatientData<InpatientFlowsheet>(day ? admissionsPath + '/' + id + '/flowsheet?date=' + day : undefined, revision);
   const editable = sheet?.admission.status === 'admitted' && can(user, 'clinical.write');
   const entries = new Map(sheet?.entries.map(entry => [entry.order_id + ':' + entry.hour, entry]));
-  const saved = () => { setAdd(false); setSlot(undefined); setDischarge(false); onChange(); };
+  const saved = () => { setAdd(false); setStop(undefined); setSlot(undefined); setDischarge(false); onChange(); };
   return <>
     <a className="back-link" href="#inpatient">← Back to inpatient</a>
     <header className="page-head"><div><div className="eyebrow">INPATIENT CARE</div><h1>{sheet?.admission.patient ?? 'Inpatient'} · Flowsheet</h1>
@@ -258,7 +278,9 @@ function Flowsheet({ clinic, user, id, revision, onChange }: {
             <th key={hour} scope="col">{hourLabel(hour)}</th>)}</tr></thead>
             <tbody>{sheet.orders.map(order => <tr key={order.id}><th scope="row"><strong>{order.title}</strong>
               <small>{categories[order.category]}{order.catalog_item_id ? ' · Auto-charge' : ''}</small>
-              {order.instructions && <small>{order.instructions}</small>}</th>
+              {order.instructions && <small>{order.instructions}</small>}
+              {order.active ? editable && <button type="button" className="btn" aria-label={'Stop ' + order.title} onClick={() => setStop(order)}>Stop</button>
+                : <small>Stopped</small>}</th>
               {hours.map(hour => {
                 const entry = entries.get(order.id + ':' + hour);
                 const state = entry?.overdue ? 'overdue' : entry?.status ?? 'none';
@@ -272,8 +294,11 @@ function Flowsheet({ clinic, user, id, revision, onChange }: {
       </>}
     </section>
     {add && <OrderDialog admissionId={id} user={user} onClose={() => setAdd(false)} onSave={saved} />}
+    {stop && <StopOrderDialog admissionId={id} order={stop} onClose={() => setStop(undefined)} onSave={saved} />}
     {slot && <SlotDialog admissionId={id} order={slot.order} slot={slot.entry} editable={Boolean(editable)
-      && new Date(slot.entry.scheduled_for).getTime() <= Date.now()} onClose={() => setSlot(undefined)} onSave={saved} />}
+      && Boolean(sheet?.orders.find(order => order.id === slot.order.id)?.active)
+      && new Date(slot.entry.scheduled_for).getTime() <= Date.now()}
+      canCharge={can(user, 'charges.write')} onClose={() => setSlot(undefined)} onSave={saved} />}
     {discharge && sheet && <DischargeDialog admission={sheet.admission} onClose={() => setDischarge(false)} onSave={saved} />}
   </>;
 }
