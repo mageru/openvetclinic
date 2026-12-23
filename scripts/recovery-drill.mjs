@@ -71,7 +71,8 @@ async function verifyDuplicatePrevention(db) {
   try {
     const { rows: [row] } = await db.query(`SELECT
       EXISTS(SELECT FROM ops.recovery_fence WHERE released_at IS NULL) AS fence,
-      NOT EXISTS(SELECT FROM scheduling.reminder WHERE status IN ('queued','sending')) AS appointment_queue_clear,
+      NOT EXISTS(SELECT FROM scheduling.reminder WHERE status='sending' OR (status='queued' AND
+        (attempts > 0 OR scheduled_at <= (SELECT activated_at FROM ops.recovery_fence WHERE singleton)))) AS appointment_queue_clear,
       NOT EXISTS(SELECT FROM scheduling.recall_delivery WHERE status IN ('queued','failed')) AS recall_queue_clear`);
     const billing = {};
     for (const table of ['invoice', 'payment', 'deposit', 'refund']) {

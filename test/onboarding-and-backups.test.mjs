@@ -121,6 +121,12 @@ test('onboarding completion and backup recovery evidence', { timeout: 90000 }, a
         (tenant_id,location_id,appointment_id,appointment_start,booking_version,message_revision,channel,kind,scheduled_at,next_attempt_at,template)
         SELECT tenant_id,location_id,id,starts_at,99,message_revision,'email','reminder',now(),now(),'Training reminder'
         FROM scheduling.appointment ORDER BY id LIMIT 1 RETURNING id`);
+      const { rows: futureReminders } = await db.query(`INSERT INTO scheduling.reminder
+        (tenant_id,location_id,appointment_id,appointment_start,booking_version,message_revision,channel,kind,scheduled_at,next_attempt_at,template,attempts)
+        SELECT tenant_id,location_id,id,starts_at,100+v.attempts,message_revision,'email','reminder',
+          now()+interval '1 day',now()+interval '1 day','Training reminder',v.attempts
+        FROM (SELECT * FROM scheduling.appointment ORDER BY id LIMIT 1) a CROSS JOIN (VALUES (0),(1)) v(attempts)
+        RETURNING id,attempts`);
       await db.query(`INSERT INTO clinical.attachment
         (tenant_id,location_id,patient_id,visit_id,category,title,file_name,mime_type,size_bytes,content_base64,uploaded_by,uploaded_by_name)
         SELECT tenant_id,location_id,patient_id,id,'other','Recovery fixture','fixture.pdf','application/pdf',3,'YWJj',$1,'Test Admin'
@@ -143,6 +149,9 @@ test('onboarding completion and backup recovery evidence', { timeout: 90000 }, a
       await restored.connect();
       try {
         assert.equal((await restored.query('SELECT status FROM scheduling.reminder WHERE id=$1', [reminderId])).rows[0].status, 'suppressed');
+        const { rows: restoredReminders } = await restored.query('SELECT attempts,status FROM scheduling.reminder WHERE id=ANY($1::uuid[]) ORDER BY attempts',
+          [futureReminders.map(row => row.id)]);
+        assert.deepEqual(restoredReminders, [{ attempts: 0, status: 'queued' }, { attempts: 1, status: 'suppressed' }]);
         assert.equal((await restored.query("SELECT content_base64 FROM clinical.attachment WHERE title='Recovery fixture'")).rows[0].content_base64, 'YWJj');
         await assert.rejects(restored.query('INSERT INTO billing.payment DEFAULT VALUES'), { code: '55000' });
       } finally { await restored.end(); }

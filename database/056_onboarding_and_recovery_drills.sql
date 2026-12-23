@@ -94,7 +94,8 @@ BEGIN
   INSERT INTO ops.recovery_fence (reason) VALUES (fence_reason)
     ON CONFLICT (singleton) DO UPDATE SET activated_at=clock_timestamp(),released_at=NULL,reason=EXCLUDED.reason;
   UPDATE scheduling.reminder SET status='suppressed',last_error='Held after recovery; reconcile with the delivery provider'
-    WHERE status IN ('queued','sending');
+    WHERE status='sending' OR (status='queued' AND
+      (attempts > 0 OR scheduled_at <= (SELECT activated_at FROM ops.recovery_fence WHERE singleton)));
   UPDATE scheduling.recall_delivery SET status='suppressed',detail='Held after recovery; reconcile with the delivery provider'
     WHERE status IN ('queued','failed');
   UPDATE ops.backup_run SET status='failed',completed_at=clock_timestamp(),notes='Interrupted by recovery'
