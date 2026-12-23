@@ -763,6 +763,11 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     await request(feePath, 409, 'POST', fee);
     await request(feePath, 201, 'POST', { ...fee, effective_on: nextDay, unit_price_minor: 3000 });
     const newService = { code: 'RECHECK', description: 'Recheck exam', kind: 'service', category: 'Treatment', unit: 'visit' };
+    for (const unit of ['custom service unit', 'dose']) {
+      const rejected = await request('catalog', 400, 'POST', { ...newService, unit });
+      assert.match(rejected.message, /For service items, choose a dispense unit from: visit/);
+    }
+    assert.match((await request('catalog', 400, 'POST', { ...newService, unit: '' })).message, /unit is required/);
     await request('catalog', 400, 'POST', { ...newService, initial_fee: { ...fee, unit_price_minor: -1 } });
     assert.ok(!(await request('catalog')).some(row => row.code === newService.code));
     const initialFee = { ...fee, effective_on: today, unit_price_minor: 4500 };
@@ -770,6 +775,22 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const savedService = (await request('catalog')).find(row => row.id === serviceId);
     assert.equal(savedService.fees.length, 1);
     assert.deepEqual(savedService.fees[0], { ...initialFee, id: savedService.fees[0].id });
+    const servicePath = 'catalog/' + serviceId;
+    const serviceUpdate = { ...newService, active: true };
+    for (const unit of ['custom service unit', 'dose']) {
+      const rejected = await request(servicePath, 400, 'PUT', { ...serviceUpdate, unit });
+      assert.match(rejected.message, /For service items, choose a dispense unit from: visit/);
+    }
+    assert.match((await request(servicePath, 400, 'PUT', { ...serviceUpdate, unit: '' })).message, /unit is required/);
+    const catalogDb = new pg.Client({ connectionString: url.href });
+    await catalogDb.connect();
+    try {
+      await catalogDb.query('UPDATE billing.catalog_item SET unit=$2 WHERE id=$1', [serviceId, 'legacy encounter']);
+      await request(servicePath, 200, 'PUT', { ...serviceUpdate, unit: 'legacy encounter', active: false });
+      await request(servicePath, 400, 'PUT', { ...serviceUpdate, kind: 'product', unit: 'legacy encounter' });
+    } finally { await catalogDb.end(); }
+    await request(servicePath, 200, 'PUT', { ...serviceUpdate, unit: 'exam' });
+    assert.equal((await request('catalog')).find(row => row.id === serviceId).unit, 'exam');
     await request('catalog/' + serviceId + '/fees', 409, 'POST', initialFee);
     const optional = (await request('catalog')).find(row => row.code === 'FLEA');
     const bookedForEstimate = await request('appointments', 201, 'POST', { ...booking, time: '17:45' });

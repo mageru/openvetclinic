@@ -494,6 +494,20 @@ dialog:has(.catalog-dialog) { width: min(100% - 24px, 680px); }
   border-color: var(--green); color: var(--green); background: var(--soft);
 }
 .catalog-fields { display: grid; gap: 10px 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; }
+.catalog-unit-field { display: grid; gap: 5px; min-width: 0; }
+.catalog-unit-heading { position: relative; display: flex; align-items: center; gap: 6px; }
+.catalog-unit-help { display: inline-flex; }
+.catalog-unit-help > button {
+  display: grid; place-items: center; width: 20px; height: 20px; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--soft); color: var(--green);
+  font-size: 12px; font-weight: 700;
+}
+.catalog-unit-help [role="tooltip"] {
+  display: none; position: absolute; z-index: 1; inset-inline-start: 0; bottom: 100%; width: min(290px, 100%);
+  padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, white);
+  box-shadow: 0 4px 12px #192b2326; font-size: 13px;
+}
+.catalog-unit-help:is(:hover, :focus-within) [role="tooltip"] { display: block; }
 .catalog-wide { grid-column: 1 / -1; }
 .catalog-section { display: grid; gap: 10px; min-width: 0; padding-top: 12px; border-top: 1px solid var(--line); }
 .catalog-dialog > .catalog-section:first-child, .catalog-tabs + .catalog-section { border-top: 0; padding-top: 0; }

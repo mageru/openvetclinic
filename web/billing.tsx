@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { amount, catalogKinds, estimateLines, feeLevels, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type MissedCharge, type Price } from '../shared/billing.js';
+import { useEffect, useId, useState, type FormEvent } from 'react';
+import { amount, catalogKinds, defaultDispenseUnit, dispenseUnitsByKind, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type MissedCharge, type Price } from '../shared/billing.js';
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic, type Reconciliation } from './api.js';
@@ -71,7 +71,6 @@ function Options({ items, level, clinic }: { items: CatalogItem[]; level: FeeLev
 }
 
 const kindLabels = { service: 'Service', product: 'Product', bundle: 'Bundle' };
-const defaultUnits = { service: 'visit', product: 'each', bundle: 'bundle' };
 
 export function CatalogScreen({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
   const [items, setItems] = useState<CatalogItem[]>([]);
@@ -192,7 +191,10 @@ function CatalogItemForm({ item, items, clinic, busy, onCancel, onSubmit, onTogg
   onSubmit: (body: object) => void; onToggleActive?: () => void;
 }) {
   const [kind, setKind] = useState(item?.kind ?? 'service');
-  const [unit, setUnit] = useState(item?.unit ?? defaultUnits.service);
+  const [unit, setUnit] = useState(item?.unit ?? defaultDispenseUnit(kind));
+  const unitId = useId();
+  const unitHelpId = useId();
+  const legacyUnit = item?.kind === kind && !isDispenseUnitForKind(kind, item.unit) ? item.unit : undefined;
   const [components, setComponents] = useState(item?.components ?? []);
   const [units, setUnits] = useState(String(item?.units_per_purchase ?? 1));
   const [cost, setCost] = useState(item ? String(item.purchase_cost_minor / 100) : '');
@@ -221,14 +223,27 @@ function CatalogItemForm({ item, items, clinic, busy, onCancel, onSubmit, onTogg
     <div className="catalog-fields">
       <label>Kind<select name="kind" value={kind} onChange={e => {
         const next = e.target.value as CatalogItem['kind'];
-        if (!item && unit === defaultUnits[kind]) setUnit(defaultUnits[next]);
+        if (!isDispenseUnitForKind(next, unit)) setUnit(defaultDispenseUnit(next));
         setKind(next);
       }}>{catalogKinds.map(value => <option key={value} value={value}>{kindLabels[value]}</option>)}</select></label>
       <label>Code<input name="code" defaultValue={item?.code} disabled={!!item} required maxLength={32} /></label>
       <label className="catalog-wide">Description<input name="description" defaultValue={item?.description} required maxLength={160} /></label>
       <label>Category<input name="category" list="catalog-categories" defaultValue={item?.category} required maxLength={60} /></label>
       <datalist id="catalog-categories">{categories.map(category => <option key={category} value={category} />)}</datalist>
-      <label>Dispense unit<input name="unit" value={unit} onChange={e => setUnit(e.target.value)} required maxLength={40} /></label>
+      <div className="catalog-unit-field">
+        <div className="catalog-unit-heading">
+          <label htmlFor={unitId}>Dispense unit</label>
+          <span className="catalog-unit-help">
+            <button type="button" aria-label="About dispense units" aria-describedby={unitHelpId}>?</button>
+            <span id={unitHelpId} role="tooltip">The unit used to bill clients, such as a visit, test, or dose.
+              For tracked products, stock is also counted in this unit. For example, a box can contain 10 doses.</span>
+          </span>
+        </div>
+        <select id={unitId} name="unit" value={unit} onChange={e => setUnit(e.target.value)} required>
+          {legacyUnit && <option value={legacyUnit}>{legacyUnit} (existing unit)</option>}
+          {dispenseUnitsByKind[kind].map(value => <option key={value} value={value}>{value}</option>)}
+        </select>
+      </div>
       <label>Tax category<select name="tax_category" defaultValue={item?.tax_category ?? 'standard'}>
         {taxCategories.map(value => <option value={value} key={value}>{taxLabels[value]}</option>)}</select></label>
       <label><span>Barcode <span className="muted">(optional)</span></span><input name="barcode" defaultValue={item?.barcode ?? ''} maxLength={80} /></label>
