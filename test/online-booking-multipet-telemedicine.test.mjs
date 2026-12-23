@@ -270,6 +270,24 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       assert.deepEqual(booking.patients.map(p => p.id), [existingPet.id]);
       assert.equal((await staff('appointments/' + booking.id)).client_id, client.id);
     });
+    await t.test('bereavement preserves appointments for surviving pets and cancels solo bookings', async () => {
+      const dying = await pet(household.id, 'Pine');
+      const surviving = await pet(household.id, 'Quince');
+      const sharedPrimary = await staff('appointments', 201, { ...input, patient_id: dying.id,
+        additional_patient_ids: [surviving.id], time: '14:00' });
+      const sharedAdditional = await staff('appointments', 201, { ...input, patient_id: surviving.id,
+        additional_patient_ids: [dying.id], time: '14:30' });
+      const solo = await staff('appointments', 201, { ...input, patient_id: dying.id, time: '16:00' });
+      await staff(`clients/${household.id}/patients/${dying.id}`, 200, { name: 'Pine', species: 'Dog', deceased: true }, 'PUT');
+      for (const booking of [sharedPrimary, sharedAdditional]) {
+        const updated = await staff('appointments/' + booking.id);
+        assert.equal(updated.client_id, household.id);
+        assert.equal(updated.status, 'booked');
+        assert.equal(updated.patient_id, surviving.id);
+        assert.deepEqual(updated.patients.map(p => p.id), [surviving.id]);
+      }
+      assert.equal((await staff('appointments/' + solo.id)).status, 'cancelled');
+    });
   } finally {
     if (db) await db.end();
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
