@@ -56,32 +56,6 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
     const root = 'compliance/';
     const privacy = root + 'privacy-requests';
 
-    await t.test('deletion selection and confirmation distinguish clients who share a name', async () => {
-      const { rows: [first, second, noContact] } = await db.query(`INSERT INTO registry.client (tenant_id,name,email,phone)
-        VALUES ($1,'Same Name','first@example.test','555-0111'),($1,'Same Name','second@example.test','555-0112'),
-          ($1,'Same Name','','') RETURNING id`, [client.tenant_id]);
-      const request = await call(manager, privacy, 201, 'POST',
-        { client_id: second.id, request_type: 'deletion', regulation: 'gdpr' });
-      const data = await overview(manager);
-      const selected = data.privacy_requests.find(row => row.id === request.id);
-      const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true },
-        server: { middlewareMode: true, ws: false } });
-      try {
-        const { ComplianceDialog } = await vite.ssrLoadModule('/web/compliance.tsx');
-        const render = (modal, subjects = data.subjects) => renderToStaticMarkup(createElement(ComplianceDialog, {
-          modal, subjects, busy: false, error: '', close() {}, save() {},
-        }));
-        const options = render({ kind: 'request' });
-        assert.ok(options.includes(`Same Name · first@example.test · 555-0111 · ID ${first.id.slice(0, 8)}`));
-        assert.ok(options.includes(`Same Name · second@example.test · 555-0112 · ID ${second.id.slice(0, 8)}`));
-        assert.ok(options.includes(`Same Name · ID ${noContact.id.slice(0, 8)}`));
-        const confirm = render({ kind: 'delete', request: selected });
-        assert.ok(confirm.includes(`Same Name · second@example.test · 555-0112 · ID ${second.id.slice(0, 8)}`));
-        assert.doesNotMatch(confirm, /first@example\.test/);
-        assert.ok(render({ kind: 'delete', request: selected }, []).includes(`Same Name · ID ${second.id.slice(0, 8)}`));
-      } finally { await vite.close(); }
-    });
-
     await t.test('role permissions, location defaults, checklist and policy validation', async () => {
       await call('', root + 'overview', 401);
       await call(reception, root + 'overview', 403);
@@ -111,6 +85,32 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       const other = (await db.query('SELECT id FROM compliance.checklist_item WHERE location_id=$1 LIMIT 1', [otherLocation])).rows[0];
       await call(admin, root + 'checklist/' + other.id, 404, 'PATCH', { status: 'complete' });
       assert.equal((await overview(admin)).checklist_items.length, 7);
+    });
+
+    await t.test('deletion selection and confirmation distinguish clients who share a name', async () => {
+      const { rows: [first, second, noContact] } = await db.query(`INSERT INTO registry.client (tenant_id,name,email,phone)
+        VALUES ($1,'Same Name','first@example.test','555-0111'),($1,'Same Name','second@example.test','555-0112'),
+          ($1,'Same Name','','') RETURNING id`, [client.tenant_id]);
+      const request = await call(manager, privacy, 201, 'POST',
+        { client_id: second.id, request_type: 'deletion', regulation: 'gdpr' });
+      const data = await overview(manager);
+      const selected = data.privacy_requests.find(row => row.id === request.id);
+      const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true },
+        server: { middlewareMode: true, ws: false } });
+      try {
+        const { ComplianceDialog } = await vite.ssrLoadModule('/web/compliance.tsx');
+        const render = (modal, subjects = data.subjects) => renderToStaticMarkup(createElement(ComplianceDialog, {
+          modal, subjects, busy: false, error: '', close() {}, save() {},
+        }));
+        const options = render({ kind: 'request' });
+        assert.ok(options.includes(`Same Name · first@example.test · 555-0111 · ID ${first.id.slice(0, 8)}`));
+        assert.ok(options.includes(`Same Name · second@example.test · 555-0112 · ID ${second.id.slice(0, 8)}`));
+        assert.ok(options.includes(`Same Name · ID ${noContact.id.slice(0, 8)}`));
+        const confirm = render({ kind: 'delete', request: selected });
+        assert.ok(confirm.includes(`Same Name · second@example.test · 555-0112 · ID ${second.id.slice(0, 8)}`));
+        assert.doesNotMatch(confirm, /first@example\.test/);
+        assert.ok(render({ kind: 'delete', request: selected }, []).includes(`Same Name · ID ${second.id.slice(0, 8)}`));
+      } finally { await vite.close(); }
     });
 
     await t.test('incident review records the reviewer, decision and remediation', async () => {
@@ -158,6 +158,18 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
     const portalLogin = await request('', 'portal/verify', 'POST', { token });
     assert.equal(portalLogin.status, 200);
     const portalCookie = portalLogin.headers.get('set-cookie').split(';')[0];
+    const { rows: intakeForms } = await db.query(`INSERT INTO clinical.intake_form_requests
+      (tenant_id,location_id,appointment_id,patient_id,client_id,form_type,title,status,expires_at,sent_channel,
+        sent_to,created_by,submitted_at,submitted_by_name,responses,summary)
+      SELECT a.tenant_id,a.location_id,a.id,a.patient_id,a.client_id,f.form_type,'Intake test','submitted',now(),
+        'email',c.email,a.provider_id,now(),c.name,f.responses,f.summary
+      FROM scheduling.appointment a JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
+      CROSS JOIN (VALUES
+        ('new_client','{"phone":"555-0199","email":"intake@example.test","address":"Private address",
+          "emergency_contact":"Another Person","visit_reason":"Callback: 555-0199"}'::jsonb,
+          E'Phone: 555-0199\\nEmail: intake@example.test\\nAddress: Private address'),
+        ('history_questionnaire','{"concerns":"Reduced appetite"}'::jsonb,'Concerns: Reduced appetite')
+      ) f(form_type,responses,summary) WHERE a.id=$1 RETURNING id,form_type`, [visit.appointment_id]);
 
     await t.test('subject export is audited, non-cacheable and excludes other clients and portal credentials', async () => {
       await call(manager, privacy, 404, 'POST', { client_id: randomUUID(), request_type: 'export', regulation: 'gdpr' });
@@ -221,6 +233,14 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       for (const field of ['marketing_consent', 'marketing_sms', 'reminder_email']) assert.equal(redacted[field], false);
       assert.equal((await db.query('SELECT id FROM registry.household_member WHERE client_id=$1', [client.id])).rowCount, 0);
       assert.equal((await db.query('SELECT id FROM portal.magic_link WHERE client_id=$1', [client.id])).rowCount, 0);
+      const intakeAfter = (await db.query(`SELECT id,status,sent_to,submitted_by_name,responses,summary
+        FROM clinical.intake_form_requests WHERE client_id=$1`, [client.id])).rows;
+      const savedIntake = form => intakeAfter.find(row => row.id === intakeForms.find(r => r.form_type === form).id);
+      const contactForm = savedIntake('new_client');
+      assert.equal(contactForm.status, 'submitted');
+      for (const field of ['sent_to', 'submitted_by_name', 'responses', 'summary']) assert.equal(contactForm[field], null);
+      assert.deepEqual(savedIntake('history_questionnaire').responses, { concerns: 'Reduced appetite' });
+      assert.equal(savedIntake('history_questionnaire').summary, 'Concerns: Reduced appetite');
       await call(portalCookie, 'portal/summary', 401);
       assert.equal((await db.query('SELECT subjective FROM clinical.note WHERE visit_id=$1', [visit.id])).rows[0].subjective, 'Clinical follow-up');
       assert.equal((await db.query('SELECT client_address FROM clinical.controlled_entry WHERE patient_id=$1',

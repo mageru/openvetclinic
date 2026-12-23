@@ -143,6 +143,8 @@ export async function anonymizeSubject(db: PoolClient, clientId: string) {
     `UPDATE clinical.patient_communications SET contact_value=NULL,delivery_error=NULL
       WHERE (tenant_id,client_id)=($1,$2)`,
     `UPDATE clinical.intake_form_requests SET sent_to=NULL,submitted_by_name=NULL,
+      responses=CASE WHEN form_type='new_client' THEN NULL ELSE responses END,
+      summary=CASE WHEN form_type='new_client' THEN NULL ELSE summary END,
       status=CASE WHEN status='sent' THEN 'revoked' ELSE status END WHERE (tenant_id,client_id)=($1,$2)`,
     `UPDATE clinical.visit_surveys SET sent_to=NULL,comment=NULL,
       status=CASE WHEN status='sent' THEN 'revoked' ELSE status END WHERE (tenant_id,client_id)=($1,$2)`,
