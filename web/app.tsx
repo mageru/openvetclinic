@@ -6,6 +6,7 @@ import { ApiError, api, applyBranding, can, clinicSettingsApi, errorText, format
 import type { Appointment, AuthUser, Clinic, ClinicBranding, ClinicSettingsResponse, Patient, Permission, ThemePreference } from './api.js';
 import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
 import { AuditScreen } from './audit.js';
+import { BackupsScreen } from './backups.js';
 import { ComplianceScreen } from './compliance.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
@@ -38,6 +39,7 @@ import { WallBoard } from './wall-board.js';
 import { WellnessPlansScreen } from './wellness.js';
 import { PortalScreen } from './portal.js';
 import { OnlineBooking } from './online-booking.js';
+import { Onboarding } from './onboarding.js';
 import { RefillQueueScreen } from './refills.js';
 import { IntegrationsScreen } from './integrations.js';
 import './style.css';
@@ -66,6 +68,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['clinic-import', 'CSV clinic import', 'users', 'staff.manage'],
   ['audit', 'Audit log', 'shield', 'audit.read'],
   ['compliance', 'Compliance & Privacy', 'shield', 'compliance.read'],
+  ['backups', 'Backups & Recovery', 'shield', 'compliance.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
   ['clinic-settings', 'Clinic settings', 'calendar'],
   ['clinical-templates', 'Clinical templates', 'receipt', 'clinical.templates.manage'],
@@ -332,15 +335,20 @@ function App() {
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
   const closePalette = () => setPaletteOpen(false);
-  const navigateFromPalette = (target: string) => {
+  const navigateWorkspace = (target: string) => {
     if (location.hash !== '#' + target) {
-      if (!confirmNavigation()) return;
+      if (!confirmNavigation()) return false;
       history.pushState(history.state, '', '#' + target);
       setRoute(route());
       window.scrollTo(0, 0);
     }
-    closePalette();
+    return true;
   };
+  const navigateFromPalette = (target: string) => {
+    if (navigateWorkspace(target)) closePalette();
+  };
+  const pageTitle = ({ chart: 'Patient chart', visit: 'Visit notes', checkout: 'Checkout', estimate: 'Treatment estimate', reconciliation: 'Reconciliation' } as Record<string, string>)[page]
+    ?? nav.find(([key]) => key === page)?.[1] ?? 'Page not found';
   const themeCommand = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
   const commands: PaletteCommand[] = visibleNav.map(([target, label]) =>
     ({ id: target, label, run: () => navigateFromPalette(target) }));
@@ -419,13 +427,13 @@ function App() {
     <div className="workspace">
       <header className="topbar">
         <span><strong>Workspace</strong><span className="slash">/</span>
-          {({ chart: 'Patient chart', visit: 'Visit notes', checkout: 'Checkout', estimate: 'Treatment estimate', reconciliation: 'Reconciliation' } as Record<string, string>)[page]
-            ?? nav.find(([key]) => key === page)?.[1] ?? 'Page not found'}</span>
+          {pageTitle}</span>
         <div className="topbar-right">
           <button type="button" className="btn compact palette-trigger" aria-keyshortcuts="Control+k Meta+k"
             aria-haspopup="dialog" onClick={() => setPaletteOpen(true)}>
             <Icon name="search" size={15} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
+          <Onboarding key={user.id + ':' + user.role} user={user} page={page} detailId={id} pageTitle={pageTitle} navigate={navigateWorkspace} />
           <RoleBadge role={user.role} />
           <button type="button" className="btn compact topbar-password" onClick={() => setSessionsModal(true)}>Sessions</button>
           <button type="button" className="btn compact topbar-password" onClick={() => setPasswordModal(true)}>
@@ -493,6 +501,7 @@ function App() {
           {page === 'clinic-import' && (canImportClinic ? <ClinicImportScreen /> : <AccessDenied />)}
           {page === 'audit' && (can(user, 'audit.read') ? <AuditScreen user={user} /> : <AccessDenied />)}
           {page === 'compliance' && (can(user, 'compliance.read') ? <ComplianceScreen user={user} /> : <AccessDenied />)}
+          {page === 'backups' && (can(user, 'compliance.read') ? <BackupsScreen user={user} /> : <AccessDenied />)}
           {page === 'clinic-settings' && (canManageClinic ? <ClinicSettingsScreen manageSpecies={can(user, 'branding.manage')} /> : <AccessDenied />)}
           {page === 'integrations' && (can(user, 'integrations.manage') ? <IntegrationsScreen /> : <AccessDenied />)}
           {page === 'branding' && (can(user, 'branding.manage') && branding
