@@ -39,6 +39,24 @@ flowchart LR
 - **Identity:** Staff sign in with an email and password. PostgreSQL stores sessions and staff roles; the global Nest guard checks the session and route permissions. UI actions are also permission-gated. Public branding loads before sign-in.
 - **Storage:** PostgreSQL is the system of record. Unsynced SOAP and addendum drafts use plaintext browser `localStorage`, scoped to the staff account, clinic location, and visit; they are not a shared or encrypted offline chart. Recovery checks the server note version before syncing a draft. Checkout edits remain tab-local.
 
+## Communications and intake
+
+`037_communications_status_intake.sql` adds location-scoped `clinical.patient_communications` and `clinical.intake_form_requests`. Both link to the patient and client, with optional visit links. Communications can also reference an appointment or admission; intake always references an appointment. Client and patient merges relink both tables, and client merges revoke outstanding source-client intake links.
+
+```mermaid
+flowchart LR
+    Staff["Patient chart, Visit notes, Schedule, Status board, Inpatient"] --> API["NestJS API"]
+    API --> Log[("Patient communications")]
+    API --> Intake[("Intake form requests")]
+    API -->|"Consent-checked owner updates and invitations"| Providers["SMTP / Twilio or simulation"]
+    Owner["Owner browser"] -->|"Open or submit signed intake link"| API
+    CheckIn["Appointment check-in"] -->|"Link requests to visit"| Intake
+    Log --> Timeline["Patient chart timeline"]
+    Intake -->|"Submitted summaries"| Timeline
+```
+
+The API sends owner updates and intake invitations directly, rechecking the current owner, deceased status, contact and channel consent before sending. Send attempts record a communication outcome; they do not enqueue reminder jobs. The public intake endpoint verifies an expiring HMAC-SHA256 token and locks the active request on submission so it can be used only once. A submitted form is readable in the chart before check-in; the timeline links to the visit only after attachment. See [API](API#patient-communications-and-owner-status-updates) and [deployment configuration](Admin-Deployment#owner-updates-and-intake-links).
+
 ## Inventory purchasing
 
 Migration `033_vendors_purchase_orders.sql` adds clinic-wide `inventory.vendor` records and `vendor_item` mappings from the active clinic catalog to supplier SKUs and purchase costs. A `reorder_rule` ties a catalog item to its stock location; the API derives suggestions from unexpired on-hand stock and outstanding ordered quantities.

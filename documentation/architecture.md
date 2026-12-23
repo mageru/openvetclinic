@@ -215,6 +215,27 @@ Migration `030_waitlist_recurring_triage_noshow.sql` adds the following clinic-l
 
 The migration also adds `appointment_type.is_procedure` and `appointment.drop_off_at`, `pick_up_at`, `pre_op_instructions`, and `fasting_hours`. Per-type `reminder_rule` settings add email and SMS opt-ins, lead times, and templates for the `pre_op` and `fasting` reminder kinds. Rescheduling suppresses obsolete reminders and queues messages for the new visit details.
 
+### Implemented communications and intake relationships
+
+Migration `037_communications_status_intake.sql` creates the tenant- and location-scoped tables `clinical.patient_communications` and `clinical.intake_form_requests`.
+
+```mermaid
+erDiagram
+    PATIENT ||--o{ PATIENT_COMMUNICATIONS : has
+    CLIENT ||--o{ PATIENT_COMMUNICATIONS : contacts
+    VISIT o|--o{ PATIENT_COMMUNICATIONS : contextualizes
+    APPOINTMENT o|--o{ PATIENT_COMMUNICATIONS : contextualizes
+    INPATIENT_ADMISSION o|--o{ PATIENT_COMMUNICATIONS : contextualizes
+    PATIENT ||--o{ INTAKE_FORM_REQUESTS : has
+    CLIENT ||--o{ INTAKE_FORM_REQUESTS : receives
+    APPOINTMENT ||--o{ INTAKE_FORM_REQUESTS : requests
+    VISIT o|--o{ INTAKE_FORM_REQUESTS : attaches
+```
+
+Manual logs and outbound send outcomes share the communications table, with channel, direction, category, content, delivery state, occurrence time, and author. Communications appear in the chart timeline as `communication`. Scope-specific history keeps admission updates out of the Status board's appointment update history. Client and patient merges relink both tables; client merges revoke outstanding requests from the source client.
+
+Intake stores request type, expiry, channel, status, and on submission the submitter name, structured answers, and summary. The public endpoint verifies an expiring HMAC-SHA256 token and locks the active request when accepting a submission. There is no client session. The chart can show submitted summaries before a visit exists; check-in attaches the request to the new visit in the same transaction.
+
 ### Implemented registry relationships
 
 Migration `029_client_households_merge_transfers_bereavement.sql` adds these relationships. Appointments, reservations and admissions reference the patient and responsible client independently; previous visits and bills can still reference the former owner after the patient's current owner changes.
@@ -448,21 +469,28 @@ Migration `035_ar_collections_statements.sql` adds `billing.collections_flag` (o
 
 ### Proposed wellness flow with processor integration
 
-MVP starts with staff booking; both phases send appointment confirmations and reminders. In v1, mobile booking creates the appointment through the same scheduling command, and pre-visit forms populate the chart before arrival (AP-9, AP-10, CM-5). The flow below begins at check-in and shows the implemented SOAP, inventory, and preventive care flows separately from the proposed processor integration.
+The implemented workflow starts with staff booking. Mobile self-booking (AP-9, AP-10) is proposed; staff can already share an optional pre-visit form (CM-5). The flow distinguishes implemented intake, SOAP, inventory, and preventive care from the proposed processor integration.
 
 ```mermaid
 sequenceDiagram
     actor CSR as Receptionist
     actor Staff as Clinic staff
     actor DVM as Signing clinician
+    actor Owner
     participant API as Clinic API
     participant PG as PostgreSQL
     participant W as Reminder worker
     participant Comms as Email / SMS providers
     participant PSP as Proposed payment processor
 
+    opt Pre-visit intake
+        CSR->>API: Create expiring intake link for the appointment
+        API->>PG: Save request and log invitation
+        Owner->>API: Open link and submit answers once
+        API->>PG: Save answers for the patient and appointment
+    end
     CSR->>API: Check in appointment (version and request ID)
-    API->>PG: Commit status and signal board revision
+    API->>PG: Create visit, attach intake requests, and signal board revision
     DVM->>API: Get visit-type SOAP template
     API-->>DVM: Location-specific template or built-in starter
     loop While editing
@@ -551,6 +579,8 @@ sequenceDiagram
 Migrations `024_inventory.sql` and `025_vaccination_charge.sql` add the stock ledger and the links to billing and vaccinations. `server/inventory.ts` exposes location stock, movements, clinical lot lookup, and the stock report. The report reads a repeatable snapshot of movements using the stock location's local calendar date. It derives opening and closing balances, values closing stock and negative counts/adjustments at current catalog purchase cost per dispense unit, computes turnover as net use divided by average opening and closing units, and flags positive-balance lots expired or due within 30 days of the closing date.
 
 For surgery, approval and deposit can precede admission. The shipped admission can reference an estimate revision and a client deposit, but neither is required or applied as part of admission. Inpatient completion uses the treatment entry ID as `billing.charge.source_action` and stores the charge ID on the entry. Marking a catalog-linked slot done commits the entry, draft charge and any applicable stock movement together. Re-saving that slot reuses the charge; scheduled and skipped slots are not charged.
+
+From the Status board or an active Inpatient Flowsheet, staff can send an owner SMS or email independently of visit transitions and treatment entries. The API rechecks ownership, deceased status, channel opt-in and contact eligibility, sends directly through the reminder providers (or simulates an unconfigured channel), and records the outcome in `clinical.patient_communications`. These sends are not jobs in the reminder worker.
 
 The demo's lab workflow is separate from the visit action coordinator: staff manually record in-house or reference orders, then enter analytes on the original order. Neither operation creates a charge. Results enter the assigned doctor's review queue (LB-1–LB-2); client follow-up is logged after review, not dispatched by an integration.
 
