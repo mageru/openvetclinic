@@ -113,6 +113,12 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.equal((await request(enrollPath)).data[0].status, 'cancelled');
     });
 
+    await t.test('wellness cash payments and refunds appear in reconciliation', async () => {
+      const { data } = await request('billing/reconciliation?date=' + clinic.today);
+      assert.equal(data.cash, '12000');
+      assert.equal(data.refunds_by_method.cash, '1000');
+    });
+
     await t.test('insurance policy eligibility, invoice-linked claims, and an audited form', async () => {
       const policy = { insurer: 'Example Pet Insurance', policy_number: 'PET-101', holder: 'Olivia Bennett', starts_on: clinic.today };
       const policyPath = 'patients/' + dog.patient_id + '/insurance-policies';
