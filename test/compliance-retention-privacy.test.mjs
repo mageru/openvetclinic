@@ -210,6 +210,18 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
     });
 
     await t.test('all hold scopes block deletion, release enables anonymization while preserving records', async () => {
+      const { rows: [portalMessage] } = await db.query(`INSERT INTO portal.message
+        (tenant_id,location_id,client_id,patient_id,sender_type,sender_name,body)
+        VALUES ($1,$2,$3,$4,'client',$5,'Please review these records.') RETURNING id`,
+      [client.tenant_id, location, client.id, visit.patient_id, client.name]);
+      const staffMessage = await call(admin, `clients/${client.id}/portal-messages`, 201, 'POST', { body: 'We will review them.' });
+      const pet = await call(admin, `clients/${client.id}/patients`, 201, 'POST', {
+        name: 'Pet without clinic visits', species: 'Dog',
+      });
+      const { rows: [portalAttachment] } = await db.query(`INSERT INTO clinical.attachment
+        (tenant_id,location_id,patient_id,portal_client_id,category,title,file_name,mime_type,size_bytes,content_base64,uploaded_by_name,created_at)
+        VALUES ($1,$2,$3,$4,'pdf','Old record','old.pdf','application/pdf',5,'JVBERi0=',$5,now()-interval '20 years')
+        RETURNING id`, [client.tenant_id, location, pet.id, client.id, client.name]);
       const deletion = await call(manager, privacy, 201, 'POST', { client_id: client.id, request_type: 'deletion',
         regulation: 'ccpa', requester_name: 'Olivia Bennett', requester_email: client.email });
       const action = privacy + '/' + deletion.id + '/execute-deletion';
@@ -239,6 +251,11 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       assert.equal(done.requester_name, '');
       const { rows: [redacted] } = await db.query('SELECT * FROM registry.client WHERE id=$1', [client.id]);
       assert.equal(redacted.name, 'Redacted Client');
+      const messages = await call(admin, `clients/${client.id}/portal-messages`);
+      assert.equal(messages.find(row => row.id === portalMessage.id).sender_name, 'Anonymized client');
+      assert.equal(messages.find(row => row.id === staffMessage.id).sender_name, staffMessage.sender_name);
+      const attachments = await call(admin, `patients/${pet.id}/attachments`);
+      assert.equal(attachments.find(row => row.id === portalAttachment.id).uploaded_by_name, 'Anonymized client');
       for (const field of ['email', 'phone', 'notes', 'alerts']) assert.equal(redacted[field], '');
       for (const field of ['addresses', 'additional_phones', 'additional_emails']) assert.deepEqual(redacted[field], []);
       for (const field of ['marketing_consent', 'marketing_sms', 'reminder_email']) assert.equal(redacted[field], false);
