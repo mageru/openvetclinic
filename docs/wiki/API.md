@@ -41,6 +41,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Area | Routes |
 | --- | --- |
 | Session | `POST /auth/login`, `GET /auth/me`, `PATCH /auth/preferences`, `POST /auth/logout`, `POST /auth/password` |
+| Client portal | See [Client portal](#client-portal) and [Staff portal request queues](#staff-portal-request-queues) |
 | Workspace search | [`GET /search?q=…`](#workspace-search) |
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) and [species and breeds](#species-and-breeds) |
 | Clinic and scheduling | See [Clinic settings](#clinic-settings), [appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
@@ -66,6 +67,34 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
+
+## Client portal
+
+The portal is independent of staff authentication. Protected portal routes require the `ovc_portal_session` HttpOnly, SameSite=Lax cookie scoped to `/api/v1/portal`; HTTPS sets Secure. A staff `ovc_session` cookie is not a substitute. The API scopes records to the verified household and clinic location, and rechecks contact eligibility when validating the session.
+
+| Method and path | Request and response |
+| --- | --- |
+| `POST /portal/magic-link` | Public. Send `{email}`. Returns `{ok: true}` for a valid email syntax, without reporting whether the address is eligible. An eligible, unambiguous address can receive a single-use link valid for 30 minutes. Local development may also return `dev_token` and `dev_url`. |
+| `POST /portal/verify` | Public. Send `{token}` from the link. Returns a session summary and sets the eight-hour portal cookie. Expired, used or invalidated links return 401. |
+| `GET /portal/me`, `POST /portal/logout` | GET returns the current session summary. POST revokes the current portal session if present, clears the portal cookie, and returns `{ok: true}` without signing out staff. |
+| `GET /portal/summary` | Returns session and clinic details, `client`, `pets`, `appointment_types`, `appointments`, `vaccinations`, `invoices`, `receipts`, `balance_due_minor`, `prescriptions`, `refill_requests`, and `appointment_requests`. |
+| `GET /portal/patients/:patientId/vaccines/:vaccineId/certificate.pdf` | Downloads a signed certificate available to this household. An unavailable certificate returns 404, including a certificate signed before an ownership transfer. |
+| `POST /portal/appointment-requests` | Send `patient_id`, `appointment_type` (active type ID), `preferred_date` (clinic-local today or later), and `reason`. Optional: `preferred_window` (`any`, `morning`, or `afternoon`) and `notes`. Returns a pending `{id, status}`, not a booking. |
+| `POST /portal/refill-requests` | Send `prescription_id` and optional `notes`. Returns pending `{id, status}`. A deceased pet, exhausted refills, or an existing pending request returns 409. |
+| `POST /portal/appointment-requests/:id/cancel`, `POST /portal/refill-requests/:id/cancel` | Cancels a pending request for the household and returns `{id, status}`. A request that is no longer pending returns 409. |
+
+The client's primary and additional account emails qualify, as does a household member's email with the **Primary contact** role. The same email on multiple active client accounts cannot be used to request a link. See [Client portal](Client-Portal) for user steps and [SMTP configuration](Admin-Deployment#configure-email-smtp) for delivery settings.
+
+## Staff portal request queues
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /portal-requests/appointments` | `appointments.read` | Lists pending appointment requests with matching upcoming bookings that are not linked to a different request. |
+| `POST /portal-requests/appointments/:id/decide` | `appointments.book` | Send `status: "scheduled"` with a matching `appointment_id`, or `status: "declined"` without one. Optional `review_notes`. Records an audited decision; it does not create an appointment. |
+| `GET /refill-requests?status=pending` | `clinical.read` | Lists location refill requests, with prescription, client and patient details, remaining refills, and available decision fields. The filter defaults to `pending`; also accepts `approved`, `denied`, `cancelled`, and `all`. |
+| `POST /refill-requests/:id/approve`, `POST /refill-requests/:id/deny` | `clinical.sign` | Send `decision_notes` (optional on approval, required on denial). Returns the updated request decision and records an audit event. Approval validates the living patient, current household and allowance, then reserves one authorized refill. It does not dispense medication. |
+
+Stale decisions, mismatched or already linked appointment bookings, and approvals with no remaining refills return 409.
 
 ## Clinic settings
 

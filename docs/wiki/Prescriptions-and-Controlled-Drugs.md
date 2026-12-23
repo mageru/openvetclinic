@@ -9,6 +9,12 @@
 
 Issuing a prescription does not dispense the medication or send it to an outside pharmacy. For a controlled dispense, record a separate entry in the bottle log.
 
+## Review refill requests
+
+Open **Refill queue** and select **Refill requests** if both queues are visible. Use **Status** to include past decisions and cancellations. Review the prescription, household, client note, eligibility, and remaining refills.
+
+Staff with clinical signing permission can choose **Approve** or **Deny** on a pending [client portal](Client-Portal) request. Approval requires a living patient still in the requesting household and at least one remaining authorized refill. Approval uses one refill; denial requires a decision note and does not use a refill. Decisions record the reviewer and are visible in the portal. Approval does not issue a new prescription, dispense medication, or update the controlled-drug log.
+
 ## Calculate and review a dose
 
 Open **Dose calculator** in **Prescriptions**, or use **Calculate dose** while writing a prescription. Enter the drug and active ingredients, route and frequency, weight in kg, and intended dose rate in mg/kg. The chart's latest recorded weight is prefilled when available; verify it. The calculator multiplies weight by the rate to return mg per administration and, where available, compares the rate with a reference range for that drug, species, route and frequency. **Use calculated dose** can copy the result into the prescription in mg when it fits the entry field.

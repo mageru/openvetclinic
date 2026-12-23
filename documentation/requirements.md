@@ -192,7 +192,7 @@ The demo implements witnessed, typed in-clinic signatures and immutable consent 
 |---|---|---|
 | RX-1 | Prescriptions with drug, strength, dose, route, frequency, duration, quantity, refills, prescriber; label printing | P0 |
 | RX-2 | Dose calculator by weight (mg/kg) with min/max warnings, species contraindication and allergy checks | P1 |
-| RX-3 | Refill requests from client portal routed to DVM approval queue | P1 |
+| RX-3 | Done: [client refill requests](../docs/wiki/Client-Portal.md#request-an-appointment-or-refill) route to the [DVM approval queue](../docs/wiki/Prescriptions-and-Controlled-Drugs.md#review-refill-requests). Approval consumes an authorized refill without dispensing medication; denial requires a reason. | P1 |
 | RX-4 | Controlled substance log: per-bottle running balance, dispensing and waste with witness, DEA-compliant reports, discrepancy alerts | P1 |
 | RX-5 | Online pharmacy integration (e.g. Vetsource, Chewy Pharmacy, Covetrus Vetsource) for home delivery scripts | P2 |
 | IN-1 | Shared catalog for estimates, clinical charges and invoices: stable service codes and product SKUs, category, description, barcode, units (buy vs dispense), cost and markup rules. Retire rather than delete referenced items | P0 |
@@ -236,7 +236,7 @@ See the [Inventory guide](../docs/wiki/Inventory.md) for the shipped IN-4 workfl
 | CM-1 | Reminder rules tied to products/services (e.g. rabies vaccine creates 1- or 3-year reminder; dental creates 12-month reminder) | P0 |
 | CM-2 | Reminder delivery by SMS, email and postcard export, with escalation (e.g. 4 weeks before, 1 week before, overdue) | P0 |
 | CM-3 | Two-way SMS inbox shared by front desk, threaded per client, with assignment and templates | P1 |
-| CM-4 | Client portal / mobile web: pets, upcoming appointments, vaccine certificates, invoices, pay balance, book, request refills, message clinic, upload documents | P1 |
+| CM-4 | Partial: [mobile client portal](../docs/wiki/Client-Portal.md) with email sign-in, household pets, upcoming visits, signed vaccine certificates, invoices and receipts, and appointment and refill requests. Direct booking, online payments, two-way messaging, and document uploads remain out of scope for this implementation. | P1 |
 | CM-5 | Staff can share a new-client form or history questionnaire before an appointment by private link, or by consent-checked SMS or email. The signed link expires, accepts one submission without sign-in, and can be revoked before use. Show answers in the patient chart and attach them to the visit at check-in. | P1 |
 | CM-6 | Post-visit surveys and review requests (Google) | P2 |
 | CM-7 | Bulk/marketing messages with segmentation, respecting consent and excluding deceased patients | P2 |

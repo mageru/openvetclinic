@@ -190,6 +190,17 @@ For [labs and attachments](Labs-and-Attachments), the existing clinical permissi
 
 PDF statements do not require `reports.export`. See [Accounts Receivable](Accounts-Receivable) for the workflow.
 
+## Portal request queues
+
+Client portal access is separate from staff permissions. Sign-in accepts the account's primary or additional email or an authorized household **Primary contact**.
+
+| Staff action | Permission | Default roles |
+| --- | --- | --- |
+| View prescription refill requests, including decided requests | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| Approve or deny a pending refill request | `clinical.sign` | Admin, Veterinarian |
+| View pending portal appointment requests | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| Mark an appointment request scheduled or declined | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |
+
 ## Reporting permissions
 
 **Daily overview** is available with either `appointments.read` or `reports.financial`. Appointment and on-site metrics require the former; revenue requires the latter. The overdue-task count requires `clinical.tasks` in addition to Daily overview access. The other tabs require `reports.financial`, `reports.operational`, or `reports.clinical`, respectively. To download or schedule an accessible report, staff also need `reports.export`. Billing or clinical record access alone does not grant report access.

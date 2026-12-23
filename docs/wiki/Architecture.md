@@ -36,6 +36,44 @@ flowchart LR
 - **Boarding:** The match route uses species and the latest non-null weight in a visit note at the location, then ranks compatible kennels after removing conflicts for the dates. Reservation writes lock the kennel and recheck fit and availability; check-in also checks for active inpatient occupancy. See [Boarding and kennel matching](API#boarding-and-kennel-matching).
 - **Species and breeds:** Migration `045_species_and_grooming.sql` adds `registry.species` and `registry.breed` and seeds defaults for existing and new tenants. Patient species and breed remain text, so editing or deactivating a suggestion does not update charts. See [Species and breeds](API#species-and-breeds).
 
+## Client portal and staff request queues
+
+The same React build serves `#portal` before staff sign-in. The portal uses the household session cookie only on portal routes; staff queue endpoints still use the staff session and staff permissions. The API sends sign-in links directly through SMTP when configured.
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant Portal as Portal API
+    participant DB as PostgreSQL
+    participant Mail as Email
+    actor Staff
+    participant Queues as Staff request APIs
+
+    Client->>Portal: Request sign-in link
+    Portal->>DB: Find one eligible household and store link token hash
+    Portal-->>Client: Generic acknowledgment
+    opt Eligible address and configured delivery
+        Portal->>Mail: Send single-use 30-minute link
+        Mail-->>Client: Sign-in link
+    end
+    Client->>Portal: Continue with link token
+    Portal->>DB: Consume link and create separate portal session
+    Portal-->>Client: Set portal session cookie
+    Client->>Portal: Read household summary or submit request
+    Portal->>DB: Verify session and current contact, then scope to household
+    Portal-->>Client: Return records or pending request
+    Staff->>Queues: Read pending requests with staff session
+    Queues->>DB: Read location queue
+    Staff->>Queues: Record decision with staff permission
+    Queues->>DB: Validate booking or refill eligibility and audit decision
+    Client->>Portal: Refresh household summary
+    Portal-->>Client: Show request status and decision notes
+```
+
+The database prevents duplicate pending refills for the same prescription. Approval locks the prescription and checks the remaining allowance before recording the next refill number. An appointment request does not create a booking; staff link an eligible existing appointment. Client merges relink requests and remove the source client's links and sessions. Ownership transfers cancel pending requests so a new household can submit its own.
+
+See [Client portal API](API#client-portal), [staff request APIs](API#staff-portal-request-queues), and the [database relationships](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-client-portal-and-refill-relationships).
+
 ## Registry and clinical records
 
 - **Registry:** A patient points to its current client. Profiles store contact arrays, consent and preferences, notes and alerts, referral fields, and tags; household contacts live in `registry.household_member`. PostgreSQL enforces uniqueness for nonempty microchips regardless of lifecycle status; use the review records to investigate disputed values from a legacy database.

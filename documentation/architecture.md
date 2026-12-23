@@ -23,7 +23,7 @@ Start with a **modular monolith on PostgreSQL**. Run a web API and a separate wo
 flowchart LR
     Staff["Clinic staff and tablet users"] --> StaffWeb["Staff PWA"]
     Board["Staff wall display (#wall)"] --> StaffWeb
-    Owners["Pet owners"] --> Portal["Mobile portal and booking (v1)"]
+    Owners["Pet owners"] --> Portal["Mobile portal and requests (demo)"]
     StaffWeb -->|"HTTPS REST / SSE"| API["NestJS API"]
     Portal -->|"HTTPS REST"| API
     Owners -->|"Expiring discharge link (demo)"| API
@@ -36,7 +36,7 @@ flowchart LR
     API -->|"Discharge email over SMTP (demo)"| Comms
     Worker --> Vendors["Lab and accounting vendors (planned)"]
     StaffWeb -->|"Hosted fields / terminal"| Pay["Payment processor"]
-    Portal -->|"Hosted checkout (v1)"| Pay
+    Portal -.->|"Hosted checkout (proposed)"| Pay
     Pay -->|"Signed webhook"| API
     Comms -->|"Delivery / inbound webhook"| API
     Vendors -->|"Inbound results (planned)"| API
@@ -72,6 +72,7 @@ flowchart LR
 | Identity and clinic admin / `identity` | Clinic and location settings, staff profiles and credentials, role grants, room/resource catalog | Actor and scope resolution, authorization checks, settings |
 | Clients and patients / `registry` | Expanded profiles, household roles, patient identity and lifecycle, duplicate merges, ownership and sympathy card history | Patient summary, contact and tag search; transactional booking and message updates on transfer or death |
 | Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
+| Client portal / `portal` | Client magic links, household sessions, appointment requests | Household record summary and request actions; staff can link appointments or decline requests |
 | Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, consent forms and PDF archives, discharge instructions and delivery, vitals, dental charts, anesthesia records and timed observations, lab orders and review, prescriptions, controlled-drug bottle ledger, vaccines, staff tasks, attachments | Chart, doctor results queue, and clinical action commands, on-demand record export, dose checks, issuance, labels and controlled-drug attestation; structured dental, anesthesia, and vaccination records for missed-charge review; `ClinicalActionRecorded` |
 | Inpatient / `inpatient` | Admissions, cage assignments, recurring orders, and hourly treatment entries | Requires an open checked-in visit; coordinates boarding blocks, draft charges, and board notifications in PostgreSQL transactions |
 | Inventory / `inventory` | Per-location lot balances, expiry, receiving, counts, adjustments, transfers and append-only movements | Lot selection, stock consumption and reversal, and location-scoped stock reports |
@@ -298,6 +299,33 @@ erDiagram
 `grooming.service` is tenant-scoped; `grooming.appointment` is location-scoped and links a patient, responsible client, service, and local staff member. Grooming does not use boarding reservations or medical scheduling rows. GiST exclusions guard half-open time ranges for the groomer and patient, excluding cancelled and picked-up bookings. Edits and transitions check the version and write audit events; pickup readiness and completion record timestamps.
 
 The boarding match query derives a size tier from the patient's species and latest locally charted weight, filters out size and species mismatches, and checks overlapping stays and kennel blocks in the requested half-open date range. It ranks available matches without holding a kennel. Reservation writes revalidate under a kennel lock, and database exclusions guard overlapping reservations. Inpatient blocks preserve future availability beyond their scheduled end, while active occupancy still prevents boarding check-in.
+
+### Implemented client portal and refill relationships
+
+Migration `041_client_portal_refills.sql` adds `portal.magic_link`, `portal.session`, `portal.appointment_request`, and `clinical.prescription_refill_request`. Links and sessions carry tenant, location, and client scope and can reference a household member. Link tokens and session tokens are stored as hashes; a link is consumed in the same transaction that creates a session. The portal rechecks access against current account email and Primary contact records.
+
+```mermaid
+erDiagram
+    CLIENT ||--o{ MAGIC_LINK : requests
+    CLIENT ||--o{ PORTAL_SESSION : signs_in
+    HOUSEHOLD_MEMBER |o--o{ MAGIC_LINK : receives
+    HOUSEHOLD_MEMBER |o--o{ PORTAL_SESSION : uses
+    CLIENT ||--o{ APPOINTMENT_REQUEST : submits
+    PATIENT ||--o{ APPOINTMENT_REQUEST : concerns
+    APPOINTMENT_TYPE ||--o{ APPOINTMENT_REQUEST : requests
+    APPOINTMENT |o--o| APPOINTMENT_REQUEST : fulfills
+    STAFF |o--o{ APPOINTMENT_REQUEST : reviews
+    CLIENT ||--o{ PRESCRIPTION_REFILL_REQUEST : submits
+    PATIENT ||--o{ PRESCRIPTION_REFILL_REQUEST : concerns
+    PRESCRIPTION ||--o{ PRESCRIPTION_REFILL_REQUEST : authorizes
+    STAFF |o--o{ PRESCRIPTION_REFILL_REQUEST : reviews
+```
+
+- Appointment requests and refills start pending. A partial unique index allows one pending refill per prescription in tenant/location scope. A separate unique index prevents a booking from fulfilling two appointment requests.
+- Refill approval checks current ownership, living status, and the remaining allowance under a prescription lock, then records a numbered refill and audit event without changing the original prescription or dispensing stock. Denial requires a note. Staff appointment decisions audit the chosen booking or the decline.
+- Client merges relink request records and delete the source account's magic links and sessions. Patient ownership transfers cancel pending requests; earlier invoices remain with their billed client. A signed vaccine certificate is not available to a new owner if it predates the transfer.
+
+See the [portal sign-in and request sequence](../docs/wiki/Architecture.md#client-portal-and-staff-request-queues) and [API reference](../docs/wiki/API.md#client-portal).
 
 ### Implemented wellness plans and pet insurance
 
@@ -779,6 +807,8 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, telemedicine, insurer integrations, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
 
 Boarding kennel matching, separate grooming booking and pickup, and configurable species and breed suggestions are in the demo (PS-6, PS-9, PT-7).
+
+The demo includes the mobile client portal and staff review of appointment and refill requests (CM-4 partial, RX-3 done). Direct booking, online payments, two-way messaging, and portal uploads are not implemented.
 
 Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and registry-only CSV import are already in the demo (PT-8, BL-10, AD-3).
 
