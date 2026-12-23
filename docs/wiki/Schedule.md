@@ -108,7 +108,31 @@ To waive an assessed fee, choose **Waive fee** in the event list or in the [clie
 
 ## Staff roster
 
-Open **Staff roster** in the sidebar. With schedule read access, **Weekly roster** shows scheduled shifts, breaks, on-call coverage, and approved time off. Use **Time off** and **Shift swaps** for requests, and **Time clock** for actual hours worked. Staff without schedule read access open directly to the time clock. The weekly roster also shows [credential expiry alerts](Team-and-Roles#credentials-and-skills); staff without schedule access see them above the clock.
+Open **Staff roster** in the sidebar. With schedule read access, **Weekly roster** shows shifts, breaks, on-call coverage, and approved time off. Use **Time off** and **Shift swaps** for requests, and **Time clock** for actual hours worked. Without schedule read access, the workspace starts on **My roster** and also offers **Time clock**. [Credential expiry alerts](Team-and-Roles#credentials-and-skills) appear above the weekly roster, or above the clock for staff without schedule access.
+
+### View your personal roster
+
+Choose **My roster** to see your upcoming shifts, breaks, leave, and on-call duties in clinic-local time. The mobile-friendly cards start with today and the next 14 days. For an assigned duty, review the tier and escalation notes, then choose **Acknowledge** when available.
+
+The tab shows an unread count for in-app shift-change notices. These include roster edits and removals, generated shifts, on-call assignments and handoffs, approved time off, and approved swaps that change your schedule. Choose **Mark read** on a notice or **Mark all read**. These are in-app notices, not email or text messages.
+
+### Apply a multi-week rotation
+
+1. As a schedule manager, open **Rotations → New rotation**. Name the template and choose **Weeks per cycle** (1–8). Add slots with a cycle week, weekday, local start and end times, and **Shift** or **On call**. An on-call slot here adds a roster block, not a primary or backup assignment; use **On-call rota** for tiered duties.
+2. On an active template, choose **Apply rotation**, select an active staff member and start date, and enter **Weeks to schedule** (1–12). The cycle starts from the chosen date, placing each slot on its configured weekday within the corresponding seven-day period.
+3. Review the created and skipped counts. Existing shifts, on-call blocks, and time off are not overwritten. New entries generate in-app notices; affected booked or confirmed appointments are flagged for review, not canceled. Editing or deleting a template does not rewrite shifts already created.
+
+### Set coverage rules
+
+As a schedule manager, open **Weekly roster → Coverage rules**. Choose **New coverage rule** or **Edit rule**, select weekdays, and set minimum counts for DVMs, technicians, kennel staff, or [staff skill tags](Team-and-Roles#credentials-and-skills). Enable the rule to apply it. Alerts appear by day on the weekly grid and use location-wide coverage regardless of the visible staff or role filters.
+
+The baseline is one DVM and one technician per day. The migration adds this rule for existing locations, and the roster uses the same thresholds as a fallback on weekdays with no active rule. Counts are distinct active staff with a shift or on-call block that is not fully covered by time off; the warnings are daily headcounts, not a guarantee of continuous coverage.
+
+### Plan and hand off on-call duty
+
+Open **On-call rota** to review **Primary** and **Backup** duties, escalation notes, and acknowledgement status. A schedule manager can use **Assign on-call duty** for one date, or **New on-call rotation** to set a tier, same-day time window, ordered staff list, and **Days per staff member** (1–14). Choose **Generate duties** on an active rotation and set an inclusive date range of up to 93 days. Generation skips dates already generated for that rotation and windows that overlap a roster shift, on-call block, or time off for the selected staff member.
+
+Only the assigned staff member can **Acknowledge** their duty. The rota flags inactive assignees and duties that overlap approved time off. To transfer a duty, choose **Handoff**, select a different available staff member, confirm the escalation notes, and choose **Confirm handoff**. The duty keeps its tier and time window, the new assignee must acknowledge it, and both staff members receive a notice. Review any flagged appointments after the handoff.
 
 ### Request and approve time off
 

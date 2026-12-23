@@ -233,6 +233,21 @@ Migration `034_staff_credentials_swaps_timeclock.sql` adds `identity.staff_crede
 
 `scheduling.time_entry` stores clock and break timestamps and accumulated break seconds. A partial unique index enforces one open entry per staff member at the location. The timesheet derives net hours after breaks; payroll export separately checks authorization and includes only completed entries. See [API](API#staff-credentials-and-skills) and [Staff roster](Schedule#staff-roster).
 
+Migration `058_staff_rotations_coverage_oncall_notifications.sql` adds location-scoped rotation templates and slots, weekday coverage rules, tiered on-call rotations and assignments, and staff-specific notices.
+
+```mermaid
+erDiagram
+    SHIFT_ROTATION_TEMPLATE ||--|{ SHIFT_ROTATION_SLOT : defines
+    LOCATION ||--o{ COVERAGE_RULE : sets
+    LOCATION ||--o{ ON_CALL_ROTATION : defines
+    ON_CALL_ROTATION o|--o{ ON_CALL_ASSIGNMENT : generates
+    STAFF_SHIFT ||--o| ON_CALL_ASSIGNMENT : backs
+    STAFF ||--o{ SHIFT_NOTIFICATION : receives
+    STAFF_SHIFT o|--o{ SHIFT_NOTIFICATION : references
+```
+
+Rotation application and on-call changes save roster entries, applicable notices, audit events, and appointment review flags together. A handoff changes the backing shift's staff member, resets acknowledgement, and notifies both assignees. Coverage rules count distinct active staff with qualifying shifts and match skill names against `identity.staff_skill`; no entire-shift coverage guarantee is implied. [My roster](API#on-call-rota-and-personal-roster) reads signed-in staff members' own shifts, duties, and notices without granting access to the shared schedule.
+
 ## Scheduling workflows
 
 Migration `030_waitlist_recurring_triage_noshow.sql` extends the `scheduling` schema. Bookings in an `appointment_series` commit together after conflict checks; canceling the series leaves past visits and active inpatient admissions alone.

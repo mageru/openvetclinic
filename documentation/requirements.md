@@ -148,6 +148,8 @@ The demo preserves the patient's ID and chart on transfer, records the former an
 
 The demo ships credential and skill records with in-app expiry alerts (ST-1 and ST-9). Managers can approve or deny time-off requests and one-way or two-way shift swaps (ST-4 and ST-6). Approvals update the roster and flag affected booked or confirmed visits for review. Staff can clock in and out and record breaks; authorized users can export completed time entries to CSV for payroll (ST-7). This is a time export, not payroll processing. See [Team & roles](../docs/wiki/Team-and-Roles.md#credentials-and-skills) and [Staff roster](../docs/wiki/Schedule.md#staff-roster).
 
+The roster supports [multi-week rotation templates](../docs/wiki/Schedule.md#apply-a-multi-week-rotation) (ST-2), [weekday role and skill minimums](../docs/wiki/Schedule.md#set-coverage-rules) (ST-5), [primary and backup on-call duties](../docs/wiki/Schedule.md#plan-and-hand-off-on-call-duty) (ST-8), and a mobile [personal roster with in-app shift notices](../docs/wiki/Schedule.md#view-your-personal-roster) (ST-10).
+
 ### 4.5 Visit workflow and clinical records
 
 | ID | Requirement | Pri |

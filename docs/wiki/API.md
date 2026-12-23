@@ -152,7 +152,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) and [species and breeds](#species-and-breeds) |
 | Clinic and scheduling | See [Clinic settings](#clinic-settings), [appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
-| Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), and [time clock](#time-clock-and-payroll) |
+| Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), [rotations and coverage](#staff-rotations-and-coverage-rules), [on-call and personal roster](#on-call-rota-and-personal-roster), and [time clock](#time-clock-and-payroll) |
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [one-step visit actions](#one-step-visit-actions), [clinical alerts](#clinical-alerts), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
 | Controlled drugs | See [controlled-drug log](#controlled-drug-log) |
 | Vaccination history | `GET /patients/:patientId/chart` includes `vaccinations` and open `recalls`; `GET /patients/:patientId/chart/timeline` includes vaccine and open recall entries (filter by `kind=vaccine` or `kind=recall`) |
@@ -309,7 +309,7 @@ Qualifying staff, series, and client-link cancellations use the same late-cancel
 
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
-| `GET /staff-shifts` | `schedules.read` | Pass `all_staff=true` to include active staff from all roles in the roster's staff list, subject to other filters. The default staff list is limited to veterinarians, technicians, and kennel staff. |
+| `GET /staff-shifts` | `schedules.read` | Returns the roster and daily `coverage`: `doctors`, `technicians`, `kennel`, `skills`, `warnings`, and `rule_alerts` (`{rule_id, rule_name, message}`). Coverage is location-wide even when staff or role filters are applied. Pass `all_staff=true` to include all active roles in the staff list; the default list includes veterinarians, technicians, and kennel staff. |
 | `GET /time-off-requests` | `schedules.read` | Returns `{requests}`: your own, or all at the location with `schedules.manage`. |
 | `POST /time-off-requests` | `schedules.read`; `schedules.manage` to request for another staff member | Send `start_date` and `end_date` (inclusive, at most 366 days), optional clinic-local `start_time` and `end_time` (defaults 08:00–18:00), and optional `reason` and `staff_id` (defaults to you). |
 | `POST /time-off-requests/:requestId/cancel` | `schedules.read` and requester or `schedules.manage` | Cancels a pending request. |
@@ -320,6 +320,35 @@ Qualifying staff, series, and client-link cancellations use the same late-cancel
 | `POST /shift-swaps/:swapId/decide` | `schedules.manage` | Send `decision` (`approved` or `denied`) and optional `review_note`. Approval reassigns the shifts and returns any `flagged_appointments`. |
 
 Time-off and swap decisions apply only to pending requests. Conflicting approvals return 409 without making partial roster changes. Swap approval checks ownership, the originally requested date and hours, approved time off, and working-shift overlap.
+
+## Staff rotations and coverage rules
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /staff-rotations` | `schedules.read` | Returns `{templates}` with slots, including inactive templates. |
+| `POST /staff-rotations` | `schedules.manage` | Creates a template. Send `name`, `cycle_weeks` (1–8), and `slots`; `notes` and `active` are optional. Each slot requires `week_index` (zero-based within the cycle), `weekday` (0=Monday, 6=Sunday), and clinic-local `start_time` and `end_time` on the same day. Optional `kind` is `shift` (default) or `on_call`; optional `notes` overrides the template notes when nonempty. |
+| `PATCH /staff-rotations/:id`, `DELETE /staff-rotations/:id` | `schedules.manage` | Update template fields or delete the template. Sending `slots` replaces the slot list. Existing shifts are not rewritten. |
+| `POST /staff-rotations/:id/apply` | `schedules.manage` | Send `staff_id`, `start_date`, and `weeks` (1–12). Applies the active template in repeating seven-day periods, skipping overlaps with working shifts, on-call blocks, or time off. Returns `{created, skipped, flagged_appointments}`. |
+| `GET /coverage-rules` | `schedules.read` | Returns `{rules}`, including inactive rules. |
+| `POST /coverage-rules` | `schedules.manage` | Send `name` and `weekdays` (0=Monday, 6=Sunday). Optional fields: `min_doctors`, `min_technicians`, `min_kennel` (nonnegative integers), `skill_requirements` (entries of `{skill, min_count}` with a positive minimum), and `active` (defaults to true). |
+| `PATCH /coverage-rules/:id`, `DELETE /coverage-rules/:id` | `schedules.manage` | Update supplied rule fields or delete the rule. |
+
+## On-call rota and personal roster
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /on-call-rota` | `schedules.read` | Returns `{start, end, today, rotations, assignments}`. Assignments include tier, staff and shift IDs, escalation notes, acknowledgement, and any availability warning. |
+| `POST /on-call-rota/rotations` | `schedules.manage` | Send `name`, `tier` (`primary` or `backup`), ordered distinct `staff_ids`, same-day `start_time` and `end_time`, and `rotation_days` (1–14 per member); `notes` and `active` are optional. |
+| `DELETE /on-call-rota/rotations/:id` | `schedules.manage` | Deletes the rotation without deleting duties already generated. |
+| `POST /on-call-rota/rotations/:id/generate` | `schedules.manage` | Send inclusive `start_date` and `end_date` (up to 93 days). Starts with the first rotation member and skips already generated dates and overlaps. Returns `{assignments, created, skipped, flagged_appointments}`. |
+| `POST /on-call-rota/assignments` | `schedules.manage` | Send `staff_id`, `shift_date`, `tier`, same-day `start_time` and `end_time`, and optional `escalation_notes`. Creates a duty and its on-call shift; an overlap returns 409. |
+| `PATCH /on-call-rota/assignments/:id/reassign` | `schedules.manage` | Send a different `staff_id` and optional `escalation_notes` (omit to keep the notes). Transfers the backing shift, clears the acknowledgement, notifies both staff members, and returns the updated assignment and `flagged_appointments`. Conflicts return 409. |
+| `POST /on-call-rota/assignments/:id/acknowledge` | Signed-in assignee; no `schedules.read` required | Acknowledges the duty and returns the assignment. Repeated acknowledgement returns the existing acknowledgement; other staff receive 403. |
+| `GET /my-roster` | Signed-in staff, for self; no `schedules.read` required | Full path: `GET /api/v1/my-roster`. Returns `{start, end, today, shifts, assignments, notifications, unread_count}`. The date range filters shifts and duties, not notifications. |
+| `POST /my-roster/notifications/:id/read` | Signed-in staff, own notice only | Marks one notification read and returns `{id, read_at}`. |
+| `POST /my-roster/notifications/read-all` | Signed-in staff, own notices only | Marks all the caller's notifications read and returns `{unread_count: 0}`. |
+
+The on-call and personal roster reads accept optional `start` and `end` dates (`YYYY-MM-DD`) for an inclusive range of at most 93 days. They default to clinic-local today through 14 days after the start. Notice and acknowledgement writes do not require a request body. See [Staff roster](Schedule#staff-roster) for the workspace flow.
 
 ## Time clock and payroll
 

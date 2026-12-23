@@ -51,6 +51,8 @@ Run `node --test test/purchasing.test.mjs` after building to check vendor catalo
 
 Run `node --test test/staff-workforce.test.mjs` after building to check credential and skill access, expiry alerts, request approvals and appointment flags, stale swaps, time clock actions, and payroll CSV permissions. It uses `TEST_PORT + 41` (3042 by default).
 
+Migration `058_staff_rotations_coverage_oncall_notifications.sql` adds staff rotation, coverage, on-call and notification records. After building, run `node --test test/staff-rotations-coverage-roster.test.mjs` against disposable PostgreSQL to check rotation overlaps, weekday and skill alerts, on-call generation and handoffs, and personal roster permissions and notifications. It uses `TEST_PORT + 91` (3092 by default).
+
 ## Performance and workflow benchmarks
 
 Install Chrome or Chromium on `PATH` (or set `CHROME_BIN`), start a disposable PostgreSQL server, and use a role that can create databases. From the repository root:

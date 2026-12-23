@@ -28,7 +28,7 @@ For the reporting dashboard and Reports screens, see the [reporting screenshots]
 - **Boarding & Kennels** — [Rank available kennels](docs/wiki/Boarding.md#book-a-stay) by patient size and species, then choose a compatible run. Manage multi-day occupancy, check-in/check-out, cleaning and inpatient blocks, and daily care logs.
 - **Grooming** — [Book and track grooming](docs/wiki/Grooming.md) on a separate day board, from check-in through bathing, drying, styling, and pickup. Configure services, duration, price, and species restrictions.
 - **Species & Breeds** — [Manage clinic-wide suggestions](docs/wiki/Clients-and-Pets.md#species-and-breeds) for the patient form, including exotics. Existing records and manually entered values are preserved.
-- **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, and low-coverage warnings. [Staff roster](docs/wiki/Schedule.md#staff-roster) supports approval of time-off and shift swap requests, flags affected appointments, and tracks work and breaks with permission-gated payroll CSV export. [Team & roles](docs/wiki/Team-and-Roles.md#credentials-and-skills) tracks staff credentials, skills, and expiry alerts.
+- **Staff Roster & Coverage** — The [staff roster](docs/wiki/Schedule.md#staff-roster) supports multi-week rotations, weekday role and skill coverage alerts, primary and backup on-call duties, and a mobile personal roster with in-app shift-change notices. Managers review time off and swaps and can see flagged appointments; the time clock tracks hours and breaks with permission-gated payroll CSV export. [Team & roles](docs/wiki/Team-and-Roles.md#credentials-and-skills) tracks staff credentials, skills, and expiry alerts.
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
 - **Vaccines & Preventive Care Recalls** — Patient vaccination history and veterinarian-signed vaccine or rabies PDF certificates; catalog-linked follow-up rules, staged email/SMS notices with consent checks, delivery history, and deduplicated postcard CSV exports.
 - **Role-Based Access Control & Clinic Branding** — Server-enforced permissions across seven roles, including read-only Accounting and separate permissions for payment recording, billing overrides, refunds, and reconciliation; staff account management and customizable clinic branding.
@@ -117,7 +117,7 @@ Upcoming reserved stays move with an ownership transfer; historical stays keep t
 ![Boarding schedule and kennel occupancy calendar](docs/screenshots/boarding.png)
 
 ### Staff Roster
-Plan weekly shifts, breaks, and time off for doctors, technicians, and kennel staff with daily coverage indicators.
+Plan shifts, breaks, time off, and on-call duties. Use **Weekly roster** to review daily coverage or **My roster** to check your own shifts and change notices on a phone.
 
 ![Weekly staff roster with shift blocks and credential expiration alerts](docs/screenshots/staff-roster.png)
 
