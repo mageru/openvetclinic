@@ -11,6 +11,7 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 | Clinic and scheduling | `GET /clinic`, `GET /appointments?date=YYYY-MM-DD`, `POST /appointments`, `GET /appointments/:appointmentId`, `PATCH /appointments/:appointmentId`, `POST /appointments/:appointmentId/status` |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda) |
+| Inpatient and TV board | See [Inpatient admissions, treatments, and wall view](#inpatient-admissions-treatments-and-wall-view) |
 | Checkout | `GET /appointments/:appointmentId/checkout`, `POST /appointments/:appointmentId/checkout` |
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
@@ -29,3 +30,24 @@ These routes require an existing visit (check the patient in first). The appoint
 | `POST /appointments/:appointmentId/visit/addenda` | `clinical.write` and `clinical.sign` | Appends nonempty `body` to a signed note. Returns `id`, `author_id`, `author_name`, `body`, and `signed_at`. No edit or delete route is available. |
 
 Signing requires SOAP text or an exam exception. Stale note versions, edits to signed notes, and addenda on unsigned notes return 409. The browser sends a `draft_write_id` for note writes and an `id` for addendum submissions so it can retry without recording the same write twice. Both routes accept `expected_author_id` to reject submissions if the signed-in account has changed.
+
+## Inpatient admissions, treatments, and wall view
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /inpatient/admissions?status=admitted` | `clinical.read` | Lists the current census (default); use `status=all` to include discharged patients. |
+| `GET /inpatient/admission-options?expected_discharge_on=YYYY-MM-DD` | `clinical.write` | Lists eligible checked-in appointments and kennels available through the requested date (defaults to clinic-local today). |
+| `GET /inpatient/admission-options/:appointmentId` | `clinical.write` | Lists visit estimate revisions and, with `billing.read`, the client's existing deposits. |
+| `POST /inpatient/admissions` | `clinical.write`; also `billing.write` for a new deposit | Send `patient_id`, `appointment_id`, `kennel_id`, `ward`, `reason`, `attending_vet_id` and `expected_discharge_on`. Optional: `assigned_tech_id`, `estimate_version`, and either `deposit_id` or a new `deposit` with `amount_minor`, `method` and optional `note`. Creates the admission and kennel block together. |
+| `GET /inpatient/admissions/:admissionId/flowsheet?date=YYYY-MM-DD` | `clinical.read` | Returns `admission`, `orders`, and hourly `entries` for the clinic-local date, including status, overdue flag, and any charge ID. |
+| `POST /inpatient/admissions/:admissionId/orders` | `clinical.write` | Creates a recurring order with `category`, `title`, and distinct `scheduled_hours` (0–23). Supports optional `instructions`, `catalog_item_id`, and `quantity`. A catalog-linked order requires a valid standard price. |
+| `POST /inpatient/admissions/:admissionId/orders/:orderId/stop` | `clinical.write` | Stops the order and removes pending slots from the grid without deleting recorded entries or charges. |
+| `POST /inpatient/admissions/:admissionId/entries` | `clinical.write`; also `charges.write` for a new auto-charge | Send `order_id`, `scheduled_for` (use the timestamp returned by the flowsheet), `status` (`done` or `skipped`), and optional `notes` or `vitals` (vitals orders only). The slot must have started. Re-saving a charged slot does not duplicate its charge. |
+| `POST /inpatient/admissions/:admissionId/discharge` | `clinical.write` | Accepts optional `discharge_notes`; discharges the patient and releases the kennel block. |
+| `GET /inpatient/wall` | `appointments.read` | Returns current inpatient summaries for the TV view, including patient, ward, kennel, team, and overdue count. It omits client, financial, and detailed treatment fields. |
+
+The TV view fetches both `GET /board` and `GET /inpatient/wall` after `board` events from `GET /board/events` and on a 15-second timer. All three endpoints require `appointments.read`.
+
+An admission conflict, editing a discharged admission, or marking an already charged slot skipped can return 409. Attempting to cancel a visit through `POST /appointments/:appointmentId/status` or post its final invoice through `POST /appointments/:appointmentId/checkout` while it has an active admission also returns 409. Discharge first.
+
+The boarding status route (`POST /boarding/reservations/:reservationId/status`, `boarding.manage`) rejects check-in if the patient or kennel has an active admission. `DELETE /boarding/blocks/:blockId` (`boarding.manage`) cannot remove a block linked to an admission; discharge releases it.

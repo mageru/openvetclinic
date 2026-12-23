@@ -167,10 +167,10 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | PS-1 | Live clinic status board: every patient on site with location (lobby, exam room 2, treatment, surgery, kennel 4), status, assigned DVM/tech and time in status | P0 |
 | PS-2 | Hospitalization admission with cage/kennel assignment, reason, estimate and deposit | P1 |
 | PS-3 | Treatment sheet / flowsheet: scheduled meds, fluids, feeding, walks and vitals on an hourly grid; techs mark done/skipped with notes; overdue items highlighted | P1 |
-| PS-4 | Treatments marked done auto-charge to the patient's invoice | P1 |
+| PS-4 | A completed catalog-linked treatment slot records one draft visit charge, with no duplicate on retry. Scheduled or skipped treatments do not charge | P1 |
 | PS-5 | Patient status updates to owner by SMS (e.g. "Bella is out of surgery and waking up") | P1 |
 | PS-6 | Boarding calendar: book by patient, dates and compatible kennel/run size; show upcoming reservations, actual occupancy and blocks for cleaning/maintenance. Prevent double assignment of a run, including conflicts with inpatient use. Track check-in/out, belongings, emergency contact, vaccine requirements and feeding/medication instructions and completion | P1 |
-| PS-7 | Whiteboard view optimized for wall-mounted TV display | P1 |
+| PS-7 | Read-only staff TV view (`#wall`) with visit lanes, ward and cage assignments, and overdue counts; refresh via SSE with a 15-second polling fallback | P1 |
 | PS-8 | Drag status-board cards between allowed columns with pointer or touch; offer an equivalent keyboard-accessible move control. Show valid destinations and collect any required reason. Use the same authorization, transition and revision checks as other moves; only broadcast confirmed moves, and restore current state with an actionable message after rejection or a concurrent update. Log moves and do not bypass checkout or required clinical acknowledgments | P0 |
 | PS-9 | Grooming reservations and service workflow, separate from boarding | P2 |
 
@@ -394,7 +394,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 `Tenant` → `Location` → `Room`/`Resource`, `Staff` (account, role grants, credentials, shifts)
 `Client` (household members) → `Patient` → `Visit` → `ClinicalNote` / `Vitals` / `Order` (Rx, lab, treatment) / `Attachment`
 `Appointment` (patients, DVM and/or technician, resources, type, status, transitions)
-`Hospitalization` → `TreatmentSheetItem`
+`InpatientAdmission` (appointment, patient, ward, kennel/block, optional estimate revision and deposit) → `TreatmentOrder` → `TreatmentEntry` (hourly slot, optional draft charge)
 `BoardingReservation` → `RunAssignment` / `CareLog`
 `Product`/`Service` → `PriceLevel` (effective-dated prices), `Bundle`, `StockItem` (location, lot, expiry)
 `Estimate` → `EstimateVersion` / `Approval` → `Invoice` → `InvoiceLine` (provider, catalog item, patient, charge source) → `Payment` / `Refund`
@@ -422,6 +422,8 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | **MVP (P0)** | Staff login, RBAC, audit log and clinic branding; clients and patients, calendar and appointment types, DVM/tech rosters and availability, status board with drag-and-drop; SOAP with templates and signing, vitals, Rx basics; catalog, charge capture, stock decrement, estimates, invoicing, payments, deposits, taxes and EOD reconciliation; appointment and service reminders, core dashboard and pilot readiness |
 | **v1 (P1)** | Online booking, waitlist, time-off approvals and roster coverage, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
 | **Later (P2)** | Telemedicine, insurance claims, financing, dental and anesthesia charts, grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
+
+**Shipped inpatient workflow (PS-2–PS-4, PS-6–PS-7, BL-16):** Check in an appointment, admit the patient to a compatible cage and ward, and optionally reference an estimate revision or client deposit. Admission blocks the cage through the expected discharge date. Staff chart care on a 24-hour clinic-local flowsheet and complete catalog-linked treatments to record draft charges. Discharge releases the cage and is required before cancellation or final invoice posting. The read-only wall board combines visit lanes with ward census and overdue treatment counts. See the [inpatient guide](../docs/wiki/Inpatient.md) for the current demo workflow.
 
 ### MVP build slices
 

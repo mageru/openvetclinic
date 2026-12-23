@@ -1,6 +1,6 @@
 # OpenVetClinic
 
-OpenVetClinic is an open-source, browser-based practice management workspace for a single veterinary clinic. It brings front-desk scheduling, live patient flow, clinical SOAP charting, boarding and kennel occupancy, staff shift planning, appointment reminders, and catalog-backed billing into one self-hosted web application.
+OpenVetClinic is an open-source, browser-based practice management workspace for a single veterinary clinic. It brings front-desk scheduling, live patient flow, clinical SOAP charting, inpatient care, boarding and kennel occupancy, staff shift planning, appointment reminders, and catalog-backed billing into one self-hosted web application.
 
 ![Clinic overview showing daily metrics, navigation sidebar, and today's appointments](docs/screenshots/overview.png)
 
@@ -11,6 +11,7 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
 - **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, taxes, and frozen price snapshots; versioned treatment estimates with in-clinic client approval and variance review; visit checkout, receipts, and immutable end-of-day payment reconciliation.
+- **Inpatient Care & Wall TV View** — Admit a checked-in patient to a ward and available cage, optionally link an estimate revision or deposit, and chart care on a clinic-local 24-hour flowsheet with overdue highlights. Completing a catalog-linked treatment records one draft visit charge per slot. Discharge releases the cage and is required before canceling the visit or posting the final invoice. The read-only `#wall` TV board combines visit lanes and the inpatient census, with SSE and a 15-second polling fallback.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
 - **Appointment Reminders** — Per-appointment-type email and SMS rules with configurable lead times, message templates, and previews; opt-in consent enforcement; a standalone worker supporting SMTP (Mailpit for local demos) and Twilio SMS; and per-appointment delivery history.
@@ -23,6 +24,11 @@ Track arrivals, active exams, and checkouts across the clinic in real time with 
 
 ![Live status board with drag-and-drop workflow lanes](docs/screenshots/status-board.png)
 
+### Wall TV Board
+Display waiting, exam, treatment, and ready-for-checkout lanes alongside the inpatient ward and overdue counts. Open **Wall TV view** from **Status board** or **Inpatient**.
+
+![Read-only wall TV board with visit lanes and a highlighted overdue inpatient](docs/screenshots/wall-board.png)
+
 ### Day Schedule
 Filter visits by doctors or technicians, switch between list and provider-column views, check shift availability, and inspect reminder status.
 
@@ -33,13 +39,18 @@ Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a 
 
 ![Autosaved SOAP draft with a visit-type template, body-system exam, and quick text](docs/screenshots/visit-notes.png)
 
+### Inpatient Flowsheet
+Select a date to review overdue, scheduled, and completed treatment slots. The **Charged** badge identifies a completed slot that added a draft visit charge. See the [inpatient guide](docs/wiki/Inpatient.md).
+
+![Hourly inpatient flowsheet with overdue highlights and a completed fluid therapy slot marked Charged](docs/screenshots/inpatient-flowsheet.png)
+
 ### Checkout & Billing
-Record completed catalog work with frozen fee snapshots, compare against approved treatment estimates, and issue receipts.
+Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts.
 
 ![Visit checkout screen with itemized catalog charges](docs/screenshots/checkout.png)
 
 ### Boarding & Kennels
-View kennel availability across the week, book boarding stays, add cleaning or inpatient blocks, and record daily care logs.
+View kennel availability across the week, book boarding stays, add cleaning or inpatient blocks, and record daily care logs. Inpatient admission creates its own block through the expected discharge date; discharge releases it.
 
 ![Boarding schedule and kennel occupancy calendar](docs/screenshots/boarding.png)
 
@@ -71,6 +82,7 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
 5. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and record a payment already received. The receipt shows the frozen amounts and adjustments.
 6. Explore **Staff roster** to manage weekly shifts and coverage, and **Boarding** to reserve kennels and log daily care.
+7. In **Inpatient**, open a seeded patient's flowsheet to review hourly care, or admit a checked-in patient before checkout. Open **Wall TV view** from **Status board** or **Inpatient** to see the read-only display.
 
 The demo sign-in is `admin@willowcreek.vet` / `demo1234`. Use **Price catalog** to manage items and effective-dated fees, or open **End-of-day reconciliation** from the catalog.
 

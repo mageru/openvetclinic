@@ -22,7 +22,7 @@ Start with a **modular monolith on PostgreSQL**. Run a web API and a separate wo
 ```mermaid
 flowchart LR
     Staff["Clinic staff and tablet users"] --> StaffWeb["Staff PWA"]
-    Board["Wall display (v1)"] --> StaffWeb
+    Board["Staff wall display (#wall)"] --> StaffWeb
     Owners["Pet owners"] --> Portal["Mobile portal and booking (v1)"]
     StaffWeb -->|"HTTPS REST / SSE"| API["NestJS API"]
     Portal -->|"HTTPS REST"| API
@@ -59,7 +59,7 @@ The API is authoritative for permissions, business rules and durable writes. The
 | Clients and patients / `registry` | Contacts, consent, household relationships, patient identity, ownership and lifecycle | Patient summary, contact eligibility, search; `PatientDeceased` |
 | Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
 | Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, vitals, orders, prescriptions, vaccines, tasks, attachments | Chart and clinical action commands; `ClinicalActionRecorded` |
-| Inpatient / `inpatient` | Admissions, cages and treatment schedules (v1) | Admission and execution commands; reuses clinical action and board contracts |
+| Inpatient / `inpatient` | Admissions, cage assignments, recurring orders, and hourly treatment entries | Requires an open checked-in visit; coordinates boarding blocks, draft charges, and board notifications in PostgreSQL transactions |
 | Inventory / `inventory` | Product/service catalog, bundles, stock ledger, lots (v1), receiving and controlled drug register (v1) | Catalog snapshots and stock consumption; item/bottle movements |
 | Billing / `billing` | Price levels, estimates, invoices, taxes, payments, credits and refunds | Estimate and checkout commands; charge, allocation and reconciliation interfaces |
 | Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
@@ -77,6 +77,8 @@ flowchart LR
     API --> Reporting["Reporting queries"]
     Inpatient --> Clinical
     Inpatient --> Schedule
+    Inpatient --> Boarding["Boarding / kennel blocks"]
+    Inpatient -->|"Completed catalog-linked treatment"| Billing
     Clinical --> Charge["Visit action coordinator"]
     Charge --> Stock["Inventory"]
     Charge --> Billing["Billing"]
@@ -93,7 +95,7 @@ flowchart LR
 
 - Modules own their writes. Call typed in-process commands for synchronous work, passing a shared transaction context when consistency is required. Do not write another module's tables directly; chart composition and reporting can use explicitly published read contracts.
 - Keep an infrastructure outbox alongside authoritative writes. Commit event ID, tenant scope, schema version, aggregate ID and minimal payload in the same transaction. A worker dispatcher enqueues handlers, tracks delivery and retries with backoff; handlers deduplicate by event ID and use provider idempotency keys where supported. Persist failed jobs for review and replay; delivery is at least once, not exactly once.
-- After a board revision changes, notify with an opaque scope/revision signal, not chart data. SSE clients fetch an authorized snapshot on connection, revision gaps and reconnect; periodic refresh recovers from dropped signals. A dedicated listener connection avoids transaction pool issues. A wall display gets a restricted, minimal view (PS-1, PS-7, UX-22).
+- The shipped inpatient commands use the same PostgreSQL `LISTEN/NOTIFY` board feed as appointment changes. `GET /board/events` sends a `board` event with connection health, not patient data. The read-only `#wall` view fetches `GET /board` and `GET /inpatient/wall` when events arrive and on a 15-second timer, so the display refreshes even without SSE. These routes all require a staff session with `appointments.read`; the ward endpoint omits client, financial and detailed clinical fields (PS-1, PS-7, UX-22).
 - Publish scoped, versioned API endpoints and signed outbound webhooks in v1 (AD-5). Use pagination, rate limits, idempotency keys for retriable commands and explicit error/conflict responses. External contracts do not expose storage schemas.
 
 ### Integration boundary
@@ -117,11 +119,30 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Registry | `client` 1:N contact/consent; household member and ownership history model client-to-`patient` relationships; a patient retains identity across transfers |
 | Scheduling | `shift` references staff/location; `appointment` belongs to a location and client, joins to one or more patients, type, provider and resource reservations; transitions timestamped |
 | Clinical | `visit` references patient and location. The demo stores one versioned SOAP note per visit in `clinical.note` (including vitals and structured exam findings), zero or more `clinical.note_addendum` rows linked to that note, and one `clinical.soap_template` per tenant/location/appointment type. The broader model includes orders and attachments; vaccine administration can reference a stock lot. |
-| Inpatient | `hospitalization` references a visit and cage resource; 1:N `treatment_sheet_item`, linked to a clinical action once performed |
+| Inpatient | `inpatient.admission` links an open appointment and patient to a kennel, a live kennel block, the care team, and optional estimate revision and deposit. Each admission has recurring `treatment_order` rows and per-slot `treatment_entry` records. |
 | Inventory | `product` represents stock or service items; `bundle` expands to product/service quantities; `stock_item` scoped to location and optional lot/expiry, with append-only `stock_movement` as history |
 | Billing | `price_level` and effective-dated prices reference catalog IDs; `estimate` can convert to `invoice`; `invoice_line` records patient, provider, product, source action and price/tax snapshots; `payment` allocations support splits, credits and deposits; `refund` references the original payment |
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
+
+### Shipped inpatient relationships
+
+```mermaid
+erDiagram
+    PATIENT ||--o{ ADMISSION : is_admitted
+    APPOINTMENT ||--o{ ADMISSION : anchors
+    KENNEL ||--o{ ADMISSION : houses
+    KENNEL_BLOCK |o--o| ADMISSION : reserves
+    ESTIMATE_REVISION |o--o{ ADMISSION : links
+    DEPOSIT |o--o{ ADMISSION : links
+    ADMISSION ||--o{ TREATMENT_ORDER : schedules
+    ADMISSION ||--o{ TREATMENT_ENTRY : charts
+    TREATMENT_ORDER ||--o{ TREATMENT_ENTRY : has
+    CATALOG_ITEM |o--o{ TREATMENT_ORDER : prices
+    TREATMENT_ENTRY |o--o| CHARGE : records
+```
+
+Migration `027_inpatient_flowsheet.sql` scopes these links by tenant and location where applicable. Partial unique indexes allow only one active admission per patient and kennel at a location. An entry is unique by order and scheduled timestamp within that scope. Unrecorded slots are derived from the order's local hours; they are not pre-inserted into the database.
 
 ### Scope, types and integrity
 
@@ -143,6 +164,7 @@ Start with reporting views over approved read models; use materialized views for
 | Record | Transition and concurrency rule |
 |---|---|
 | Appointment | A command moves the appointment through explicit status transitions (AP-5). Keep the current state for board reads and append transitions with actor/time and any required reason. Check-in and room changes update the board revision in the same transaction. |
+| Inpatient admission | A checked-in appointment can be admitted to an available, compatible kennel. Admission creates a kennel block through the expected discharge date, inclusive. Discharge removes the block and retains the historical admission and treatment records. Cancellation and final invoice posting return a conflict while an admission is active. |
 | Clinical note | Draft writes check the expected version; an acknowledged write advances it, and a repeated write ID can reconcile a lost response. Signing freezes the note with the signer's identity, name and time. Corrections append independently attributed and timestamped addenda. Database triggers require a signed parent and prevent changes or deletions of signed notes and addenda. |
 | Inventory | A locked balance row supports fast available-quantity checks. Append a corresponding movement in the same transaction so the balance can be reconciled back to history. Convert buy/dispense quantities before posting. |
 | Estimate and invoice | Preserve the client-approved estimate version for checkout variance. Finalization freezes prices, tax and discounts; corrections post a reversal or credit note against the original. |
@@ -196,7 +218,7 @@ sequenceDiagram
 - **External settlement (BL-5–BL-7, BL-13, NF-5):** Keep a durable local attempt before provider calls; never hold a database transaction open across the network. Verify webhook signatures with the provider library, dedupe deliveries and verify amount/currency and payment state before allocating funds. Do not infer settlement from a browser redirect or a terminal timeout. Reconcile uncertain attempts with the processor; record cash/check locally. Refunds and voids are permissioned reversals, not deletions. Hosted fields/terminals handle card data; store only needed provider references and allowed display metadata.
 - **Follow-through (PT-6, CM-1–CM-2):** Generate the signed certificate from the vaccine record; delivery and reminders retry independently. For MVP, support traceability from the administered vaccine; full lot inventory/expiry workflows and recall reporting are P1 (IN-3).
 
-For surgery, approval and deposit precede admission; inpatient execution uses the same action API. A lab result attaches to the original order and enters the clinician's review queue (LB-1–LB-2), not a new billable action. For deceased patients, cancel applicable scheduled messages and suppress automated delivery even if a job was already queued (PT-4, CM-8, UX-32).
+For surgery, approval and deposit can precede admission. The shipped admission can reference an estimate revision and a client deposit, but neither is required or applied as part of admission. Inpatient completion uses the treatment entry ID as `billing.charge.source_action` and stores the charge ID on the entry. Marking a catalog-linked slot done commits the entry, draft charge and any applicable stock movement together. Re-saving that slot reuses the charge; scheduled and skipped slots are not charged. A lab result attaches to the original order and enters the clinician's review queue (LB-1–LB-2), not a new billable action. For deceased patients, cancel applicable scheduled messages and suppress automated delivery even if a job was already queued (PT-4, CM-8, UX-32).
 
 ## 6. Staff UX, offline behavior and access
 
@@ -211,6 +233,8 @@ Show cache age and pending check-ins. Replay check-ins with appointment/version 
 **Access (R-ROLE-1, NF-4, UX-31).** Staff OIDC with enforced MFA, optional Google/Microsoft SSO, secure HTTP-only session cookies, inactivity timeout and server-side permission checks. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links or SMS codes with attempt limits; authorize against explicit client-to-record relationships. No account creation required for booking; household permissions do not follow from possession of a patient URL.
 
 The shipped SOAP API checks `clinical.read` for reads, `clinical.write` for draft saves, both `clinical.write` and `clinical.sign` for signing and addenda, and `clinical.templates.manage` for template writes. The default Admin role can manage templates; Admins and veterinarians can sign, and technicians can draft.
+
+Inpatient census and flowsheets require `clinical.read`; admission, discharge and treatment writes require `clinical.write`. A new auto-charge additionally requires `charges.write`, and recording a new deposit on admission requires `billing.write`. Listing existing deposits in the admit dialog requires `billing.read` in addition to `clinical.write`.
 
 Keep staff and portal sessions separate, with same-origin API routing and CSRF protection for session-backed mutations. Audit permission grants and retire sessions when staff access is revoked. The worker acts as a service identity and carries the initiating actor in event metadata for traceability.
 

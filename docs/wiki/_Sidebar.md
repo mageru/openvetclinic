@@ -11,6 +11,7 @@
 - [Schedule](Schedule)
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
+- [Inpatient](Inpatient)
 - [Checkout](Checkout)
 - [Team & roles](Team-and-Roles)
 - [Branding](Branding)
