@@ -37,7 +37,7 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.equal(response.status, 200);
       return response.headers.get('set-cookie').split(';')[0];
     }
-    const [writer, kennel] = await Promise.all(['admin', 'sam'].map(login));
+    const [writer, kennel, technician] = await Promise.all(['admin', 'sam', 'jamie'].map(login));
     async function json(path, status = 200, method = 'GET', body, cookie = writer) {
       const response = await request(path, cookie, method, body);
       const data = await response.json();
@@ -174,6 +174,7 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
     await t.test('client merge moves patients, household, past appointments and ledger without inheriting consent', async () => {
       const { id: depositId } = await json(sourcePath + '/deposits', 201, 'POST', { amount_minor: 1200, method: 'cash' });
       await json(sourcePath + '/merge', 403, 'POST', body(recipient.id), kennel);
+      await json(sourcePath + '/merge', 403, 'POST', body(recipient.id), technician);
       await json(sourcePath + '/merge', 400, 'POST', body(source.id));
       await json(sourcePath + '/merge', 201, 'POST', body(recipient.id));
       assert.deepEqual(await json('clients?q=Source%20Household'), []);

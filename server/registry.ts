@@ -149,7 +149,7 @@ export class RegistryController {
     });
   }
 
-  @RequirePermission('clients.write')
+  @RequirePermission('clients.write', 'billing.override')
   @Post(':clientId/merge')
   mergeClient(@CurrentUser() user: AuthUser, @Param('clientId') rawId: string, @Body() raw: unknown) {
     const { target_id, reason } = parse(destination, raw);

@@ -65,7 +65,7 @@ export function Registry({ book, user }: { book: (patient: Patient) => void; use
         {client.alerts && <p className="patient-alert">{client.alerts}</p>}
         <div className="actions">
           <button className="btn compact" onClick={() => setDetails(client)}>Client details<span className="sr-only"> for {client.name}</span></button>
-          {canWrite && <button className="btn compact" onClick={() => setAction({ kind: 'client-merge', owner: client })}>Merge client
+          {canWrite && can(user, 'billing.override') && <button className="btn compact" onClick={() => setAction({ kind: 'client-merge', owner: client })}>Merge client
             <span className="sr-only"> {client.name}</span></button>}
         </div>
       </div>}
