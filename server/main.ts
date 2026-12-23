@@ -32,6 +32,9 @@ import { IntakeFormsController, intakePath } from './intake-forms.js';
 import { LabsController } from './labs.js';
 import { MarketingController, marketingUnsubscribePath } from './marketing.js';
 import { PaymentsController } from './payments.js';
+import { PortalAppointmentsController } from './portal-appointments.js';
+import { PortalController } from './portal.js';
+import { RefillsController } from './refills.js';
 import { PrescriptionsController } from './prescriptions.js';
 import { RecallRulesController, RecallsController } from './recalls.js';
 import { RegistryController } from './registry.js';
@@ -60,6 +63,7 @@ import { WellnessEnrollmentsController, WellnessPlansController } from './wellne
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
     CommunicationsController, IntakeFormsController, ClinicImportController, SmsInboxController, SurveysController, MarketingController,
     SpeciesController, GroomingController,
+    PortalController, PortalAppointmentsController, RefillsController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

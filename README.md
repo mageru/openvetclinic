@@ -154,6 +154,14 @@ The REST API is under `/api/v1`; the route reference is at [http://localhost:300
 
 When upgrading a demo database with duplicate microchips, the migration clears the disputed number from every affected active record without choosing an owner. The original values and patient IDs are retained in `registry.microchip_review`. Verify the chip against the patient before re-entering it.
 
+## Client portal
+
+Open **Client portal** from the staff sign-in page. For the local demo without SMTP, enter `olivia@example.test` and open the demo sign-in link. The portal accepts a clinic account’s primary or additional email and household members marked **Primary contact**. Pickup or treatment authorization alone does not grant access. The same email on multiple active households cannot sign in until the clinic resolves the duplicate.
+
+For email delivery, configure `REMINDER_SMTP_URL`, `REMINDER_EMAIL_FROM`, and `PORTAL_ORIGIN` (the public HTTPS origin, or loopback HTTP for local testing) on the API. `APPOINTMENT_MESSAGE_ORIGIN` is the fallback. Use `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` on deployed clinics: demo links are for loopback development only.
+
+Staff can review requests from **Refill queue**. Refill approval uses the existing clinical signing permission and does not dispense medication. To approve an appointment request, create the booking in **Schedule**, then select it in **Portal appointment requests**.
+
 ## Appointment reminders
 
 Appointment messaging consent is off by default and is separate from marketing consent and the general contact preference. In **Clients & pets**, edit a client and enable email and/or SMS only after they opt in. SMS requires a primary phone number in international format such as `+13125550100`. The default reminder is 24 clinic-local hours before the visit; an appointment booked inside its lead time is queued immediately. The schedule's **Messages** button shows delivery attempts and suppression reasons for each appointment.
@@ -208,7 +216,7 @@ See the [Vaccines and recalls guide](docs/wiki/Vaccines-and-Recalls.md) for setu
 
 ## Daily reports
 
-**Overview** shows today's clinic-local metrics: appointments, no-shows, patients on site (including boarding), ready for checkout, checked out, net revenue, and overdue staff tasks. Metrics are shown only to staff with the corresponding permissions.
+**Overview** shows today's clinic-local metrics: appointments, no-shows, patients on site (including boarding), ready for checkout, checked out, and overdue staff tasks. Metrics are shown only to staff with the corresponding permissions. Staff with financial report access can see today's net revenue in **Reports → Daily overview**.
 
 Open **Reports** for **Daily overview**, **Financial** (sales, payments, and receivables), **Operations** (appointments, provider utilization, and client activity), or **Clinical & compliance** (reminder responses, unsigned records, live vaccine compliance for living patients, and controlled-drug movement, quantity, and discrepancy totals). The date-filtered tabs accept inclusive clinic-local date ranges. The on-site count, overdue task count, receivables aging, unsigned-record list, and open controlled-drug discrepancies reflect current state rather than a historical snapshot.
 

@@ -536,6 +536,39 @@ export const seriesApi = {
   cancel: (id: string, reason: string) => api<Pick<AppointmentSeries, 'id' | 'status'> & { cancelled_count: number }>(
     'appointments/series/' + id + '/cancel', 'POST', { reason }),
 };
+
+export type RefillStatus = 'pending' | 'approved' | 'denied' | 'cancelled';
+export interface RefillRequest {
+  id: string; prescription_id: string; patient: string; drug: string; status: RefillStatus; notes: string;
+  refill_number: number | null; decision_notes: string; created_at: string; reviewed_at: string | null;
+}
+export interface StaffRefillRequest extends RefillRequest {
+  client: string; requested_by_name: string; requested_by_email: string; remaining_refills: number; eligible_patient: boolean;
+  strength: string; strength_unit: string; frequency: string; quantity: string; quantity_unit: string; reviewed_by_name: string | null;
+}
+export interface PortalAppointmentRequest {
+  id: string; patient: string; appointment_type: string; preferred_date: string;
+  preferred_window: 'morning' | 'afternoon' | 'any'; reason: string; notes: string;
+  status: 'pending' | 'scheduled' | 'declined' | 'cancelled'; review_notes: string;
+}
+export interface StaffPortalAppointment extends PortalAppointmentRequest {
+  client: string; bookings: { id: string; starts_at: string; reason: string }[];
+}
+export interface PortalSummary {
+  session: { display_name: string }; client: { id: string; name: string }; branding: ClinicBranding;
+  today: string; time_zone: string; currency: string; balance_due_minor: string;
+  pets: Pick<Patient, 'id' | 'name' | 'species' | 'breed' | 'sex' | 'birth_date' | 'status' | 'deceased'>[];
+  appointment_types: { id: string; name: string }[];
+  appointments: { id: string; patient: string; appointment_type: string; starts_at: string; reason: string; status: Status }[];
+  vaccinations: { id: string; patient_id: string; patient: string; vaccine_name: string;
+    administered_on: string; due_on: string | null; signed_at: string | null }[];
+  prescriptions: { id: string; patient: string; drug: string; strength: string; strength_unit: string; frequency: string;
+    remaining_refills: number; eligible_patient: boolean; pending_request_id: string | null }[];
+  refill_requests: RefillRequest[]; appointment_requests: PortalAppointmentRequest[];
+  invoices: { id: string; invoice_number: string; currency: string; total_minor: string; balance_due_minor: string;
+    status: string; posted_at: string; lines: { position: number; description: string; quantity: number; total_minor: string }[] }[];
+  receipts: { id: string; invoice_number: string; currency: string; amount_minor: string; method: string; recorded_at: string }[];
+}
 export const clinicSettingsApi = {
   get: (passive = false) => api<ClinicSettingsResponse>('clinic-settings', 'GET', undefined, { passive }),
   saveHours: (hours: ClinicHour[]) => api<{ hours: ClinicHour[] }>('clinic-settings/hours', 'PUT', { hours }),

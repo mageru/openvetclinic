@@ -258,7 +258,7 @@ The demo sends sympathy cards only at staff request, with SMTP configured on the
 
 | ID | Requirement | Pri |
 |---|---|---|
-| RP-1 | Dashboard: today's revenue, appointments, no-shows, patients on site, and a link to staff tasks with the count of incomplete tasks due before today's clinic-local date (task access required) | P0 |
+| RP-1 | Overview: appointments, no-shows, patients on site, and a link to staff tasks with the count of incomplete tasks due before today's clinic-local date (task access required). Today's revenue is available in the daily report with financial report access. | P0 |
 | RP-2 | Financial: revenue by period, category, provider; average transaction value; discounts given; AR aging; payments by method | P0 |
 | RP-3 | Operational: appointment utilization per provider, booking lead time, no-show rate, new vs returning clients, active patients (seen in 18 months) | P1 |
 | RP-4 | Clinical/compliance: vaccine compliance, reminder response rate, controlled drug reports, record unsigned > 24h | P1 |

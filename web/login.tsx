@@ -70,6 +70,7 @@ export function LoginScreen({ branding, notice, onLogin }: {
             <Icon name="lock" size={17} /> {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        <a className="btn link-btn" href="#portal">Client portal</a>
       </section>
 
       <section className="panel demo-accounts" aria-label="Demo clinic accounts">
