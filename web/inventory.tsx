@@ -1,11 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, errorText, money, type Clinic } from './api.js';
+import { PurchasingPanel, purchasingTabs, type InventoryTab, type Product } from './purchasing.js';
 import { Alert, formValues } from './ui.js';
 
 type Location = { id: string; name: string };
 type Lot = { id: string; item_id: string; lot_number: string; expires_on: string | null; on_hand: number };
-type Product = { id: string; code: string; description: string; unit: string; purchase_unit: string | null;
-  units_per_purchase: number; active: boolean };
 type LocationData = { location: { id: string; currency: string; today: string }; locations: Location[] };
 type Stock = LocationData & { lots: Lot[]; products: Product[]; movements: { id: string; kind: string;
   quantity: number; counted_quantity: number | null; reason: string; item_id: string; lot_number: string }[] };
@@ -30,6 +29,8 @@ function LocationSelect({ data, value, onChange, disabled }: { data: LocationDat
 export function InventoryScreen({ showReport }: { showReport: boolean }) {
   const [data, setData] = useState<Stock>();
   const [place, setPlace] = useState('');
+  const [tab, setTab] = useState<InventoryTab>('Stock on hand');
+  const [focusOrder, setFocusOrder] = useState('');
   const [kind, setKind] = useState('receive');
   const [selected, setSelected] = useState('');
   const [filter, setFilter] = useState(false);
@@ -65,14 +66,26 @@ export function InventoryScreen({ showReport }: { showReport: boolean }) {
   }
   return <div className="billing-stack">
     <header className="page-head"><div><div className="eyebrow">STOCK CONTROL</div><h1>Inventory</h1>
-      <p>Receive lots, check expiry, and reconcile stock at each location.</p></div>
+      <p>Manage stock, reordering, purchase orders, and vendors.</p></div>
       {showReport && <a className="btn" href="#reports/inventory">Stock report</a>}</header>
+    <div className="panel detail-form billing-inline">
+      <nav className="billing-inline" aria-label="Inventory sections">
+        {purchasingTabs.map(label => <button key={label} type="button" className={'btn' + (label === tab ? ' primary' : '')}
+          aria-pressed={label === tab} disabled={busy} onClick={() => { setFocusOrder(''); setTab(label); }}>{label}</button>)}
+      </nav>
+      {tab !== 'Vendors' && <LocationSelect data={data} value={place} disabled={busy} onChange={value => {
+        setData(undefined); setPlace(value); setSelected(''); setError(''); setNotice(''); setFocusOrder('');
+      }} />}
+    </div>
     <Alert error={error} />{notice && <p className="reconnecting" role="status">{notice}</p>}
+    {tab !== 'Stock on hand' ? data ? <PurchasingPanel key={tab + data.location.id} tab={tab} location={data.location}
+      products={products} focusOrder={focusOrder} onShowOrder={id => { setFocusOrder(id); setTab('Purchase orders'); }}
+      refreshStock={async () => {
+        const refreshed = await api<Stock>(path);
+        setData(current => current?.location.id === refreshed.location.id ? refreshed : current);
+      }} /> : !error && <p role="status">Loading inventory…</p> : <>
     <section className="panel detail-panel">
-      <div className="panel-head"><div><h2>Stock on hand</h2><p>Balances are shown in dispense units.</p></div>
-        <LocationSelect data={data} value={place} disabled={busy} onChange={value => {
-          setData(undefined); setPlace(value); setSelected(''); setError(''); setNotice('');
-        }} /></div>
+      <div className="panel-head"><div><h2>Stock on hand</h2><p>Balances are shown in dispense units.</p></div></div>
       <div className="detail-form billing-inline"><label className="billing-check">
         <input type="checkbox" checked={filter} onChange={e => setFilter(e.target.checked)} />
         Expired or expiring in 30 days</label></div>
@@ -125,6 +138,7 @@ export function InventoryScreen({ showReport }: { showReport: boolean }) {
           <td>{row.kind.replaceAll('_', ' ')}{row.counted_quantity !== null && ' · ' + row.counted_quantity + ' counted'}</td>
           <td>{row.quantity > 0 ? '+' : ''}{row.quantity}</td><td>{row.reason}</td></tr>)}</tbody></table></div>
     </section>}
+    </>}
   </div>;
 }
 

@@ -196,7 +196,7 @@ The demo preserves the patient's ID and chart on transfer, records the former an
 | IN-5 | Reasoned stock counts and adjustments; paired stock transfers between configured locations in the same clinic | P2 |
 | IN-6 | Bundles / service kits (e.g. "Spay package" = surgery + anesthesia + meds + e-collar) expanding into line items | P0 |
 
-The demo implements location stock, manual lot receiving, expiry flags, reasoned movements and transfers, including purchase-to-dispense unit conversion. It deducts tracked units when completed charges are recorded or a vaccination is saved against a lot. A later matching charge links the vaccination instead of using that dose again; estimates and checkout do not deduct stock. Bundles snapshot component pricing and produce component invoice lines. Purchase orders, reorder points, vendor catalogs and the controlled-drug register are separate requirements.
+The demo implements location stock, manual lot receiving, expiry flags, reasoned movements and transfers, including purchase-to-dispense unit conversion. It deducts tracked units when completed charges are recorded or a vaccination is saved against a lot. A later matching charge links the vaccination instead of using that dose again; estimates and checkout do not deduct stock. Bundles snapshot component pricing and produce component invoice lines. Reorder suggestions use nonexpired on-hand stock and outstanding orders at the selected location to calculate how many purchase units are needed to reach par. Vendor catalogs map clinic products to supplier SKUs and costs. Purchase orders support draft editing, ordering, cancellation before receiving, and partial or full receipts linked to stock lots.
 
 ### 4.8 Billing and payments
 

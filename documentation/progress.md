@@ -122,7 +122,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | IN-1 | Shared service/product catalog | Done | `server/billing.ts`, `web/billing.tsx`: stable codes, barcodes, purchase-to-dispense conversion, cost-plus standard price fallback, dated fees and retirement. |
 | IN-2 | Per-location inventory and automatic decrement | Done | `database/024_inventory.sql`, `server/inventory.ts`: location balances from immutable movements; tracked products decrement on completed work or vaccine administration, not again at checkout. |
 | IN-3 | Lots, expiry and recall traceability | Done | `web/inventory.tsx`, `server/vaccines.ts`: lot receipts, expired and 30-day expiry alerts, earliest-expiry picking, and actual stock lot recorded on vaccination. |
-| IN-4 | Reordering, purchasing and vendors | Missing | No purchase or receiving module in `server/`. |
+| IN-4 | Reordering, purchasing and vendors | Done | Vendor catalogs, location-specific reorder points/par levels and suggestions, and draft-to-receipt purchase orders linked to stock lots. |
 | IN-5 | Stock counts, adjustments and transfers | Done | `server/inventory.ts`, `web/inventory.tsx`: count reconciliation, reasoned adjustments and paired transfers between configured stock locations; multi-location staff/scheduling remains deferred. |
 | IN-6 | Expandable bundles and kits | Done | `server/billing.ts`, `server/visits.ts`: flat kits with component price and quantity snapshots in estimates and charges; component lines on posted invoices. |
 
