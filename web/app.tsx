@@ -37,6 +37,7 @@ import { WallBoard } from './wall-board.js';
 import { WellnessPlansScreen } from './wellness.js';
 import { PortalScreen } from './portal.js';
 import { RefillQueueScreen } from './refills.js';
+import { IntegrationsScreen } from './integrations.js';
 import './style.css';
 
 const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | 'kennel' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
@@ -66,6 +67,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['clinic-settings', 'Clinic settings', 'calendar'],
   ['clinical-templates', 'Clinical templates', 'receipt', 'clinical.templates.manage'],
   ['reminders', 'Reminders & Recalls', 'clock', 'reminders.manage'],
+  ['integrations', 'Integrations', 'shield', 'integrations.manage'],
 ];
 const route = () => (location.hash.slice(1) || 'overview').split('/', 3);
 
@@ -380,8 +382,13 @@ function App() {
       </div>
       <nav aria-label="Main navigation">
         <div className="nav-caption">WORKSPACE</div>
-        {visibleNav.map(([target, label, icon]) => <a key={target} className={activePage === target ? 'selected' : ''}
+        {visibleNav.filter(([target]) => target !== 'integrations').map(([target, label, icon]) => <a key={target} className={activePage === target ? 'selected' : ''}
           aria-current={activePage === target ? 'page' : undefined} href={'#' + target}><Icon name={icon} /> {label}</a>)}
+        {can(user, 'integrations.manage') && <>
+          <div className="nav-caption">ADMINISTRATION</div>
+          <a className={activePage === 'integrations' ? 'selected' : ''} aria-current={activePage === 'integrations' ? 'page' : undefined}
+            href="#integrations"><Icon name="shield" /> Integrations</a>
+        </>}
       </nav>
       <div className="staff">
         <span className="staff-avatar">{initials(user.name)}</span>
@@ -481,6 +488,7 @@ function App() {
           {page === 'clinic-import' && (canImportClinic ? <ClinicImportScreen /> : <AccessDenied />)}
           {page === 'audit' && (can(user, 'audit.read') ? <AuditScreen user={user} /> : <AccessDenied />)}
           {page === 'clinic-settings' && (canManageClinic ? <ClinicSettingsScreen manageSpecies={can(user, 'branding.manage')} /> : <AccessDenied />)}
+          {page === 'integrations' && (can(user, 'integrations.manage') ? <IntegrationsScreen /> : <AccessDenied />)}
           {page === 'branding' && (can(user, 'branding.manage') && branding
             ? <BrandingScreen branding={branding} onUpdated={next => {
                 setBranding(next);

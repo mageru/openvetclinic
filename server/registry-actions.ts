@@ -8,6 +8,7 @@ import { clinicalEmailProvider } from './reminder-providers.js';
 import { publishBoardChange } from './scheduling.js';
 import { queueReminders } from './reminders.js';
 import { found } from './validation.js';
+import { emitWebhookEvent } from './webhooks.js';
 
 const clientLinks = [
   'registry.patient', 'boarding.reservation', 'inpatient.admission', 'grooming.appointment',
@@ -88,6 +89,9 @@ export async function applyBereavement(db: PoolClient, actor: string, patientId:
       VALUES ($1,$2,$3,$4,$5,'cancelled',$6)`,
     [tenant, row.location_id, row.id, row.version, row.location_id === location ? actor : null, deceasedReason]);
     await audit(db, actor, 'appointment.cancelled', row.id, { reason: deceasedReason });
+    if (row.location_id === location) {
+      await emitWebhookEvent('appointment.status_changed', { id: row.id, version: row.version, status: 'cancelled' }, db);
+    }
   }
   if (cancelled.length) await publishBoardChange(db);
   await audit(db, actor, 'patient.bereavement', patientId, { metadata: { appointments_cancelled: cancelled.length } });
