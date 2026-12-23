@@ -170,7 +170,11 @@ export class CatalogController {
         if (used.rowCount) throw new ConflictException('Remove bundle references before changing the item kind.');
       }
       if (before.track_stock && (!track || before.unit !== input.unit)) {
-        const used = await db.query('SELECT 1 FROM inventory.lot WHERE (tenant_id,catalog_location_id,item_id)=($1,$2,$3) LIMIT 1',
+        const used = await db.query(`SELECT 1 FROM inventory.lot WHERE (tenant_id,catalog_location_id,item_id)=($1,$2,$3)
+          UNION ALL SELECT 1 FROM inventory.purchase_order_line l JOIN inventory.purchase_order o
+            ON (o.tenant_id,o.id)=(l.tenant_id,l.purchase_order_id)
+          WHERE (l.tenant_id,l.catalog_location_id,l.item_id)=($1,$2,$3)
+            AND o.status IN ('ordered','partially_received') LIMIT 1`,
           [...scope,itemId]);
         if (used.rowCount) throw new ConflictException('Retire the product instead of removing its stock tracking or changing its dispense unit.');
       }
