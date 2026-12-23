@@ -49,8 +49,8 @@ export function Marketing() {
   }, [revision, selected]);
   async function perform(action: () => Promise<string>) {
     setBusy(true); setError(''); setNotice('');
-    try { setNotice(await action()); setRevision(n => n + 1); }
-    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    try { setNotice(await action()); }
+    catch (e) { setError(errorText(e)); } finally { setRevision(n => n + 1); setBusy(false); }
   }
   const current = detail?.campaign.id === selected ? detail : undefined;
   return <>
@@ -107,7 +107,7 @@ export function Marketing() {
         {campaigns?.length === 0 && <Empty>No campaigns yet.</Empty>}
         <div className="sms-thread-list">{campaigns?.map(c => <button key={c.id} className="btn sms-thread"
           aria-pressed={c.id === selected} onClick={() => setSelected(c.id)}>
-          <strong>{c.name}</strong><span className="badge tone-green">{c.status}</span><small>{c.channel}</small>
+          <strong>{c.name}</strong><span className={c.status === 'sent' ? 'badge tone-green' : 'badge'}>{c.status}</span><small>{c.channel}</small>
         </button>)}</div>
       </section>
       <section className="panel outreach-panel"><h2>Campaign delivery</h2>
@@ -124,13 +124,15 @@ export function Marketing() {
               await api(base + 'campaigns/' + selected + '/send', 'POST', {});
               return 'Campaign processed. Review its delivery log.';
             });
-          }}>Send campaign</button> : <>
+          }}>Send campaign</button> : current.campaign.status === 'sending' ?
+            <p role="status">Sending campaign. Reopen it to refresh the delivery log.</p> : <>
+            {current.campaign.status === 'failed' && <Alert error="Sending stopped early. Review recorded deliveries before contacting anyone again." />}
             <div className="outreach-stats"><span><strong>{current.campaign.sent_count}</strong> sent</span>
               <span><strong>{current.campaign.suppressed_count}</strong> suppressed</span><span><strong>{current.campaign.failed_count}</strong> failed</span></div>
             {current.recipients.length ? <div className="table-scroll"><table><thead><tr><th>Client</th><th>Status</th><th>Details</th></tr></thead>
               <tbody>{current.recipients.map(row => <tr key={row.id}><td>{row.client_name ?? 'Merged client'}</td><td>{row.status}</td>
                 <td>{row.delivery_error ?? (row.suppression_reason ? reasons[row.suppression_reason] ?? row.suppression_reason : row.contact_value)}</td>
-              </tr>)}</tbody></table></div> : <Empty>No recipients matched when this campaign was sent.</Empty>}
+              </tr>)}</tbody></table></div> : <Empty>No deliveries were recorded.</Empty>}
           </>}
         </>}
       </section>

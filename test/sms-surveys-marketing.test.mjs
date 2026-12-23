@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -44,8 +45,8 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
     assert.match(logs, /Nest application successfully started/);
 
     let cookie = '';
-    async function call(path, status = 200, method = 'GET', body, session = cookie) {
-      const response = await fetch(origin + '/api/v1/' + path, { method, headers: { cookie: session, 'content-type': 'application/json' },
+    async function call(path, status = 200, method = 'GET', body, session = cookie, headers = {}) {
+      const response = await fetch(origin + '/api/v1/' + path, { method, headers: { cookie: session, 'content-type': 'application/json', ...headers },
         body: body === undefined ? (method === 'GET' ? undefined : '{}') : JSON.stringify(body) });
       const data = await response.json();
       assert.equal(response.status, status, method + ' ' + path + ': ' + JSON.stringify(data) + (response.status === 500 ? '\n' + logs.slice(-4000) : ''));
@@ -116,6 +117,21 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
       assert.equal(thread.client_id, owner.id);
       assert.equal(thread.unread_count, 1);
       const path = 'threads/' + thread.id;
+      const frontend = await readFile(new URL('../web/sms-inbox.tsx', import.meta.url), 'utf8');
+      assert.equal([...frontend.matchAll(/window\.setInterval\(\(\) => \{ if \(!document\.hidden\) void load\(true\);/g)].length, 2);
+      assert.match(frontend, /passive \? '\?markRead=false' : ''/);
+      const tokenHash = createHash('sha256').update(front.split('=')[1]).digest('hex');
+      const readActivity = async () => (await db.query('SELECT last_activity_at::text AS activity FROM identity.session WHERE token_hash=$1',
+        [tokenHash])).rows[0].activity;
+      const activity = await readActivity();
+      const passiveHeaders = { 'X-OVC-Passive': '1' };
+      await call(root + 'threads', 200, 'GET', undefined, front, passiveHeaders);
+      const background = await call(root + path + '?markRead=false', 200, 'GET', undefined, front, passiveHeaders);
+      assert.equal(background.thread.unread_count, 1);
+      assert.equal(background.messages[0].provider_sid, sid);
+      assert.equal(await readActivity(), activity);
+      await asFront(path + '?markRead=maybe', 400);
+      await asFront('threads/' + randomUUID() + '?markRead=false', 404);
       const details = await asFront(path);
       assert.equal(details.messages.length, 1);
       assert.equal(details.messages[0].provider_sid, sid);
@@ -155,6 +171,12 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
       await asFront(path, 200, 'PATCH', { client_id: null });
       assert.equal((await asFront(path)).thread.patient_id, null);
       assert.equal((await asFront('threads', 201, 'POST', { client_id: owner.id, patient_id: pet.id })).id, thread.id);
+      for (const noPet of [{ patient_id: null }, {}]) {
+        assert.equal((await asFront('threads', 201, 'POST', { client_id: owner.id, ...noPet })).patient_id, null);
+        const clientOnly = await asFront(path + '/messages', 201, 'POST', { body: 'Client-only reply' });
+        assert.ok(!(await call('patients/' + pet.id + '/communications')).some(row => row.id === clientOnly.id));
+        await asFront('threads', 201, 'POST', { client_id: owner.id, patient_id: pet.id });
+      }
       await inbound('Unknown caller', { from: '+13125550189' });
       assert.equal((await asFront('threads?q=Unknown'))[0].client_id, null);
     });
@@ -288,6 +310,96 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
       assert.equal(changed.marketing_sms, false);
       assert.equal(changed.reminder_email, true);
       assert.equal((await send((await create('email', 'No eligible recipients', { species: 'No such species' })).id)).audience_count, 0);
+    });
+
+    await t.test('relinks inbound threads when a phone is unowned or moves to a new client', async () => {
+      const root = 'sms-inbox/threads';
+      const [thread] = await call(root + '?q=Outreach');
+      await inbound('The old owner no longer owns this phone');
+      const path = root + '/' + thread.id;
+      const orphaned = (await call(path)).thread;
+      assert.equal(orphaned.client_id, null);
+      assert.equal(orphaned.patient_id, null);
+      const nextOwner = await addClient({ name: 'New phone owner', phone: owner.phone });
+      const nextPet = await addPet(nextOwner, { name: 'New phone owner pet', species: 'Moved phone' });
+      await inbound('Please link my new record');
+      assert.equal((await call(path)).thread.client_id, nextOwner.id);
+      await call(path, 200, 'PATCH', { patient_id: nextPet.id });
+      await db.query("UPDATE registry.client SET phone='' WHERE (tenant_id,id)=($1,$2)", [scope[0], nextOwner.id]);
+      await db.query('UPDATE registry.client SET phone=$3 WHERE (tenant_id,id)=($1,$2)', [scope[0], otherOwner.id, owner.phone]);
+      await inbound('Phone moved again');
+      const relinked = (await call(path)).thread;
+      assert.equal(relinked.client_id, otherOwner.id);
+      assert.equal(relinked.patient_id, null);
+    });
+
+    await t.test('commits earlier SMS deliveries while later recipients are waiting and prevents duplicate sends', async () => {
+      const clients = [];
+      for (const phone of ['+13125550192', '+13125550193']) {
+        const client = await addClient({ name: 'Concurrent SMS client', phone, marketing_sms: true });
+        await addPet(client, { name: 'Concurrent SMS pet', species: 'Concurrent SMS' });
+        clients.push(client);
+      }
+      const [first, second] = clients.sort((a, b) => a.id.localeCompare(b.id));
+      const campaign = await call('marketing/campaigns', 201, 'POST', { name: 'Concurrent SMS', channel: 'sms',
+        body: 'Concurrent SMS delivery', segment_filter: { species: 'Concurrent SMS' } });
+      const path = 'marketing/campaigns/' + campaign.id;
+      const phoneLock = scope[0] + ':sms:' + second.phone;
+      await db.query('SELECT pg_advisory_lock(hashtextextended($1,0))', [phoneLock]);
+      const sending = call(path + '/send', 201, 'POST');
+      void sending.catch(() => {});
+      try {
+        let committed;
+        for (let i = 0; !committed && i < 100; i++) {
+          committed = (await db.query("SELECT client_id FROM clinical.marketing_campaign_recipients WHERE campaign_id=$1 AND status='sent'",
+            [campaign.id])).rows[0];
+          if (!committed) await delay(25);
+        }
+        assert.equal(committed?.client_id, first.id);
+        assert.equal((await call(path)).campaign.status, 'sending');
+        await call(path + '/send', 409, 'POST');
+        await inbound('STOP', { from: first.phone });
+        assert.equal((await getClient(first.id)).marketing_sms, false);
+      } finally {
+        await db.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [phoneLock]);
+        await sending;
+      }
+      assert.equal((await sending).sent_count, 2);
+    });
+
+    await t.test('reassigns survey and SMS history and keeps a valid same-email unsubscribe after merging', async () => {
+      const sharedEmail = 'merge-' + email;
+      const phone = '+13125550194';
+      const source = await addClient({ name: 'Merge source', email: sharedEmail, phone, marketing_email: true });
+      const target = await addClient({ name: 'Merge target', email: sharedEmail, phone, marketing_email: true, reminder_email: true });
+      const sourcePet = await addPet(source, { name: 'Merge source pet', species: 'Marketing merge' });
+      await addPet(target, { name: 'Merge target pet', species: 'Marketing merge' });
+      const encounter = await addVisit(source, sourcePet, 28);
+      const survey = await call('surveys', 201, 'POST', { visit_id: encounter.visit_id, channel: 'link' });
+      const thread = await call('sms-inbox/threads', 201, 'POST', { client_id: source.id, patient_id: sourcePet.id });
+      const subject = 'Merge unsubscribe ' + randomUUID();
+      const campaign = await call('marketing/campaigns', 201, 'POST', { name: 'Merge email', channel: 'email',
+        body: 'Merge email delivery', subject, segment_filter: { species: 'Marketing merge' } });
+      const path = 'marketing/campaigns/' + campaign.id;
+      assert.equal((await call(path + '/send', 201, 'POST')).sent_count, 2);
+      const sourceRecipient = (await call(path)).recipients.find(row => row.client_id === source.id);
+      const mailpit = 'http://127.0.0.1:8025/api/v1/';
+      const { messages } = await (await fetch(mailpit + 'search?query=' + encodeURIComponent('to:' + sharedEmail))).json();
+      let link;
+      for (const { ID } of messages.filter(row => row.Subject === subject)) {
+        const mail = await (await fetch(mailpit + 'message/' + ID)).json();
+        const url = mail.Text.match(/Unsubscribe from marketing emails: (https?:\/\/\S+)/)[1];
+        if (url.includes(sourceRecipient.id)) link = url;
+      }
+      assert.ok(link);
+      await call('clients/' + source.id + '/merge', 201, 'POST', { target_id: target.id, reason: 'Same contact verified' });
+      assert.deepEqual((await call(path)).recipients.map(row => row.client_id), [target.id, target.id]);
+      assert.equal((await call('sms-inbox/threads/' + thread.id)).thread.client_id, target.id);
+      assert.equal((await call('surveys')).find(row => row.id === survey.id).client_id, target.id);
+      assert.equal((await fetch(survey.link)).status, 200);
+      assert.equal((await fetch(link, { method: 'POST', body: new URLSearchParams() })).status, 200);
+      assert.equal((await getClient(target.id)).marketing_email, false);
+      assert.equal((await getClient(target.id)).reminder_email, true);
     });
   } finally {
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }

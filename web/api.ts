@@ -143,7 +143,7 @@ export type SurveySummary = { sent_count: number; response_count: number; respon
   average_nps: number | null; review_prompts_count: number; rating_breakdown: Record<number, number>;
   recent_comments: { id: string; comment: string; rating: number; submitted_at: string }[] };
 export type MarketingSegment = { species?: string; has_open_recall?: boolean; visited_within_days?: number; not_visited_in_days?: number };
-export type MarketingCampaign = { id: string; name: string; subject: string; body: string; status: 'draft' | 'sent';
+export type MarketingCampaign = { id: string; name: string; subject: string; body: string; status: 'draft' | 'sending' | 'sent' | 'failed';
   channel: OutreachChannel; segment_filter: MarketingSegment; audience_count: number; sent_count: number; suppressed_count: number;
   failed_count: number; sent_at: string | null };
 export type MarketingPreview = { audience_count: number; eligible_count: number; suppressed_count: number; deceased_count: number;

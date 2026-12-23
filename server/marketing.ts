@@ -8,6 +8,7 @@ import { deliveryChannel } from './communications.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { feedbackLink, feedbackPage, feedbackToken, validFeedbackToken } from './owner-feedback-links.js';
 import { reminderProviders } from './reminder-providers.js';
+import type { DeliveryMessage, ReminderProviders } from './reminder-worker.js';
 import { lockSmsNumber } from './sms-inbox.js';
 import { found, id, parse, required, text } from './validation.js';
 
@@ -23,6 +24,7 @@ type Segment = z.infer<typeof segment>;
 type Campaign = z.infer<typeof campaignInput> & { id: string; status: string };
 type Recipient = { client_id: string; patient_id: string; client_name: string; patient_name: string;
   contact_value: string; suppression_reason: string | null; deceased: boolean; marketing_email_changed_at: string | null };
+type Brand = Pick<DeliveryMessage, 'clinic' | 'logo' | 'primary' | 'sidebar' | 'accent'>;
 
 async function audience(db: Pick<PoolClient, 'query'>, channel: Channel, filter: Segment, onlyClient?: string) {
   const { rows } = await db.query<Recipient>(`
@@ -62,6 +64,61 @@ function totals(rows: Recipient[]) {
     deceased_count: suppressed.filter(row => row.deceased).length };
 }
 
+function sendRecipient(campaign: Campaign, snapshot: Recipient, expiry: Date, brand: Brand, providers: ReminderProviders) {
+  return transaction(async db => {
+    if (campaign.channel === 'sms' && !snapshot.suppression_reason) await lockSmsNumber(db, snapshot.contact_value);
+    const { rows: [client] } = await db.query('SELECT id FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE',
+      [tenant, snapshot.client_id]);
+    if (client) {
+      await db.query('SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR SHARE',
+        [tenant, snapshot.client_id]);
+    }
+    const [current] = client ? await audience(db, campaign.channel, campaign.segment_filter, snapshot.client_id) : [];
+    const reason = snapshot.suppression_reason ?? (current ? current.suppression_reason ??
+      (current.contact_value !== snapshot.contact_value ? 'contact_changed' : null) : 'segment_changed');
+    const recipientId = randomUUID();
+    const rev = campaign.channel === 'email' && !reason ? current?.marketing_email_changed_at : null;
+    let status = 'suppressed';
+    let error: string | undefined;
+    if (!reason && current) {
+      const unsubscribe = campaign.channel === 'email'
+        ? feedbackLink(marketingUnsubscribePath, recipientId, expiry, rev) : undefined;
+      try {
+        await providers[campaign.channel]({ ...brand, id: recipientId, to: current.contact_value, kind: 'marketing',
+          body: campaign.body, subject: campaign.subject, unsubscribe });
+        status = 'sent';
+      } catch {
+        status = 'failed';
+        error = 'Delivery could not be confirmed.';
+      }
+    }
+    await db.query(`INSERT INTO clinical.marketing_campaign_recipients
+      (tenant_id,location_id,id,campaign_id,audience_client_id,client_id,patient_id,contact_value,status,suppression_reason,
+        delivery_error,sent_at,unsubscribe_signed_revision,unsubscribe_current_revision)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CASE WHEN $9='sent' THEN clock_timestamp() END,$12,$12)`,
+    [...scope, recipientId, campaign.id, snapshot.client_id, client?.id, current?.patient_id,
+      reason ? null : current?.contact_value, status, reason, error, rev]);
+  });
+}
+
+function finishCampaign(campaignId: string, actor: string, status: 'sent' | 'failed') {
+  return transaction(async db => {
+    const { rows: [campaign] } = await db.query(`WITH counts AS (
+      SELECT count(*) FILTER (WHERE status='sent')::int AS sent,
+        count(*) FILTER (WHERE status='suppressed')::int AS suppressed,
+        count(*) FILTER (WHERE status='failed')::int AS failed
+      FROM clinical.marketing_campaign_recipients WHERE (tenant_id,location_id,campaign_id)=($1,$2,$3)
+    )
+    UPDATE clinical.marketing_campaigns c SET status=$4,sent_at=CASE WHEN $4='sent' THEN clock_timestamp() END,
+      sent_count=counts.sent,suppressed_count=counts.suppressed,failed_count=counts.failed
+    FROM counts WHERE (c.tenant_id,c.location_id,c.id)=($1,$2,$3) RETURNING c.*`, [...scope, campaignId, status]);
+    await audit(db, actor, 'marketing.campaign_' + status, campaignId, { subjectType: 'marketing_campaign',
+      outcome: status === 'failed' ? 'failure' : 'success',
+      metadata: { sent: campaign.sent_count, suppressed: campaign.suppressed_count, failed: campaign.failed_count } });
+    return campaign;
+  });
+}
+
 @Controller('marketing')
 @RequirePermission('reminders.manage')
 export class MarketingController {
@@ -82,7 +139,8 @@ export class MarketingController {
     const campaignId = parse(id, raw);
     const campaign = found((await pool.query('SELECT * FROM clinical.marketing_campaigns WHERE (tenant_id,location_id,id)=($1,$2,$3)',
       [...scope, campaignId])).rows[0], 'Campaign');
-    const { rows: recipients } = await pool.query(`SELECT r.*,c.name AS client_name,p.name AS patient_name
+    const { rows: recipients } = await pool.query(`SELECT r.id,r.client_id,r.patient_id,r.contact_value,r.status,
+      r.suppression_reason,r.delivery_error,r.sent_at,c.name AS client_name,p.name AS patient_name
       FROM clinical.marketing_campaign_recipients r
       LEFT JOIN registry.client c ON (c.tenant_id,c.id)=(r.tenant_id,r.client_id)
       LEFT JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.patient_id)
@@ -104,63 +162,32 @@ export class MarketingController {
   }
 
   @Post('campaigns/:id/send')
-  send(@CurrentUser() user: AuthUser, @Param('id') raw: string) {
+  async send(@CurrentUser() user: AuthUser, @Param('id') raw: string) {
     const campaignId = parse(id, raw);
-    return transaction(async db => {
-      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [scope.join(':') + ':marketing']);
+    const expiry = new Date(Date.now() + 10 * 365 * 86400_000);
+    const { campaign, recipients, providers, brand } = await transaction(async db => {
       const campaign = found((await db.query<Campaign>(`SELECT * FROM clinical.marketing_campaigns
         WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`, [...scope, campaignId])).rows[0], 'Campaign');
-      if (campaign.status !== 'draft') throw new ConflictException('This campaign has already been sent.');
+      if (campaign.status !== 'draft') throw new ConflictException('Only a draft campaign can be sent.');
       const recipients = await audience(db, campaign.channel, campaign.segment_filter);
       const providers = reminderProviders(process.env);
-      const { rows: [brand] } = await db.query(`SELECT t.name AS clinic,b.logo_data_url AS logo,b.primary_color AS primary,
+      const { rows: [brand] } = await db.query<Brand>(`SELECT t.name AS clinic,b.logo_data_url AS logo,b.primary_color AS primary,
         b.sidebar_color AS sidebar,b.accent_color AS accent FROM identity.tenant t
         LEFT JOIN identity.branding b ON b.tenant_id=t.id WHERE t.id=$1`, [tenant]);
-      const expiry = new Date(Date.now() + 10 * 365 * 86400_000);
       if (campaign.channel === 'email' && recipients.some(row => !row.suppression_reason)) {
         feedbackLink(marketingUnsubscribePath, campaignId, expiry);
       }
-      const counts = { sent: 0, suppressed: 0, failed: 0 };
-      for (const snapshot of recipients) {
-        if (campaign.channel === 'sms' && !snapshot.suppression_reason) await lockSmsNumber(db, snapshot.contact_value);
-        const { rows: [client] } = await db.query('SELECT id FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE',
-          [tenant, snapshot.client_id]);
-        if (!client) continue;
-        await db.query('SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR SHARE',
-          [tenant, snapshot.client_id]);
-        const [current] = await audience(db, campaign.channel, campaign.segment_filter, snapshot.client_id);
-        const row = current ?? snapshot;
-        const reason = snapshot.suppression_reason ?? (current ? current.suppression_reason ??
-          (current.contact_value !== snapshot.contact_value ? 'contact_changed' : null) : 'segment_changed');
-        const recipientId = randomUUID();
-        let status: keyof typeof counts = 'suppressed';
-        let error: string | undefined;
-        if (!reason) {
-          const unsubscribe = campaign.channel === 'email'
-            ? feedbackLink(marketingUnsubscribePath, recipientId, expiry, row.marketing_email_changed_at) : undefined;
-          try {
-            await providers[campaign.channel]({ ...brand, id: recipientId, to: row.contact_value, kind: 'marketing',
-              body: campaign.body, subject: campaign.subject, unsubscribe });
-            status = 'sent';
-          } catch {
-            status = 'failed';
-            error = 'Delivery could not be confirmed.';
-          }
-        }
-        counts[status]++;
-        await db.query(`INSERT INTO clinical.marketing_campaign_recipients
-          (tenant_id,location_id,id,campaign_id,client_id,patient_id,contact_value,status,suppression_reason,delivery_error,sent_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $8='sent' THEN clock_timestamp() END)`,
-        [...scope, recipientId, campaignId, row.client_id, current?.patient_id ?? null,
-          reason ? null : row.contact_value, status, reason, error]);
-      }
-      const { rows: [result] } = await db.query(`UPDATE clinical.marketing_campaigns SET status='sent',sent_by=$4,sent_at=clock_timestamp(),
-        audience_count=$5,sent_count=$6,suppressed_count=$7,failed_count=$8
-        WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING *`,
-      [...scope, campaignId, user.id, counts.sent + counts.suppressed + counts.failed, counts.sent, counts.suppressed, counts.failed]);
-      await audit(db, user.id, 'marketing.campaign_sent', campaignId, { subjectType: 'marketing_campaign', metadata: counts });
-      return result;
+      await db.query(`UPDATE clinical.marketing_campaigns SET status='sending',sent_by=$4,audience_count=$5
+        WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, campaignId, user.id, recipients.length]);
+      return { campaign, recipients, providers, brand };
     });
+    try {
+      for (const snapshot of recipients) await sendRecipient(campaign, snapshot, expiry, brand, providers);
+    } catch (error) {
+      await finishCampaign(campaignId, user.id, 'failed');
+      throw error;
+    }
+    return finishCampaign(campaignId, user.id, 'sent');
   }
 
   @Public()
@@ -190,11 +217,12 @@ export class MarketingController {
 async function unsubscribeClient(db: PoolClient, token: string, lock = false) {
   const signed = feedbackToken(token);
   if (!signed) return;
-  const { rows: [client] } = await db.query<{ id: string; revision: string | null }>(`SELECT c.id,c.marketing_email_changed_at::text AS revision
+  const { rows: [client] } = await db.query<{ id: string; revision: string | null }>(`SELECT c.id,r.unsubscribe_signed_revision::text AS revision
     FROM clinical.marketing_campaign_recipients r
     JOIN clinical.marketing_campaigns m ON (m.tenant_id,m.location_id,m.id)=(r.tenant_id,r.location_id,r.campaign_id)
     JOIN registry.client c ON (c.tenant_id,c.id,c.email)=(r.tenant_id,r.client_id,r.contact_value)
     WHERE (r.tenant_id,r.location_id,r.id)=($1,$2,$3) AND r.status='sent' AND m.channel='email' AND c.marketing_email
+      AND r.unsubscribe_current_revision=c.marketing_email_changed_at
     ${lock ? 'FOR UPDATE OF c' : ''}`, [...scope, signed.id]);
   if (client && validFeedbackToken(marketingUnsubscribePath, signed, client.revision)) return client;
 }

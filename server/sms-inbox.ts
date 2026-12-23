@@ -30,6 +30,10 @@ export async function ingestSms(db: PoolClient, from: string, to: string, sid: s
     VALUES ($1,$2,$3,(SELECT CASE WHEN count(*)=1 THEN min(id::text)::uuid END
       FROM registry.client WHERE tenant_id=$1 AND phone=$3),1,clock_timestamp(),left($4,160))
     ON CONFLICT (tenant_id,location_id,phone) DO UPDATE SET
+      (client_id,patient_id)=(SELECT CASE WHEN linked THEN t.client_id ELSE EXCLUDED.client_id END,
+        CASE WHEN linked THEN t.patient_id END
+        FROM (SELECT EXISTS (SELECT FROM registry.client c
+          WHERE (c.tenant_id,c.id,c.phone)=(t.tenant_id,t.client_id,t.phone)) AS linked) owner),
       unread_count=t.unread_count+1,status='open',last_message_at=clock_timestamp(),
       last_message_preview=EXCLUDED.last_message_preview,updated_at=clock_timestamp()
     RETURNING id`, [...scope, from, body]);
@@ -87,11 +91,13 @@ export class SmsInboxController {
   }
 
   @Get('threads/:id')
-  detail(@Param('id') raw: string) {
+  detail(@Param('id') raw: string, @Query('markRead') rawMarkRead: unknown) {
     const threadId = parse(id, raw);
+    const markRead = parse(z.enum(['true', 'false']).default('true'), rawMarkRead) === 'true';
     return transaction(async db => {
-      const thread = found((await db.query(`UPDATE clinical.sms_threads SET unread_count=0
-        WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING *`, [...scope, threadId])).rows[0], 'SMS thread');
+      const thread = markRead ? found((await db.query(`UPDATE clinical.sms_threads SET unread_count=0
+        WHERE (tenant_id,location_id,id)=($1,$2,$3) RETURNING *`, [...scope, threadId])).rows[0], 'SMS thread')
+        : await threadById(db, threadId);
       const { rows: messages } = await db.query(`SELECT m.*,s.name AS staff_name FROM clinical.sms_messages m
         LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(m.tenant_id,m.location_id,m.sent_by)
         WHERE (m.tenant_id,m.location_id,m.thread_id)=($1,$2,$3)
@@ -111,7 +117,7 @@ export class SmsInboxController {
         VALUES ($1,$2,$3,$4,$5)
         ON CONFLICT (tenant_id,location_id,phone) DO UPDATE SET
           client_id=EXCLUDED.client_id,
-          patient_id=COALESCE(EXCLUDED.patient_id,t.patient_id),status='open',updated_at=clock_timestamp()
+          patient_id=EXCLUDED.patient_id,status='open',updated_at=clock_timestamp()
           WHERE t.client_id IS NULL OR t.client_id=EXCLUDED.client_id
         RETURNING *`, [...scope, phone, input.client_id, input.patient_id]);
       if (!thread) throw new ConflictException('This phone has a thread linked to another client.');

@@ -33,11 +33,11 @@ export function SmsInbox() {
     const params = new URLSearchParams({ q: query });
     if (status) params.set('status', status);
     if (assignee) params.set('assigned_staff_id', assignee);
-    const load = () => api<SmsThread[]>(base + 'threads?' + params, 'GET', undefined, { signal: controller.signal })
+    const load = (passive = false) => api<SmsThread[]>(base + 'threads?' + params, 'GET', undefined, { passive, signal: controller.signal })
       .then(rows => { setThreads(rows); })
       .catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
     const initial = window.setTimeout(load, 150);
-    const poll = window.setInterval(load, 8000);
+    const poll = window.setInterval(() => { if (!document.hidden) void load(true); }, 8000);
     return () => { controller.abort(); window.clearTimeout(initial); window.clearInterval(poll); };
   }, [query, status, assignee, revision]);
   const active = threads?.find(t => t.id === selected);
@@ -88,10 +88,11 @@ function Conversation({ id, name, staff, templates, refresh }: {
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    const load = () => api<SmsConversation>(base + 'threads/' + id, 'GET', undefined, { signal: controller.signal })
+    const load = (passive = false) => api<SmsConversation>(base + 'threads/' + id + (passive ? '?markRead=false' : ''),
+      'GET', undefined, { passive, signal: controller.signal })
       .then(setData).catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
     void load();
-    const poll = window.setInterval(() => { if (!document.hidden) void load(); }, 6000);
+    const poll = window.setInterval(() => { if (!document.hidden) void load(true); }, 6000);
     return () => { controller.abort(); window.clearInterval(poll); };
   }, [id, revision]);
   async function change(patch: Link | { assigned_staff_id: string | null } | { status: SmsThread['status'] }) {
@@ -117,6 +118,9 @@ function Conversation({ id, name, staff, templates, refresh }: {
     {!thread || !data ? (!error && <p role="status">Loading conversation…</p>) : <>
       <div className="outreach-title"><div><h2>{name ?? thread.phone}</h2><p className="muted">{name && thread.phone + ' · '}{thread.status}</p></div>
         <div className="actions">
+          {thread.unread_count > 0 && <button className="btn compact" disabled={busy} onClick={() => {
+            setRevision(n => n + 1); refresh();
+          }}>Mark as read</button>}
           <button className="btn compact" disabled={busy} onClick={() => setLinking(true)}>Link client or pet</button>
           <button className="btn compact" disabled={busy} onClick={() => void perform(() =>
             change({ status: thread.status === 'open' ? 'closed' : 'open' }))}>{thread.status === 'open' ? 'Close thread' : 'Reopen thread'}</button>

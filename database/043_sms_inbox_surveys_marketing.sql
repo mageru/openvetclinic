@@ -119,7 +119,7 @@ CREATE TABLE clinical.marketing_campaigns (
   subject text NOT NULL,
   body text NOT NULL,
   segment_filter jsonb NOT NULL,
-  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','sent')),
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','sending','sent','failed')),
   audience_count integer NOT NULL DEFAULT 0,
   sent_count integer NOT NULL DEFAULT 0,
   suppressed_count integer NOT NULL DEFAULT 0,
@@ -139,6 +139,7 @@ CREATE TABLE clinical.marketing_campaign_recipients (
   location_id uuid,
   id uuid DEFAULT gen_random_uuid(),
   campaign_id uuid NOT NULL,
+  audience_client_id uuid NOT NULL,
   client_id uuid,
   patient_id uuid,
   contact_value text,
@@ -146,9 +147,12 @@ CREATE TABLE clinical.marketing_campaign_recipients (
   suppression_reason text,
   delivery_error text,
   sent_at timestamptz,
+  unsubscribe_signed_revision timestamptz,
+  unsubscribe_current_revision timestamptz,
   PRIMARY KEY (tenant_id,location_id,id),
-  UNIQUE (tenant_id,location_id,campaign_id,client_id),
+  UNIQUE (tenant_id,location_id,campaign_id,audience_client_id),
   FOREIGN KEY (tenant_id,location_id,campaign_id) REFERENCES clinical.marketing_campaigns,
   FOREIGN KEY (tenant_id,client_id) REFERENCES registry.client ON DELETE SET NULL (client_id),
   FOREIGN KEY (tenant_id,patient_id) REFERENCES registry.patient ON DELETE SET NULL (patient_id)
 );
+CREATE INDEX marketing_recipients_client ON clinical.marketing_campaign_recipients (tenant_id,client_id);

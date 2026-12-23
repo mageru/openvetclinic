@@ -155,11 +155,15 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await db.query('UPDATE registry.household_member SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
       await db.query("UPDATE clinical.intake_form_requests SET status='revoked' WHERE (tenant_id,client_id)=($1,$2) AND status='sent'",
         ids.slice(0, 2));
-      await db.query("UPDATE clinical.visit_surveys SET status='revoked' WHERE (tenant_id,client_id)=($1,$2) AND status='sent'",
-        ids.slice(0, 2));
-      await db.query(`UPDATE clinical.sms_threads SET client_id=CASE WHEN phone=$4 THEN $3::uuid END,
+      await db.query(`UPDATE clinical.sms_threads SET client_id=$3,
         patient_id=CASE WHEN phone=$4 THEN patient_id END,updated_at=clock_timestamp()
         WHERE (tenant_id,client_id)=($1,$2)`, [...ids, target.phone]);
+      await db.query(`UPDATE clinical.marketing_campaign_recipients r SET client_id=t.id,
+        unsubscribe_current_revision=CASE WHEN r.contact_value=s.email AND s.email=t.email
+          AND r.unsubscribe_current_revision=s.marketing_email_changed_at AND s.marketing_email AND t.marketing_email
+          THEN t.marketing_email_changed_at END
+        FROM registry.client s,registry.client t
+        WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3) AND (r.tenant_id,r.client_id)=(s.tenant_id,s.id)`, ids);
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
