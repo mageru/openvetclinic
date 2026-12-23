@@ -189,7 +189,7 @@ export class PortalController {
         FROM scheduling.appointment a JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)
         JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(a.tenant_id,a.type_id)
         WHERE (a.tenant_id,a.location_id,a.client_id)=($1,$2,$3) AND p.client_id=$3
-          AND a.status NOT IN ('cancelled','checked_out','no_show') AND a.starts_at>=now()
+          AND a.status NOT IN ('cancelled','checked_out','no_show') AND a.ends_at>=now()
         ORDER BY a.starts_at,a.id`, args);
       const { rows: vaccinations } = await db.query(`SELECT v.id,v.patient_id,p.name AS patient,v.vaccine_name,v.antigen,
           v.administered_on::text,v.due_on::text,CASE WHEN ${shareableCertificate} THEN v.signed_at END AS signed_at
