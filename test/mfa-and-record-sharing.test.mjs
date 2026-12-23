@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
 import { extractText } from 'unpdf';
-import { decodeBase32, encodeBase32, generateTotpCode, verifyTotpCode } from '../dist/server/totp.js';
+import { decodeBase32, encodeBase32, encryptTotpSecret, generateTotpCode, verifyTotpCode } from '../dist/server/totp.js';
 
 test('RFC 6238 SHA-1 vectors truncated to six digits, and adjacent time step tolerance', () => {
   const bytes = Buffer.from('12345678901234567890');
@@ -22,6 +22,16 @@ test('RFC 6238 SHA-1 vectors truncated to six digits, and adjacent time step tol
   }
   assert.equal(verifyTotpCode(secret, ''), false);
   assert.throws(() => decodeBase32('***'), /Invalid Base32/);
+});
+
+test('MFA seed encryption uses a fresh nonce and rejects an invalid authentication tag', () => {
+  const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+  const encrypted = encryptTotpSecret(secret);
+  assert.notEqual(encrypted, encryptTotpSecret(secret));
+  assert.ok(verifyTotpCode(encrypted, '287082', { timeStep: 1 }));
+  const parts = encrypted.split(':');
+  parts[3] = (parts[3][0] === 'A' ? 'B' : 'A') + parts[3].slice(1);
+  assert.equal(verifyTotpCode(parts.join(':'), '287082', { timeStep: 1 }), false);
 });
 
 test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t => {
@@ -100,12 +110,17 @@ test('staff MFA and direct clinical record sharing', { timeout: 45000 }, async t
     const uri = new URL(start.otpauth_uri);
     assert.equal(uri.protocol, 'otpauth:');
     assert.equal(uri.searchParams.get('secret'), start.secret);
+    const persisted = async () => (await db.query('SELECT mfa_pending_secret,mfa_secret FROM identity.staff WHERE id=$1', [staffId])).rows[0];
+    const pending = (await persisted()).mfa_pending_secret;
+    assert.match(pending, /^enc:v1:/);
+    assert.ok(!pending.includes(start.secret));
     const step = () => Math.floor(Date.now() / 30000);
     const code = offset => generateTotpCode(start.secret, step() + offset);
     const wrong = Array.from({ length: 4 }, (_, i) => String(i).padStart(6, '0')).find(value => !verifyTotpCode(start.secret, value));
     await mutate('auth/mfa/enroll/confirm', staff.cookie, { code: wrong }, 401);
     const confirm = (await mutate('auth/mfa/enroll/confirm', staff.cookie, { code: code(-1) })).data;
     assert.equal(confirm.enabled, true);
+    assert.deepEqual(await persisted(), { mfa_pending_secret: null, mfa_secret: pending });
     assert.equal(new Set(confirm.recovery_codes).size, 8);
     await request('board', { cookie: staff.cookie });
     await mutate('auth/mfa/disable', staff.cookie, { password, code: code(0) }, 403);

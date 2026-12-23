@@ -26,7 +26,7 @@ import { Subject } from 'rxjs';
 import { z } from 'zod';
 import { resolvePermissions, type Permission, type PermissionGrant, type Role } from '../shared/rbac.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
-import { buildOtpAuthUri, generateRecoveryCodes, generateTotpSecret, matchingTotpStep, normalizeRecoveryCode } from './totp.js';
+import { buildOtpAuthUri, encryptTotpSecret, generateRecoveryCodes, generateTotpSecret, matchingTotpStep, normalizeRecoveryCode } from './totp.js';
 import { parse } from './validation.js';
 
 const scrypt = promisify(scryptCallback);
@@ -436,7 +436,8 @@ export class AuthController {
     const account = await transaction(async db => {
       const staff = await activeMfaStaff(db, user.id);
       if (staff.mfa_enabled) throw new ConflictException('Two-factor authentication is already enabled.');
-      await db.query('UPDATE identity.staff SET mfa_pending_secret=$4 WHERE (tenant_id,location_id,id)=($1,$2,$3)', [...scope, user.id, secret]);
+      await db.query('UPDATE identity.staff SET mfa_pending_secret=$4 WHERE (tenant_id,location_id,id)=($1,$2,$3)',
+        [...scope, user.id, encryptTotpSecret(secret)]);
       return staff.email;
     });
     const issuer = 'OpenVetClinic';

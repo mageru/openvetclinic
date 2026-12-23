@@ -1,7 +1,34 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const period = 30;
+const encryptedPrefix = 'enc:v1:';
+
+function encryptionKey() {
+  const configured = process.env.MFA_ENCRYPTION_KEY || process.env.SESSION_SECRET;
+  if (!configured && process.env.NODE_ENV === 'production') throw new Error('Configure MFA_ENCRYPTION_KEY for staff MFA.');
+  return createHash('sha256').update('openvetclinic:staff-mfa:').update(configured || 'ovc-dev-mfa-key').digest();
+}
+
+export function encryptTotpSecret(secret: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', encryptionKey(), iv);
+  const ciphertext = Buffer.concat([cipher.update(secret, 'utf8'), cipher.final()]);
+  return encryptedPrefix + [iv, cipher.getAuthTag(), ciphertext].map(part => part.toString('base64url')).join(':');
+}
+
+function decryptTotpSecret(secret: string) {
+  const envelope = /^enc:v1:([\w-]{16}):([\w-]{22}):([\w-]{43})$/.exec(secret);
+  if (!envelope) return null;
+  const [, iv, tag, ciphertext] = envelope.map(part => Buffer.from(part, 'base64url'));
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', encryptionKey(), iv!, { authTagLength: 16 });
+    decipher.setAuthTag(tag!);
+    return Buffer.concat([decipher.update(ciphertext!), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
 
 export function encodeBase32(bytes: Uint8Array): string {
   let value = 0, bits = 0, result = '';
@@ -53,9 +80,11 @@ export function generateTotpCode(secret: string, timeStep = currentStep()): stri
 
 export function matchingTotpStep(secret: string, code: string, { window = 1, timeStep = currentStep() } = {}) {
   if (!/^\d{6}$/.test(code)) return null;
+  const plain = secret.startsWith('enc:') ? decryptTotpSecret(secret) : secret;
+  if (!plain) return null;
   const supplied = Buffer.from(code);
   for (let step = timeStep + window; step >= Math.max(0, timeStep - window); step--) {
-    if (timingSafeEqual(supplied, Buffer.from(generateTotpCode(secret, step)))) return step;
+    if (timingSafeEqual(supplied, Buffer.from(generateTotpCode(plain, step)))) return step;
   }
   return null;
 }
