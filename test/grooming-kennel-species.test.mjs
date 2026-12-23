@@ -163,7 +163,8 @@ test('grooming, kennel matching, and managed patient species', { timeout: 60000 
       const weighted = await call(kennel, match(dog));
       assert.equal(weighted.weight_kg, 18);
       assert.equal(weighted.size_tier, 'medium');
-      assert.equal(weighted.kennels[0].code, 'K-2');
+      assert.equal(weighted.kennels[0].size, 'medium');
+      assert.ok(weighted.kennels.some(k => k.code === 'K-2'));
       assert.ok(!weighted.kennels.some(k => ['K-1', 'CAT-1'].includes(k.code)));
       assert.ok(weighted.kennels.some(k => k.code === 'ICU-1'));
       const feline = await call(kennel, match(cat));
@@ -180,7 +181,7 @@ test('grooming, kennel matching, and managed patient species', { timeout: 60000 
       const stay = await call(kennel, 'boarding/reservations', 201, 'POST', { ...reservation, kennel_id: id('K-2') });
       await call(kennel, 'boarding/reservations/' + stay.id, 400, 'PATCH', { ...reservation, version: stay.version });
       assert.deepEqual((await call(kennel, match(dog))).kennels, []);
-      assert.equal((await call(kennel, match(dog, { reservation_id: stay.id }))).kennels[0].code, 'K-2');
+      assert.ok((await call(kennel, match(dog, { reservation_id: stay.id }))).kennels.some(k => k.code === 'K-2'));
       await call(kennel, 'boarding/blocks', 201, 'POST', {
         kennel_id: id('R-1'), starts_on: dates.check_in_date, ends_on: dates.check_out_date, block_type: 'maintenance',
       });

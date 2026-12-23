@@ -65,6 +65,7 @@ function BookingEditor({ row, day, clinic, services, close, saved }: {
   const [clientId, setClient] = useState('');
   const [patientId, setPatient] = useState(row?.patient_id ?? '');
   const [staff, setStaff] = useState<{id: string; name: string}[]>([]);
+  const [groomerId, selectGroomer] = useState(row?.groomer_staff_id ?? '');
   const [serviceId, selectService] = useState(row?.service_id ?? '');
   const [duration, setDuration] = useState(row?.duration_min.toString() ?? '');
   const [busy, setBusy] = useState(false);
@@ -114,7 +115,7 @@ function BookingEditor({ row, day, clinic, services, close, saved }: {
         </div>
       </>}
       <div className="form-grid">
-        <label>Groomer<select name="groomer_staff_id" required defaultValue={row?.groomer_staff_id ?? ''}>
+        <label>Groomer<select name="groomer_staff_id" required value={groomerId} onChange={e => selectGroomer(e.target.value)}>
           <option value="">Select groomer</option>
           {row && !staff.some(s => s.id === row.groomer_staff_id) && <option value={row.groomer_staff_id}>{row.groomer}</option>}
           {staff.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
