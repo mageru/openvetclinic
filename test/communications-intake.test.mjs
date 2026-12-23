@@ -121,6 +121,8 @@ test('patient and visit communications, consent-checked owner updates, and signe
       assert.equal(saved.visit_id, null);
       assert.equal(saved.responses.concerns, 'Limp after walks');
       assert.equal(saved.responses.history, history);
+      const beforeVisit = (await call(root + '/chart/timeline?kind=note')).find(row => row.id === request.id);
+      assert.equal(beforeVisit.appointment_id, null);
       const [limited] = await call('intake-forms?appointmentId=' + appt.id, 200, 'GET', undefined, front);
       assert.equal(limited.responses, undefined);
       const reopened = await call(forms, 201, 'POST', { form_type: 'new_client', channel: 'email' });
@@ -139,7 +141,9 @@ test('patient and visit communications, consent-checked owner updates, and signe
       visit = attached.visit_id;
       assert.match(visit, /^[0-9a-f-]{36}$/);
       assert.equal((await db.query('SELECT visit_id FROM clinical.intake_form_requests WHERE id=$1', [request.id])).rows[0].visit_id, visit);
-      assert.ok((await call(root + '/chart/timeline?kind=note')).some(row => row.id === request.id && row.detail.includes('Limp after walks')));
+      const afterVisit = (await call(root + '/chart/timeline?kind=note')).find(row => row.id === request.id);
+      assert.equal(afterVisit.appointment_id, appt.id);
+      assert.ok(afterVisit.detail.includes('Limp after walks'));
       const visitRows = await call(comms + '?visitId=' + visit + '&channel=call');
       assert.equal(visitRows.length, 1);
       assert.equal(visitRows[0].appointment_id, appt.id);

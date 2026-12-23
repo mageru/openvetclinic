@@ -156,7 +156,7 @@ export class PatientChartController {
           FROM clinical.patient_communications c JOIN identity.location l ON (l.tenant_id,l.id)=(c.tenant_id,c.location_id)
           WHERE (c.tenant_id,c.location_id,c.patient_id)=($1,$2,$3)
         UNION ALL SELECT f.id,'note',f.title,f.summary,NULL,
-          (f.submitted_at AT TIME ZONE l.time_zone)::date,f.appointment_id,NULL,f.submitted_at
+          (f.submitted_at AT TIME ZONE l.time_zone)::date,CASE WHEN f.visit_id IS NOT NULL THEN f.appointment_id END,NULL,f.submitted_at
           FROM clinical.intake_form_requests f JOIN identity.location l ON (l.tenant_id,l.id)=(f.tenant_id,f.location_id)
           WHERE (f.tenant_id,f.location_id,f.patient_id)=($1,$2,$3) AND f.status='submitted'
         ${billing ? `UNION ALL SELECT i.id,'invoice','Invoice #' || i.invoice_number,'',NULL,
