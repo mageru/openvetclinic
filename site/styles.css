@@ -134,6 +134,8 @@ figcaption {
 .section-heading { padding-block: clamp(2.5rem, 5.5vw, 5rem) clamp(1.75rem, 3.8vw, 3.25rem); }
 .section-heading p:not(.eyebrow), .workflow-copy p:not(.eyebrow), .quickstart p:not(.eyebrow) { font-size: 1.125rem; }
 .section-heading p:not(.eyebrow), .workflow-copy p:not(.eyebrow) { color: var(--muted); }
+.ownership-copy { max-width: 66ch; }
+.ownership-copy p + p { margin-top: .75rem; }
 .workflow-row {
   display: grid;
   grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);

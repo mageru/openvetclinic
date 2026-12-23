@@ -91,7 +91,7 @@ The [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) also shows t
 ### Checkout & Billing
 Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
 
-![Checkout showing a completed bundle charge and its component quantities](docs/screenshots/checkout.png)
+![Checkout showing completed exam and lab charges with quantities, prices, and providers](docs/screenshots/checkout.png)
 
 ![Checkout receipt showing an itemized invoice and split payments](docs/wiki/images/checkout-ledger.jpg)
 
@@ -114,12 +114,12 @@ Upcoming reserved stays move with an ownership transfer; historical stays keep t
 ### Staff Roster
 Plan weekly shifts, breaks, and time off for doctors, technicians, and kennel staff with daily coverage indicators.
 
-![Weekly staff roster with shift blocks and coverage warnings](docs/screenshots/staff-roster.png)
+![Weekly staff roster with shift blocks and credential expiration alerts](docs/screenshots/staff-roster.png)
 
 ### Clients & Pets
 Open **Client details** to see additional phones, emails, addresses, contact preference, notes, referrals, and household members. Use **Filter by tag…** for client flags and the pet's **More…** menu to merge a duplicate patient, transfer ownership, or review ownership and bereavement history. See the [Clients & pets guide](docs/wiki/Clients-and-Pets.md). Open **Account & Ledger** to review deposits, available credit, and invoices.
 
-![Clients and pets registry with tag filtering, client details, and duplicate merge actions](docs/screenshots/clients-and-pets.png)
+![Clients and pets registry with search, a tag filter, and client cards with their pets](docs/screenshots/clients-and-pets.png)
 
 ![Client account ledger with a deposit, available credit, and an outstanding invoice balance](docs/wiki/images/client-account-ledger.jpg)
 
