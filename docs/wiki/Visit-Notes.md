@@ -8,6 +8,10 @@ Open **Visit notes** on a checked-in appointment. Record **Subjective**, **Objec
 - In **Body-system exam**, each system starts at **Normal**. Review the defaults and mark any exceptions as **Abnormal** or **Not examined**.
 - Under **Quick text**, append patient details to **Subjective**, recorded weight and vitals to **Objective**, or follow-up prompts to **Plan**. Review the inserted text before signing.
 
+Under **Vitals**, the temperature field shows the normal rectal reference range for dogs (37.5–39.2 °C), cats (38.1–39.2 °C), and rabbits (38.6–40.1 °C). A recorded value above or below the range shows an advisory; it does not prevent signing. Other species do not get a reference range.
+
+To issue a prescription or calculate a dose, open the patient chart rather than the SOAP note. See [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs).
+
 ## Autosave and recovery
 
 Edits autosave to the visit after a short pause. **Save draft** is still available. Until synced, changes are kept in this browser when local storage is available; they are not visible to other staff. If the connection drops, the open editor retries when it reconnects. If you close the tab or your session expires, reconnect and reopen the visit in the same browser with the same staff account. If multiple local drafts are available, use **Open recovered draft** to select one.

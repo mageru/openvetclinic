@@ -10,7 +10,8 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 | Registry | `GET /clients?q=...`, `POST /clients`, `PUT /clients/:clientId`, `POST /clients/:clientId/patients`, `PUT /clients/:clientId/patients/:patientId` |
 | Clinic and scheduling | `GET /clinic`, `GET /appointments?date=YYYY-MM-DD`, `POST /appointments`, `GET /appointments/:appointmentId`, `PATCH /appointments/:appointmentId`, `POST /appointments/:appointmentId/status` |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
-| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda) |
+| Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda) and [prescriptions and record export](#prescriptions-and-record-export) |
+| Controlled drugs | See [controlled-drug log](#controlled-drug-log) |
 | Checkout | `GET /appointments/:appointmentId/checkout`, `POST /appointments/:appointmentId/checkout` |
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
@@ -29,3 +30,29 @@ These routes require an existing visit (check the patient in first). The appoint
 | `POST /appointments/:appointmentId/visit/addenda` | `clinical.write` and `clinical.sign` | Appends nonempty `body` to a signed note. Returns `id`, `author_id`, `author_name`, `body`, and `signed_at`. No edit or delete route is available. |
 
 Signing requires SOAP text or an exam exception. Stale note versions, edits to signed notes, and addenda on unsigned notes return 409. The browser sends a `draft_write_id` for note writes and an `id` for addendum submissions so it can retry without recording the same write twice. Both routes accept `expected_author_id` to reject submissions if the signed-in account has changed.
+
+## Prescriptions and record export
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /patients/:patientId/prescriptions` | `clinical.read` | Lists issued prescriptions, including structured directions and prescriber attribution. |
+| `POST /patients/:patientId/prescriptions/calculate` | `clinical.read` | Accepts `drug`, `ingredients`, `route`, `frequency`, `weight_kg`, and `rate_mg_kg`. Returns `species`, `blocks`, `warnings`, `range` (or null), and `dose_mg` (a decimal string or null when blocked). Does not issue a prescription. |
+| `POST /patients/:patientId/prescriptions` | `clinical.sign` | Issues an immutable prescription and returns its ID. Send the drug, ingredients, route, frequency, strength, dose and quantity with their unit fields, `duration_days`, and `refills`. Include `weight_kg` for weight-based checks, `schedule` if applicable, and `review_warnings: true` after reviewing any warnings. Safety blocks return 409; unacknowledged warnings or Schedule II refills return 400. |
+| `GET /patients/:patientId/prescriptions/:prescriptionId/label.pdf` | `clinical.read` | Returns an inline, printable `application/pdf` label. |
+| `GET /patients/:patientId/chart/timeline?kind=prescription` | `clinical.read` | Filters the patient timeline to prescription entries, including issued prescriptions. |
+| `GET /patients/:patientId/record-export/:format` | `clinical.read` and `clinical.export` | Downloads PDF or JSON for `format=pdf` or `format=json`. Optional `from` and `to` dates (YYYY-MM-DD) filter inclusively; issued prescriptions use the clinic-local issue date. |
+
+Send fractional medication values, weights and dose rates as decimal strings. Duration and refills are integers.
+
+## Controlled-drug log
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /controlled-drugs` | `controlled.read` | Lists bottles with current recorded balances, pending-entry indicators, and discrepancies from the latest witnessed counts. |
+| `POST /controlled-drugs` | `controlled.read`, `controlled.record`, and `clinical.sign` | Registers a bottle receipt with a unique bottle code, opening quantity, inventory unit, supplier, and registrant details. |
+| `GET /controlled-drugs/:bottleId/entries` | `controlled.read` | Gets a bottle's pending and witnessed entries. |
+| `GET /controlled-drugs/:bottleId/prescriptions` | `controlled.read`, `controlled.record`, and `clinical.read` | Lists issued prescriptions matching the bottle's drug and strength. |
+| `POST /controlled-drugs/:bottleId/entries` | `controlled.read` and `controlled.record`; also `clinical.read` for dispensing | Stages a `dispense`, `waste`, or `count` using `kind`, `amount` (a decimal string in the bottle's unit), and `reference`. A dispense also needs `prescription_id` and `client_address`. A second pending entry returns 409. |
+| `POST /controlled-drugs/:bottleId/entries/:entryId/witness` | `controlled.read` and `controlled.record` | Attests a pending entry. The witness must be a different staff member from the recorder. |
+| `POST /controlled-drugs/:bottleId/entries/:entryId/cancel` | `controlled.read` and `controlled.record`; also `clinical.sign` if not the recorder | Cancels a pending entry without changing the balance. |
+| `GET /controlled-drugs/:bottleId/report.csv` | `controlled.read` and `reports.export` | Downloads an inspection CSV for the selected bottle, including the receipt and pending, witnessed and cancelled entries. |

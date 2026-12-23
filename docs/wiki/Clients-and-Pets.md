@@ -5,6 +5,7 @@ Choose **Clients & pets** in the sidebar. Search by client or pet name, client p
 - **New client**: Enter the client's full name and optional phone and email, then select **Save client**. Use **Edit client** to update an existing record.
 - **Add pet**: On the owner's card, enter the patient's name and species. Add breed, sex, birth date, microchip, and patient alerts as known, then select **Save pet**. Use **Edit** on the pet row to make corrections.
 - **Book**: Open the booking dialog with the pet already selected. See [Schedule](Schedule).
+- **Chart**: Open the pet's clinical record to check allergies, view issued prescriptions and their PDF labels, or use the dose calculator. Staff with signing permission can issue a prescription. See [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs).
 
 A nonempty microchip cannot be shared by two active patients. If a chip is already in use or was cleared for review in an older database, verify the chip against the patient before making corrections.
 

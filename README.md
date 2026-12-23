@@ -10,6 +10,8 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
 - **Clients & Pets Registry** — Searchable client and patient records (name, phone, or microchip), unique microchip enforcement with conflict review, patient alerts, communication opt-ins, and deceased-patient reminder suppression.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
+- **Prescriptions & Dose Calculator** — Issue prescriptions from the patient chart and print PDF labels. Check weight-based doses against active chart allergies, selected species contraindications, and available reference ranges.
+- **Controlled Drug Log** — Register individual bottles and track exact running balances, independently witnessed dispensing, waste, and physical counts, plus discrepancy alerts and a per-bottle inspection CSV.
 - **Price Catalog, Estimates & Checkout** — Service and product catalog with effective-dated fee levels, discounts, taxes, and frozen price snapshots; versioned treatment estimates with in-clinic client approval and variance review; visit checkout, receipts, and immutable end-of-day payment reconciliation.
 - **Boarding & Kennels** — Kennel and run configuration, multi-day occupancy calendar, boarding reservations with check-in/check-out and double-booking prevention, cleaning/inpatient blocks, and daily feeding/medication care logs.
 - **Staff Roster & Coverage** — Weekly shift calendar for doctors, technicians, and kennel staff with weekday templates, breaks, time-off and on-call blocks, low-coverage warnings, and conflict flagging when shift changes affect booked appointments.
@@ -29,9 +31,13 @@ Filter visits by doctors or technicians, switch between list and provider-column
 ![Daily appointment schedule view](docs/screenshots/schedule.png)
 
 ### Visit Notes (SOAP)
-Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a template or quick text, then review the exam defaults before signing. See the [visit-notes guide](docs/wiki/Visit-Notes.md) for draft recovery and signed addenda.
+Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a template or quick text, then review the exam defaults before signing. See the [visit-notes guide](docs/wiki/Visit-Notes.md) for draft recovery, signed addenda, and the dog, cat, and rabbit rectal temperature advisories.
 
 ![Autosaved SOAP draft with a visit-type template, body-system exam, and quick text](docs/screenshots/visit-notes.png)
+
+### Prescriptions & Controlled Drugs
+
+See [PR #24's screenshots](https://github.com/mageru/openvetclinic/pull/24) for prescription entry, an allergy block, and a witnessed dispense. For step-by-step instructions, see the [prescribing and controlled-drug guide](docs/wiki/Prescriptions-and-Controlled-Drugs.md).
 
 ### Checkout & Billing
 Record completed catalog work with frozen fee snapshots, compare against approved treatment estimates, and issue receipts.
@@ -98,7 +104,7 @@ Actual email delivery uses `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM`. For li
 
 ### Clinical documents and staff tasks
 
-Open a checked-in visit to prepare consent, collect a witnessed in-clinic signature, download its archived PDF, email home care instructions, or assign a staff follow-up. Review example consent language with your clinic before use. Staff can find open and overdue tasks in **Staff tasks**. Authorized staff can use **Export record** in the patient chart to download a date-filtered PDF or JSON for manual sharing.
+Open a checked-in visit to prepare consent, collect a witnessed in-clinic signature, download its archived PDF, email home care instructions, or assign a staff follow-up. Review example consent language with your clinic before use. Staff can find open and overdue tasks in **Staff tasks**. Authorized staff can use **Export record** in the patient chart to download a date-filtered PDF or JSON for manual sharing, including issued prescriptions.
 
 Discharge email is sent from the API using the same SMTP configuration as reminders. For the local Mailpit demo:
 
@@ -132,7 +138,9 @@ The integration tests use temporary PostgreSQL databases and start isolated APIs
 
 Billing includes client balances and deposits, split and partial payments, refunds, credit notes, voids, and reconciliation. A refund reverses a payment; it does not reduce the invoice amount. A credit note reduces the amount due first, then issues any excess as account credit. Voiding closes a duplicate or cancelled invoice while preserving its ledger.
 
-Staff record completed work directly; prescriptions, order fulfillment, and inventory integrations are not implemented. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Staff record completed work directly; issuing a prescription does not record a dispense or transmit an order to a pharmacy. The dose calculator covers a limited set of drug/species references, not a full formulary. The controlled-drug CSV supports inspection preparation, but clinic-specific DEA and state compliance and filing procedures still need validation.
+
+Order fulfillment and inventory integrations are not implemented. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, audit export, and service recalls—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 

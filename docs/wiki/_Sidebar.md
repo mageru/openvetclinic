@@ -11,6 +11,7 @@
 - [Schedule](Schedule)
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
+- [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs)
 - [Checkout](Checkout)
 - [Team & roles](Team-and-Roles)
 - [Branding](Branding)
