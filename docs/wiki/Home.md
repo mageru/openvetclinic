@@ -9,7 +9,7 @@ For preventive care, use [Vaccines and recalls](Vaccines-and-Recalls) to review 
 - **Owner communication:** [Patient communication log](Clients-and-Pets#communication-log), [Status board updates](Status-Board#send-an-owner-update), [Inpatient updates](Inpatient#send-an-owner-update), and [pre-visit intake forms](Schedule#pre-visit-intake-forms).
 - **Procedures:** [Dental and Anesthesia](Dental-and-Anesthesia) covers tooth charting, anesthesia records, and timed monitoring.
 - **Patient services:** [Boarding](Boarding) matches kennel stays to patient size and availability; [Grooming](Grooming) has its own bookings and pickup workflow. Manage [species and breed suggestions](Clients-and-Pets#species-and-breeds) in Clinic settings.
-- **Client portal:** Households can [sign in by email](Client-Portal#sign-in), view records, and request appointments and refills for staff review.
+- **Client portal and booking:** Households can [sign in by email](Client-Portal#sign-in), view records, request appointments or refills for staff review, or [book an available visit online](Online-Booking) as a signed-in client or verified guest.
 - **Client outreach:** Staff can [share SMS threads, collect surveys, and run opt-in campaigns](Client-Outreach).
 - **Billing and reporting:** [Accounts Receivable](Accounts-Receivable) covers aging, client statements, and collections; [Reports](Reports) covers accounting CSV exports and clinical compliance metrics.
 - **Plans, insurance, and importing records:** [Wellness plan enrollment](Clients-and-Pets#wellness-plans), [benefits at checkout](Checkout#apply-wellness-benefits), [pet insurance claims](Checkout#pet-insurance-claims), and [CSV clinic import](Clients-and-Pets#csv-clinic-import).

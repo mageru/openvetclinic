@@ -73,7 +73,7 @@ flowchart LR
 |---|---|---|
 | Identity and clinic admin / `identity` | Clinic and location settings, staff profiles and credentials, role grants, room/resource catalog | Actor and scope resolution, authorization checks, settings |
 | Clients and patients / `registry` | Expanded profiles, household roles, patient identity and lifecycle, duplicate merges, ownership and sympathy card history | Patient summary, contact and tag search; transactional booking and message updates on transfer or death |
-| Scheduling / `scheduling` | Appointment types, provider shifts, bookings, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
+| Scheduling / `scheduling` | Appointment types, provider shifts, staff and online bookings, multi-pet visits, room/resource reservations, check-in and on-site status | Availability, scoped state transitions, board snapshot; `BoardChanged` |
 | Client portal / `portal` | Client magic links, household sessions, appointment requests | Household record summary and request actions; staff can link appointments or decline requests |
 | Clinical / `clinical` | Visits, SOAP notes and templates, signed addenda, consent forms and PDF archives, discharge instructions and delivery, vitals, dental charts, anesthesia records and timed observations, lab orders and review, prescriptions, controlled-drug bottle ledger, vaccines, staff tasks, attachments | Chart, doctor results queue, and clinical action commands, on-demand record export, dose checks, issuance, labels and controlled-drug attestation; structured dental, anesthesia, and vaccination records for missed-charge review; `ClinicalActionRecorded` |
 | Inpatient / `inpatient` | Admissions, cage assignments, recurring orders, and hourly treatment entries | Requires an open checked-in visit; coordinates boarding blocks, draft charges, and board notifications in PostgreSQL transactions |
@@ -328,6 +328,58 @@ Migration `030_waitlist_recurring_triage_noshow.sql` adds the following clinic-l
 | `attendance_policy`, `attendance_event` | Store the location's late-cancel window and fee amounts and record qualifying no-shows and late cancellations. A unique key prevents duplicate events of the same kind for an appointment. Waivers are audited; fees do not automatically write invoices. |
 
 The migration also adds `appointment_type.is_procedure` and `appointment.drop_off_at`, `pick_up_at`, `pre_op_instructions`, and `fasting_hours`. Per-type `reminder_rule` settings add email and SMS opt-ins, lead times, and templates for the `pre_op` and `fasting` reminder kinds. Rescheduling suppresses obsolete reminders and queues messages for the new visit details.
+
+### Implemented online booking, multi-pet, and telemedicine relationships
+
+Migration [049](../database/049_online_booking_multipet_telemedicine.sql) adds the relationships below. A tenant-wide appointment type can enable online booking or telemedicine and set new-client eligibility, minimum lead time, maximum days ahead, and the deposit in cents. A location-specific `scheduling.appointment_type_provider` allowlist links that type to eligible staff.
+
+```mermaid
+erDiagram
+    APPOINTMENT_TYPE ||--o{ APPOINTMENT : classifies
+    APPOINTMENT_TYPE ||--o{ APPOINTMENT_TYPE_PROVIDER : limits
+    STAFF ||--o{ APPOINTMENT_TYPE_PROVIDER : eligible
+    APPOINTMENT ||--|{ APPOINTMENT_PATIENT : includes
+    PATIENT ||--o{ APPOINTMENT_PATIENT : attends
+    PATIENT ||--o{ APPOINTMENT : primary
+```
+
+`scheduling.appointment_patient` includes the primary pet plus any additional pets. `scheduling.appointment.patient_id` still selects the clinical notes and checkout patient. The booking API validates a common client, rejects deceased pets, and checks overlapping visits for every selected pet. An online appointment sets `booked_online` and stores `deposit_required_cents`. A telemedicine appointment stores an HTTPS `video_link`; the meeting provider is outside the application boundary.
+
+`portal.booking_verification` is independent of the appointment: it stores a clinic-scoped challenge with channel/contact, keyed code hash, attempts, expiry, and use timestamp. A portal session instead identifies the existing household.
+
+### Implemented online booking sequence
+
+```mermaid
+sequenceDiagram
+    actor Client
+    participant UI as Online booking page
+    participant API as Clinic API
+    participant DB as PostgreSQL
+    participant Delivery as Email or SMS provider
+    Client->>UI: Open booking page and choose a visit type and date
+    UI->>API: GET online-booking/config and slots
+    API->>DB: Read eligible types, providers and open times
+    API-->>UI: Return clinic-local availability
+    Client->>UI: Choose a time and enter or select pets
+    opt Guest booking
+        UI->>API: POST online-booking/request-code
+        API->>DB: Save expiring challenge
+        API->>Delivery: Send six-digit code
+        Delivery-->>Client: Deliver code
+    end
+    Client->>UI: Confirm visit
+    UI->>API: POST online-booking/book (portal session or guest proof)
+    API->>DB: Validate session or code and recheck slot and pets in a transaction
+    alt Checks pass
+        API->>DB: Save appointment, primary and additional pets, deposit and optional video link
+        API-->>UI: Return booking confirmation
+        UI-->>Client: Show visit, recorded deposit and external meeting link if applicable
+    else Checks fail
+        API-->>UI: Return booking error
+    end
+```
+
+The page does not reserve a slot before confirmation, collect a deposit, or carry video call media. See the [API reference](../docs/wiki/API.md#online-booking) and [booking guide](../docs/wiki/Online-Booking.md).
 
 ### Implemented clinic hours and resource relationships
 
@@ -713,7 +765,7 @@ Migration `035_ar_collections_statements.sql` adds `billing.collections_flag` (o
 
 ### Proposed wellness flow with processor integration
 
-The implemented workflow starts with staff booking. Mobile self-booking (AP-9, AP-10) is proposed; staff can already share an optional pre-visit form (CM-5). The flow distinguishes implemented intake, SOAP, inventory, and preventive care from the proposed processor integration.
+The sequence starts after staff or a client books the visit. Staff can share an optional pre-visit form (CM-5). The flow distinguishes implemented booking, intake, SOAP, inventory, and preventive care from the proposed processor integration.
 
 ```mermaid
 sequenceDiagram
@@ -966,12 +1018,12 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | Phase | Architectural scope |
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and [public REST/webhooks (implemented)](#implemented-public-api-authorization-and-webhook-delivery). |
-| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, telemedicine, insurer integrations, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
+| **v1 / P1** | [Online booking (implemented)](#implemented-online-booking-sequence), portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and [public REST/webhooks (implemented)](#implemented-public-api-authorization-and-webhook-delivery). |
+| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, insurer integrations, financing and other deferred workflows. Telemedicine meeting links shipped ahead of this phase; the external service hosts the call. Keep AI drafting outside the signed-note boundary. |
 
 Boarding kennel matching, separate grooming booking and pickup, and configurable species and breed suggestions are in the demo (PS-6, PS-9, PT-7).
 
-The demo includes the mobile client portal and staff review of appointment and refill requests (CM-4 partial, RX-3 done). Direct booking, online payments, two-way messaging, and portal uploads are not implemented.
+The demo includes the mobile client portal, direct online booking, and staff review of appointment and refill requests (CM-4 partial, RX-3 done). Online payments, two-way portal messaging, and portal uploads are not implemented.
 
 Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and registry-only CSV import are already in the demo (PT-8, BL-10, AD-3).
 

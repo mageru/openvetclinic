@@ -56,6 +56,19 @@ A 2xx response completes delivery. Other responses and network failures retry wi
 
 See [Integrations](Integrations) for setup and recovery in the staff workspace.
 
+## Online booking
+
+`/api/v1/online-booking/*` does not use staff sessions or integration API keys. The two GET routes and code request do not require an account; booking requires either a verified guest code or a client portal session. POSTs use same-origin JSON.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /online-booking/config` | Returns clinic branding, `time_zone`, `currency`, local `today`, active species, and active online-bookable `types` with eligible providers and booking rules. |
+| `GET /online-booking/slots?type_id=wellness&date=YYYY-MM-DD` | Returns `{slots}` with local `time` values and eligible `providers`. Optionally pass `provider_id`. Times respect the booking window, minimum notice, clinic hours, closures, shifts, bookings, and required resources. |
+| `POST /online-booking/request-code` | Send `channel` (`email` or `sms`) and `contact` (email or international phone). Returns `verification_id`; the six-digit code expires in 15 minutes and is delivered via the configured provider. The loopback demo can return `dev_code` when no provider is configured. Returns 429 when the issuance limit is reached, or 503 when delivery is unavailable. |
+| `POST /online-booking/book` | Send `type_id`, `date` (`YYYY-MM-DD`), `time` (`HH:mm`, clinic local), `reason`, and optional `provider_id`. For portal booking, send the `ovc_portal_session` cookie and one to ten `patient_ids` from the household. For guest booking, send `verification_id`, `code` as a six-digit string, `client_name`, the verified `email` or `phone`, and one to ten `pets` with `name`, `species` and optional `breed`. |
+
+A successful booking returns 201 with the appointment, `patients`, provider, room if assigned, `booked_online`, `deposit_required_cents`, and `video_link` for a video visit. The first pet remains the primary patient for visit notes and checkout. A stale slot or booking conflict returns 409; an invalid or expired code returns 401, and a guest with no matching account cannot book a current-clients-only type (403). The deposit is recorded, not collected.
+
 ## Compliance and privacy
 
 These are staff routes under `/api/v1/compliance`, not public integration routes. The overview requires `compliance.read`; all other routes, including the subject-data export, require `compliance.manage`. Actions and export generation are audited. Writes use same-origin JSON.
@@ -149,7 +162,7 @@ The portal is independent of staff authentication. Protected portal routes requi
 | `POST /portal/magic-link` | Public. Send `{email}`. Returns `{ok: true}` for a valid email syntax, without reporting whether the address is eligible. An eligible, unambiguous address can receive a single-use link valid for 30 minutes. Local development may also return `dev_token` and `dev_url`. |
 | `POST /portal/verify` | Public. Send `{token}` from the link. Returns a session summary and sets the eight-hour portal cookie. Expired, used or invalidated links return 401. |
 | `GET /portal/me`, `POST /portal/logout` | GET returns the current session summary. POST revokes the current portal session if present, clears the portal cookie, and returns `{ok: true}` without signing out staff. |
-| `GET /portal/summary` | Returns session and clinic details, `client`, `pets`, `appointment_types`, `appointments`, `vaccinations`, `invoices`, `receipts`, `balance_due_minor`, `prescriptions`, `refill_requests`, and `appointment_requests`. |
+| `GET /portal/summary` | Returns session and clinic details, `client`, `pets`, `appointment_types`, `appointments` (including `patients`, `is_telemedicine`, and `video_link`), `vaccinations`, `invoices`, `receipts`, `balance_due_minor`, `prescriptions`, `refill_requests`, and `appointment_requests`. |
 | `GET /portal/patients/:patientId/vaccines/:vaccineId/certificate.pdf` | Downloads a signed certificate available to this household. An unavailable certificate returns 404, including a certificate signed before an ownership transfer. |
 | `POST /portal/appointment-requests` | Send `patient_id`, `appointment_type` (active type ID), `preferred_date` (clinic-local today or later), and `reason`. Optional: `preferred_window` (`any`, `morning`, or `afternoon`) and `notes`. Returns a pending `{id, status}`, not a booking. |
 | `POST /portal/refill-requests` | Send `prescription_id` and optional `notes`. Returns pending `{id, status}`. A deceased pet, exhausted refills, or an existing pending request returns 409. |
@@ -170,16 +183,18 @@ Stale decisions, mismatched or already linked appointment bookings, and approval
 
 ## Clinic settings
 
-Read with any of `appointments.read`, `schedules.read`, or `branding.manage`. All writes require either `branding.manage` or `schedules.manage` and are audited. Hours, closures, rooms and equipment are location-scoped. Appointment types are tenant-scoped; required equipment assignments are location-scoped.
+Read with any of `appointments.read`, `schedules.read`, or `branding.manage`. All writes require either `branding.manage` or `schedules.manage` and are audited. Hours, closures, rooms and equipment are location-scoped. Appointment types are tenant-scoped; required equipment and online provider allowlists are location-scoped.
 
 | Method and path | Request and response |
 | --- | --- |
-| `GET /clinic-settings` | Returns `{ hours, closures, resources, appointment_types }`, including inactive resources and types. |
+| `GET /clinic-settings` | Returns `{ hours, closures, resources, appointment_types, online_staff }`, including inactive resources and types. |
 | `PUT /clinic-settings/hours` | Send `{ hours }` with all seven weekdays once each: `weekday` (0 = Sunday), `is_closed`, `open_time`, and `close_time` (`HH:mm`, clinic-local). If open, the closing time must be later than the opening time. Returns the saved `{ hours }`. |
 | `POST /clinic-settings/closures` | Send `closure_date`, `reason`, and optional `all_day` (defaults to true). For a partial day, send `all_day: false` with local `start_time` and `end_time`. Returns the closure with `flagged_appointments` (overlapping booked or confirmed visits, with `id` and updated `version`). |
 | `DELETE /clinic-settings/closures/:id` | Removes the closure; returns `{ deleted: true }`. |
 | `POST /clinic-settings/resources`, `PATCH /clinic-settings/resources/:id` | Create with `name`, `kind` (`room` or `equipment`), and optional `category`, `active`, `notes`. PATCH accepts only the fields to change. Returns the saved resource. Use `active: false` to retire it; an assigned resource cannot change kind. |
 | `POST /clinic-settings/appointment-types`, `PATCH /clinic-settings/appointment-types/:id` | Create with `id`, `name`, and `duration_minutes` (5–480). Optional fields: `provider_role` (`veterinarian` or `technician`), `requires_technician`, `color` (`#RRGGBB`), `is_procedure`, nullable `required_room_category`, `required_equipment_ids` (active equipment IDs), and `active`. PATCH accepts only the fields to change and does not change the ID. Both return the saved type. |
+
+Appointment type writes also accept `is_telemedicine`, `online_bookable`, `online_allow_new_clients`, `online_lead_time_hours` (0–168), `online_max_days_ahead` (1–180), `online_deposit_cents` (nonnegative integer cents), and `online_provider_ids`. An empty allowlist permits any active provider in the type’s role, subject to availability.
 
 ## Appointments and procedure reminders
 
@@ -188,8 +203,8 @@ Read with any of `appointments.read`, `schedules.read`, or `branding.manage`. Al
 | `GET /clinic` | Signed-in staff | The appointment `types` list includes `is_procedure`, `required_room_category`, and `required_equipment_ids`. |
 | `GET /appointments` | `appointments.read` | Use `date=YYYY-MM-DD` or both `from` and `to` (inclusive clinic-local dates, at most 14 days). Without a date or range, defaults to today. Optionally filter by `provider_id` or `role` (`veterinarian` or `technician`). Use `patient_id` instead to list that patient's future booked or confirmed visits, including waitlist candidates. |
 | `GET /appointments/:appointmentId` | Any of `appointments.read`, `clinical.read`, `billing.read`, `billing.write`, `estimate.read` | Full scheduling fields are returned with appointment or clinical read access. The billing- and estimate-only response is limited. |
-| `POST /appointments`, `PATCH /appointments/:appointmentId` | `appointments.book` | Book or reschedule an appointment. For procedure types, both accept the optional procedure fields below. PATCH requires the current `version`. |
-| `POST /appointments/series` | `appointments.book` | Send the usual booking fields plus `frequency` (`daily`, `weekly`, `biweekly`, or `monthly`) and `occurrences` (2–52, including the first visit). The start must be in the future. Returns the series and appointments; conflicts roll back the entire series. |
+| `POST /appointments`, `PATCH /appointments/:appointmentId` | `appointments.book` | Book or reschedule with a primary pet and up to nine `additional_patient_ids` from the same client. Accepts `video_link` (HTTPS) for a telemedicine type and the procedure fields below for procedure types. PATCH requires the current `version`. |
+| `POST /appointments/series` | `appointments.book` | Send the usual booking fields, including any `additional_patient_ids`, plus `frequency` (`daily`, `weekly`, `biweekly`, or `monthly`) and `occurrences` (2–52, including the first visit). The start must be in the future. Returns the series and appointments; conflicts roll back the entire series. |
 | `GET /appointments/series/:seriesId` | `appointments.read` | Returns the series with its appointments in occurrence order. |
 | `POST /appointments/series/:seriesId/cancel` | `appointments.status` | Accepts an optional `reason`. Cancels only future booked or confirmed visits without an active inpatient admission; returns the series status and `cancelled_count`. Each canceled appointment also runs reminder, attendance, and waitlist handling. |
 | `POST /appointments/:appointmentId/resolve-review` | `appointments.book` | Send the current `version`. Audits and clears the review flag without moving the appointment; returns `id`, `status`, the new `version`, and `needs_scheduling_review`. |

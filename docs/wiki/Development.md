@@ -71,6 +71,8 @@ For public integrations (AD-5), start with `server/integrations.ts`, `server/pub
 
 For [Compliance & Privacy](Compliance-and-Privacy), see `server/compliance.ts`, `server/compliance-subject.ts`, `server/registry-actions.ts`, `web/compliance.tsx`, and `database/050_compliance_retention_privacy.sql`. After building, run `node --test test/compliance-retention-privacy.test.mjs`. The compliance and public integration suites both use `TEST_PORT + 70`; run them serially (use `node --test --test-concurrency=1 test/*.test.mjs` for the full suite), or assign a different `TEST_PORT` to separately launched suites.
 
+For [online booking](Online-Booking), start with `server/online-booking.ts`, `server/scheduling.ts`, `web/online-booking.tsx`, and `database/049_online_booking_multipet_telemedicine.sql`. After building, run `node --test test/online-booking-multipet-telemedicine.test.mjs` with disposable PostgreSQL. The suite uses `TEST_PORT + 69` (3070 by default).
+
 Clinical workflows are in `web/clinical-tools.tsx`, `server/clinical-documents.ts`, `server/clinical-tasks.ts`, and `server/clinical-export.ts`; their tables are in `database/025_clinical_workflows.sql`. After building, run `node --test test/clinical-workflows.test.mjs` against the same disposable PostgreSQL setup described above. To test discharge email manually with Compose's Mailpit, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `REMINDER_EMAIL_FROM=care@example.test` on the **API** process. Set `APPOINTMENT_MESSAGE_ORIGIN=http://127.0.0.1:3000` there to include a local client link.
 
 ## Local report email

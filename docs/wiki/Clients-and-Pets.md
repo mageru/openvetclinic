@@ -87,6 +87,8 @@ On the pet row choose **More… → Transfer ownership**, select the new owner, 
 
 ## Patient lifecycle and bereavement
 
+On a shared medical appointment, transferring or marking a pet deceased removes it from the visit when eligible pets remain with the original household. The app can promote another pet to primary so the visit can go ahead. See [Schedule](Schedule#multi-pet-and-video-visits).
+
 Use **Edit → Patient lifecycle** to review or change **Active**, **Inactive**, **Deceased**, or **Transferred** status. To record a death, choose **Deceased**, enter the date and cause if known, and select **Save pet**. A newly recorded death without a date uses the clinic's current date. Saving cancels upcoming booked or confirmed medical appointments and future scheduled grooming bookings, suppresses pending appointment messages and open recalls, and keeps past records. A deceased patient cannot be booked for medical care, grooming, or boarding, or transferred. Changing the status back does not restore cancelled bookings or suppressed jobs.
 
 For a deceased patient, open **More… → Ownership & bereavement** to log a card sent outside the app or email a message to the current owner's primary email when they have opted in to email reminders and SMTP is configured. The history shows the message, method, and time. If delivery could not be confirmed, check with the client before trying again.

@@ -172,6 +172,8 @@ Staff can review requests from **Refill queue**. Refill approval uses the existi
 
 Select **Book an appointment online** on the sign-in page. Guests can book for up to 10 pets after verifying their email or mobile number. Signed-in portal clients can choose from their pets. Only the verified guest contact is saved. A required deposit is shown and recorded on the appointment; the app does not take payment during booking.
 
+See the [online booking guide](docs/wiki/Online-Booking.md) and [staff schedule guide](docs/wiki/Schedule.md#multi-pet-and-video-visits). A shared booking retains one primary patient for visit notes and checkout.
+
 In **Clinic settings → Appointment Types**, enable online booking for a visit type and set its providers, minimum notice, booking window, new-client policy, and deposit. Publish clinic hours and staff shifts before opening booking. Clients only see times that fit clinic hours, closures, working shifts, and required rooms, equipment, and assisting staff.
 
 Guest codes use the existing SMTP or Twilio settings below. Without a provider, codes are shown only in the loopback demo (never in production). Set the same randomly generated `ONLINE_BOOKING_CODE_SECRET` on all API instances in a deployed clinic so pending codes survive restarts and can be verified by any instance.
@@ -274,7 +276,7 @@ Posting an invoice checks out the visit even if the client still owes a balance.
 
 Staff record completed work directly; issuing a prescription does not record a dispense or transmit an order to a pharmacy. The dose calculator covers a limited set of drug/species references, not a full formulary. The controlled-drug CSV supports inspection preparation, but clinic-specific DEA and state compliance and filing procedures still need validation.
 
-Eligible inpatient treatments can add draft charges automatically. Invoiced catalog items can create preventive-care recalls when a rule applies. Generalized order fulfillment and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including room and equipment scheduling, multi-patient bookings, full charts/vitals, broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Eligible inpatient treatments can add draft charges automatically. Invoiced catalog items can create preventive-care recalls when a rule applies. Generalized order fulfillment and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. Offline support is limited to local recovery of unsynced clinical drafts; opening a visit after closing the tab and signing notes or addenda require a connection. Other planned capabilities—including broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
 
 ## Documentation
 

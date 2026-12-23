@@ -249,6 +249,25 @@ A `triage_entry` uses version checks independently of appointment status. The AP
 
 See [Schedule](Schedule) for the staff workflows and [API](API#appointments-and-procedure-reminders) for route permissions and payloads.
 
+## Online booking and video visits
+
+The public `/#book` page calls the [online booking API](API#online-booking) for types, slots, guest codes, and booking. It uses a portal session or a verified six-digit guest code, not a staff session or integration key. Before committing a booking, the API checks the full slot again against clinic settings, shifts, staff availability, and required resources. Staff booking and online booking share patient and scheduling checks.
+
+```mermaid
+flowchart LR
+    Browser["Guest or portal client at #book"] --> Booking["Online booking API"]
+    Staff["Staff scheduling and clinic settings"] --> StaffAPI["Staff API"]
+    Booking --> Delivery["Email or SMS code delivery"]
+    Booking --> Scheduling["Shared scheduling logic"]
+    StaffAPI --> Scheduling
+    Scheduling --> DB[("PostgreSQL: scheduling, registry and portal")]
+    Booking --> DB
+    Browser --> Video["External video service"]
+    Staff --> Video
+```
+
+Migration `049_online_booking_multipet_telemedicine.sql` adds `scheduling.appointment_patient` for all pets on a visit and keeps `appointment.patient_id` primary for notes and checkout. It also adds type-level booking rules and telemedicine, the location-specific `appointment_type_provider` allowlist, appointment fields `booked_online`, `deposit_required_cents`, and HTTPS `video_link`, and `portal.booking_verification` for expiring guest codes. The API sends codes directly. It records deposits without taking payment, and the external video provider hosts the call.
+
 ## Dental, anesthesia, and charge schema
 
 `031_dental_anesthesia_provider_charges.sql` adds these tenant- and location-scoped records:

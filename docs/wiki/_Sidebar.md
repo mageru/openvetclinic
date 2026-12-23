@@ -11,6 +11,7 @@
 
 - [Signing in](Signing-In)
 - [Client portal](Client-Portal)
+- [Online booking and video visits](Online-Booking)
 - [Client outreach](Client-Outreach)
 - [Clients & pets](Clients-and-Pets)
 - [Species and breeds](Clients-and-Pets#species-and-breeds)

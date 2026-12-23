@@ -139,6 +139,15 @@ In **Reminders & Recalls → Appointment reminders**, check that email is enable
 
 Set all three `TWILIO_*` variables on the API and worker for live SMS; if all are unset, SMS is simulated. Configure the Twilio number to POST incoming messages to `<origin>/api/v1/appointment-messages/twilio/inbound`. With the public origin set, the worker supplies the appointment status callback URL. Preserve the exact public URL and form parameters so the API can verify Twilio's signature. Verify sender registration, client consent, and opt-out handling before connecting a live number.
 
+## Configure online booking and video visits
+
+Apply migration `database/049_online_booking_multipet_telemedicine.sql` with `npm run db:migrate` before starting the upgraded API. Publish clinic hours and staff shifts, then enable types and set lead time, booking window, providers, new-client rules, and the required deposit in **Clinic settings → Appointment Types**.
+
+- Configure SMTP for email and/or Twilio for SMS on the API process to send six-digit guest booking codes. Codes expire after 15 minutes. Set `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` for deployment so code previews are not exposed. The reminder worker does not send guest verification codes.
+- Set the same private, randomly generated `ONLINE_BOOKING_CODE_SECRET` on every API instance. Without it, an instance uses an in-memory secret that changes at restart; a pending code may fail on another instance.
+- Set `TELEMEDICINE_VIDEO_BASE_URL` to the clinic-approved HTTPS room URL base without credentials, query, or fragment. It defaults to public Jitsi Meet for demos. Review the video provider’s access and privacy settings before live calls. OpenVetClinic links to the provider; it does not host call media.
+- Verify the booking path at `/#book` with fictional data. Confirm that the schedule receives the appointment and shows all pets, and that a video visit shows its link. The confirmation records and displays a required deposit without collecting payment.
+
 ## Configure public API and webhooks
 
 Apply [`database/048_public_api_webhooks.sql`](../database/048_public_api_webhooks.sql) through `npm run db:migrate` before starting the upgraded API. Configure keys and subscriptions in [Administration → Integrations](https://github.com/mageru/openvetclinic/wiki/Integrations) with a staff account that has `integrations.manage`.
