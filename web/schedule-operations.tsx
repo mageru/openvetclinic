@@ -191,8 +191,11 @@ function AddWaitlist({ clinic, onClose, onSaved }: { clinic: Clinic; onClose: ()
 function OfferSlot({ entry, clinic, onClose, onSaved }: { entry: WaitlistEntry; clinic: Clinic; onClose: () => void; onSaved: () => void }) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const requiresTechnician = clinic.types.find(type => type.id === entry.type_id)?.requires_technician;
-  const needsAssistant = clinic.types.find(type => type.id === entry.type_id)?.provider_role !== 'technician';
+  const [providerId, setProviderId] = useState(entry.preferred_provider_id ?? '');
+  const [assistantId, setAssistantId] = useState('');
+  const type = clinic.types.find(type => type.id === entry.type_id);
+  const requiresTechnician = type?.requires_technician;
+  const showAssistant = requiresTechnician || type?.provider_role !== 'technician';
   async function submit(event: FormEvent<HTMLFormElement>) {
     const data = formValues(event);
     setBusy(true); setError('');
@@ -207,14 +210,20 @@ function OfferSlot({ entry, clinic, onClose, onSaved }: { entry: WaitlistEntry; 
         <label>Date<input name="date" type="date" min={entry.earliest_date > clinic.today ? entry.earliest_date : clinic.today}
           max={entry.latest_date} required /></label>
         <label>Start time<input name="time" type="time" required /></label>
-        <label>Provider<select name="provider_id" required defaultValue={entry.preferred_provider_id ?? ''}>
+        <label>Provider<select name="provider_id" required value={providerId} onChange={event => {
+          const next = event.target.value;
+          setProviderId(next);
+          if (next === assistantId) setAssistantId('');
+        }}>
           <option value="">Select a provider</option>{providersFor(clinic, entry.type_id)
             .filter(staff => !entry.preferred_provider_id || staff.id === entry.preferred_provider_id)
             .map(staff => <option key={staff.id} value={staff.id}>{staff.name}</option>)}
         </select></label>
-        {needsAssistant && <label>Assisting technician<select name="technician_id" required={requiresTechnician}>
+        {showAssistant && <label>Assisting technician<select name="technician_id" required={requiresTechnician}
+          value={assistantId} onChange={event => setAssistantId(event.target.value)}>
           <option value="">{requiresTechnician ? 'Select a technician' : 'None'}</option>
-          {clinic.technicians.map(staff => <option key={staff.id} value={staff.id}>{staff.name}</option>)}
+          {clinic.technicians.filter(staff => staff.id !== providerId)
+            .map(staff => <option key={staff.id} value={staff.id}>{staff.name}</option>)}
         </select></label>}
         <label>Delivery channel<select name="channel">
           <option value="">Use client preference</option><option value="sms">SMS</option><option value="email">Email</option>

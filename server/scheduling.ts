@@ -4,6 +4,7 @@ import { BehaviorSubject, EMPTY, catchError, exhaustMap, filter, interval, merge
 import { z } from 'zod';
 import { recordAttendance } from './attendance.js';
 import { auditPermissionDenied, checkSession, CurrentUser, RequireAnyPermission, RequirePermission, sessionRevocations, type AuthedRequest, type AuthUser } from './auth.js';
+import { assignedEquipment, findClinicConflict, lockClinicSettings, requiredEquipment, saveAppointmentEquipment, selectAppointmentResources } from './clinic-availability.js';
 import { audit, databaseConfig, pool, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { date, found, id, parse, required, text, version } from './validation.js';
@@ -28,6 +29,11 @@ const procedureFields = {
   fasting_hours: z.number().int().min(1).max(72).nullish(),
 };
 type ProcedureFields = z.output<z.ZodObject<typeof procedureFields>>;
+const resourceFields = {
+  room_id: optionalId.optional(),
+  equipment_ids: z.array(id).max(100).optional(),
+  duration_minutes: z.number().int().min(5).max(480).optional(),
+};
 const booking = z.object({
   patient_id: id,
   provider_id: id,
@@ -36,6 +42,7 @@ const booking = z.object({
   ...localSlot,
   reason: required(500),
   override_reason: text(300).optional(),
+  ...resourceFields,
   ...procedureFields,
 });
 const seriesBooking = booking.extend({
@@ -47,10 +54,16 @@ const rescheduling = z.object({
   technician_id: optionalId.optional(),
   override_reason: text(300).optional(),
   version,
+  ...resourceFields,
   ...procedureFields,
 });
 const resolveReviewSchema = z.object({ version });
 const roleFilterSchema = z.enum(['veterinarian', 'technician']).optional();
+const calendarRange = z.object({ date: date.optional(), from: date.optional(), to: date.optional() })
+  .refine(({ date, from, to }) => !from && !to || !date && from && to &&
+    Date.parse(to) >= Date.parse(from) && Date.parse(to) - Date.parse(from) < 14 * 86400000, {
+    message: 'Use either a date or a from/to range of up to 14 days.',
+  });
 const change = z.object({
   version, status: z.enum(['confirmed', 'checked_in', 'in_room', 'with_doctor', 'ready_for_checkout', 'no_show', 'cancelled']),
   reason: text(500).optional(), acknowledge_future: z.boolean().default(false), waive_fee: z.boolean().default(false),
@@ -74,6 +87,11 @@ const appointments = (user: AuthUser) => `
     s.id AS provider_id, s.name AS provider, s.role AS provider_role,
     tech.id AS technician_id, tech.name AS technician,
     t.id AS type_id, t.name AS type, t.color AS type_color, t.requires_technician, t.is_procedure,
+    a.room_id, room.name AS room_name, room.category AS room_category,
+    COALESCE((SELECT json_agg(json_build_object('id',r.id,'name',r.name,'category',r.category) ORDER BY r.name,r.id)
+      FROM scheduling.appointment_resource ar
+      JOIN scheduling.resource r ON (r.tenant_id,r.location_id,r.id)=(ar.tenant_id,ar.location_id,ar.resource_id)
+      WHERE (ar.tenant_id,ar.location_id,ar.appointment_id)=(a.tenant_id,a.location_id,a.id)), '[]') AS equipment,
     a.needs_scheduling_review, a.scheduling_review_note, a.shift_override_reason,
     EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
   FROM scheduling.appointment a
@@ -82,6 +100,7 @@ const appointments = (user: AuthUser) => `
   JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(a.tenant_id,a.location_id,a.provider_id)
   LEFT JOIN identity.staff tech ON (tech.tenant_id,tech.location_id,tech.id)=(a.tenant_id,a.location_id,a.technician_id)
   JOIN scheduling.appointment_type t ON (t.tenant_id,t.id)=(a.tenant_id,a.type_id)
+  LEFT JOIN scheduling.resource room ON (room.tenant_id,room.location_id,room.id)=(a.tenant_id,a.location_id,a.room_id)
   JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
   WHERE a.tenant_id=$1 AND a.location_id=$2`;
 
@@ -100,7 +119,9 @@ export async function localStart(db: PoolClient, dateValue: string, timeValue: s
 }
 
 export function bookingConflict(error: unknown): never {
-  if ((error as { code?: string }).code === '23P01') {
+  const { code, constraint } = error as { code?: string; constraint?: string };
+  if (code === '23P01') {
+    if (constraint === 'appointment_room_overlap') throw new ConflictException('This room is already booked at that time. Choose another room or slot.');
     throw new ConflictException('This provider, technician, or patient is already booked at that time. Choose another slot.');
   }
   throw error;
@@ -205,14 +226,36 @@ export async function findStaffShiftConflict(
 
 export async function offerOpenedSlot(db: PoolClient, slot: WaitlistSlot, appointmentId: string, actorId: string | null) {
   if (slot.starts_at.getTime() <= Date.now()) return;
+  const { rows: [type] } = await db.query<{
+    active: boolean; provider_role: string; requires_technician: boolean;
+    required_room_category: string | null; required_equipment_ids: string[];
+  }>(`SELECT active,provider_role,requires_technician,required_room_category,${requiredEquipment}
+    FROM scheduling.appointment_type t WHERE tenant_id=$1 AND id=$3`, [...scope, slot.type_id]);
+  if (!type || (type.requires_technician && !slot.technician_id) || slot.provider_id === slot.technician_id) return;
   const staffIds = [slot.provider_id, ...(slot.technician_id ? [slot.technician_id] : [])];
-  const { rows: staff } = await db.query<{ id: string; name: string }>(`
-    SELECT id,name FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND active`, [...scope, staffIds]);
-  if (staff.length !== staffIds.length || await hasStaffOverlap(db, staffIds, slot.starts_at, slot.ends_at)) return;
-  for (const member of staff) {
-    if (await findStaffShiftConflict(db, member.id, member.name, slot.starts_at, slot.ends_at)) return;
-  }
-  const offer = await queueWaitlistOffer(db, slot);
+  const { rows: staff } = await db.query<{ id: string; name: string; role: string }>(`
+    SELECT id,name,role FROM identity.staff WHERE (tenant_id,location_id)=($1,$2) AND id=ANY($3::uuid[]) AND active`, [...scope, staffIds]);
+  if (staff.length !== staffIds.length || staff.some(member =>
+    member.role !== (member.id === slot.provider_id ? type.provider_role : 'technician'))) return;
+  const offer = await queueWaitlistOffer(db, slot, null, null, async candidate => {
+    const currentId = candidate.current_appointment_id ?? undefined;
+    if ((!type.active && !currentId) || await findClinicConflict(db, slot.starts_at, candidate.ends_at)
+      || await hasStaffOverlap(db, staffIds, slot.starts_at, candidate.ends_at, currentId)) return false;
+    for (const member of staff) {
+      if (await findStaffShiftConflict(db, member.id, member.name, slot.starts_at, candidate.ends_at)) return false;
+    }
+    try {
+      await selectAppointmentResources(db, {
+        room_id: type.required_room_category ? undefined : candidate.room_id,
+        equipment_ids: currentId ? await assignedEquipment(db, currentId) : undefined,
+      }, type.required_room_category, type.required_equipment_ids, slot.starts_at, candidate.ends_at,
+      currentId, candidate.room_id, false);
+      return true;
+    } catch (error) {
+      if (error instanceof ConflictException) return false;
+      throw error;
+    }
+  });
   if (offer) await audit(db, actorId, 'waitlist.offer.queued', offer.id, {
     subjectType: 'waitlist_offer', metadata: { opened_appointment_id: appointmentId },
   });
@@ -264,7 +307,17 @@ type BookingSlot = Omit<BookingInput, 'date' | 'time' | 'reason' | keyof Procedu
   starts_at: Date; ends_at?: Date;
 };
 
-export async function prepareBooking(db: PoolClient, entry: BookingInput | BookingSlot, excludeAppointmentId?: string) {
+async function checkClinicSlot(db: PoolClient, start: Date, end: Date, allowOverride: boolean, overrideReason?: string) {
+  const conflict = await findClinicConflict(db, start, end);
+  if (conflict && !(allowOverride && overrideReason)) {
+    throw new ConflictException(conflict + (allowOverride ? ' Choose another slot or enter an override reason.' : ' Choose another slot.'));
+  }
+  return conflict;
+}
+
+export async function prepareBooking(db: PoolClient, entry: BookingInput | BookingSlot, excludeAppointmentId?: string,
+  allowClinicOverride = false, preferredRoomId?: string | null) {
+  await lockClinicSettings(db);
   const { rows: [patientRow] } = await db.query<{ deceased: boolean; client_id: string }>(`SELECT deceased,client_id FROM registry.patient
     WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, entry.patient_id]);
   const patient = found(patientRow, 'Patient');
@@ -276,11 +329,16 @@ export async function prepareBooking(db: PoolClient, entry: BookingInput | Booki
     provider_role: string;
     requires_technician: boolean;
     is_procedure: boolean;
+    active: boolean;
+    required_room_category: string | null;
+    required_equipment_ids: string[];
   }>(
-    'SELECT id, duration_minutes, provider_role, requires_technician, is_procedure FROM scheduling.appointment_type WHERE tenant_id=$1 AND id=$2',
-    [tenant, entry.type_id],
+    `SELECT id,duration_minutes,provider_role,requires_technician,is_procedure,active,required_room_category,${requiredEquipment}
+      FROM scheduling.appointment_type t WHERE tenant_id=$1 AND id=$3`,
+    [...scope, entry.type_id],
   );
   const apptType = found(typeRow, 'Appointment type');
+  if (!apptType.active && !excludeAppointmentId) throw new ConflictException('This appointment type is inactive.');
   if (apptType.requires_technician && !entry.technician_id) {
     throw new BadRequestException('Select an assisting technician for this visit type.');
   }
@@ -304,7 +362,8 @@ export async function prepareBooking(db: PoolClient, entry: BookingInput | Booki
       throw new BadRequestException('Select an active veterinary technician to assist.');
     }
   }
-  const endsAt = 'starts_at' in entry && entry.ends_at ? entry.ends_at : new Date(start.getTime() + apptType.duration_minutes * 60000);
+  const endsAt = 'starts_at' in entry && entry.ends_at ? entry.ends_at :
+    new Date(start.getTime() + (entry.duration_minutes ?? apptType.duration_minutes) * 60000);
   await checkCrossRoleOverlap(db, staffIds, start, endsAt, excludeAppointmentId);
 
   const conflicts: string[] = [];
@@ -317,33 +376,41 @@ export async function prepareBooking(db: PoolClient, entry: BookingInput | Booki
   if (conflicts.length && !entry.override_reason) {
     throw new ConflictException(conflicts.join(' ') + ' Choose another slot or enter an override reason.');
   }
+  const clinicConflict = await checkClinicSlot(db, start, endsAt, allowClinicOverride, entry.override_reason);
+  const resources = await selectAppointmentResources(db, {
+    ...entry, room_id: entry.room_id === undefined && !apptType.required_room_category ? preferredRoomId : entry.room_id,
+  }, apptType.required_room_category, apptType.required_equipment_ids, start, endsAt, excludeAppointmentId, preferredRoomId);
 
   return {
-    patient, provider, tech, apptType, start, endsAt,
-    overrideReason: conflicts.length && entry.override_reason ? entry.override_reason : '',
+    patient, provider, tech, apptType, start, endsAt, clinicConflict, ...resources,
+    overrideReason: (conflicts.length || clinicConflict) && entry.override_reason ? entry.override_reason : '',
   };
 }
 
 export async function createAppointment(db: PoolClient, actorId: string, entry: BookingInput | (BookingSlot & { reason: string }),
-  series?: { id: string; index: number }) {
-  const { patient, provider, tech, apptType, start, endsAt, overrideReason } = await prepareBooking(db, entry);
+  series?: { id: string; index: number }, allowClinicOverride = false) {
+  const { patient, provider, tech, apptType, start, endsAt, overrideReason, clinicConflict, roomId, equipmentIds } =
+    await prepareBooking(db, entry, undefined, allowClinicOverride);
   const procedure = 'date' in entry ? await procedureDetails(db, apptType.is_procedure, entry.date, start, endsAt, entry) : {
     dropOff: null, pickUp: null, instructions: '', fasting: null,
   };
   const { rows: [row] } = await db.query(`
     INSERT INTO scheduling.appointment (tenant_id, location_id, client_id, patient_id, provider_id, technician_id,
       type_id, starts_at, ends_at, reason, shift_override_reason, series_id, occurrence_index,
-      drop_off_at,pick_up_at,pre_op_instructions,fasting_hours)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+      drop_off_at,pick_up_at,pre_op_instructions,fasting_hours,room_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
     RETURNING id,status,version,shift_override_reason,series_id,occurrence_index,starts_at,ends_at,
-      drop_off_at,pick_up_at,pre_op_instructions,fasting_hours`,
+      drop_off_at,pick_up_at,pre_op_instructions,fasting_hours,room_id`,
   [...scope, patient.client_id, entry.patient_id, provider.id, tech?.id ?? null, apptType.id, start, endsAt,
     entry.reason, overrideReason, series?.id ?? null, series?.index ?? null,
-    procedure.dropOff, procedure.pickUp, procedure.instructions, procedure.fasting]);
-  if (overrideReason) await audit(db, actorId, 'appointment.shift_override', row.id);
+    procedure.dropOff, procedure.pickUp, procedure.instructions, procedure.fasting, roomId]);
+  if (equipmentIds.length) await saveAppointmentEquipment(db, row.id, equipmentIds);
+  if (overrideReason) await audit(db, actorId, 'appointment.shift_override', row.id, {
+    reason: overrideReason, metadata: clinicConflict ? { clinic_conflict: clinicConflict } : {},
+  });
   await queueReminders(db, row.id);
   await recordTransition(db, actorId, row.id, row.version, 'booked');
-  return row;
+  return { ...row, equipment_ids: equipmentIds };
 }
 
 @Controller()
@@ -360,8 +427,9 @@ export class SchedulingController {
         scope,
       ),
       pool.query(
-        'SELECT id, name, duration_minutes, provider_role, requires_technician, color, is_procedure FROM scheduling.appointment_type WHERE tenant_id=$1 ORDER BY name',
-        [tenant],
+        `SELECT id,name,duration_minutes,provider_role,requires_technician,color,is_procedure,required_room_category,${requiredEquipment}
+          FROM scheduling.appointment_type t WHERE tenant_id=$1 AND active ORDER BY name`,
+        scope,
       ),
     ]);
     const doctors = staff.filter(s => s.role === 'veterinarian');
@@ -378,8 +446,10 @@ export class SchedulingController {
     @Query('provider_id') rawProviderId?: string,
     @Query('role') rawRole?: string,
     @Query('patient_id') rawPatient?: string,
+    @Query('from') rawFrom?: string,
+    @Query('to') rawTo?: string,
   ) {
-    const day = parse(date.optional(), rawDate);
+    const range = parse(calendarRange, { date: rawDate, from: rawFrom, to: rawTo });
     const providerId = rawProviderId ? parse(id, rawProviderId) : null;
     const role = parse(roleFilterSchema, rawRole);
     if (rawPatient !== undefined) {
@@ -389,10 +459,10 @@ export class SchedulingController {
     }
     return (await pool.query(appointments(user) + `
       AND a.starts_at >= COALESCE($3::date, (now() AT TIME ZONE l.time_zone)::date)::timestamp AT TIME ZONE l.time_zone
-      AND a.starts_at < (COALESCE($3::date, (now() AT TIME ZONE l.time_zone)::date) + 1)::timestamp AT TIME ZONE l.time_zone
+      AND a.starts_at < (COALESCE($6::date, $3::date, (now() AT TIME ZONE l.time_zone)::date) + 1)::timestamp AT TIME ZONE l.time_zone
       AND ($4::uuid IS NULL OR a.provider_id = $4::uuid OR a.technician_id = $4::uuid)
       AND ($5::text IS NULL OR s.role = $5::text OR ($5::text = 'technician' AND a.technician_id IS NOT NULL))
-      ORDER BY a.starts_at, a.id`, [...scope, day, providerId, role ?? null])).rows;
+      ORDER BY a.starts_at, a.id`, [...scope, range.from ?? range.date, providerId, role ?? null, range.to])).rows;
   }
 
   @RequireAnyPermission('appointments.read', 'clinical.read', 'billing.read', 'billing.write', 'estimate.read')
@@ -468,8 +538,9 @@ export class SchedulingController {
   @Post('appointments/series')
   bookSeries(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const entry = parse(seriesBooking, raw);
+    const allowClinicOverride = user.permissions.includes('schedules.manage');
     return transaction(async db => {
-      const { patient, provider, tech, apptType, start } = await prepareBooking(db, entry);
+      const { patient, provider, tech, apptType, start } = await prepareBooking(db, entry, undefined, allowClinicOverride);
       if (start.getTime() <= Date.now()) throw new BadRequestException('The first occurrence must be in the future.');
       const { rows: [series] } = await db.query(`INSERT INTO scheduling.appointment_series
         (tenant_id,location_id,client_id,patient_id,provider_id,technician_id,type_id,reason,frequency,occurrences,local_time,start_date,created_by)
@@ -483,7 +554,7 @@ export class SchedulingController {
         FROM generate_series(0,$3::integer-1) i ORDER BY i`, [entry.date, entry.frequency, entry.occurrences]);
       const booked = [];
       for (const { index, date } of days) {
-        booked.push(await createAppointment(db, user.id, { ...entry, date }, { id: series.id, index }));
+        booked.push(await createAppointment(db, user.id, { ...entry, date }, { id: series.id, index }, allowClinicOverride));
       }
       await audit(db, user.id, 'appointment.series.created', series.id, { metadata: { occurrences: booked.length } });
       return { ...series, appointments: booked };
@@ -532,7 +603,7 @@ export class SchedulingController {
   @Post('appointments')
   book(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const entry = parse(booking, raw);
-    return transaction(db => createAppointment(db, user.id, entry)).catch(bookingConflict);
+    return transaction(db => createAppointment(db, user.id, entry, undefined, user.permissions.includes('schedules.manage'))).catch(bookingConflict);
   }
 
   @RequirePermission('appointments.book')
@@ -541,6 +612,7 @@ export class SchedulingController {
     const appointmentId = parse(id, rawId);
     const input = parse(rescheduling, raw);
     return transaction(async db => {
+      await lockClinicSettings(db);
       const { rows: [existing] } = await db.query<{
         id: string;
         provider_id: string;
@@ -553,6 +625,9 @@ export class SchedulingController {
         provider_role: string;
         requires_technician: boolean;
         is_procedure: boolean;
+        room_id: string | null;
+        required_room_category: string | null;
+        required_equipment_ids: string[];
         drop_off_time: string | null;
         pick_up_time: string | null;
         pre_op_instructions: string;
@@ -561,6 +636,7 @@ export class SchedulingController {
         SELECT a.id, a.provider_id, a.technician_id, a.type_id,
           (EXTRACT(EPOCH FROM (a.ends_at - a.starts_at)) * 1000)::bigint::text AS duration_ms,
           a.status, a.version, t.provider_role, t.requires_technician, p.deceased,t.is_procedure,
+          a.room_id,t.required_room_category,${requiredEquipment},
           to_char(a.drop_off_at AT TIME ZONE l.time_zone,'HH24:MI') AS drop_off_time,
           to_char(a.pick_up_at AT TIME ZONE l.time_zone,'HH24:MI') AS pick_up_time,
           a.pre_op_instructions,a.fasting_hours
@@ -595,13 +671,14 @@ export class SchedulingController {
         }
       }
       const start = await localStart(db, input.date, input.time);
-      const endsAt = new Date(start.getTime() + Number(existing.duration_ms));
-      const procedure = await procedureDetails(db, existing.is_procedure, input.date, start, endsAt, {
+      const endsAt = new Date(start.getTime() + (input.duration_minutes === undefined
+        ? Number(existing.duration_ms) : input.duration_minutes * 60000));
+      const procedure = await procedureDetails(db, existing.is_procedure, input.date, start, endsAt, existing.is_procedure ? {
         drop_off_time: input.drop_off_time === undefined ? existing.drop_off_time : input.drop_off_time,
         pick_up_time: input.pick_up_time === undefined ? existing.pick_up_time : input.pick_up_time,
         pre_op_instructions: input.pre_op_instructions ?? existing.pre_op_instructions,
         fasting_hours: input.fasting_hours === undefined ? existing.fasting_hours : input.fasting_hours,
-      });
+      } : input);
       await checkCrossRoleOverlap(db, staffIds, start, endsAt, appointmentId);
 
       const conflicts: string[] = [];
@@ -615,36 +692,43 @@ export class SchedulingController {
         throw new ConflictException(conflicts.join(' ') + ' Choose another slot or enter an override reason.');
       }
 
-      const overrideReason = conflicts.length && input.override_reason ? input.override_reason : '';
+      const clinicConflict = await checkClinicSlot(db, start, endsAt, user.permissions.includes('schedules.manage'), input.override_reason);
+      const { roomId, equipmentIds } = await selectAppointmentResources(db, {
+        room_id: input.room_id === undefined && !existing.required_room_category ? existing.room_id : input.room_id,
+        equipment_ids: input.equipment_ids ?? await assignedEquipment(db, appointmentId),
+      }, existing.required_room_category, existing.required_equipment_ids, start, endsAt, appointmentId,
+      input.room_id === undefined ? existing.room_id : undefined);
+      const overrideReason = (conflicts.length || clinicConflict) && input.override_reason ? input.override_reason : '';
       const { rows: [updated] } = await db.query(`
         WITH original AS (
-          SELECT starts_at,provider_id,technician_id,drop_off_at,pick_up_at,pre_op_instructions,fasting_hours FROM scheduling.appointment
+          SELECT starts_at,ends_at,provider_id,technician_id,drop_off_at,pick_up_at,pre_op_instructions,fasting_hours FROM scheduling.appointment
           WHERE tenant_id=$1 AND location_id=$2 AND id=$3 AND version=$8 AND status IN ('booked', 'confirmed')
           FOR UPDATE
         )
         UPDATE scheduling.appointment a
         SET starts_at=$4, ends_at=$5, provider_id=$6, technician_id=$7,
-          drop_off_at=$10,pick_up_at=$11,pre_op_instructions=$12,fasting_hours=$13,
+          drop_off_at=$10,pick_up_at=$11,pre_op_instructions=$12,fasting_hours=$13,room_id=$14,
           needs_scheduling_review=false, scheduling_review_note='', shift_override_reason=$9, version=a.version+1,
           message_revision=a.message_revision + CASE WHEN
-            ROW(original.starts_at,original.provider_id,original.technician_id,
+            ROW(original.starts_at,original.ends_at,original.provider_id,original.technician_id,
               original.drop_off_at,original.pick_up_at,original.pre_op_instructions,original.fasting_hours)
-              IS DISTINCT FROM ROW($4,$6,$7,$10,$11,$12,$13)
+              IS DISTINCT FROM ROW($4,$5,$6,$7,$10,$11,$12,$13)
             THEN 1 ELSE 0 END
         FROM original WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
         RETURNING a.id, a.status, a.version, a.starts_at, a.ends_at, a.provider_id, a.technician_id, a.shift_override_reason,
-          a.drop_off_at,a.pick_up_at,a.pre_op_instructions,a.fasting_hours,
-          ROW(original.starts_at,original.provider_id,original.technician_id,original.drop_off_at,
+          a.drop_off_at,a.pick_up_at,a.pre_op_instructions,a.fasting_hours,a.room_id,
+          ROW(original.starts_at,original.ends_at,original.provider_id,original.technician_id,original.drop_off_at,
             original.pick_up_at,original.pre_op_instructions,original.fasting_hours) IS DISTINCT FROM
-            ROW(a.starts_at,a.provider_id,a.technician_id,a.drop_off_at,a.pick_up_at,a.pre_op_instructions,a.fasting_hours) AS schedule_changed`,
+            ROW(a.starts_at,a.ends_at,a.provider_id,a.technician_id,a.drop_off_at,a.pick_up_at,a.pre_op_instructions,a.fasting_hours) AS schedule_changed`,
         [...scope, appointmentId, start, endsAt, provider.id, tech?.id ?? null, input.version, overrideReason,
-          procedure.dropOff, procedure.pickUp, procedure.instructions, procedure.fasting]);
+          procedure.dropOff, procedure.pickUp, procedure.instructions, procedure.fasting, roomId]);
       if (!updated) {
         throw new ConflictException('This appointment changed or is no longer scheduled. Refresh the schedule and try again.');
       }
-      if (overrideReason) {
-        await audit(db, user.id, 'appointment.shift_override', appointmentId);
-      }
+      await saveAppointmentEquipment(db, appointmentId, equipmentIds);
+      if (overrideReason) await audit(db, user.id, 'appointment.shift_override', appointmentId, {
+        reason: overrideReason, metadata: clinicConflict ? { clinic_conflict: clinicConflict } : {},
+      });
       const { schedule_changed, ...appointment } = updated;
       await audit(db, user.id, 'appointment.rescheduled', appointmentId);
       if (schedule_changed) {
@@ -652,7 +736,7 @@ export class SchedulingController {
         await queueReminders(db, appointmentId);
       }
       await publishBoardChange(db);
-      return appointment;
+      return { ...appointment, equipment_ids: equipmentIds };
     }).catch(bookingConflict);
   }
 

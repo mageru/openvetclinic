@@ -1,0 +1,300 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { clinicSettingsApi, errorText, formatDay } from './api.js';
+import type { ClinicAppointmentType, ClinicHour, ClinicResource, ClinicResourceInput, ClinicSettingsResponse } from './api.js';
+import { Alert, formValues } from './ui.js';
+
+const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const categories = ['exam', 'surgery', 'dental', 'imaging', 'treatment', 'general'];
+const emptyResource: ClinicResourceInput = { name: '', kind: 'room', category: 'exam', notes: '', active: true };
+const emptyType: ClinicAppointmentType = {
+  id: '', name: '', duration_minutes: 30, color: '#286348', provider_role: 'veterinarian',
+  requires_technician: false, is_procedure: false, required_room_category: null, required_equipment_ids: [], active: true,
+};
+
+export const categoryName = (category: string) => category.charAt(0).toUpperCase() + category.slice(1);
+
+function useSettingsSave() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  async function save(operation: () => Promise<string>) {
+    setBusy(true); setError(''); setNotice('');
+    try { setNotice(await operation()); }
+    catch (e) { setError(errorText(e)); }
+    finally { setBusy(false); }
+  }
+  return { busy, save, feedback: <><Alert error={error} />{notice && <p className="settings-notice" role="status">{notice}</p>}</> };
+}
+
+function HoursSettings({ initial }: { initial: ClinicHour[] }) {
+  const [hours, setHours] = useState(() => weekdays.map((_, weekday) => initial.find(row => row.weekday === weekday) ??
+    { weekday, is_closed: false, open_time: '08:00', close_time: '18:00' }));
+  const { save, busy, feedback } = useSettingsSave();
+  function change(weekday: number, fields: Partial<ClinicHour>) {
+    setHours(rows => rows.map(row => row.weekday === weekday ? { ...row, ...fields } : row));
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void save(async () => {
+      const result = await clinicSettingsApi.saveHours(hours.map(row => row.is_closed
+        ? { ...row, open_time: row.open_time || '08:00', close_time: row.close_time || '18:00' } : row));
+      setHours(result.hours);
+      return 'Opening hours saved.';
+    });
+  }
+  return <section className="panel">
+    <div className="panel-head"><div><h2>Opening Hours</h2><p>Set regular hours for each day in the clinic’s local time.</p></div></div>
+    <form onSubmit={submit}>
+      <div className="table-scroll"><table className="hours-table">
+        <thead><tr><th>Day</th><th>Closed</th><th>Open time</th><th>Close time</th></tr></thead>
+        <tbody>{hours.map(row => {
+          const day = weekdays[row.weekday];
+          return <tr key={row.weekday}><th scope="row">{day}</th>
+            <td><input type="checkbox" aria-label={day + ' closed'} checked={row.is_closed} disabled={busy}
+              onChange={e => change(row.weekday, { is_closed: e.target.checked })} /></td>
+            <td><input type="time" aria-label={day + ' open time'} value={row.open_time} disabled={busy || row.is_closed} required
+              onChange={e => change(row.weekday, { open_time: e.target.value })} /></td>
+            <td><input type="time" aria-label={day + ' close time'} value={row.close_time} disabled={busy || row.is_closed} required
+              onChange={e => change(row.weekday, { close_time: e.target.value })} /></td></tr>;
+        })}</tbody>
+      </table></div>
+      <div className="detail-form">{feedback}<button className="btn primary" disabled={busy}>Save hours</button></div>
+    </form>
+  </section>;
+}
+
+function ClosureSettings({ initial }: { initial: ClinicSettingsResponse['closures'] }) {
+  const [closures, setClosures] = useState(initial);
+  const [allDay, setAllDay] = useState(true);
+  const { save, busy, feedback } = useSettingsSave();
+  function submit(event: FormEvent<HTMLFormElement>) {
+    const form = event.currentTarget;
+    const fields = formValues(event);
+    void save(async () => {
+      const closure = await clinicSettingsApi.addClosure({
+        closure_date: fields.closure_date, all_day: allDay, start_time: allDay ? null : fields.start_time,
+        end_time: allDay ? null : fields.end_time, reason: fields.reason,
+      });
+      setClosures(rows => [...rows, closure].sort((a, b) => a.closure_date.localeCompare(b.closure_date) ||
+        (a.start_time ?? '').localeCompare(b.start_time ?? '')));
+      form.reset(); setAllDay(true);
+      const flagged = closure.flagged_appointments.length;
+      return flagged ? `Closure added. ${flagged} appointment${flagged === 1 ? '' : 's'} flagged for review.` : 'Closure added.';
+    });
+  }
+  return <section className="panel">
+    <div className="panel-head"><div><h2>Holidays &amp; Closures</h2><p>Block a full day or part of a day. Affected appointments are flagged for review.</p></div></div>
+    <form className="detail-form clinic-settings-form" onSubmit={submit}>
+      <div className="form-grid">
+        <label>Date<input name="closure_date" type="date" required /></label>
+        <label className="workflow-checkbox"><input type="checkbox" checked={allDay} onChange={e => setAllDay(e.target.checked)} /> All day</label>
+        {!allDay && <>
+          <label>Start time<input name="start_time" type="time" required /></label>
+          <label>End time<input name="end_time" type="time" required /></label>
+        </>}
+      </div>
+      <label>Reason<input name="reason" required maxLength={300} /></label>
+      <div><button className="btn primary" disabled={busy}>Add closure</button></div>
+      {feedback}
+    </form>
+    {closures.length ? <div className="table-scroll"><table>
+      <thead><tr><th>Date</th><th>Time</th><th>Reason</th><th>Actions</th></tr></thead>
+      <tbody>{closures.map(row => <tr key={row.id}>
+        <td>{formatDay(row.closure_date)}</td><td>{row.all_day ? 'All day' : `${row.start_time}–${row.end_time}`}</td><td>{row.reason}</td>
+        <td><button type="button" className="btn compact" disabled={busy} aria-label={'Delete closure: ' + row.reason}
+          onClick={() => void save(async () => {
+            await clinicSettingsApi.deleteClosure(row.id);
+            setClosures(rows => rows.filter(item => item.id !== row.id));
+            return 'Closure deleted.';
+          })}>Delete</button></td>
+      </tr>)}</tbody>
+    </table></div> : <p className="workflow-body muted">No closures configured.</p>}
+  </section>;
+}
+
+function ResourceForm({ row, onSave, onCancel, busy }: {
+  row: ClinicResourceInput; onSave: (fields: ClinicResourceInput) => void; onCancel?: () => void; busy: boolean;
+}) {
+  function submit(event: FormEvent<HTMLFormElement>) {
+    const fields = formValues(event);
+    onSave({ name: fields.name, kind: fields.kind as ClinicResourceInput['kind'], category: fields.category,
+      notes: fields.notes, active: Boolean(fields.active) });
+  }
+  return <form className="clinic-settings-form" onSubmit={submit}>
+    <div className="form-grid">
+      <label>Name<input name="name" defaultValue={row.name} required maxLength={100} /></label>
+      <label>Kind<select name="kind" defaultValue={row.kind}><option value="room">Room</option><option value="equipment">Equipment</option></select></label>
+      <label>Category<select name="category" defaultValue={row.category}>
+        {[...new Set([...categories, row.category])].map(category => <option key={category} value={category}>{categoryName(category)}</option>)}
+      </select></label>
+      <label className="workflow-checkbox"><input type="checkbox" name="active" defaultChecked={row.active} /> Active</label>
+    </div>
+    <label>Notes<textarea name="notes" defaultValue={row.notes} maxLength={500} rows={2} /></label>
+    <div className="actions">
+      <button className="btn primary" disabled={busy}>{onCancel ? 'Save resource' : 'Add resource'}</button>
+      {onCancel && <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>}
+    </div>
+  </form>;
+}
+
+function ResourceSettings({ resources, onUpdate }: { resources: ClinicResource[]; onUpdate: (resource: ClinicResource) => void }) {
+  const [editing, setEditing] = useState<string>();
+  const [newForm, resetNewForm] = useState(0);
+  const { save, busy, feedback } = useSettingsSave();
+  return <section className="panel">
+    <div className="panel-head"><div><h2>Rooms &amp; Equipment</h2><p>Manage assignable spaces and equipment. Inactive resources cannot be booked.</p></div></div>
+    <div className="detail-form">
+      <ResourceForm key={newForm} row={emptyResource} busy={busy} onSave={fields => void save(async () => {
+        onUpdate(await clinicSettingsApi.addResource(fields)); resetNewForm(key => key + 1);
+        return 'Resource added.';
+      })} />
+      {feedback}
+    </div>
+    {resources.length ? <div className="table-scroll"><table>
+      <thead><tr><th>Resource</th><th>Kind / category</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{resources.flatMap(row => [
+        <tr key={row.id}>
+          <td><strong>{row.name}</strong>{row.notes && <small>{row.notes}</small>}</td>
+          <td>{categoryName(row.kind)} · {categoryName(row.category)}</td><td><span className="badge">{row.active ? 'Active' : 'Inactive'}</span></td>
+          <td><div className="actions">
+            <button className="btn compact" disabled={busy} aria-label={'Edit ' + row.name} onClick={() => setEditing(row.id)}>Edit</button>
+            <button className="btn compact" disabled={busy} aria-label={(row.active ? 'Deactivate ' : 'Activate ') + row.name}
+              onClick={() => void save(async () => {
+                onUpdate(await clinicSettingsApi.updateResource(row.id, { active: !row.active }));
+                if (row.id === editing) setEditing(undefined);
+                return row.active ? 'Resource deactivated.' : 'Resource activated.';
+              })}>{row.active ? 'Deactivate' : 'Activate'}</button>
+          </div></td>
+        </tr>,
+        ...(editing === row.id ? [<tr key={row.id + '-editor'}><td colSpan={4}>
+          <ResourceForm row={row} busy={busy} onCancel={() => setEditing(undefined)} onSave={fields => void save(async () => {
+            onUpdate(await clinicSettingsApi.updateResource(row.id, fields)); setEditing(undefined);
+            return 'Resource saved.';
+          })} />
+        </td></tr>] : []),
+      ])}</tbody>
+    </table></div> : <p className="workflow-body muted">No rooms or equipment configured.</p>}
+  </section>;
+}
+
+function TypeForm({ row, resources, editing, busy, onSave, onCancel }: {
+  row: ClinicAppointmentType; resources: ClinicResource[]; editing?: boolean; busy: boolean;
+  onSave: (type: ClinicAppointmentType) => void; onCancel?: () => void;
+}) {
+  const roomCategories = [...new Set([...categories, ...resources.filter(r => r.kind === 'room').map(r => r.category),
+    ...(row.required_room_category ? [row.required_room_category] : [])])];
+  const equipment = resources.filter(r => r.kind === 'equipment' && (r.active || row.required_equipment_ids.includes(r.id)));
+  function submit(event: FormEvent<HTMLFormElement>) {
+    const ids = new FormData(event.currentTarget).getAll('required_equipment_ids').map(String);
+    const fields = formValues(event);
+    onSave({
+      id: row.id || fields.id, name: fields.name, duration_minutes: Number(fields.duration_minutes), color: fields.color,
+      provider_role: fields.provider_role as ClinicAppointmentType['provider_role'], requires_technician: Boolean(fields.requires_technician),
+      is_procedure: Boolean(fields.is_procedure), required_room_category: fields.required_room_category || null,
+      required_equipment_ids: ids, active: Boolean(fields.active),
+    });
+  }
+  return <form className="clinic-settings-form" onSubmit={submit}>
+    <div className="form-grid">
+      {!editing && <label>ID (slug)<input name="id" placeholder="e.g. wellness-exam" required maxLength={40} pattern="[a-z0-9]+(?:(?:-|_)[a-z0-9]+)*" /></label>}
+      <label>Name<input name="name" defaultValue={row.name} required maxLength={100} /></label>
+      <label>Duration (minutes)<input name="duration_minutes" defaultValue={row.duration_minutes} type="number" min={5} max={480} required /></label>
+      <label>Color<input name="color" defaultValue={row.color} type="color" /></label>
+      <label>Allowed provider<select name="provider_role" defaultValue={row.provider_role}>
+        <option value="veterinarian">Doctor (DVM)</option><option value="technician">Technician</option>
+      </select></label>
+      <label>Required room category<select name="required_room_category" defaultValue={row.required_room_category ?? ''}>
+        <option value="">None</option>{roomCategories.map(category => <option key={category} value={category}>{categoryName(category)}</option>)}
+      </select></label>
+    </div>
+    <div className="clinic-checks">
+      <label className="workflow-checkbox"><input type="checkbox" name="requires_technician" defaultChecked={row.requires_technician} /> Requires assisting technician</label>
+      <label className="workflow-checkbox"><input type="checkbox" name="is_procedure" defaultChecked={row.is_procedure} /> Procedure</label>
+      <label className="workflow-checkbox"><input type="checkbox" name="active" defaultChecked={row.active} /> Active</label>
+    </div>
+    <fieldset className="workflow-fields"><legend>Required equipment</legend>
+      {equipment.length ? <div className="clinic-checks">{equipment.map(item =>
+        <label className="workflow-checkbox" key={item.id}><input type="checkbox" name="required_equipment_ids" value={item.id}
+          defaultChecked={row.required_equipment_ids.includes(item.id)} /> {item.name}{!item.active ? ' (inactive)' : ''}</label>
+      )}</div> : <p className="muted">No active equipment configured.</p>}
+    </fieldset>
+    <div className="actions">
+      <button className="btn primary" disabled={busy}>{editing ? 'Save appointment type' : 'Add appointment type'}</button>
+      {onCancel && <button type="button" className="btn" disabled={busy} onClick={onCancel}>Cancel</button>}
+    </div>
+  </form>;
+}
+
+function TypeSettings({ initial, resources }: { initial: ClinicAppointmentType[]; resources: ClinicResource[] }) {
+  const [types, setTypes] = useState(initial);
+  const [editing, setEditing] = useState<ClinicAppointmentType>();
+  const [newForm, resetNewForm] = useState(0);
+  const { save, busy, feedback } = useSettingsSave();
+  const editor = useRef<HTMLDivElement>(null);
+  function submit(input: ClinicAppointmentType) {
+    void save(async () => {
+      if (editing) {
+        const { id, required_equipment_ids, ...fields } = input;
+        const unchanged = required_equipment_ids.length === editing.required_equipment_ids.length &&
+          required_equipment_ids.every(item => editing.required_equipment_ids.includes(item));
+        const updated = await clinicSettingsApi.updateAppointmentType(id, unchanged ? fields : { ...fields, required_equipment_ids });
+        setTypes(rows => rows.map(type => type.id === id ? updated : type)); setEditing(undefined);
+        return 'Appointment type saved.';
+      }
+      const created = await clinicSettingsApi.addAppointmentType(input);
+      setTypes(rows => [...rows, created]); resetNewForm(key => key + 1);
+      return 'Appointment type added.';
+    });
+  }
+  return <section className="panel">
+    <div className="panel-head"><div><h2>Appointment Types</h2><p>Set default duration, eligible staff, and required rooms or equipment.</p></div></div>
+    <div className="detail-form" ref={editor}>
+      {editing && <h3 className="clinic-editor-title">Edit {editing.name}</h3>}
+      <TypeForm key={editing?.id ?? newForm} row={editing ?? emptyType} resources={resources} busy={busy}
+        editing={Boolean(editing)} onSave={submit} onCancel={editing ? () => setEditing(undefined) : undefined} />
+      {feedback}
+    </div>
+    {types.length ? <div className="table-scroll"><table>
+      <thead><tr><th>Appointment type</th><th>Duration / provider</th><th>Requirements</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{types.map(row => <tr key={row.id}>
+        <td><strong className="type-title"><i className="type-dot" style={{ background: row.color }} />{row.name}</strong><small>{row.id}</small></td>
+        <td>{row.duration_minutes} min · {row.provider_role === 'veterinarian' ? 'DVM' : 'Technician'}</td>
+        <td>{[row.required_room_category && categoryName(row.required_room_category) + ' room',
+          row.requires_technician && 'Assisting technician', ...row.required_equipment_ids.map(id => resources.find(r => r.id === id)?.name)]
+          .filter(Boolean).join(', ') || 'None'}</td>
+        <td><span className="badge">{row.active ? 'Active' : 'Inactive'}</span></td>
+        <td><button className="btn compact" disabled={busy} aria-label={'Edit ' + row.name} onClick={() => {
+          setEditing(row);
+          editor.current?.scrollIntoView({ block: 'nearest' });
+        }}>Edit</button></td>
+      </tr>)}</tbody>
+    </table></div> : <p className="workflow-body muted">No appointment types configured.</p>}
+  </section>;
+}
+
+export function ClinicSettingsScreen() {
+  const [settings, setSettings] = useState<ClinicSettingsResponse>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let current = true;
+    clinicSettingsApi.get().then(data => { if (current) setSettings(data); })
+      .catch(e => { if (current) setError(errorText(e)); });
+    return () => { current = false; };
+  }, []);
+  function updateResource(resource: ClinicResource) {
+    setSettings(previous => previous && { ...previous, resources: [...previous.resources.filter(r => r.id !== resource.id), resource]
+      .sort((a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name)) });
+  }
+  return <>
+    <header className="page-head"><div><div className="eyebrow">ADMINISTRATION</div><h1>Clinic settings</h1>
+      <p>Manage when the clinic is open and what appointments need to run.</p></div></header>
+    <Alert error={error} />
+    {!settings && !error && <p role="status">Loading clinic settings…</p>}
+    {settings && <div className="workflow-stack">
+      <HoursSettings initial={settings.hours} />
+      <ClosureSettings initial={settings.closures} />
+      <ResourceSettings resources={settings.resources} onUpdate={updateResource} />
+      <TypeSettings initial={settings.appointment_types} resources={settings.resources} />
+    </div>}
+  </>;
+}

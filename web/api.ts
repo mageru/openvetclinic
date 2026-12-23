@@ -72,6 +72,24 @@ export interface AppointmentTypeOption {
   requires_technician: boolean;
   is_procedure: boolean;
   color: string;
+  required_room_category: string | null;
+  required_equipment_ids: string[];
+}
+
+export interface ClinicHour {
+  weekday: number; is_closed: boolean; open_time: string; close_time: string;
+}
+export type ClinicClosureInput = {
+  closure_date: string; all_day: boolean; start_time: string | null; end_time: string | null; reason: string;
+};
+export interface ClinicClosure extends ClinicClosureInput { id: string; created_at: string }
+export type ClinicResourceInput = {
+  name: string; kind: 'room' | 'equipment'; category: string; notes: string; active: boolean;
+};
+export interface ClinicResource extends ClinicResourceInput { id: string; created_at: string }
+export interface ClinicAppointmentType extends AppointmentTypeOption { active: boolean }
+export interface ClinicSettingsResponse {
+  hours: ClinicHour[]; closures: ClinicClosure[]; resources: ClinicResource[]; appointment_types: ClinicAppointmentType[];
 }
 
 export interface Clinic {
@@ -130,6 +148,8 @@ export interface Appointment {
   tax_exempt?: boolean;
   provider_id: string; provider: string; provider_role: 'veterinarian' | 'technician';
   technician_id: string | null; technician: string | null;
+  room_id: string | null; room_name: string | null; room_category: string | null;
+  equipment: Pick<ClinicResource, 'id' | 'name' | 'category'>[];
   type_id: string; type: string; type_color: string; requires_technician: boolean;
   starts_at: string; ends_at: string; reason: string; status: Status; status_at: string; version: number;
   local_date: string; local_time: string; local_end_time: string;
@@ -145,10 +165,15 @@ export type SeriesFrequency = 'daily' | 'weekly' | 'biweekly' | 'monthly';
 export interface ProcedureInput {
   drop_off_time: string | null; pick_up_time: string | null; pre_op_instructions: string; fasting_hours: number | null;
 }
-export interface BookingInput extends Partial<ProcedureInput> {
+export interface AppointmentResourceInput {
+  room_id?: string | null; equipment_ids?: string[]; duration_minutes?: number;
+}
+export interface BookingInput extends Partial<ProcedureInput>, AppointmentResourceInput {
   patient_id: string; provider_id: string; technician_id: string | null; type_id: string; date: string; time: string;
   reason: string; override_reason?: string;
 }
+export type RescheduleInput = Pick<BookingInput, 'date' | 'time' | 'override_reason'> &
+  Partial<Pick<BookingInput, 'provider_id' | 'technician_id'>> & Partial<ProcedureInput> & AppointmentResourceInput & { version: number };
 export interface RecurringBooking extends BookingInput { frequency: SeriesFrequency; occurrences: number }
 export interface AppointmentSeries {
   id: string; status: 'active' | 'cancelled'; frequency: SeriesFrequency; occurrences: number;
@@ -481,6 +506,20 @@ export const seriesApi = {
   get: (id: string) => api<AppointmentSeries & { appointments: Appointment[] }>('appointments/series/' + id),
   cancel: (id: string, reason: string) => api<Pick<AppointmentSeries, 'id' | 'status'> & { cancelled_count: number }>(
     'appointments/series/' + id + '/cancel', 'POST', { reason }),
+};
+export const clinicSettingsApi = {
+  get: (passive = false) => api<ClinicSettingsResponse>('clinic-settings', 'GET', undefined, { passive }),
+  saveHours: (hours: ClinicHour[]) => api<{ hours: ClinicHour[] }>('clinic-settings/hours', 'PUT', { hours }),
+  addClosure: (input: ClinicClosureInput) => api<ClinicClosure & { flagged_appointments: { id: string; version: number }[] }>(
+    'clinic-settings/closures', 'POST', input),
+  deleteClosure: (id: string) => api<{ deleted: boolean }>('clinic-settings/closures/' + id, 'DELETE'),
+  addResource: (input: ClinicResourceInput) => api<ClinicResource>('clinic-settings/resources', 'POST', input),
+  updateResource: (id: string, input: Partial<ClinicResourceInput>) =>
+    api<ClinicResource>('clinic-settings/resources/' + id, 'PATCH', input),
+  addAppointmentType: (input: ClinicAppointmentType) =>
+    api<ClinicAppointmentType>('clinic-settings/appointment-types', 'POST', input),
+  updateAppointmentType: (id: string, input: Partial<Omit<ClinicAppointmentType, 'id'>>) =>
+    api<ClinicAppointmentType>('clinic-settings/appointment-types/' + encodeURIComponent(id), 'PATCH', input),
 };
 export const waitlistApi = {
   list: (passive = false) => api<WaitlistEntry[]>('waitlist', 'GET', undefined, { passive }),

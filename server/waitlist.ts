@@ -2,6 +2,7 @@ import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import { assignedEquipment, lockClinicSettings, saveAppointmentEquipment } from './clinic-availability.js';
 import { audit, scope, tenant, transaction } from './db.js';
 import { queueReminders, suppressReminders } from './reminders.js';
 import { bookingConflict, createAppointment, localStart, offerOpenedSlot, prepareBooking, publishBoardChange } from './scheduling.js';
@@ -17,13 +18,13 @@ const offerInput = z.object({
   date, time: z.iso.time({ precision: -1 }), provider_id: id, technician_id: id.nullish(), channel: z.enum(['sms', 'email']).optional(),
 });
 
-async function currentAppointment(db: PoolClient, appointmentId: string, patientId: string, clientId: string) {
-  const { rows: [row] } = await db.query<WaitlistSlot & { id: string; status: string; inpatient: boolean }>(
-  `SELECT a.id,a.type_id,a.provider_id,a.technician_id,a.starts_at,a.ends_at,a.status,
+async function currentAppointment(db: PoolClient, appointmentId: string, patientId: string, clientId: string, lock = true) {
+  const { rows: [row] } = await db.query<WaitlistSlot & { id: string; status: string; inpatient: boolean; room_id: string | null }>(
+  `SELECT a.id,a.type_id,a.provider_id,a.technician_id,a.starts_at,a.ends_at,a.status,a.room_id,
     EXISTS (SELECT FROM inpatient.admission i WHERE (i.tenant_id,i.location_id,i.appointment_id)=(a.tenant_id,a.location_id,a.id)
       AND i.status='admitted') AS inpatient
     FROM scheduling.appointment a
-    WHERE (a.tenant_id,a.location_id,a.id,a.patient_id,a.client_id)=($1,$2,$3,$4,$5) FOR UPDATE OF a`,
+    WHERE (a.tenant_id,a.location_id,a.id,a.patient_id,a.client_id)=($1,$2,$3,$4,$5) ${lock ? 'FOR UPDATE OF a' : ''}`,
   [...scope, appointmentId, patientId, clientId]);
   if (!row || row.starts_at.getTime() <= Date.now() || !['booked', 'confirmed'].includes(row.status) || row.inpatient) {
     throw new ConflictException('The linked appointment must be upcoming for this patient and available to reschedule.');
@@ -107,14 +108,19 @@ export class WaitlistController {
     const entryId = parse(id, rawId);
     const input = parse(offerInput, raw);
     return transaction(async db => {
+      await lockClinicSettings(db);
       await expireWaitlist(db, entryId);
       const { rows: [row] } = await db.query(`SELECT * FROM scheduling.waitlist_entry
         WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`, [...scope, entryId]);
       const entry = found(row, 'Waitlist entry');
       if (entry.status !== 'waiting') throw new ConflictException('Only a waiting entry can receive an offer.');
+      const previous = entry.current_appointment_id
+        ? await currentAppointment(db, entry.current_appointment_id, entry.patient_id, entry.client_id, false) : null;
       const startsAt = await localStart(db, input.date, input.time);
       const { endsAt } = await prepareBooking(db, { ...input, patient_id: entry.patient_id, type_id: entry.type_id,
-        technician_id: input.technician_id ?? null, starts_at: startsAt }, entry.current_appointment_id ?? undefined);
+        technician_id: input.technician_id ?? null, starts_at: startsAt,
+        ends_at: previous ? new Date(startsAt.getTime() + previous.ends_at.getTime() - previous.starts_at.getTime()) : undefined,
+        equipment_ids: previous ? await assignedEquipment(db, previous.id) : undefined }, previous?.id, false, previous?.room_id);
       const offer = await queueWaitlistOffer(db, { type_id: entry.type_id, provider_id: input.provider_id,
         technician_id: input.technician_id ?? null, starts_at: startsAt, ends_at: endsAt }, entryId, input.channel ?? null);
       if (!offer) throw new ConflictException('The slot does not match the waitlist preferences or the client has no eligible contact channel.');
@@ -129,6 +135,7 @@ export class WaitlistController {
   accept(@CurrentUser() user: AuthUser, @Param('offerId') rawId: string) {
     const offerId = parse(id, rawId);
     return transaction(async db => {
+      await lockClinicSettings(db);
       const { entry, offer } = await lockOffer(db, offerId);
       const { rows: [owner] } = await db.query(`SELECT client_id FROM registry.patient
         WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, entry.patient_id]);
@@ -140,19 +147,23 @@ export class WaitlistController {
       }
       const slot = { patient_id: entry.patient_id, type_id: entry.type_id,
         provider_id: offer.provider_id, technician_id: offer.technician_id, starts_at: offer.slot_starts_at,
-        ends_at: offer.slot_ends_at };
+        ends_at: previous ? new Date(offer.slot_starts_at.getTime() + previous.ends_at.getTime() - previous.starts_at.getTime())
+          : offer.slot_ends_at };
       let appointment;
       if (previous) {
-        await prepareBooking(db, slot, previous.id);
+        const { roomId, equipmentIds } = await prepareBooking(db, {
+          ...slot, equipment_ids: await assignedEquipment(db, previous.id),
+        }, previous.id, false, previous.room_id);
         const { rows: [updated] } = await db.query(`UPDATE scheduling.appointment a SET
-          starts_at=$4,ends_at=$5,provider_id=$6,technician_id=$7,
+          starts_at=$4,ends_at=$5,provider_id=$6,technician_id=$7,room_id=$8,
           drop_off_at=$4::timestamptz+(a.drop_off_at-a.starts_at),pick_up_at=$5::timestamptz+(a.pick_up_at-a.ends_at),
           version=a.version+1,message_revision=a.message_revision+1,
           needs_scheduling_review=false,scheduling_review_note='',shift_override_reason=''
           WHERE (a.tenant_id,a.location_id,a.id)=($1,$2,$3)
-          RETURNING id,status,version,starts_at,ends_at,series_id,occurrence_index,drop_off_at,pick_up_at`,
-        [...scope, previous.id, slot.starts_at, slot.ends_at, slot.provider_id, slot.technician_id]);
-        appointment = updated;
+          RETURNING id,status,version,starts_at,ends_at,series_id,occurrence_index,drop_off_at,pick_up_at,room_id`,
+        [...scope, previous.id, slot.starts_at, slot.ends_at, slot.provider_id, slot.technician_id, roomId]);
+        await saveAppointmentEquipment(db, previous.id, equipmentIds);
+        appointment = { ...updated, equipment_ids: equipmentIds };
         await suppressReminders(db, previous.id, 'Rescheduled to an earlier waitlist slot');
         await queueReminders(db, previous.id);
         await audit(db, user.id, 'appointment.rescheduled', previous.id);

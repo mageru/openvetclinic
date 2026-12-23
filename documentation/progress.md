@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **79 Done**, **59 Partial**, **27 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **81 Done**, **57 Partial**, **27 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -47,10 +47,10 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| AP-1 | Calendar by day, week, provider, resource and location | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added provider columns to the day view; week, room/resource and location views remain. |
-| AP-2 | Appointment type defaults and required resources | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added role, color and technician rules; room/equipment requirements remain. |
+| AP-1 | Calendar by day, week, provider, resource and location | Partial | `server/scheduling.ts`, `web/schedule.tsx`, `test/schedule-calendar.test.mjs`: day list, day by provider, day by room with equipment usage, and a Monday–Sunday week view with hours and closures. Multi-location views remain deferred with AD-2. |
+| AP-2 | Appointment type defaults and required resources | Partial | `database/036_clinic_hours_rooms_resources.sql`, `server/clinic-settings.ts`, `server/scheduling.ts`, `web/clinic-settings.tsx`, `test/clinic-settings.test.mjs`: configure default duration, color, room category, equipment and technician requirements. Eligible providers are restricted by role; per-provider allowlists are not available. |
 | AP-3 | Provider booking with one or more pets | Partial | `server/scheduling.ts`, `web/schedule.tsx`: one patient and linked owner per booking; no multi-pet booking. |
-| AP-4 | Reschedule/resize and enforce availability | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added shift checks and audited overrides to form rescheduling; resize, rooms, equipment and closures remain. |
+| AP-4 | Reschedule/resize and enforce availability | Done | `server/clinic-availability.ts`, `server/scheduling.ts`, `web/schedule.tsx`, `test/clinic-settings.test.mjs`: form-based reschedule and resize check provider/technician shifts and overlaps, rooms, equipment, hours and closures. Authorized staff can override eligible conflicts with an audited reason. Calendar drag-and-drop resize is not implemented; the requirement allows form-based resize. |
 | AP-5 | Full appointment status lifecycle | Done | `server/scheduling.ts`, `server/visits.ts`, `web/schedule.tsx`, `test/workflow.test.mjs`: statuses, transition checks, cancellation reason and checkout. |
 | AP-6 | Recurring appointments | Done | `web/schedule.tsx`, `server/scheduling.ts`, `test/scheduling-workflows.test.mjs`: book recurring visits atomically and cancel remaining future bookings. |
 | AP-7 | Waitlist and earlier-slot SMS offers | Done | `web/schedule-operations.tsx`, `server/waitlist-offers.ts`, `test/scheduling-workflows.test.mjs`: send consent-aware SMS/email offers manually or after a cancellation; staff can record acceptance or decline. |
@@ -187,7 +187,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| AD-1 | Clinic operational and financial settings | Partial | `server/admin.ts`, `server/billing.ts`, `server/reminder-settings.ts`: branding, fee/tax rates and reminder rules; no management of opening hours, holidays, rooms/resources or appointment types. |
+| AD-1 | Clinic operational and financial settings | Done | `database/036_clinic_hours_rooms_resources.sql`, `server/clinic-settings.ts`, `web/clinic-settings.tsx`, `test/clinic-settings.test.mjs`: opening hours, holidays/closures, rooms/equipment and appointment types. Existing settings cover branding, fee and tax rules, and messaging templates (`server/admin.ts`, `server/billing.ts`, `server/reminder-settings.ts`). |
 | AD-2 | Multi-location operation and roll-ups | Missing | `database/001_foundation.sql` is location-aware but `server/db.ts` uses fixed scope. |
 | AD-3 | Validated migration/import and cutover | Partial | `database/040_csv_registry_import.sql`, `server/clinic-import.ts`, `web/clinic-import.tsx` and `test/wellness-insurance-import.test.mjs`: client/pet CSV mapping, duplicate and rejection reports, dry runs, atomic apply, record counts and source ID provenance. Dedicated PIMS adapters, medical history, appointments, reminders, catalog and opening balances are not covered. See [registry import and recovery](clinic-csv-import.md). |
 | AD-4 | Append-only, reviewable audit and export | Partial | `database/016_identity_audit_controls.sql`, `server/audit.ts`, `web/audit.tsx`, `test/identity-audit.test.mjs`: append-only events with structured outcomes and changes, clinical visit reads, denied permissions, sign-ins, filtered review and audited CSV export. Coverage beyond implemented clinical views and workflows is not verified. |

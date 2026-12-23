@@ -64,6 +64,7 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     });
     const patient = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Juniper', species: 'Dog' });
     const other = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Peach', species: 'Cat' });
+    const third = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Hazel', species: 'Dog' });
     const book = { patient_id: patient.id, provider_id, type_id: 'wellness', date: day, time: '11:00', reason: 'Follow-up' };
     const placeNearNow = async (appointmentId, firstOffset, lastOffset) => {
       const { rowCount } = await db.query(`UPDATE scheduling.appointment a
@@ -116,7 +117,10 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     assert.match(instructions.find(m => m.kind === 'fasting')?.body, /fast for 10 hours/);
 
     assert.deepEqual(await call('waitlist'), []);
-    const laterSeries = await call('appointments/series', 201, 'POST', { ...book, date: addDays(day, 8), frequency: 'weekly', occurrences: 2 });
+    const equipment = (await call('clinic-settings')).resources.find(row => row.name === 'Digital X-Ray');
+    const laterSeries = await call('appointments/series', 201, 'POST', {
+      ...book, date: addDays(day, 8), frequency: 'weekly', occurrences: 2, equipment_ids: [equipment.id],
+    });
     const [later, following] = laterSeries.appointments;
     const opening = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: addDays(day, 1) });
     assert.deepEqual((await call('appointments?patient_id=' + patient.id)).map(row => row.id), [procedure.id, later.id, following.id]);
@@ -126,10 +130,31 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
       patient_id: patient.id, type_id: book.type_id, preferred_provider_id: provider_id, current_appointment_id: later.id,
       earliest_date: addDays(day, 1), latest_date: addDays(day, 8), preferred_time_window: 'morning',
     });
+    const equipmentDay = addDays(day, 4);
+    const equipmentOpening = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: equipmentDay });
+    await call('appointments', 201, 'POST', {
+      ...book, patient_id: third.id, provider_id: clinic.doctors[1].id, date: equipmentDay, equipment_ids: [equipment.id],
+    });
+    await call('appointments/' + equipmentOpening.id + '/status', 200, 'POST', {
+      version: equipmentOpening.version, status: 'cancelled', reason: 'Opening with unavailable equipment',
+    });
+    assert.equal((await call('waitlist'))[0].latest_offer, null);
     const blocked = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: addDays(day, 3) });
     await call('staff-shifts', 201, 'POST', { staff_id: provider_id, shift_date: addDays(day, 3), start_time: '11:00', end_time: '11:30', kind: 'time_off' });
     await call('appointments/' + blocked.id + '/status', 200, 'POST', { version: blocked.version + 1, status: 'cancelled', reason: 'Provider on leave' });
     assert.equal((await call('waitlist'))[0].latest_offer, null);
+    const shiftBooking = { ...book, patient_id: other.id, date: addDays(day, 3) };
+    assert.match((await call('appointments', 409, 'POST', shiftBooking, receptionistCookie)).message, /override reason/);
+    const overrideBooking = await call('appointments', 201, 'POST', {
+      ...shiftBooking, override_reason: 'Reception override for this shift',
+    }, receptionistCookie);
+    assert.equal(overrideBooking.shift_override_reason, 'Reception override for this shift');
+    const shiftMove = { date: shiftBooking.date, time: '11:05', version: overrideBooking.version };
+    assert.match((await call('appointments/' + overrideBooking.id, 409, 'PATCH', shiftMove, receptionistCookie)).message, /override reason/);
+    const overrideMove = await call('appointments/' + overrideBooking.id, 200, 'PATCH', {
+      ...shiftMove, override_reason: 'Reception override for the new start',
+    }, receptionistCookie);
+    assert.equal(overrideMove.shift_override_reason, 'Reception override for the new start');
 
     const estimates = 'appointments/' + later.id + '/estimates';
     const item = (await call('catalog')).find(row => row.code === 'EXAM');
@@ -148,11 +173,15 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     await call('waitlist/' + wait.id + '/offer', 409, 'POST', { ...book, date: addDays(day, 2), channel: 'sms' });
     const emailed = await call('waitlist/' + wait.id + '/offer', 201, 'POST', { ...book, date: addDays(day, 2), channel: 'email' });
     assert.equal(deliver().find(m => m.kind === 'waitlist')?.to, 'care@example.test');
+    const resized = await call('appointments/' + later.id, 200, 'PATCH', {
+      date: addDays(day, 8), time: book.time, version: later.version, duration_minutes: 35,
+    });
     const booked = await call('waitlist/offers/' + emailed.id + '/accept', 200, 'POST', {});
     assert.equal(booked.booked_appointment_id, later.id);
     const moved = await call('appointments/' + later.id);
     assert.equal(moved.status, 'booked');
-    assert.equal(moved.version, later.version + 1);
+    assert.equal(moved.version, resized.version + 1);
+    assert.equal((Date.parse(moved.ends_at) - Date.parse(moved.starts_at)) / 60000, 35);
     assert.equal(moved.local_date, addDays(day, 2));
     assert.equal(moved.series_id, laterSeries.id);
     assert.equal(moved.occurrence_index, 1);
@@ -164,6 +193,11 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
       patient_id: patient.id, type_id: 'dental', current_appointment_id: procedure.id,
       earliest_date: addDays(day, -3), latest_date: day,
     });
+    const { hours } = await call('clinic-settings');
+    const lateWeekday = new Date(addDays(day, -2)).getUTCDay();
+    await call('clinic-settings/hours', 200, 'PUT', {
+      hours: hours.map(row => row.weekday === lateWeekday ? { ...row, close_time: '23:00' } : row),
+    });
     const dentalSlot = await call('waitlist/' + procedureWait.id + '/offer', 201, 'POST', {
       date: addDays(day, -2), time: '21:30', provider_id: clinic.doctors[1].id, technician_id, channel: 'email',
     });
@@ -173,6 +207,8 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     assert.equal(movedProcedure.provider_id, clinic.doctors[1].id);
     assert.equal(movedProcedure.local_drop_off_time, '19:00');
     assert.equal(movedProcedure.local_pick_up_time, '00:30');
+    assert.equal(movedProcedure.room_id, procedureDetail.room_id);
+    assert.deepEqual(movedProcedure.equipment, procedureDetail.equipment);
     assert.equal(movedProcedure.fasting_hours, 10);
     const { rows: reminderVersions } = await db.query(`SELECT message_revision,status FROM scheduling.reminder
       WHERE appointment_id=$1 AND kind='reminder' ORDER BY message_revision`, [procedure.id]);
@@ -184,6 +220,15 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     const nextDay = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', year: 'numeric', month: 'long', day: 'numeric' })
       .format(new Date(addDays(day, -1)));
     assert.ok(deliver().some(message => message.kind === 'pre_op' && message.body.includes(nextDay + ' at 12:30 AM')));
+
+    await call('clinic-settings/appointment-types/dental', 200, 'PATCH', { is_procedure: false });
+    const nonProcedureMove = { date: addDays(day, 1), time: '11:00', version: movedProcedure.version };
+    await call('appointments/' + procedure.id, 400, 'PATCH', { ...nonProcedureMove, drop_off_time: '08:30' });
+    const nonProcedure = await call('appointments/' + procedure.id, 200, 'PATCH', nonProcedureMove);
+    assert.equal(nonProcedure.drop_off_at, null);
+    assert.equal(nonProcedure.pick_up_at, null);
+    assert.equal(nonProcedure.fasting_hours, null);
+    assert.equal(nonProcedure.pre_op_instructions, '');
 
     assert.deepEqual(await call('triage'), []);
     const stable = await call('triage', 201, 'POST', { patient_id: other.id, priority: 'stable', chief_complaint: 'Limping' });

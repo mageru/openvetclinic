@@ -6,6 +6,11 @@ export type WaitlistSlot = {
   type_id: string; provider_id: string; technician_id: string | null; starts_at: Date; ends_at: Date;
 };
 
+type OfferCandidate = {
+  id: string; channel: ReminderChannel; recipient: string; message_body: string;
+  current_appointment_id: string | null; room_id: string | null; ends_at: Date;
+};
+
 export async function expireWaitlist(db: PoolClient, entryId: string | null = null) {
   await db.query(`WITH expired_entries AS (
     SELECT e.id FROM scheduling.waitlist_entry e
@@ -33,10 +38,10 @@ const contactEligibility = `
   CROSS JOIN LATERAL (SELECT email_ok AND (c.appointment_contact<>'sms' OR NOT sms_ok) AS email_allowed,
     sms_ok AND (c.appointment_contact<>'email' OR NOT email_ok) AS sms_allowed) allowed`;
 
-export async function queueWaitlistOffer(db: PoolClient, slot: WaitlistSlot, entryId: string | null = null,
-  channel: ReminderChannel | null = null) {
-  const { rows: [entry] } = await db.query(`
-    SELECT e.id,
+async function findOfferCandidate(db: PoolClient, slot: WaitlistSlot, entryId: string | null, channel: ReminderChannel | null,
+  skipped: string[], useCurrentDuration: boolean) {
+  const { rows: [entry] } = await db.query<OfferCandidate>(`
+    SELECT e.id,e.current_appointment_id,a.room_id,slot.ends_at,
       CASE WHEN $8='sms' OR ($8 IS NULL AND sms_allowed) THEN 'sms' ELSE 'email' END AS channel,
       CASE WHEN $8='sms' OR ($8 IS NULL AND sms_allowed) THEN c.phone ELSE c.email END AS recipient,
       concat(t.name, ': An earlier appointment is available for ',p.name,' on ',
@@ -48,27 +53,43 @@ export async function queueWaitlistOffer(db: PoolClient, slot: WaitlistSlot, ent
     JOIN registry.patient p ON (p.tenant_id,p.client_id,p.id)=(e.tenant_id,e.client_id,e.patient_id)
     JOIN registry.client c ON (c.tenant_id,c.id)=(e.tenant_id,e.client_id)
     LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(e.tenant_id,e.location_id,e.current_appointment_id)
-    CROSS JOIN LATERAL (SELECT $6::timestamptz AT TIME ZONE l.time_zone AS local_start) slot
+    CROSS JOIN LATERAL (SELECT $6::timestamptz AT TIME ZONE l.time_zone AS local_start,
+      CASE WHEN $10 AND a.id IS NOT NULL THEN $6::timestamptz + (a.ends_at-a.starts_at) ELSE $7::timestamptz END AS ends_at) slot
     ${contactEligibility}
     WHERE (e.tenant_id,e.location_id)=($1,$2) AND ($3::uuid IS NULL OR e.id=$3)
+      AND NOT (e.id=ANY($9::uuid[]))
       AND e.status='waiting' AND NOT p.deceased AND e.type_id=$4 AND $6>clock_timestamp()
       AND (e.preferred_provider_id IS NULL OR e.preferred_provider_id=$5)
       AND local_start::date BETWEEN e.earliest_date AND e.latest_date
       AND (e.preferred_time_window='any' OR (local_start::time<'12:00')=(e.preferred_time_window='morning'))
       AND (e.current_appointment_id IS NULL OR (a.status IN ('booked','confirmed') AND a.starts_at>$6
-        AND (a.client_id,a.patient_id)=(e.client_id,e.patient_id)))
+        AND (a.client_id,a.patient_id)=(e.client_id,e.patient_id)
+        AND NOT EXISTS (SELECT FROM inpatient.admission i WHERE (i.tenant_id,i.location_id,i.appointment_id)=(a.tenant_id,a.location_id,a.id)
+          AND i.status='admitted')))
       AND (NOT EXISTS (SELECT FROM scheduling.appointment b WHERE b.tenant_id=e.tenant_id AND b.patient_id=e.patient_id
         AND b.status NOT IN ('cancelled','no_show') AND (b.location_id,b.id) IS DISTINCT FROM (a.location_id,a.id)
-        AND tstzrange(b.starts_at,b.ends_at) && tstzrange($6,$7)))
+        AND tstzrange(b.starts_at,b.ends_at) && tstzrange($6,slot.ends_at)))
       AND (($8 IS DISTINCT FROM 'email' AND sms_allowed) OR ($8 IS DISTINCT FROM 'sms' AND email_allowed))
     ORDER BY e.created_at,e.id LIMIT 1 FOR UPDATE OF e SKIP LOCKED`,
-  [...scope, entryId, slot.type_id, slot.provider_id, slot.starts_at, slot.ends_at, channel]);
-  if (!entry) return;
+  [...scope, entryId, slot.type_id, slot.provider_id, slot.starts_at, slot.ends_at, channel, skipped, useCurrentDuration]);
+  return entry;
+}
+
+export async function queueWaitlistOffer(db: PoolClient, slot: WaitlistSlot, entryId: string | null = null,
+  channel: ReminderChannel | null = null, isAvailable?: (candidate: OfferCandidate) => Promise<boolean>) {
+  const skipped: string[] = [];
+  let entry: OfferCandidate | undefined;
+  for (;;) {
+    entry = await findOfferCandidate(db, slot, entryId, channel, skipped, Boolean(isAvailable));
+    if (!entry) return;
+    if (!isAvailable || await isAvailable(entry)) break;
+    skipped.push(entry.id);
+  }
   const { rows: [offer] } = await db.query(`INSERT INTO scheduling.waitlist_offer (tenant_id,location_id,
     waitlist_entry_id,slot_starts_at,slot_ends_at,provider_id,technician_id,channel,recipient,message_body,expires_at)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,LEAST($4,now()+interval '24 hours'))
     RETURNING id,waitlist_entry_id,slot_starts_at,slot_ends_at,provider_id,technician_id,channel,status,expires_at,sent_at`,
-  [...scope, entry.id, slot.starts_at, slot.ends_at, slot.provider_id, slot.technician_id, entry.channel, entry.recipient, entry.message_body]);
+  [...scope, entry.id, slot.starts_at, entry.ends_at, slot.provider_id, slot.technician_id, entry.channel, entry.recipient, entry.message_body]);
   await db.query(`UPDATE scheduling.waitlist_entry SET status='offered',updated_at=now()
     WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, entry.id]);
   return offer;

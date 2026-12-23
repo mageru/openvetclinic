@@ -477,6 +477,14 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .workflow-stack { display: grid; gap: 14px; }
 .workflow-body, .workflow-notice { padding: 0 19px 14px; }
 .workflow-inline-form { display: grid; gap: 8px; min-width: 180px; }
+.clinic-settings-form { display: grid; gap: 12px; max-width: 620px; }
+.clinic-settings-form .workflow-fields { margin-bottom: 0; }
+.clinic-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.clinic-editor-title { margin: 0 0 12px; }
+.settings-notice { color: var(--green); font-weight: 650; }
+.hours-table tbody th { color: inherit; text-align: left; text-transform: none; letter-spacing: normal; }
+.hours-table input[type="time"] { width: auto; }
+.hours-table input[type="checkbox"] { min-height: auto; }
 .workflow-banner { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 14px; padding: 10px 14px; }
 .workforce-nav { margin-bottom: 14px; }
 .workforce-filters { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
@@ -494,6 +502,22 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .provider-col { background: #edf0eb; border: 1px solid #e2e8df; border-radius: 12px; padding: 10px; min-height: 220px; }
 .provider-col-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .provider-col-head small { display: block; color: var(--muted); font-size: 11px; margin-top: 2px; }
+.clinic-day-banner { border-left: 4px solid var(--green); }
+.clinic-day-banner p, .equipment-summary p { color: var(--muted); font-size: 13px; margin-top: 3px; }
+.appointment-resources { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px; }
+.appointment-resources:empty { display: none; }
+.appointment-resources .badge { white-space: normal; }
+.week-scroll { overflow-x: auto; padding: 0 19px 19px; }
+.week-calendar { display: grid; grid-template-columns: repeat(7, minmax(145px, 1fr)); gap: 8px; }
+.week-day { min-width: 0; }
+.week-day.selected-day { border-color: var(--green); }
+.week-day-head { display: grid; justify-items: start; gap: 4px; margin-bottom: 10px; }
+.week-day-head .badge { white-space: normal; }
+.week-day-link { font-weight: 750; }
+.calendar-card { overflow-wrap: anywhere; }
+.calendar-card summary { cursor: pointer; }
+.calendar-card summary small { display: block; margin-top: 3px; }
+.calendar-card-detail { display: grid; gap: 6px; justify-items: start; margin-top: 8px; }
 .roster-table th, .roster-table td { vertical-align: top; }
 .roster-staff-col { min-width: 190px; }
 .roster-today-col { background: #f4faf4; }

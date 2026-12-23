@@ -526,8 +526,13 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     const booking = { patient_id: pet.id, provider_id: providers[0].id, type_id: 'wellness', date: yesterday, time: '16:15', reason: 'Wellness exam' };
     const skipped = await request('appointments', 400, 'POST', { ...booking, date: '2027-03-14', time: '02:30' });
     assert.match(skipped.message, /skipped when the clocks change/);
+    const { hours: originalHours } = await request('clinic-settings');
+    await request('clinic-settings/hours', 200, 'PUT', {
+      hours: originalHours.map(day => day.weekday === 0 ? { ...day, open_time: '00:00' } : day),
+    });
     const validTime = await request('appointments', 201, 'POST', { ...booking, date: '2027-03-14', time: '03:30' });
     assert.equal((await request('appointments/' + validTime.id)).starts_at, '2027-03-14T08:30:00.000Z');
+    await request('clinic-settings/hours', 200, 'PUT', { hours: originalHours });
     const { id, version } = await request('appointments', 201, 'POST', booking);
     await request('appointments', 409, 'POST', booking);
     const path = 'appointments/' + id;
