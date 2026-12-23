@@ -74,7 +74,9 @@ async function orders(db: PoolClient, filter: string, args: unknown[], limit = '
         WHERE (tenant_id,location_id,order_id)=(o.tenant_id,o.location_id,o.id)) x
     ) r
     WHERE o.tenant_id=$1 AND o.location_id=$2 AND ${filter}
-    ORDER BY ${limit ? 'o.ordered_at' : 'COALESCE(o.resulted_at,o.ordered_at)'} DESC,o.id ${limit}`, args);
+    ORDER BY ${limit
+      ? 'o.resulted_at DESC NULLS LAST,o.ordered_at DESC,o.id DESC'
+      : 'COALESCE(o.resulted_at,o.ordered_at) DESC,o.id'} ${limit}`, args);
   return rows;
 }
 

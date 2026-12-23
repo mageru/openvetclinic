@@ -180,6 +180,16 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.match(text, /Value numeric: 145/);
     });
 
+    await t.test('chart summary surfaces recently returned results ahead of newer pending orders', async () => {
+      const older = await create({ ...base, panel_name: 'Earlier order' });
+      await record(older, [{ ...glucose, value_numeric: 125 }]);
+      for (let i = 0; i < 3; i++) await create(base);
+      const { data: { recent_labs } } = await request(root + '/chart', vet);
+      assert.equal(recent_labs.length, 3);
+      assert.equal(recent_labs[0].id, older.id);
+      assert.equal(recent_labs[0].results[0].value_numeric, 125);
+    });
+
     await t.test('attachment upload, visit scoping, binary preview, validation, deletion and audit', async () => {
       assert.deepEqual((await request(attachmentPath, vet)).data, []);
       const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2QAAAAASUVORK5CYII=', 'base64');
