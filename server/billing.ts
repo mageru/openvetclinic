@@ -207,8 +207,8 @@ export class CatalogController {
 async function estimates(db: PoolClient, appointmentId: string, today: string) {
   return (await db.query<Estimate>(`
     SELECT e.version,e.currency,e.expires_on::text,e.lines,e.tax_exempt,
-      CASE WHEN e.version <= a.transferred_estimate_version THEN 'expired'
-        ELSE COALESCE(d.status,CASE WHEN e.expires_on < $4 THEN 'expired' ELSE 'draft' END) END AS status,
+      COALESCE(d.status,CASE WHEN e.expires_on < $4 THEN 'expired' ELSE 'draft' END) AS status,
+      e.version <= a.transferred_estimate_version AS superseded_by_transfer,
       d.signer,d.decided_at,d.selected_optional
     FROM billing.estimate_revision e LEFT JOIN billing.estimate_decision d USING (tenant_id,location_id,appointment_id,version)
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(e.tenant_id,e.location_id,e.appointment_id)
@@ -218,7 +218,7 @@ async function estimates(db: PoolClient, appointmentId: string, today: string) {
 
 export async function currentEstimate(db: PoolClient, appointmentId: string, today: string) {
   const [current] = await estimates(db, appointmentId, today);
-  return current?.status === 'approved' && current.expires_on >= today ? current : null;
+  return current?.status === 'approved' && !current.superseded_by_transfer && current.expires_on >= today ? current : null;
 }
 
 export async function charges(db: PoolClient, appointmentId: string) {
@@ -281,6 +281,9 @@ export class EstimateController {
     return transaction(async db => {
       const { today } = await appointment(db, appointmentId, true);
       const [current] = await estimates(db, appointmentId, today);
+      if (current?.version === input.version && current.superseded_by_transfer) {
+        throw new ConflictException('Create a new estimate for the current owner before recording a decision.');
+      }
       if (current?.version !== input.version || current.status !== 'draft') {
         throw new ConflictException('Only the current, unexpired draft can be approved or declined.');
       }

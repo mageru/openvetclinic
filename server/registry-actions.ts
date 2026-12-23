@@ -190,7 +190,7 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
           AND EXISTS (SELECT FROM billing.estimate_revision e
             WHERE (e.tenant_id,e.location_id,e.appointment_id)=(a.tenant_id,a.location_id,a.id)
               AND e.version>a.transferred_estimate_version)`, [tenant, booking.location_id, booking.id]);
-      if (invalidated.rowCount) await audit(db, actor, 'estimate.expired.ownership_transfer', booking.id, { reason });
+      if (invalidated.rowCount) await audit(db, actor, 'estimate.superseded.ownership_transfer', booking.id, { reason });
     }
     await db.query(`UPDATE boarding.reservation SET client_id=$3,version=version+1 WHERE tenant_id=$1 AND patient_id=$2
       AND status='reserved' AND check_in_date>=CURRENT_DATE`, [tenant, patient.id, target.id]);

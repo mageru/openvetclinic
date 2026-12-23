@@ -286,11 +286,12 @@ export function EstimateScreen({ id, clinic, user }: { id: string; clinic: Clini
     </section>}
     {show && !editable && <section className="panel detail-panel">
       <div className="panel-head"><div><h2>Version {show.version} · {show.status}</h2>
-        <p>Expires {show.expires_on}{show.signer && ' · ' + show.signer + ' · ' + new Date(show.decided_at!).toLocaleString()}</p></div>
+        <p>Expires {show.expires_on}{show.signer && ' · ' + show.signer + ' · ' + new Date(show.decided_at!).toLocaleString()}</p>
+        {show.superseded_by_transfer && <p>Superseded by ownership transfer. This estimate cannot be used for the current owner.</p>}</div>
         {history.length > 1 && <label>Revision<select value={show.version} onChange={e => setSelected(Number(e.target.value))}>
           {history.map(row => <option key={row.version} value={row.version}>Version {row.version} · {row.status}</option>)}</select></label>}</div>
       <EstimateTable estimate={show} />
-      {!closed && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' &&
+      {!closed && can(user, 'estimate.decide') && show.version === latest?.version && show.status === 'draft' && !show.superseded_by_transfer &&
         <form key={show.version} className="detail-form billing-stack" onSubmit={e => e.preventDefault()}>
           <h3>Record the client’s decision</h3>
           {show.lines.filter(row => row.optional).map(row => <label className="billing-check" key={row.item_id}>

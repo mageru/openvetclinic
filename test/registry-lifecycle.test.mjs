@@ -124,15 +124,25 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
     const newPath = destination + '/patients/' + survivor.id;
     const future = await json('appointments', 201, 'POST', { ...booking, patient_id: survivor.id });
     const futurePath = 'appointments/' + future.id;
-    const { id: itemId } = (await json('catalog')).find(item => item.code === 'DENTAL-CLEAN');
+    const catalog = await json('catalog');
+    const { id: itemId } = catalog.find(item => item.code === 'DENTAL-CLEAN');
+    const { id: selectedId } = catalog.find(item => item.code === 'EXAM');
+    const { id: unselectedId } = catalog.find(item => item.code === 'LAB-CBC');
     const estimateInput = { version: 0, expires_on: futureDay, level: 'standard',
-      lines: [{ item_id: itemId, low_quantity: 1, high_quantity: 1, optional: false }] };
+      lines: [{ item_id: itemId, low_quantity: 1, high_quantity: 1, optional: false },
+        ...[selectedId, unselectedId].map(item_id => ({ item_id, low_quantity: 1, high_quantity: 1, optional: true }))] };
     const approve = { version: 1, status: 'approved', signer: source.name, signature: source.name,
-      selected_optional: [], authorized: true };
+      selected_optional: [selectedId], authorized: true };
     await json(futurePath + '/estimates', 201, 'POST', estimateInput);
-    await json(futurePath + '/estimates/decision', 201, 'POST', approve);
+    const originalApproval = await json(futurePath + '/estimates/decision', 201, 'POST', approve);
     await t.test('ownership transfer preserves clinical history and moves open bookings, including overdue bookings', async () => {
       const overdue = await json('appointments', 201, 'POST', { ...booking, patient_id: survivor.id, time: '12:00' });
+      const overduePath = 'appointments/' + overdue.id;
+      await json(overduePath + '/estimates', 201, 'POST', estimateInput);
+      await json(overduePath + '/estimates/decision', 201, 'POST', approve);
+      const draftVisit = await json('appointments', 201, 'POST', { ...booking, patient_id: survivor.id, time: '14:00' });
+      const draftPath = 'appointments/' + draftVisit.id + '/estimates';
+      await json(draftPath, 201, 'POST', estimateInput);
       await db.query(`UPDATE scheduling.appointment SET starts_at=now()-interval '1 day', ends_at=now()-interval '23 hours'
         WHERE id=$1`, [overdue.id]);
       assert.deepEqual(await json(survivingPath + '/history'), { ownership: [], sympathy_cards: [] });
@@ -143,19 +153,37 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.deepEqual(result, { id: survivor.id, client_id: recipient.id, status: 'transferred' });
       assert.equal((await json('appointments/' + oldVisit.id)).client_id, source.id);
       assert.equal((await json('appointments/' + future.id)).client_id, recipient.id);
-      const overduePath = 'appointments/' + overdue.id;
       const moved = await json(overduePath);
       assert.equal(moved.client_id, recipient.id);
-      await json(overduePath, 200, 'PATCH', { ...booking, time: '12:00', version: moved.version });
+      const rescheduled = await json(overduePath, 200, 'PATCH', { ...booking, time: '12:00', version: moved.version });
       assert.equal((await json(overduePath)).client_id, recipient.id);
-      const [expired] = await json(futurePath + '/estimates');
-      assert.equal(expired.status, 'expired');
-      assert.equal(expired.signer, source.name);
+      const [historical] = await json(futurePath + '/estimates');
+      assert.equal(historical.status, 'approved');
+      assert.equal(historical.signer, source.name);
+      assert.deepEqual(historical.selected_optional, [selectedId]);
+      assert.deepEqual(historical, { ...originalApproval, superseded_by_transfer: true });
+      assert.equal((await json(futurePath + '/charges')).approved, null);
+      const [draft] = await json(draftPath);
+      assert.equal(draft.status, 'draft');
+      assert.equal(draft.superseded_by_transfer, true);
+      const decisionError = await json(draftPath + '/decision', 409, 'POST', approve);
+      assert.match(decisionError.message, /Create a new estimate for the current owner/);
+      assert.equal((await json('patients/' + survivor.id + '/chart')).visits[0].appointment_id, oldVisit.id);
+      await json(overduePath + '/status', 200, 'POST',
+        { status: 'checked_in', version: rescheduled.version, acknowledge_future: true });
+      const conversion = { version: 1, lines: [{ item_id: itemId, quantity: 1 }] };
+      const conversionError = await json(overduePath + '/charges/convert', 409, 'POST', conversion);
+      assert.match(conversionError.message, /Only the current approved estimate can be converted/);
       const replacement = await json(futurePath + '/estimates', 201, 'POST', { ...estimateInput, version: 1 });
       assert.equal(replacement.status, 'draft');
       assert.equal(replacement.version, 2);
+      assert.equal(replacement.superseded_by_transfer, false);
+      await json(overduePath + '/estimates', 201, 'POST', { ...estimateInput, version: 1 });
+      await json(overduePath + '/estimates/decision', 201, 'POST', {
+        ...approve, version: 2, signer: recipient.name, signature: recipient.name,
+      });
+      await json(overduePath + '/charges/convert', 201, 'POST', { ...conversion, version: 2 });
       assert.equal((await json('appointments/' + future.id + '/reminders'))[0].status, 'suppressed');
-      assert.equal((await json('patients/' + survivor.id + '/chart')).visits[0].appointment_id, oldVisit.id);
       await json(survivingPath + '/history', 404);
       const { ownership } = await json(newPath + '/history');
       assert.equal(ownership[0].from_client_name, source.name);
