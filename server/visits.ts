@@ -67,7 +67,7 @@ const checkout = z.object({
   })).max(50).default([]),
 }).refine(value => !value.method || !value.payments, { message: 'Use either a payment method or split payments, not both.' });
 
-async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
+export async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
   return found((await db.query<{ id: string; client_id: string; patient_id: string; type_id: string; type_name: string; visit_date: string; status: string; version: number; currency: string; today: string; provider_id: string | null }>(`
     SELECT v.id, a.client_id, a.patient_id, a.type_id, t.name AS type_name, a.status, a.version, l.currency,a.provider_id,
       (a.starts_at AT TIME ZONE l.time_zone)::date::text AS visit_date,

@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import type { ClinicalAlert } from '../shared/clinical-alerts.js';
 import { amountText, decimalText, doseUnits, frequencies, quantityUnits, routes, strengthUnits } from '../shared/medication.js';
-import { api, can, errorText, formatDay, type AuthUser, type Clinic } from './api.js';
+import { api, ApiError, can, errorText, formatDay, type AuthUser, type Clinic } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
-import { Alert, Dialog, Icon } from './ui.js';
+import { Alert, ClinicalAlertList, Dialog, Icon } from './ui.js';
 
 type Prescription = {
   id: string; drug: string; ingredients: string; strength: string; strength_unit: string;
@@ -10,7 +11,7 @@ type Prescription = {
   quantity: string; quantity_unit: string; refills: number; prescriber_name: string; created_at: string;
 };
 type Calculation = {
-  species: string; blocks: string[]; warnings: string[]; dose_mg: string | null;
+  species: string; alerts: ClinicalAlert[]; dose_mg: string | null;
   range: { min: number; max: number; source: string } | null;
 };
 
@@ -57,8 +58,9 @@ export function Prescriptions({ id, patient, species, latestWeight, clinic, user
   </section>;
 }
 
-function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, close, saved }: {
+export function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, close, saved, visit }: {
   id: string; path: string; patient: string; species: string; latestWeight?: string; writer: boolean; close: () => void; saved: () => void;
+  visit?: { appointmentId: string; billingFields: ReactNode };
 }) {
   const [drug, setDrug] = useState('');
   const [ingredients, setIngredients] = useState('');
@@ -69,19 +71,36 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
   const [dose, setDose] = useState('');
   const [doseUnit, setDoseUnit] = useState<string>(doseUnits[0]);
   const [result, setResult] = useState<Calculation>();
+  const [issueAlerts, setIssueAlerts] = useState<ClinicalAlert[]>([]);
+  const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const confirmPatient = useConfirmPatient(id, patient);
   const base = { drug, ingredients, route, frequency };
   const duplicate = result?.range?.min === result?.range?.max;
   function clearCalculation() {
-    setResult(undefined); setError('');
+    setResult(undefined); setIssueAlerts([]); setReason(''); setError('');
   }
-  async function calculate() {
+  const alerts = issueAlerts.length ? issueAlerts : result?.alerts ?? [];
+  const needsReason = issueAlerts.some(alert => alert.tier === 'interruptive_warning');
+  const blocked = issueAlerts.some(alert => alert.tier === 'hard_stop');
+  async function calculate(target = rate) {
     clearCalculation(); setBusy(true);
     try {
-      setResult(await api<Calculation>(path + '/calculate', 'POST', { ...base, weight_kg: weight, rate_mg_kg: rate }));
+      setResult(await api<Calculation>(path + '/calculate', 'POST', { ...base, weight_kg: weight, rate_mg_kg: target }));
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  async function fix(alert: ClinicalAlert) {
+    if (!alert.fix) return;
+    const patch = alert.fix.patch;
+    const next = String(patch.rate_mg_kg);
+    setRate(next); setDose(String(patch.dose)); setDoseUnit(String(patch.dose_unit)); clearCalculation();
+    setBusy(true);
+    try {
+      await api('clinical-alerts/events', 'POST', { alert_code: alert.code, patient_id: id, source: visit ? 'visit_action' : 'prescription',
+        appointment_id: visit?.appointmentId, outcome: 'fixed' });
+      if (!writer) await calculate(next);
+    } catch (e) { setError('Dose changed; the fix could not be logged. ' + errorText(e)); } finally { setBusy(false); }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -90,14 +109,30 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
     setError(''); setBusy(true);
     try {
       if (!confirmPatient('issue a prescription')) return;
-      await api(path, 'POST', { ...base, strength: values.strength, strength_unit: values.strength_unit, dose, dose_unit: doseUnit,
+      const prescription = { ...base, strength: values.strength, strength_unit: values.strength_unit, dose, dose_unit: doseUnit,
         weight_kg: weight || undefined, duration_days: Number(values.duration_days), quantity: values.quantity,
         quantity_unit: values.quantity_unit, schedule: values.schedule || undefined,
-        refills: Number(values.refills), review_warnings: values.review_warnings === 'on' });
+        refills: Number(values.refills), override_reason: reason.trim() || undefined };
+      if (!prescription.override_reason) {
+        const safety = await api<{ alerts: ClinicalAlert[] }>(path + '/assess', 'POST', prescription);
+        if (!safety.alerts.some(alert => alert.tier === 'hard_stop') &&
+          safety.alerts.some(alert => alert.tier === 'interruptive_warning')) {
+          setIssueAlerts(safety.alerts); setResult(undefined);
+          return;
+        }
+      }
+      if (visit) await api('appointments/' + visit.appointmentId + '/clinical-actions', 'POST', {
+        kind: 'prescription', prescription, catalog_item_id: values.catalog_item_id || undefined, quantity: Number(values.charge_quantity || 1),
+      });
+      else await api(path, 'POST', prescription);
       saved();
-    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+    } catch (e) {
+      const details = e instanceof ApiError ? e.details as { alerts?: ClinicalAlert[] } | undefined : undefined;
+      if (details?.alerts?.length) { setIssueAlerts(details.alerts); setResult(undefined); }
+      else setError(errorText(e));
+    } finally { setBusy(false); }
   }
-  return <Dialog title={writer ? 'Write prescription' : 'Dose calculator'} hint={patient + ' · ' + species}
+  return <Dialog title={visit ? 'Record visit prescription' : writer ? 'Write prescription' : 'Dose calculator'} hint={patient + ' · ' + species}
     onClose={() => { if (!busy) close(); }}>
     <form onSubmit={submit}>
       <fieldset disabled={busy} className="visit-vitals"><legend>Medication &amp; dosing safety</legend>
@@ -114,11 +149,9 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
         </div>
         {writer && <button className="btn" type="button" disabled={busy || !drug || !ingredients || !weight || !rate} onClick={() => void calculate()}>Calculate dose</button>}
         {result && <div aria-live="polite">
-          {!!result.blocks.length && <Alert error={'Blocked: ' + result.blocks.join(' ')} />}
           {result.dose_mg && <p className="success"><strong>Calculated dose: {amountText(result.dose_mg, 'mg')}</strong></p>}
           {result.range && <p>{result.species} reference: {amountText(result.range.min, 'mg/kg')}
             {!duplicate && ' to ' + amountText(result.range.max, 'mg/kg')} · {result.range.source}</p>}
-          {!!result.warnings.length && <div className="reconnecting">{result.warnings.map(warning => <div key={warning}>{warning}</div>)}</div>}
           {writer && result.dose_mg && (/(\.\d{7,})/.test(result.dose_mg) || Number(result.dose_mg) >= 1e8
             ? <p className="muted">Enter a clinically appropriate dose manually.</p>
             : <button type="button" className="btn compact" onClick={() => { setDose(result.dose_mg!); setDoseUnit('mg'); }}>Use calculated dose</button>)}
@@ -138,13 +171,14 @@ function PrescriptionEditor({ id, path, patient, species, latestWeight, writer, 
           <label>Quantity unit<select name="quantity_unit"><Options values={quantityUnits} /></select></label>
           <label>Controlled substance schedule<select name="schedule"><option value="">Not controlled</option><Options values={['II', 'III', 'IV', 'V']} /></select></label>
         </div>
-        <label className="checkbox-label"><input type="checkbox" name="review_warnings" />
-          <span>I checked the final dose, ingredients and applicable warnings against a current veterinary reference.</span></label>
       </fieldset>}
+      {visit && <fieldset disabled={busy} className="visit-vitals"><legend>Draft charge and stock</legend>{visit.billingFields}</fieldset>}
+      <ClinicalAlertList alerts={alerts} disabled={busy} onFix={alert => void fix(alert)} overrideReason={reason}
+        onReasonChange={needsReason ? setReason : undefined} />
       <Alert error={error} />
       <div className="dialog-actions"><button type="button" className="btn" disabled={busy} onClick={close}>Close</button>
-        <button className="btn primary" disabled={busy || (writer && Boolean(result?.blocks.length))}>
-          {writer ? 'Issue prescription' : 'Calculate dose'}</button></div>
+        <button className="btn primary" disabled={busy || blocked || (needsReason && !reason.trim())}>
+          {visit ? 'Record prescription' : writer ? 'Issue prescription' : 'Calculate dose'}</button></div>
     </form>
   </Dialog>;
 }

@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **97 Done**, **53 Partial**, **15 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **102 Done**, **49 Partial**, **14 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -130,7 +130,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| BL-1 | Invoice from visit charges and permitted manual lines | Partial | `server/visits.ts`, `web/visit.tsx`: draft/catalog and manual lines; no Rx, stock or expanded kit feeds. |
+| BL-1 | Invoice from visit charges and permitted manual lines | Done | `server/visit-actions.ts` feeds service, treatment, prescription, product and bundle charges into the existing checkout in `server/visits.ts`. Bundle components expand into invoice lines; permitted manual lines remain available. See `test/visit-actions-alerts.test.mjs` and `test/inventory.test.mjs`. |
 | BL-2 | Effective-dated fees and frozen prices | Done | `server/billing.ts`, `shared/billing.ts`, `server/visits.ts`: levels, effective dates, minimums, fees, discounts, override reasons and stored snapshots. |
 | BL-3 | Tax categories, exemptions and consistent totals | Done | `shared/billing.ts`, `web/billing.tsx`, `web/visit.tsx`: fee rates, catalog tax categories, client exemptions, itemized totals and proportional correction tax; `test/payment-ledger.test.mjs`. |
 | BL-4 | Convert approved estimates and review overages | Done | `server/billing.ts`, `shared/billing.ts`, `server/visits.ts`, `test/workflow.test.mjs`: version linking, source deduplication, variance and audited acknowledgment. |
@@ -213,7 +213,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
 | UX-6 | Normal exam defaults and smart phrases | Done | `web/soap-note.tsx`: defaults body systems to Normal with exceptions and Not examined; quick text inserts patient data, weight and recorded vitals. |
-| UX-7 | One-step notes, charge and stock actions | Missing | `web/visit.tsx` and `web/billing.tsx` separate charting and charges; no stock movements. |
+| UX-7 | One-step notes, charge and stock actions | Done | `web/visit-actions.tsx` and `server/visit-actions.ts` record treatment, vaccination or prescription, append SOAP text or a signed addendum, and create the applicable draft charge and stock movements in one transaction. `test/visit-actions-alerts.test.mjs` covers rollback and single-dose vaccination deductions. |
 | UX-8 | Autosave and lossless draft recovery | Partial | `web/soap-draft.ts`, `web/drafts.ts`: continuous versioned SOAP saves and account-scoped browser recovery after disconnect, timeout or tab closure. Conflicting drafts remain available instead of overwriting the record. Recovery requires browser storage if the server is unreachable. |
 | UX-9 | Dictation and reviewed AI drafts | Missing | No built-in dictation or scribe in `web/visit.tsx`. |
 | UX-10 | Measure top workflows against three clicks | Missing | No click/time measurement artifacts or release checks in `test/`. |
@@ -222,9 +222,9 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| UX-11 | Consistent alert tiers and override reasons | Partial | `web/ui.tsx`, `web/visit.tsx`: inline notices and confirmation dialogs; no shared clinical severity/override model. |
-| UX-12 | Actionable alerts with one-click corrections | Partial | `server/validation.ts` gives plain validation guidance; no standardized why/impact or one-click clinical fix. |
-| UX-13 | Override audit and rate monitoring | Partial | `server/billing.ts` audits pricing overrides, but there is no overall alert analytics or tuning workflow. |
+| UX-11 | Consistent alert tiers and override reasons | Done | `shared/clinical-alerts.ts`, `server/prescriptions.ts`, and `web/ui.tsx` share hard-stop, reason-required warning and passive information tiers in chart and visit prescription workflows. `test/visit-actions-alerts.test.mjs` covers all three. |
+| UX-12 | Actionable alerts with one-click corrections | Done | Prescription alerts explain what happened, why it matters and what to do. Where a verified dose boundary is available, `web/prescriptions.tsx` can set that dose from the alert. `test/visit-actions-alerts.test.mjs` checks the fix and the corrected prescription. |
+| UX-13 | Override audit and rate monitoring | Done | `server/clinical-alerts.ts` audits overrides and rule changes. The Clinical report in `web/reports.tsx` shows override rates and recent audit entries, flags rates above 90%, and lets authorized staff retire, retune or reactivate non-hard-stop rules. See `test/visit-actions-alerts.test.mjs`. |
 
 ### Information display
 

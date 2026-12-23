@@ -62,7 +62,7 @@ async function appointment(db: PoolClient, appointmentId: string, lock = false) 
   return row;
 }
 
-async function pricing(db: PoolClient, itemId: string, feeLevel: FeeLevel, today: string) {
+export async function pricing(db: PoolClient, itemId: string, feeLevel: FeeLevel, today: string) {
   const price = (await db.query<Price & { kind: string; has_fee: boolean }>(`
     SELECT COALESCE(f.id,i.id) AS id,$4::text AS level,COALESCE(f.effective_on,$5)::text AS effective_on,
       COALESCE(f.unit_price_minor,round(i.purchase_cost_minor::numeric / i.units_per_purchase * (1 + i.markup_bps / 10000.0))::int,0)
@@ -234,8 +234,9 @@ export async function charges(db: PoolClient, appointmentId: string) {
     WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3) AND c.excluded_at IS NULL ORDER BY c.id`, [...scope, appointmentId])).rows;
 }
 
-async function insertCharge(db: PoolClient, appointmentId: string, itemId: string, qty: number, price: Price,
-  estimateVersion: number | null, source: string | null, actor: string, today: string, providerId: string | null) {
+export async function insertCharge(db: PoolClient, appointmentId: string, itemId: string, qty: number, price: Price,
+  estimateVersion: number | null, source: string | null, actor: string, today: string, providerId: string | null,
+  vaccinationId?: string | null) {
   if (price.components?.some(part => part.quantity * qty > 999)) {
     throw new BadRequestException('Each expanded bundle line can contain at most 999 units.');
   }
@@ -245,8 +246,8 @@ async function insertCharge(db: PoolClient, appointmentId: string, itemId: strin
     RETURNING id,item_id,quantity,price,estimate_version,provider_id`,
   [...scope, appointmentId, itemId, qty, price, estimateVersion, source, providerId])).rows[0];
   if (price.components?.length) {
-    for (const part of price.components) await consumeChargeStock(db, appointmentId, part.item_id, part.quantity * qty, today, actor, row.id);
-  } else await consumeChargeStock(db, appointmentId, itemId, qty, today, actor, row.id);
+    for (const part of price.components) await consumeChargeStock(db, appointmentId, part.item_id, part.quantity * qty, today, actor, row.id, vaccinationId);
+  } else await consumeChargeStock(db, appointmentId, itemId, qty, today, actor, row.id, vaccinationId);
   return row;
 }
 
