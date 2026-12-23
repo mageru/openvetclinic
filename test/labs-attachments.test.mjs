@@ -5,6 +5,7 @@ import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
+import { extractText } from 'unpdf';
 
 test('lab orders, doctor review, client follow-up and clinical attachments', { timeout: 30000 }, async t => {
   const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
@@ -148,6 +149,27 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
       assert.equal(followups.length, 2);
       assert.ok(followups.some(row => row.detail.includes('Reviewed results by phone.')));
       assert.ok(followups.some(row => row.detail.includes('Sent a written summary.')));
+    });
+
+    await t.test('clinical exports include structured lab results by result date', async () => {
+      await db.query(`UPDATE clinical.lab_order SET ordered_at='2026-01-18T18:00:00Z',
+        resulted_at='2026-02-03T18:00:00Z' WHERE id=$1`, [first.id]);
+      const path = root + '/record-export/';
+      const day = '?from=2026-02-03&to=2026-02-03';
+      const { data: json } = await request(path + 'json' + day, vet);
+      const labs = json.records.filter(row => row.title.startsWith('Lab order:'));
+      assert.deepEqual(labs.map(({ date, title }) => [date, title]), [['2026-02-03', 'Lab order: Chemistry 10']]);
+      assert.equal(labs[0].fields.provider, 'In-House Analyzer');
+      const result = labs[0].fields.results.find(row => row.analyte_code === 'GLU');
+      assert.deepEqual([result.value_numeric, result.unit, result.ref_low, result.ref_high, result.flag],
+        [145, 'mg/dL', 70, 120, 'high']);
+      const { data: before } = await request(path + 'json?to=2026-02-02', vet);
+      assert.ok(!before.records.some(row => row.title === 'Lab order: Chemistry 10'));
+      const { data: pdf, res } = await request(path + 'pdf' + day, vet);
+      assert.equal(res.headers.get('content-type'), 'application/pdf');
+      const { text } = await extractText(Uint8Array.from(pdf), { mergePages: true });
+      assert.match(text, /Lab order: Chemistry 10/);
+      assert.match(text, /Value numeric: 145/);
     });
 
     await t.test('attachment upload, visit scoping, binary preview, validation, deletion and audit', async () => {
