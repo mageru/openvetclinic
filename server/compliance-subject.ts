@@ -4,10 +4,18 @@ import { found } from './validation.js';
 
 // Unlinked patient records belong to the owner at the time of the record, not necessarily its current owner.
 function ownerAt(patient: string, timestamp: string) {
-  return `COALESCE((SELECT ownership.from_client_id FROM registry.ownership_event ownership
-    JOIN audit.event a ON a.id=ownership.audit_id
-    WHERE (ownership.tenant_id,ownership.patient_id)=(${patient}.tenant_id,${patient}.id) AND a.occurred_at>${timestamp}
-    ORDER BY a.occurred_at,a.id LIMIT 1),${patient}.client_id)`;
+  const clientMerges = `m.tenant_id=${patient}.tenant_id AND m.kind='client'`;
+  return `(WITH RECURSIVE lineage(client_id) AS (
+    SELECT COALESCE((SELECT ownership.from_client_id FROM registry.ownership_event ownership
+      JOIN audit.event a ON a.id=ownership.audit_id
+      WHERE (ownership.tenant_id,ownership.patient_id)=(${patient}.tenant_id,${patient}.id) AND a.occurred_at>${timestamp}
+      ORDER BY a.occurred_at,a.id LIMIT 1),${patient}.client_id)
+    UNION
+    SELECT m.target_id FROM lineage JOIN registry.record_merge m ON ${clientMerges} AND m.source_id=lineage.client_id
+  )
+  SELECT client_id FROM lineage WHERE NOT EXISTS (
+    SELECT 1 FROM registry.record_merge m WHERE ${clientMerges} AND m.source_id=lineage.client_id
+  ))`;
 }
 
 export async function buildSubjectExport(db: PoolClient, clientId: string) {

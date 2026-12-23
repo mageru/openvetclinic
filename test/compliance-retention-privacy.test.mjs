@@ -298,6 +298,32 @@ test('compliance checklist, retention, legal holds, incident reviews and privacy
       const blocked = await call(manager, privacy + '/' + record.id + '/execute-deletion', 409, 'POST');
       assert.match(blocked.message, /MERGED-HOLD/);
     });
+
+    await t.test('pre-merge prescriptions and vaccinations follow a chain of duplicate client merges', async () => {
+      const { rows: [first, second, survivor] } = await db.query(`INSERT INTO registry.client (tenant_id,name)
+        VALUES ($1,'First Duplicate'),($1,'Second Duplicate'),($1,'Survivor') RETURNING id`, [client.tenant_id]);
+      const { rows: [pet] } = await db.query(`INSERT INTO registry.patient (tenant_id,client_id,name,species)
+        VALUES ($1,$2,'Merged Patient','Dog') RETURNING id`, [client.tenant_id, first.id]);
+      const { rows: [rx] } = await db.query(`INSERT INTO clinical.prescription
+        (tenant_id,location_id,patient_id,drug,ingredients,strength,strength_unit,dose,dose_unit,route,frequency,
+          duration_days,quantity,quantity_unit,refills,prescriber_id,prescriber_name,safety,created_at)
+        VALUES ($1,$2,$3,'Test drug','Test ingredient',1,'mg',1,'mg','Oral','Once',1,1,'mg',0,$4,'Attending','{}',
+          now()-interval '2 days') RETURNING id`, [client.tenant_id, location, pet.id, vet.id]);
+      const { rows: [vaccination] } = await db.query(`INSERT INTO clinical.vaccination
+        (tenant_id,location_id,patient_id,vaccine_name,administered_on,administered_by)
+        VALUES ($1,$2,$3,'Pre-merge vaccine',current_date-2,$4) RETURNING id`, [client.tenant_id, location, pet.id, vet.id]);
+      for (const [source, target] of [[first, second], [second, survivor]]) {
+        await call(manager, 'clients/' + source.id + '/merge', 201, 'POST', { target_id: target.id, reason: 'Confirmed duplicate' });
+      }
+      const req = await call(manager, privacy, 201, 'POST', { client_id: survivor.id, request_type: 'export', regulation: 'gdpr' });
+      const data = await call(manager, privacy + '/' + req.id + '/export');
+      assert.deepEqual(data.prescriptions.map(row => row.id), [rx.id]);
+      assert.deepEqual(data.vaccines.map(row => row.id), [vaccination.id]);
+      const deletion = await call(manager, privacy, 201, 'POST', { client_id: survivor.id, request_type: 'deletion', regulation: 'gdpr' });
+      const result = await call(manager, privacy + '/' + deletion.id + '/execute-deletion', 200, 'POST');
+      assert.equal(result.status, 'partially_fulfilled');
+      assert.deepEqual(result.retained_exceptions.map(({ category, count }) => [category, count]), [['medical_records', 2]]);
+    });
   } finally {
     if (db) await db.end();
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
