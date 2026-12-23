@@ -72,6 +72,8 @@ Bulk import does not emit `client.created` or `patient.created` [webhooks](Integ
 
 Start from the duplicate you want to remove: choose **Merge client** on its client card or **More… → Merge patient** on its pet row. Select the record to keep and enter a reason. A merge moves linked records, removes the source, and keeps an audit trail. It cannot be undone. See [Roles and permissions](Roles-and-Permissions) for who can merge.
 
+Client merges move linked legal holds and privacy requests to the surviving client. Patient merges preserve holds on the surviving patient. See [Compliance & Privacy](Compliance-and-Privacy#legal-holds).
+
 - **Client merge:** moves patients, household members, bookings, and linked billing records to the retained client. It combines notes, alerts, tags, addresses, and additional contacts without changing the retained client's primary contact details or consent. If the combined profile exceeds a field limit, edit the records before retrying.
 - **Patient merge:** both records must belong to the same client and agree on deceased status. If both have a microchip, the numbers must match. The retained record can inherit a missing microchip, and gets the linked clinical and booking history. Resolve any conflicting active stays or booking overlaps before retrying.
 

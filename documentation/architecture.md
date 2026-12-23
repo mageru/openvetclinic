@@ -82,6 +82,7 @@ flowchart LR
 | Communications / `comms` | Reminders, templates, messages and delivery state | Delivery requests; opt-in and patient eligibility rechecked before sending |
 | Client outreach / `clinical` and `registry` | SMS threads and templates, visit surveys, marketing campaigns and channel consent | Staff inbox, signed feedback and unsubscribe forms, and resumable sends with recipient outcomes |
 | Integrations / `integrations` | Implemented: scoped key metadata, webhook subscriptions and delivery queue. Broader adapter boundary: external IDs and inbound receipt/dedupe. | Versioned public REST, staff management, and signed outbound domain events (AD-5); provider adapters are separate. |
+| Compliance / `compliance` | Retention policy, checklist, legal holds, incidents, and privacy requests | Staff compliance overview, subject-data export, and hold-checked anonymization (AD-8, NF-6, NF-7) |
 | Reporting / `reporting` | Read models and export jobs | Clinic dashboards and authorized reports; no transactional writes |
 | Audit / `audit` | Access, clinical, financial, inventory and permission history | Append and authorized read/export; no edit/delete API |
 
@@ -197,7 +198,34 @@ Keep each adapter behind a typed interface. Develop against a simulator or a pro
 | Billing | `billing.catalog_item` stores barcode, track-stock flag, purchase unit, conversion, cost and markup. `billing.bundle_component` links bundles to quantities of products or services. Estimates and charges snapshot prices; `billing.invoice_line.charge_component` distinguishes lines expanded from the same charge. Charges and invoice lines can each reference a production provider. Payment allocations support splits, credits and deposits; refunds reference the original payment. |
 | Communications | `reminder_rule` references a product/service; `reminder` links rule, patient, recipient and due date; `message` records attempts and delivery |
 | Integrations | Scoped API keys, webhook subscriptions, and per-subscription delivery logs are stored separately from internal appointments and reminder queues. |
+| Compliance | One retention policy per location; checklist items, incident reviews, legal holds, and privacy requests are location-scoped. |
 | Audit | `audit_event` records scope, actor, action, subject, correlation ID, time, minimal metadata, previous digest and event digest |
+
+### Implemented compliance relationships
+
+Migration [`050_compliance_retention_privacy.sql`](../database/050_compliance_retention_privacy.sql) seeds one retention policy and six checklist items for each existing and new location. Holds reference a client or patient for those scopes; a clinic hold has neither subject foreign key. Privacy requests always reference the client. The clinic location and actor references use tenant-scoped composite keys.
+
+```mermaid
+erDiagram
+    LOCATION ||--|| RETENTION_POLICY : configures
+    LOCATION ||--o{ CHECKLIST_ITEM : tracks
+    LOCATION ||--o{ LEGAL_HOLD : registers
+    LOCATION ||--o{ INCIDENT : logs
+    LOCATION ||--o{ PRIVACY_REQUEST : tracks
+    CLIENT o|--o{ LEGAL_HOLD : "client scope"
+    PATIENT o|--o{ LEGAL_HOLD : "patient scope"
+    CLIENT ||--o{ PRIVACY_REQUEST : concerns
+    STAFF o|--o{ RETENTION_POLICY : updates
+    STAFF o|--o{ CHECKLIST_ITEM : reviews
+    STAFF ||--o{ LEGAL_HOLD : places
+    STAFF o|--o{ LEGAL_HOLD : releases
+    STAFF ||--o{ INCIDENT : reports
+    STAFF o|--o{ INCIDENT : reviews
+    STAFF ||--o{ PRIVACY_REQUEST : creates
+    STAFF o|--o{ PRIVACY_REQUEST : completes
+```
+
+Client merges move hold and privacy request references to the surviving client. Patient merges move hold references to the surviving patient.
 
 ### Implemented integration relationships
 
@@ -882,7 +910,7 @@ Keep staff and portal sessions separate, with same-origin API routing and CSRF p
 - **Transport and storage:** TLS everywhere, encryption at rest for PostgreSQL, object storage and backups; separate least-privilege runtime, worker, reporting and migration credentials. Keep secrets in deployment secret storage. In the demo, attachment reads and writes are scoped to the patient and audited. Uploads validate base64, declared MIME type against the file signature, and a 4 MB decoded file limit (6 MB JSON body limit). Downloads use the authenticated API, not signed object URLs. For production, use short-lived object URLs and quarantine uploads pending scan.
 - **Audit and immutability (AD-4, MR-5, NF-12):** Record clinical/financial/permission writes and medical record views with actor ID, scope and correlation ID. Record writes with their domain transaction and do not serve an audited view if its audit write fails. Database permissions and write guards prohibit runtime updates/deletes to signed note revisions, posted invoice snapshots and controlled drug movements; future changes are addenda or compensating events.
 - **Tamper evidence:** Append audit records in per-tenant sequence using a serialized chain head, hashing a canonical representation and prior digest with a standard library. Restrict the writer to append and periodically export chain checkpoints to separately controlled immutable storage. Verify continuity periodically and after restores. A hash chain detects tampering against a trusted checkpoint; it does not make events immune to privileged database changes.
-- **Retention (NF-6, NF-7):** Make retention policy configurable by jurisdiction, including state medical-record minimums and at least two years for controlled drug logs. Support legal holds and scoped subject export, and delete/anonymize eligible data without altering signed records or audit history. Keep unnecessary personal data out of audit payloads and handle deletions across exports, attachments and restored backups.
+- **Retention and privacy (AD-8, NF-6, NF-7):** The shipped [Compliance & Privacy workspace](../docs/wiki/Compliance-and-Privacy.md) manages the location checklist, retention policy, holds, incident reviews, and audited privacy requests. Policy bounds are 3–25 years for medical and billing records and 2–25 for controlled drugs. Policy expiry does not schedule purges; signed or otherwise immutable records remain protected. Operators must account for privacy actions when handling exports and restored backups.
 - **Recovery (NF-8):** Take automated daily backups and continuously archive PostgreSQL WAL for point-in-time recovery. Use object versioning and backups with coordinated recovery windows; protect them with separate credentials. Run timed restore drills, including attachments, audit chain verification and payment/outbox reconciliation before enabling workers. Meet RPO ≤15 minutes and RTO ≤4 hours against measured archive lag and timed restore, not just service settings.
 
 ## 8. Deployment and operations
@@ -894,6 +922,33 @@ Keep staff and portal sessions separate, with same-origin API routing and CSRF p
 | Self-host evaluation | Same images, migrations and Compose reference deployment; operator supplies TLS, OIDC, backup/WAL archive monitoring, storage and update ownership. A single-node Compose install does not by itself satisfy NF-3 or NF-8 |
 
 Use OpenTelemetry traces and metrics plus structured logs with request/event IDs and patient/client text redacted. Alert on database saturation, backup/WAL lag, outbox age, retry/dead-letter growth, payment mismatches, reminder failures and unsigned-record backlog. Maintain runbooks for restores, vendor outages and safe replays. Capacity-test the board and audit writes alongside chart reads, clinic searches and worker jobs; keep observability separate from the legal audit store.
+
+### Implemented subject-data request flow
+
+Staff overview access requires `compliance.read`; export and deletion require `compliance.manage`. Export generates JSON for the selected client, marks the request fulfilled, and audits generation; secure delivery is a separate staff action. Registry fields are tenant-scoped and the export’s clinical and billing queries use the request location.
+
+Deletion and hold changes serialize on the tenant row because registry identities are shared across clinic locations. A clinic-wide, client, or related patient hold anywhere in the tenant can block anonymization. Patient matching includes current ownership, past bookings, and ownership history. The retention query applies the record location’s policy and returns category counts, immutable counts, and any future retention date; it does not delete those records.
+
+```mermaid
+sequenceDiagram
+    actor Staff as Staff with compliance.manage
+    participant API as Compliance API
+    participant DB as PostgreSQL
+    Staff->>API: Execute an open deletion request
+    API->>DB: Lock tenant and validate the client and request
+    API->>DB: Check applicable active holds
+    alt Active hold
+        API->>DB: Set in_review and audit denial, then commit
+        API-->>Staff: 409 Conflict (request remains open)
+    else No active hold
+        API->>DB: Compute retained exceptions
+        API->>DB: Redact contact data and remove household and portal access
+        API->>DB: Save result and audit the action, then commit
+        API-->>Staff: 200 with fulfilled or partially_fulfilled
+    end
+```
+
+Anonymization keeps the client record and clinical, controlled-drug, and billing history intact while removing contact and account access data. A request is `partially_fulfilled` when its `retained_exceptions` list is nonempty, otherwise it is `fulfilled`. See the [compliance API](../docs/wiki/API.md#compliance-and-privacy).
 
 ### Operational checks
 

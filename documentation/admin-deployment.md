@@ -148,6 +148,12 @@ Apply [`database/048_public_api_webhooks.sql`](../database/048_public_api_webhoo
 - Limit access to database backups: API keys are stored as SHA-256 hashes, but webhook signing secrets must be available to the sender. Delivery logs can contain a receiver's response excerpt; receivers should not return secrets in response bodies.
 - Verify a least-privilege API key and a test webhook with fictional data. Review **Delivery logs** for failed or delayed events separately from reminder delivery.
 
+## Review compliance before go-live
+
+Run `npm run db:migrate` to apply [`database/050_compliance_retention_privacy.sql`](../database/050_compliance_retention_privacy.sql). It creates the compliance schema and seeds a retention policy and checklist for each location. In [Compliance & Privacy](https://github.com/mageru/openvetclinic/wiki/Compliance-and-Privacy), have an Admin or Practice Manager set the clinic’s jurisdiction and retention periods, review the seeded checklist, and record the clinic’s procedures for holds, privacy requests, and incident response. Confirm local legal obligations before using real records.
+
+Treat downloaded subject-data JSON and database backups as sensitive. Verify requester identity and authority, deliver exports securely, and account for prior redactions and active holds when restoring backups. The application does not purge records on policy expiry or notify regulators automatically.
+
 ## Set up monitoring
 
 There is no built-in `/health` route, readiness endpoint, or infrastructure metrics exporter. The API uses default Nest logging; the worker and PostgreSQL listener use console logging. Collect both processes' output and avoid logging credentials, session cookies, or client data.

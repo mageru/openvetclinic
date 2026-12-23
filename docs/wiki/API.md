@@ -56,6 +56,26 @@ A 2xx response completes delivery. Other responses and network failures retry wi
 
 See [Integrations](Integrations) for setup and recovery in the staff workspace.
 
+## Compliance and privacy
+
+These are staff routes under `/api/v1/compliance`, not public integration routes. The overview requires `compliance.read`; all other routes, including the subject-data export, require `compliance.manage`. Actions and export generation are audited. Writes use same-origin JSON.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /compliance/overview` | Returns the location’s policy, checklist, legal holds, incidents, privacy requests, and retention counts. The tenant subject picker is returned only with `compliance.manage`. |
+| `PATCH /compliance/retention-policy` | Updates `jurisdiction`, `notes` and/or the integer fields `medical_record_retention_years` (3–25), `controlled_drug_retention_years` (2–25), and `billing_retention_years` (3–25). |
+| `POST /compliance/checklist` | Adds a custom item with `title`, `description`, `category` and optional `jurisdiction_note`. Categories: `medical_retention`, `controlled_substances`, `consent`, `access_control`, `data_handling`, `incident_response`. |
+| `PATCH /compliance/checklist/:id` | Records a review with `status`, `evidence` and/or `jurisdiction_note`. Status: `not_started`, `in_progress`, `complete`, or `not_applicable`. |
+| `POST /compliance/legal-holds` | Places a hold with `scope_type` (`client`, `patient`, or `clinic`), `case_reference`, and `reason`. Provide `client_id` for client scope or `patient_id` for patient scope. |
+| `POST /compliance/legal-holds/:id/release` | Releases an active hold with `release_reason`. Returns 409 if already released. |
+| `POST /compliance/incidents` | Reports an incident with `title`, `summary`, `category` (`privacy`, `security`, `controlled_substance`, `clinical_record`, `other`), and `severity` (`low`, `medium`, `high`, `critical`). Defaults to `open`. |
+| `PATCH /compliance/incidents/:id` | Reviews an incident and records the reviewer and time. Incident fields also include `status` (`open`, `investigating`, `contained`, `resolved`, `closed`), `affected_scope`, `discovered_at`, `root_cause`, `remediation`, `regulatory_notification_required`, and `regulatory_notified_at`. |
+| `POST /compliance/privacy-requests` | Creates a request with `client_id`, `request_type` (`export` or `deletion`), `regulation` (`ccpa`, `gdpr`, or `other`), and optional `requester_name`, `requester_email`, `notes`, and `due_at` (`YYYY-MM-DD`). |
+| `GET /compliance/privacy-requests/:id/export` | Returns non-cacheable subject-data JSON and marks the export request `fulfilled`. Returns 409 for a denied or non-export request. |
+| `POST /compliance/privacy-requests/:id/execute-deletion` | Executes a `submitted` or `in_review` deletion request. A matching active hold records an audited denial, keeps the request `in_review`, and returns 409. Otherwise the API anonymizes in place and returns `fulfilled` or `partially_fulfilled` with `retained_exceptions`. |
+
+The export includes tenant registry data for the selected client, household, and current patients, with clinic-location records such as appointments, visits, prescriptions, communications, and invoices. It does not return portal credentials. Staff must verify identity and authority before acting and arrange secure delivery themselves. See [Compliance & Privacy](Compliance-and-Privacy#privacy-requests) for the staff workflow.
+
 ## Reporting
 
 `:kind` is `daily`, `financial`, `operational`, or `clinical`.

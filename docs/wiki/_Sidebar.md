@@ -5,6 +5,7 @@
 - [Roles and permissions](Roles-and-Permissions)
 - [Admin deployment and configuration](Admin-Deployment)
 - [Integrations](Integrations)
+- [Compliance & Privacy](Compliance-and-Privacy)
 
 **User guide**
 

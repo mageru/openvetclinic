@@ -36,6 +36,22 @@ Migration `database/048_public_api_webhooks.sql` adds `integrations.api_key`, `i
 
 See [Integrations](Integrations) for staff setup, [API](API#public-integrations) for routes and signature details, and the [architecture proposal](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-integration-relationships) for the ER diagram.
 
+## Compliance and privacy
+
+The [Compliance & Privacy workspace](Compliance-and-Privacy) uses the staff-only [compliance API](API#compliance-and-privacy). Migration `database/050_compliance_retention_privacy.sql` creates `compliance.retention_policy`, `checklist_item`, `legal_hold`, `incident`, and `privacy_request`. The database seeds policy and checklist rows per location.
+
+```mermaid
+flowchart LR
+    Staff["Compliance & Privacy workspace"] -->|"Staff session and compliance.read"| Overview["Location overview"]
+    Staff -->|"Staff session and compliance.manage"| API["Compliance API actions"]
+    Overview --> Store[("PostgreSQL compliance records")]
+    API --> Store
+    API -->|"Check tenant holds and retention before redaction"| Subject[("Registry, portal, clinical and billing")]
+    API -->|"Audit changes, export and blocked deletion"| Audit[("Audit events")]
+```
+
+Active holds block anonymization without closing the request. Without a hold, the API redacts contact data, removes household and portal access, and records retention exceptions rather than deleting required records. Client merges relink holds and requests; patient merges relink holds. See the [ER diagram](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-compliance-relationships) and [request sequence](https://github.com/mageru/openvetclinic/blob/main/documentation/architecture.md#implemented-subject-data-request-flow).
+
 ## Patient services and registry lists
 
 ```mermaid

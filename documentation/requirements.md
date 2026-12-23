@@ -282,7 +282,7 @@ RP-6 provides on-demand CSV and one daily email schedule per accessible report p
 | AD-5 | Shipped: [versioned public REST API and signed outbound webhooks](../docs/wiki/API.md#public-integrations). Admins issue least-privilege, optionally expiring keys with SHA-256 hashing, rotation, revocation, and audit records for recognized-key access decisions. Staff with `integrations.manage` configure subscriptions and inspect or retry deliveries in Administration → Integrations. | P1 |
 | AD-6 | Localization: currency, date/time formats, units, languages; US first | P2 |
 | AD-7 | Let authorized staff upload or remove the clinic logo and select theme colors. Validate upload type/size and accessible color contrast; preview, publish or reset to defaults. Apply branding to the staff workspace, receipts and outbound email, and to the client portal as it ships. Preserve clinical status colors and non-color cues | P0 |
-| AD-8 | Provide a pre-go-live compliance checklist for the clinic's jurisdiction covering medical record retention, controlled-substance logs, consent, access and data handling. Support legal holds, record requests and documented review of privacy/security incidents; retain required records even when other client data is deleted (NF-6–NF-8) | P0 |
+| AD-8 | Done: [Compliance & Privacy](../docs/wiki/Compliance-and-Privacy.md) provides a location-seeded pre-go-live checklist covering retention, controlled-substance logs, consent, access, data handling, and incident response. Staff can manage legal holds, review incidents, and handle privacy requests while preserving required records (NF-6–NF-7). Jurisdiction-specific validation remains the clinic’s responsibility. | P0 |
 
 ## 5. UI/UX best practices for medical applications
 
@@ -405,8 +405,8 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | NF-3 | **Availability:** 99.9% uptime; read-only offline mode for schedule and patient summaries during internet outages, with queued check-in |
 | NF-4 | **Security:** TLS everywhere, encryption at rest, MFA, SSO (Google/Microsoft) optional, session timeout, least-privilege roles |
 | NF-5 | **Payments:** PCI DSS scope minimized by using a processor's hosted fields/terminals; never store raw card data |
-| NF-6 | **Data retention:** medical records retained per state rules (commonly 3-7 years after last visit; configurable); controlled drug logs ≥ 2 years (DEA) |
-| NF-7 | **Privacy:** client data handled per applicable law (CCPA, GDPR where relevant); data export and deletion on request, except records legally required to keep |
+| NF-6 | **Data retention — Done:** [Location policies](../docs/wiki/Compliance-and-Privacy.md#retention-policies) configure medical and billing retention (3–25 years) and controlled-drug retention (2–25 years, enforcing the US DEA minimum). Policies inform deletion review; expiry does not trigger automatic purges. |
+| NF-7 | **Privacy — Done:** [Staff privacy requests](../docs/wiki/Compliance-and-Privacy.md#privacy-requests) support audited subject-data JSON export and anonymization under CCPA, GDPR, or other applicable rules. Active holds block anonymization; clinical, controlled-drug, and billing exceptions are reported and preserved. |
 | NF-8 | **Backups:** automated daily backups and point-in-time recovery, with coordinated recovery of database and attachments. Measure data loss and elapsed recovery in a restore drill; verify chart, audit and billing integrity before reopening access, and prevent duplicate reminder sends or charges after recovery. RPO ≤ 15 min, RTO ≤ 4 h |
 | NF-9 | **Accessibility:** WCAG 2.1 AA for staff and client-facing UI |
 | NF-10 | **Usability:** common tasks (book appointment, check in, check out with payment) in ≤ 3 screens; full keyboard shortcuts for front desk |

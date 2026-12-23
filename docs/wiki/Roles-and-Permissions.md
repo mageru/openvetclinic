@@ -128,6 +128,15 @@ Owners submit feedback or unsubscribe from marketing email using a signed link w
 
 The [Integrations](Integrations) screen and `/api/v1/integrations/*` require `integrations.manage` (**Manage API keys & webhooks**). Admin has it by default; the default Practice Manager role does not. This permission allows staff to issue, rotate, and revoke API keys and to manage webhook subscriptions, signing secrets, and delivery retries. It does not substitute for a scoped API key on [public integration routes](API#public-integrations).
 
+## Compliance and privacy
+
+| Permission | Allows | Default roles |
+| --- | --- | --- |
+| `compliance.read` (**View compliance records**) | Open [Compliance & Privacy](Compliance-and-Privacy) and view its overview, checklist, policy, holds, incidents, and request records. | Admin, Practice Manager |
+| `compliance.manage` (**Manage compliance and privacy requests**) | Create or review checklist items, edit policy, place and release holds, report and review incidents, create privacy requests, generate subject-data JSON, or execute anonymization. | Admin, Practice Manager |
+
+Opening the workspace still requires `compliance.read`; the API separately gates management operations with `compliance.manage`. These are staff permissions, not public API key scopes.
+
 ## Wellness plans, insurance, and CSV import
 
 | Action | Permission | Default roles |
