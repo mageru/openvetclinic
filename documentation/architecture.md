@@ -180,6 +180,28 @@ erDiagram
 
 Vendors are tenant-wide; vendor-item mappings belong to a catalog location. Reorder rules and purchase orders keep the catalog location and stock location distinct. Reorder suggestions derive from usable lots at the stock location and the unreceived balance of ordered or partially received lines. Draft lines snapshot vendor SKU, cost, purchase unit, and conversion; ordering rechecks the conversion. Receipt transactions lock stock and the order, convert received purchase units using the snapshot, and update the lines and order status alongside append-only movements. A failed receipt leaves both order and ledger unchanged. Supplier submission is outside the app.
 
+### Implemented staff workforce relationships
+
+Migration `034_staff_credentials_swaps_timeclock.sql` adds staff credentials, skills, requests, and time entries. The diagram shows the staff and shift references within a tenant and location.
+
+```mermaid
+erDiagram
+    STAFF ||--o{ STAFF_CREDENTIAL : holds
+    STAFF ||--o{ STAFF_SKILL : has
+    STAFF ||--o{ TIME_OFF_REQUEST : requests
+    STAFF o|--o{ TIME_OFF_REQUEST : reviews
+    STAFF ||--o{ SHIFT_SWAP_REQUEST : initiates
+    STAFF ||--o{ SHIFT_SWAP_REQUEST : receives
+    STAFF o|--o{ SHIFT_SWAP_REQUEST : reviews
+    STAFF_SHIFT o|--o{ SHIFT_SWAP_REQUEST : offered_shift
+    STAFF_SHIFT o|--o{ SHIFT_SWAP_REQUEST : return_shift
+    STAFF ||--o{ TIME_ENTRY : clocks
+```
+
+`identity.staff_credential` stores optional issue and expiry dates; the API computes alerts from the location's date. `identity.staff_skill` stores normalized tags. The two `scheduling` request tables retain the decision, reviewer, and note. Approval commits roster changes and appointment review flags together. Swap requests retain original dates and times even if a referenced shift is deleted; a stale shift cannot be approved. The database exclusion constraint prevents overlapping working or on-call shifts for the same staff member.
+
+`scheduling.time_entry` stores one open clock-in per staff member and location, an optional active break timestamp, and accumulated break seconds. Timesheets subtract breaks from elapsed time and group entries by the clinic-local clock-in date. The payroll endpoint audits exports and excludes open entries.
+
 ### Implemented scheduling workflows
 
 Migration `030_waitlist_recurring_triage_noshow.sql` adds the following clinic-location-scoped records in `scheduling`:
@@ -633,7 +655,7 @@ Apply schema migrations separately from API startup. Use additive migrations and
 | Phase | Architectural scope |
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
-| **v1 / P1** | Online booking/portal/forms, roster enhancements and time off, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
+| **v1 / P1** | Online booking/portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, data import, and public REST/webhooks. |
 | **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, boarding, telemedicine, insurance, financing and other deferred workflows. Keep AI drafting outside the signed-note boundary. |
 
 Adult canine/feline dental charts, anesthesia records and monitoring, structured missed-charge flags, and provider production reporting are already in the demo (MR-9, MR-10, BL-12, BL-14).
@@ -641,6 +663,8 @@ Adult canine/feline dental charts, anesthesia records and monitoring, structured
 Recurring appointments, staff-managed waitlist offers, procedure windows and messages, walk-in triage, and attendance tracking are also shipped (AP-6–AP-8, AP-11, AP-13). See the [Schedule guide](../docs/wiki/Schedule.md). Waitlist offers do not provide public booking, and attendance fees do not automatically enter billing.
 
 Vendor catalogs, per-location reorder suggestions, and purchase orders with lot receiving are shipped (IN-4). See the [Inventory guide](../docs/wiki/Inventory.md).
+
+Staff credential and skill records with in-app expiry alerts, manager-reviewed time off and shift swaps, and time clock with payroll CSV export are shipped (ST-1, ST-4, ST-6, ST-7, ST-9). See [Team & roles](../docs/wiki/Team-and-Roles.md#credentials-and-skills) and [Staff roster](../docs/wiki/Schedule.md#staff-roster).
 
 ### MVP build order
 

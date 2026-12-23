@@ -146,6 +146,8 @@ The demo preserves the patient's ID and chart on transfer, records the former an
 | ST-9 | License/CE expiry reminders to staff and managers | P2 |
 | ST-10 | Staff can view their own schedule on mobile and receive change notifications | P1 |
 
+The demo ships credential and skill records with in-app expiry alerts (ST-1 and ST-9). Managers can approve or deny time-off requests and one-way or two-way shift swaps (ST-4 and ST-6). Approvals update the roster and flag affected booked or confirmed visits for review. Staff can clock in and out and record breaks; authorized users can export completed time entries to CSV for payroll (ST-7). This is a time export, not payroll processing. See [Team & roles](../docs/wiki/Team-and-Roles.md#credentials-and-skills) and [Staff roster](../docs/wiki/Schedule.md#staff-roster).
+
 ### 4.5 Visit workflow and clinical records
 
 | ID | Requirement | Pri |
@@ -456,7 +458,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 | Phase | Scope |
 |---|---|
 | **MVP (P0)** | Staff login, RBAC, audit log and clinic branding; clients and patients, calendar and appointment types, DVM/tech rosters and availability, status board with drag-and-drop; SOAP with templates and signing, vitals, Rx basics, chart and visit attachments; catalog, charge capture, stock decrement, estimates, invoicing, payments, deposits, taxes and EOD reconciliation; appointment and service reminders, core dashboard and pilot readiness |
-| **v1 (P1)** | Online booking, time-off approvals and roster coverage, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
+| **v1 (P1)** | Online booking, further roster coverage improvements, boarding reservations and run occupancy, hospitalization and treatment sheets, controlled drugs, purchasing, two-way SMS, client portal, lab integrations, AR and statements, accounting export, data import, API |
 | **Later (P2)** | Telemedicine, insurance claims, financing, grooming, AI notes, imaging/PACS, marketing, wellness plans, localization, multi-location |
 
 **Shipped ahead of the original priorities (MR-9, MR-10, BL-12, BL-14):** Adult canine/feline dental charting, anesthesia records and timed monitoring, structured missed-charge capture and acknowledgement, and per-line provider production reporting are available in the demo. This does not include automated detection from free-text notes, broader treatment matching, or payroll. See the [Dental and Anesthesia guide](../docs/wiki/Dental-and-Anesthesia.md) and [Checkout](../docs/wiki/Checkout.md).

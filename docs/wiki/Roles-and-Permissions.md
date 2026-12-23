@@ -37,6 +37,22 @@ The role alone does not make a status action available: the current appointment 
 
 The triage chief complaint is visible to anyone who can view the queue. Viewing an attendance fee does not grant billing or waiver access. See [Schedule](Schedule) for the workflows.
 
+### Staff and roster workflows
+
+| Action | Required permission | Default access |
+| --- | --- | --- |
+| View your own credential and skill records through the API and see your own expiry alerts | Signed-in staff | All staff roles |
+| View the location's credentials, skills, and alerts; open Team & roles | `staff.read` | Admin, Practice Manager |
+| Add, edit, or remove credentials and replace skill tags | `staff.manage` | Admin, Practice Manager |
+| Open the weekly roster, submit your own time-off and swap requests, and view or cancel requests where permitted | `schedules.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
+| View all location requests, submit time off for another staff member, or cancel another staff member's pending request | `schedules.read` and `schedules.manage` | Admin, Practice Manager |
+| Approve or deny pending time-off requests and shift swaps | `schedules.manage` (the roster tabs also require `schedules.read`) | Admin, Practice Manager |
+| Clock in/out, record breaks, and view your own time entries | Signed-in staff | All staff roles |
+| View other staff time entries at the location | `schedules.manage`, `staff.manage`, or `reports.financial` | Admin, Practice Manager, Accounting / Read-Only |
+| Export the location's completed time entries for payroll | `schedules.manage`, `staff.manage`, or both `reports.financial` and `reports.export` | Admin, Practice Manager, Accounting / Read-Only |
+
+The other participant can view a swap but cannot cancel it unless they manage schedules. Financial report access alone permits reading location time entries, not exporting payroll. See [Staff roster](Schedule#staff-roster) and [Credentials and skills](Team-and-Roles#credentials-and-skills).
+
 ### Registry and bereavement
 
 | Action | Required permission | Default staff roles |

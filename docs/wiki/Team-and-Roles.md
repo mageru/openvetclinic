@@ -11,3 +11,9 @@ See [Roles and permissions](Roles-and-Permissions) for the capabilities that com
 In the permissions matrix and staff grants, look under **Reporting** for financial, operational, and clinical report access and the separate export/scheduling permission. Daily appointment metrics use the appointment read permission; daily revenue uses financial report access.
 
 In the clinical group, **Manage clinical templates**, **Assign and complete staff tasks**, and **Export clinical records for sharing** control separate capabilities. A staff member can have task access without permission to read visit notes; record export also requires clinical read access.
+
+## Credentials and skills
+
+In **Team & roles → Staff directory**, select the credential count in a staff member's **Credentials & skills** column. With staff management access, choose **Add credential** to record a license, DEA registration, continuing education (CE), or certification. Enter a title and, as applicable, the credential number, issuing authority, issue and expiry dates, and notes. You can edit or remove records from the same dialog. Enter comma-separated **Skill tags** and choose **Save skills** to replace the list. Tags are normalized and duplicates are removed.
+
+**Credential expiry alerts** in **Team & roles** and **Staff roster** show expired credentials and those expiring within 60 days, using the clinic's date. Alerts cover active staff with an expiry date and are shown in the app, not sent by email or SMS. Staff without directory read access see their own alerts; authorized directory readers see alerts for the location. See [Staff roster](Schedule#staff-roster) for schedule requests and the time clock.

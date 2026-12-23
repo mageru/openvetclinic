@@ -27,6 +27,7 @@ Both report reads accept optional `from` and `to` query parameters in `YYYY-MM-D
 | Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) |
 | Clinic and scheduling | See [Appointments and procedure reminders](#appointments-and-procedure-reminders), [waitlist](#waitlist-and-offers), [emergency triage](#emergency-triage), and [attendance](#attendance-policy-and-events) |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
+| Staff roster and credentials | See [Credentials and skills](#staff-credentials-and-skills), [roster requests](#staff-shifts-time-off-and-swaps), and [time clock](#time-clock-and-payroll) |
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda), [dental and anesthesia](#dental-and-anesthesia), [prescriptions](#prescriptions), [clinical documents](#clinical-documents), [staff tasks](#staff-tasks), [chart and record export](#chart-and-record-export), [lab orders and results](#lab-orders-and-results), and [clinical attachments](#clinical-attachments) |
 | Controlled drugs | See [controlled-drug log](#controlled-drug-log) |
 | Vaccination history | `GET /patients/:patientId/chart` includes `vaccinations` and open `recalls`; `GET /patients/:patientId/chart/timeline` includes vaccine and open recall entries (filter by `kind=vaccine` or `kind=recall`) |
@@ -98,6 +99,41 @@ Responses blank `vitals_summary` and `triage_notes` without `clinical.read`. The
 | `POST /attendance/events/:eventId/waive` | `appointments.status` and `billing.override` | Send a nonblank `reason` (up to 500 characters). Saves and audits the waiver. If the fee is not assessed, returns 409. |
 
 Qualifying staff, series, and client-link cancellations use the same late-cancel policy. Each appointment has at most one event of each kind. Fee assessment and waiver update the attendance history, not the billing ledger.
+
+## Staff credentials and skills
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /staff-credentials?staff_id=…` | Signed-in staff; `staff.read` for other staff | Returns `{credentials, skills}`. Omit `staff_id` for your own records, or all staff at the location with `staff.read`. Credential status uses a 60-day window. |
+| `GET /staff-credentials/alerts?days=60` | Signed-in staff; `staff.read` for location-wide alerts | Returns `{alerts}` for active staff whose credentials have expired or expire within the window, inclusive of the last day. `days` defaults to 60 and accepts an integer from 0 to 3,650. Dates use clinic time. |
+| `POST /staff-credentials` | `staff.manage` | Send `staff_id`, `title`, and `credential_type` (`license`, `dea`, `ce`, or `certification`). Optional fields: `credential_number`, `issuing_authority`, `issued_on`, `expires_on`, `notes`. If both dates are set, expiry cannot precede issue. |
+| `PATCH /staff-credentials/:credentialId`, `DELETE /staff-credentials/:credentialId` | `staff.manage` | Update credential fields or remove the credential. DELETE returns `{deleted: true}`. |
+| `PUT /staff-credentials/skills/:staffId` | `staff.manage` | Replaces the staff member's skill tags. Send `{skills: [...]}` (up to 50 entries of at most 60 characters); use an empty array to clear them. Returns the normalized, deduplicated list. |
+
+## Staff shifts, time off, and swaps
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /staff-shifts` | `schedules.read` | Pass `all_staff=true` to include active staff from all roles in the roster's staff list, subject to other filters. The default staff list is limited to veterinarians, technicians, and kennel staff. |
+| `GET /time-off-requests` | `schedules.read` | Returns `{requests}`: your own, or all at the location with `schedules.manage`. |
+| `POST /time-off-requests` | `schedules.read`; `schedules.manage` to request for another staff member | Send `start_date` and `end_date` (inclusive, at most 366 days), optional clinic-local `start_time` and `end_time` (defaults 08:00–18:00), and optional `reason` and `staff_id` (defaults to you). |
+| `POST /time-off-requests/:requestId/cancel` | `schedules.read` and requester or `schedules.manage` | Cancels a pending request. |
+| `POST /time-off-requests/:requestId/decide` | `schedules.manage` | Send `decision` (`approved` or `denied`) and optional `review_note`. Approval creates daily time-off blocks and returns any `flagged_appointments`. |
+| `GET /shift-swaps` | `schedules.read` | Returns `{requests}`: swaps you requested or were asked to cover, or all at the location with `schedules.manage`. |
+| `POST /shift-swaps` | `schedules.read` | Send `requester_shift_id`, `target_staff_id`, and optional `target_shift_id` and `reason`. Omit the target shift for a one-way handoff or specify it for a two-way swap. Shifts must be working or on-call shifts assigned to the respective staff. |
+| `POST /shift-swaps/:swapId/cancel` | `schedules.read` and requester or `schedules.manage` | Cancels a pending request. |
+| `POST /shift-swaps/:swapId/decide` | `schedules.manage` | Send `decision` (`approved` or `denied`) and optional `review_note`. Approval reassigns the shifts and returns any `flagged_appointments`. |
+
+Time-off and swap decisions apply only to pending requests. Conflicting approvals return 409 without making partial roster changes. Swap approval checks ownership, the originally requested date and hours, approved time off, and working-shift overlap.
+
+## Time clock and payroll
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /time-clock` | Signed-in staff; `schedules.manage`, `staff.manage`, or `reports.financial` to view other staff | Returns `{entries, active}`. Optional `start` and `end` filter by inclusive clinic-local clock-in date; authorized readers can use `all=true` or `staff_id`. `active` always describes the caller's open entry (or null). |
+| `POST /time-clock/clock-in` | Signed-in staff, for self | Starts a time entry; optionally send `notes` up to 500 characters. An existing open entry returns 409. |
+| `POST /time-clock/break-start`, `POST /time-clock/break-end`, `POST /time-clock/clock-out` | Signed-in staff, for self | Update the caller's open entry. Clocking out ends any active break and records its elapsed time. An action that does not match the current clock state returns 400. |
+| `GET /time-clock/export?start=YYYY-MM-DD&end=YYYY-MM-DD` | `schedules.manage`, `staff.manage`, or both `reports.financial` and `reports.export` | Downloads an audited payroll CSV of closed time entries for the location, filtered by inclusive clinic-local clock-in date. Returns staff name, role, work date, UTC clock timestamps, break minutes, net hours, and notes. Both date bounds are required. |
 
 ## Staff appearance preferences
 

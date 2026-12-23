@@ -59,3 +59,27 @@ Open **Schedule → Attendance & No-shows** to review the policy and recent even
 Mark the appointment **No-show** using **Change status**. Attendance records a no-show at or after the appointment's start. A cancellation within the configured window and no later than the scheduled start records a late cancellation, including qualifying series and client-link cancellations. Fees are tracked here, not automatically invoiced or collected at checkout.
 
 To waive an assessed fee, choose **Waive fee** in the event list or in the [client's attendance history](Clients-and-Pets#attendance-and-no-shows), then enter a reason. Waiving requires appointment status and billing override permissions; the event and the waiver remain in the history.
+
+## Staff roster
+
+Open **Staff roster** in the sidebar. With schedule read access, **Weekly roster** shows scheduled shifts, breaks, on-call coverage, and approved time off. Use **Time off** and **Shift swaps** for requests, and **Time clock** for actual hours worked. Staff without schedule read access open directly to the time clock. The weekly roster also shows [credential expiry alerts](Team-and-Roles#credentials-and-skills); staff without schedule access see them above the clock.
+
+### Request and approve time off
+
+In **Time off**, select the start and end dates and the daily start and end times, then choose **Submit request**. The dates are inclusive, and the same time window applies to each day. Staff can request their own leave; staff with schedule management access can also submit for another staff member at the same location.
+
+Requests start **Pending**. A schedule manager can **Approve** or **Deny** a request, with an optional review note. The requester or a schedule manager can cancel a pending request. Approval adds time-off blocks to the roster and flags affected booked or confirmed visits for staff review; it does not cancel them. Denying or canceling a pending request does not change the roster.
+
+### Request a shift swap
+
+In **Shift swaps**, choose **Your shift** and a **Colleague**. Leave **Their shift (optional)** at **Coverage only** for a one-way handoff, or select one of their shifts for a two-way exchange. The requester and colleague can see the request. The requester or a schedule manager can cancel it while pending; only a schedule manager can approve or deny it.
+
+Approval reassigns shifts and flags affected appointments for review. If a shift has changed or disappeared, the incoming shift conflicts with approved time off, or the reassignment overlaps another working shift, approval is rejected without changing the roster.
+
+### Use the time clock and export payroll
+
+1. Open **Time clock**, optionally enter **Shift notes**, and choose **Clock in**. Only one time entry can be open for you at the location.
+2. Choose **Start break** and **End break** as needed, then **Clock out** at the end of work. Clocking out during a break ends it and counts the elapsed break time.
+3. Use **From** and **To** in **Timesheet** to filter by clinic-local work date (the date you clocked in). Net hours exclude break time. Staff normally see their own entries; authorized readers can select **All staff**.
+
+**Download payroll CSV** exports completed entries for all staff at the location in the selected date range, regardless of the timesheet's staff filter. It requires `schedules.manage`, `staff.manage`, or both `reports.financial` and `reports.export`. The CSV records work dates in clinic time and clock timestamps in UTC. See [Roles and permissions](Roles-and-Permissions#staff-and-roster-workflows).

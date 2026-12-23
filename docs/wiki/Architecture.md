@@ -44,6 +44,14 @@ Migration `033_vendors_purchase_orders.sql` adds clinic-wide `inventory.vendor` 
 
 `purchase_order` identifies the vendor and receiving location. A `purchase_order_line` snapshots the SKU, cost, purchase unit, and conversion. Receiving locks the order, updates received quantities and status, and appends lot movements linked by `purchase_order_line_id` in one transaction. Marking an order ordered records a local state change, not a supplier integration. See [Inventory](Inventory#purchase-orders) and the [API reference](API#vendors-reordering-and-purchase-orders).
 
+## Staff and roster workflows
+
+Migration `034_staff_credentials_swaps_timeclock.sql` adds `identity.staff_credential` and `identity.staff_skill`. Both are scoped to the staff member's clinic location. Reads compute expiry status from the clinic-local date; the alert view is scoped to the caller unless they have staff read access.
+
+`scheduling.time_off_request` and `scheduling.shift_swap_request` record pending requests and staff decisions. An approval updates the roster and flags affected appointments in the same transaction. A swap records the original shift windows and validates them before reassignment to reject stale requests.
+
+`scheduling.time_entry` stores clock and break timestamps and accumulated break seconds. A partial unique index enforces one open entry per staff member at the location. The timesheet derives net hours after breaks; payroll export separately checks authorization and includes only completed entries. See [API](API#staff-credentials-and-skills) and [Staff roster](Schedule#staff-roster).
+
 ## Scheduling workflows
 
 Migration `030_waitlist_recurring_triage_noshow.sql` extends the `scheduling` schema. Bookings in an `appointment_series` commit together after conflict checks; canceling the series leaves past visits and active inpatient admissions alone.
