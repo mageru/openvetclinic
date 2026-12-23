@@ -28,7 +28,7 @@ npm run build
 npm test
 ```
 
-The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), and authentication, roles, staff, and branding. `test/payment-ledger.test.mjs` covers deposits, split payments and credit limits, tax and corrections, reconciliation, permissions, and immutable ledger records. Integration suites create temporary PostgreSQL databases and launch isolated APIs on suite-specific ports between 3001 and 3016 by default; `TEST_PORT` sets the base port. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
+The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), and authentication, roles, staff, and branding. `test/payment-ledger.test.mjs` covers deposits, split payments and credit limits, tax and corrections, reconciliation, permissions, and immutable ledger records. The labs and attachments suite covers the order lifecycle, review and follow-up permissions, trends, record export, and visit-scoped uploads and validation. Integration suites create temporary PostgreSQL databases and launch isolated APIs on suite-specific ports between 3001 and 3016 by default; `TEST_PORT` sets the base port; the labs and attachments suite uses the base plus 14. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
 
 ## Where to work
 
