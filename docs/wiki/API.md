@@ -7,7 +7,7 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 | Area | Routes |
 | --- | --- |
 | Session | `POST /auth/login`, `GET /auth/me`, `POST /auth/logout`, `POST /auth/password` |
-| Registry | `GET /clients?q=...`, `POST /clients`, `PUT /clients/:clientId`, `POST /clients/:clientId/patients`, `PUT /clients/:clientId/patients/:patientId` |
+| Registry | See [Clients, households, and patient lifecycle](#clients-households-and-patient-lifecycle) |
 | Clinic and scheduling | `GET /clinic`, `GET /appointments?date=YYYY-MM-DD`, `POST /appointments`, `GET /appointments/:appointmentId`, `PATCH /appointments/:appointmentId`, `POST /appointments/:appointmentId/status` |
 | Board | `GET /board` for the snapshot, `GET /board/events` for server-sent events |
 | Clinical | See [SOAP notes, templates, and addenda](#soap-notes-templates-and-addenda) |
@@ -16,6 +16,29 @@ With the local server running, see [Swagger UI](http://localhost:3000/api/docs) 
 | Administration | `GET /staff`, `POST /staff`, `PUT /staff/:staffId`, `GET /branding`, `PUT /branding` |
 
 Use the current appointment or note version for updates that require it. After a 409 conflict, reload the relevant record before retrying so you don't overwrite someone else's work. See [Roles and permissions](Roles-and-Permissions) for the capabilities behind these routes.
+
+## Clients, households, and patient lifecycle
+
+| Method and path | Permission | Request and response |
+| --- | --- | --- |
+| `GET /clients?q=…&tag=…` | `clients.read` | Both filters are optional. `q` searches client and household contacts, patient name or microchip, and tags; `tag` is an exact lowercase match after normalization. Returns up to 100 clients with profile fields, `household` and `patients` arrays, and client `version`. |
+| `POST /clients`, `PUT /clients/:clientId` | `clients.write` | Create or update the profile described below. PUT requires the current `version`; a stale version returns 409. Both return the saved client and profile. |
+| `POST /clients/:clientId/patients`, `PUT /clients/:clientId/patients/:patientId` | `clients.write` | Create or update demographics (including required `name` and `species`) and lifecycle fields. Returns the saved patient. |
+| `POST /clients/:clientId/merge` | `clients.write` **and** `billing.override` | The path identifies the source client. Send `target_id` (the client to keep) and `reason`; returns `source_id` and `target_id`. |
+| `POST /clients/:clientId/patients/:patientId/merge` | `clients.write` | The path identifies the source patient. Send `target_id` (the patient to keep) and `reason`; returns `source_id` and `target_id`. Both patients must belong to the path client. |
+| `POST /clients/:clientId/patients/:patientId/transfer` | `clients.write` | Send `target_id` (new client ID) and `reason`. Returns `id` (unchanged patient ID), `client_id` (new owner), and `status: "transferred"`. |
+| `GET /clients/:clientId/patients/:patientId/history` | `clients.write` | Use the current client ID. Returns `ownership` entries (`id`, `from_client_name`, `to_client_name`, `reason`, `occurred_at`) and `sympathy_cards` entries (`id`, `method`, `message`, `occurred_at`), newest first. |
+| `POST /clients/:clientId/patients/:patientId/sympathy-cards` | `clients.write` | Send `method` (`logged` or `email`) and a nonblank `message` of up to 1,500 characters. Returns `id`, `method`, and `message`. Requires a deceased patient; email also requires an opted-in primary email and SMTP on the API. Unconfigured or unconfirmed delivery returns 503. |
+
+Client writes require `name` and accept primary `phone` and `email`. The optional profile fields are `additional_phones`, `additional_emails`, `addresses`, and `tags` (arrays of strings); `preferred_contact` (`none`, `phone`, `email`, `sms`, `mail`); `marketing_consent` (boolean); and `notes`, `alerts`, `referral_source`, `referring_clinic`, and `referring_vet` (strings). Tags are lowercased and deduplicated. Opt-ins `reminder_email` and `reminder_sms` and the appointment channel preference `appointment_contact` (`any`, `email`, `sms`) are independent of those profile settings.
+
+For Accounting staff without a patient-registry permission, the list only searches and returns primary billing contacts with empty `patients` arrays; it omits profiles and ignores the tag filter. Kennel staff receive patient demographics without insurance fields.
+
+`household` is an optional array of objects with `name`, optional `phone` and `email`, and a nonempty `roles` array containing `primary`, `authorized_treatment`, and/or `authorized_pickup`. Including the array replaces the household; use `[]` to clear it or omit it to keep it.
+
+Patient writes accept `status` (`active`, `inactive`, `deceased`, `transferred`), `deceased_on` (date or null), and `deceased_cause` (string). The legacy `deceased` boolean remains synchronized with `status`. Entering deceased status cancels future booked or confirmed visits and suppresses pending appointment messages and open recalls. Booking/rescheduling and new boarding reservations for a deceased patient return 409.
+
+For merges and transfers, `target_id` must identify a different record and `reason` must be nonblank and at most 500 characters. Patient merges return 409 if owners, deceased flags, or two nonempty microchips conflict, or if conflicting stays or overlaps prevent relinking. Client merges return 409 if the combined data exceeds profile limits. Transfers of deceased patients also return 409.
 
 ## SOAP notes, templates, and addenda
 
