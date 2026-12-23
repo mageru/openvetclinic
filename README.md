@@ -10,6 +10,7 @@ OpenVetClinic is an open-source, browser-based practice management workspace for
 - **Appointment Scheduling** — Day schedule with list and provider-column views, doctor (DVM) and technician assignment, overlap and shift-availability checks (with audited overrides), rescheduling, and full appointment status lifecycle tracking.
 - **Clients & Pets Registry** — Search client and household contacts, patient names and microchips, or filter by client tags. Manage multiple contact details, household authorizations, audited duplicate merges, and ownership transfers that preserve past visits and billing. Bereavement cancels upcoming appointments, suppresses reminders and recalls, and supports optional sympathy cards.
 - **Clinical Visit Notes (SOAP)** — Location- and visit-type templates, quick text, and a body-system exam checklist. Drafts autosave and can be recovered in the same browser after a disconnect; signing locks the note, and corrections are recorded as attributed, append-only addenda.
+- **Dental, Anesthesia & Charge Capture** — Chart adult canine and feline teeth with Modified Triadan numbering, record anesthesia drugs and timed vitals, attribute production to providers per charge line, and review missed charges before checkout.
 - **Labs & Clinical Attachments** — Record in-house and reference lab orders, flag abnormal and critical analytes, and view numeric trends in the patient chart. Use the **Lab results** queue to review results and log client follow-up after sign-off. Upload, preview, or download images and PDFs up to 4 MB from the chart or visit, with camera capture on supported devices.
 - **Price Catalog, Estimates & Checkout** — Services, products, and bundles with effective-dated fees, discounts, taxes, and frozen prices. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout produces receipts and supports end-of-day reconciliation.
 - **Inventory & Stock Reporting** — Track products by location, lot, and expiry; receive purchase units into dispense units and record reasoned counts, adjustments, and transfers. Catalog entries support barcodes and cost-plus pricing. Review stock value, turnover, expiry, and shrinkage in the [inventory guide](docs/wiki/Inventory.md).
@@ -41,6 +42,13 @@ Record weight, vitals, and exam exceptions in a structured SOAP draft. Insert a 
 
 ![Autosaved SOAP draft with a visit-type template, body-system exam, and quick text](docs/screenshots/visit-notes.png)
 
+### Dental Chart & Anesthesia
+Chart findings and procedures tooth by tooth, then record anesthesia and log timed observations. See the [Dental and Anesthesia guide](docs/wiki/Dental-and-Anesthesia.md).
+
+![Adult Modified Triadan dental chart with a selected tooth and recorded entries](docs/wiki/images/dental-chart.png)
+
+![Anesthesia timed monitoring log with timestamped vitals and observations](docs/wiki/images/anesthesia-log.png)
+
 ### Inpatient Flowsheet
 Select a date to review overdue, scheduled, and completed treatment slots. The **Charged** badge identifies a completed slot that added a draft visit charge. See the [inpatient guide](docs/wiki/Inpatient.md).
 
@@ -57,6 +65,10 @@ The [Labs and Attachments guide](docs/wiki/Labs-and-Attachments.md) also shows t
 Record completed catalog work with frozen fee snapshots, review any automatically recorded inpatient charges, compare against approved treatment estimates, and issue receipts. Tracked stock is deducted on the completed charge or on vaccine administration, not again at checkout.
 
 ![Checkout showing a completed bundle charge and its component quantities](docs/screenshots/checkout.png)
+
+Use **Missed-charge check** to capture unmatched charted procedures or acknowledge any that will remain unbilled.
+
+![Checkout missed-charge check with a catalog item selector, Add charge button, and acknowledgement](docs/wiki/images/missed-charges-checkout.png)
 
 ### Inventory
 Review lot balances, spot upcoming expiry, and see the reason for each manual movement.
@@ -151,6 +163,8 @@ The **Attachments** tab in a visit or patient chart accepts JPEG, PNG, WebP, and
 ## Daily reports
 
 Open **Reports** to switch between the daily dashboard, financial, operational, and clinical reports and export the current view to CSV. Date ranges use clinic time. The dashboard's on-site count, financial AR aging, and clinical unsigned-record list reflect current state.
+
+The financial report's **Revenue by provider** groups net revenue by invoice-line provider and allocates invoice credits in proportion to pre-tax line amounts.
 
 Use **Schedule daily email** on a report to send a CSV to your staff account at a clinic-local time. The dashboard email covers the day it is sent; other emails cover the previous clinic day. Patient-level clinical details are available only in the signed-in workspace and its on-demand export. Run the same `npm run reminders:work` process with SMTP configured as above to send scheduled reports. The worker checks report access before sending; without SMTP, report schedules are not processed.
 

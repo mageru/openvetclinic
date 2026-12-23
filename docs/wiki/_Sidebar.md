@@ -12,6 +12,7 @@
 - [Schedule](Schedule)
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
+- [Dental and Anesthesia](Dental-and-Anesthesia)
 - [Inpatient](Inpatient)
 - [Labs and attachments](Labs-and-Attachments)
 - [Checkout](Checkout)

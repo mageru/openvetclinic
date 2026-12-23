@@ -17,6 +17,7 @@ npm start
 - `npm run db:migrate` applies numbered SQL files in filename order and records them in `public.schema_migration` within a transaction. `npm run db:seed` also applies pending migrations before loading fictional Willow Creek records and appointments for the clinic-local day. Migrations alone do not load that clinic.
 - `024_inventory.sql` adds inventory lots and movements, catalog tracking and bundle components, and the invoice component and vaccine lot links. `025_vaccination_charge.sql` adds the link used to avoid deducting a recorded vaccine dose again when billing it.
 - `029_client_households_merge_transfers_bereavement.sql` adds client profile fields, household members, patient lifecycle, and merge, ownership, and sympathy card history. It backfills deceased statuses from the existing boolean without inventing death dates and splits the client and patient foreign keys on appointments, boarding reservations, and inpatient admissions.
+- `031_dental_anesthesia_provider_charges.sql` adds visit dental and anesthesia tables, nullable provider links on charges and invoice lines, and a unique source-action index limited to included charges.
 - `npm run build` uses TypeScript and Vite. `npm start` serves the result; rebuild after modifying source. There is no `npm run dev` script.
 - `DATABASE_URL` overrides the local Compose connection on loopback port 55432. The app defaults to `HOST=127.0.0.1` and `PORT=3000`; keep the demo on loopback. Compose stores data in a named volume. `docker compose stop` preserves it.
 - When upgrading a database with disputed duplicate microchips, the migration clears the active records' disputed values and keeps the original values and patient IDs in `registry.microchip_review`. Verify the chip against the patient before re-entering it.
@@ -32,6 +33,8 @@ npm test
 The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), authentication, roles, staff, and branding. The labs and attachments suite covers the order lifecycle, review and follow-up permissions, trends, record export, and visit-scoped uploads and validation. Integration suites create temporary PostgreSQL databases and launch isolated APIs on separate ports. `TEST_PORT` changes the base port (default 3001); the labs and attachments suite uses the base plus 14. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
 
 After building, run `node --test test/registry-lifecycle.test.mjs` to test profiles, role checks, transactional merges, ownership transfers, and bereavement in isolation (default port 3016, or `TEST_PORT + 15`). To try sympathy card email in the demo, set `REMINDER_SMTP_URL=smtp://127.0.0.1:1025` and `REMINDER_EMAIL_FROM=care@example.test` when starting the API, then open [Mailpit](http://localhost:8025). A reminder worker is not required to send a card.
+
+After building, run `node --test test/dental-anesthesia-billing.test.mjs` to check the adult tooth maps, clinical records, missed-charge capture and checkout guard, and provider revenue attribution. The integration test uses the base test port plus 16 (3017 by default).
 
 ## Where to work
 

@@ -27,6 +27,20 @@ Household roles record the client's contacts and authorizations; they are not st
 
 For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and its signed addenda, and `clinical.write` permits saving drafts. Signing a note or appending a signed addendum requires both `clinical.write` and `clinical.sign`. Managing location- and visit-type templates requires `clinical.templates.manage` (Admin only by default). No permission allows editing a signed note or addendum.
 
+## Dental, anesthesia, and charge capture
+
+| Action | Permission | Default roles |
+| --- | --- | --- |
+| View dental charts, anesthesia records, and monitoring | `clinical.read` | Admin, Practice Manager, DVM, Veterinary Technician |
+| Save dental and anesthesia records, and add or delete tooth and monitoring entries | `clinical.write` | Admin, DVM, Veterinary Technician |
+| View the missed-charge list | Any of `billing.read`, `billing.write`, `charges.write` | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR, Accounting / Read-Only |
+| Capture missed charges and set or change the production provider on draft charges | `charges.write` | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR |
+| Override a draft charge price or enter custom invoice lines | `billing.override` in addition to `charges.write` for price overrides or `billing.write` for custom lines | Admin, Practice Manager |
+| Acknowledge remaining missed charges and post checkout | `billing.write` | Admin, Practice Manager, Receptionist / CSR |
+| View the financial report, including **Revenue by provider** | `reports.financial`; also `reports.export` to export CSV | Admin, Practice Manager, Accounting / Read-Only |
+
+The missed-charge list permission does not grant clinical chart access or authority to post the invoice. Opening **Checkout** itself requires `billing.read` or `billing.write`. Selecting an alternative catalog item in the capture UI also uses `catalog.read`. See [Dental and Anesthesia](Dental-and-Anesthesia) and [Checkout](Checkout).
+
 ## Inpatient and wall TV view
 
 | Action | Permission | Default roles |
