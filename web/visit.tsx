@@ -7,6 +7,7 @@ import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './a
 import { ClinicalAttachments } from './attachments.js';
 import { ChargeEditor, MissedChargeCheck, ProviderOptions } from './billing.js';
 import { TaskWorkspace, VisitDocuments } from './clinical-tools.js';
+import { CommunicationLog, IntakeAction, SubmittedIntake } from './communications.js';
 import { AnesthesiaWorkspace, DentalWorkspace } from './dental-anesthesia.js';
 import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
@@ -14,7 +15,8 @@ import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 
 const visitSections = [['notes', 'SOAP note'], ['consent', 'Consent forms'], ['discharge', 'Discharge instructions'],
-  ['dental', 'Dental chart'], ['anesthesia', 'Anesthesia'], ['tasks', 'Staff tasks'], ['attachments', 'Attachments']] as const;
+  ['dental', 'Dental chart'], ['anesthesia', 'Anesthesia'], ['tasks', 'Staff tasks'], ['attachments', 'Attachments'],
+  ['communications', 'Communications & intake']] as const;
 type VisitSection = typeof visitSections[number][0];
 
 export function VisitScreen({ id, clinic, user, branding, mode, revision, onChange }: {
@@ -48,7 +50,10 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
     <a className="back-link" href="#board"><Icon name="back" size={17} /> Back to status board</a>
     <header className="page-head"><div><div className="eyebrow">{mode === 'visit' ? 'CLINICAL RECORD' : 'BILLING'}</div>
       <h1>{mode === 'visit' ? 'Visit notes' : 'Checkout'}</h1>
-      <p>{mode === 'visit' ? 'Document the clinical encounter using a SOAP note.' : 'Review visit charges and record a payment.'}</p></div></header>
+      <p>{mode === 'visit' ? 'Document the clinical encounter using a SOAP note.' : 'Review visit charges and record a payment.'}</p></div>
+      {mode === 'visit' && appointment && can(user, 'appointments.book') && !['cancelled', 'no_show'].includes(appointment.status) &&
+        <IntakeAction appointmentId={appointment.id} patient={appointment.patient} clinic={clinic} />}
+    </header>
     <Alert error={error} />
     {!appointment && !error && <p role="status">Loading visit…</p>}
     {appointment && <>
@@ -76,6 +81,10 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
         </div>}
         {section === 'attachments' && <ClinicalAttachments id={appointment.patient_id} patient={appointment.patient}
           appointmentId={appointment.id} clinic={clinic} user={user} />}
+        {section === 'communications' && <div className="billing-stack">
+          <CommunicationLog patientId={appointment.patient_id} appointmentId={appointment.id} clinic={clinic} user={user} />
+          <SubmittedIntake patientId={appointment.patient_id} appointmentId={appointment.id} clinic={clinic} />
+        </div>}
         {openedSections.has('dental') && <div hidden={section !== 'dental'}>
           <DentalWorkspace appointment={appointment} clinic={clinic} user={user} onChange={() => refreshClinical(value => value + 1)} />
         </div>}
