@@ -176,6 +176,11 @@ test('client profiles, audited merges, ownership transfers and bereavement', { t
       assert.equal(deceased.deceased, true);
       assert.equal(deceased.deceased_on, clinic.today);
       assert.equal(deceased.deceased_cause, 'Natural causes');
+      await db.query('UPDATE registry.patient SET deceased_on=NULL WHERE id=$1', [survivor.id]);
+      const { deceased_on: omittedDate, ...legacy } = deceased;
+      const edited = await json(newPath, 200, 'PUT', { ...legacy, name: 'Corrected name' });
+      assert.equal(edited.deceased_on, null);
+      assert.equal((await json(newPath, 200, 'PUT', { ...edited, deceased_on: null })).deceased_on, null);
       assert.equal((await json('appointments/' + oldVisit.id)).status, 'checked_in');
       for (const id of [pending.id, future.id]) {
         assert.equal((await json('appointments/' + id)).status, 'cancelled');

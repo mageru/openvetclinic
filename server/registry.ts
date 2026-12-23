@@ -213,7 +213,8 @@ export class RegistryController {
       if (status !== 'deceased' && (p.deceased_on || p.deceased_cause)) {
         throw new BadRequestException('Record a date and cause of death only for a deceased patient.');
       }
-      const deathDate = status === 'deceased' ? (p.deceased_on ?? current?.deceased_on ?? today) : null;
+      const deathDate = status === 'deceased'
+        ? (p.deceased_on ?? (current?.status === 'deceased' ? current.deceased_on : today)) : null;
       const deathCause = status === 'deceased' ? (p.deceased_cause ?? current?.deceased_cause ?? '') : '';
       if (deathDate && p.birth_date && deathDate < p.birth_date) throw new BadRequestException('Date of death must not precede the birth date.');
       const values = [tenant, ownerId, p.name, p.species, p.breed, p.sex, p.birth_date, p.microchip, p.alerts, status,
