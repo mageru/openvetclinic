@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react';
 import type { ChangeEvent, FormEvent } from 'react';
 import {
+  AA_TEXT_CONTRAST,
   DEFAULT_BRANDING,
   MAX_LOGO_BYTES,
   THEME_PRESETS,
+  validateBrandingContrast,
   type ClinicBranding,
   type ThemePresetId,
 } from '../shared/branding.js';
+import { dateFormats, supportedCurrency, supportedLocale, supportedTimeZone, timeFormats, weightUnits, type ClinicLocale } from '../shared/localization.js';
+import { formatWeight } from '../shared/weight.js';
 import {
   PERMISSION_GROUPS,
   ROLES,
@@ -21,6 +25,9 @@ import {
   applyBranding,
   can,
   errorText,
+  formatDay,
+  formatTime,
+  money,
   type AuthUser,
   type StaffCredentials,
   type StaffMember,
@@ -391,11 +398,14 @@ export function SessionsDialog({ offline, onClose }: { offline: boolean; onClose
   </Dialog>;
 }
 
-export function BrandingScreen({ branding, onUpdated }: {
+export function BrandingScreen({ branding, onUpdated, onLocalizationUpdated }: {
   branding: ClinicBranding;
   onUpdated: (next: ClinicBranding) => void;
+  onLocalizationUpdated: () => void;
 }) {
   const [form, setForm] = useState<ClinicBranding>(branding);
+  const contrasts = validateBrandingContrast(form);
+  const validContrast = contrasts.every(pair => pair.passes);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
@@ -450,6 +460,7 @@ export function BrandingScreen({ branding, onUpdated }: {
 
   async function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (!validContrast) return;
     setError('');
     setMessage('');
     setSaving(true);
@@ -577,18 +588,78 @@ export function BrandingScreen({ branding, onUpdated }: {
             </label>
           </div>
 
+          <section aria-label="WCAG AA contrast">
+            <h3>WCAG AA contrast · {AA_TEXT_CONTRAST}:1 minimum</h3>
+            <ul>{contrasts.map(({ label, ratio, passes }) => <li key={label} className={passes ? 'success' : 'error'}>
+              <strong>{passes ? 'Pass' : 'Fail'}</strong> · {label}: {ratio.toFixed(3)}:1
+            </li>)}</ul>
+          </section>
           <Alert error={error} />
           {message && <p className="success" role="status">{message}</p>}
           <div className="detail-actions">
             <button type="button" className="btn" onClick={resetDefaults} disabled={saving}>Reset defaults</button>
-            <button className="btn primary" disabled={saving}>
+            <button className="btn primary" disabled={saving || !validContrast}>
               <Icon name="check" size={16} /> {saving ? 'Saving…' : 'Save branding'}
             </button>
           </div>
         </div>
       </section>
     </form>
+    <LocalizationSettings onUpdated={onLocalizationUpdated} />
   </>;
+}
+
+function LocalizationSettings({ onUpdated }: { onUpdated: () => void }) {
+  const [form, setForm] = useState<ClinicLocale>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    let active = true;
+    api<ClinicLocale>('clinic/localization').then(value => { if (active) setForm(value); })
+      .catch(err => { if (active) setError(errorText(err)); });
+    return () => { active = false; };
+  }, []);
+  function edit<Key extends keyof ClinicLocale>(key: Key, value: ClinicLocale[Key]) {
+    setSaved(false);
+    setForm(previous => previous && { ...previous, [key]: value });
+  }
+  const preview = form && supportedLocale(form.locale) && supportedCurrency(form.currency) && supportedTimeZone(form.time_zone);
+  const sample = '2026-07-23T18:30:00Z';
+  return <section className="panel detail-panel">
+    <div className="panel-head"><div><h2>Localization &amp; units</h2><p>Set display preferences for this clinic location.</p></div></div>
+    {form ? <form className="detail-form" onSubmit={async event => {
+      event.preventDefault();
+      if (busy) return;
+      setBusy(true); setError(''); setSaved(false);
+      try {
+        setForm(await api<ClinicLocale>('clinic/localization', 'PUT', form));
+        setSaved(true);
+        onUpdated();
+      } catch (err) { setError(errorText(err)); }
+      finally { setBusy(false); }
+    }}>
+      <fieldset className="form-grid" disabled={busy}>
+        <label>Locale<input value={form.locale} maxLength={64} placeholder="en-US" onChange={e => edit('locale', e.target.value)} required /></label>
+        <label>Currency (ISO code)<input value={form.currency} minLength={3} maxLength={3} placeholder="USD"
+          onChange={e => edit('currency', e.target.value.toUpperCase())} required /></label>
+        <label>Time zone<input value={form.time_zone} maxLength={100} placeholder="America/New_York"
+          onChange={e => edit('time_zone', e.target.value)} required /></label>
+        <label>Date format<select value={form.date_format} onChange={e => edit('date_format', e.target.value as ClinicLocale['date_format'])}>
+          {dateFormats.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>Time format<select value={form.time_format} onChange={e => edit('time_format', e.target.value as ClinicLocale['time_format'])}>
+          {timeFormats.map(value => <option key={value}>{value}</option>)}</select></label>
+        <label>Weight unit<select value={form.weight_unit} onChange={e => edit('weight_unit', e.target.value as ClinicLocale['weight_unit'])}>
+          {weightUnits.map(value => <option key={value}>{value}</option>)}</select></label>
+      </fieldset>
+      <p><strong>Preview:</strong> {preview ? [formatDay(sample, form), formatTime(sample, form),
+        money(12345, form.currency, form.locale), formatWeight(5, form.weight_unit, form.locale)].join(' · ')
+        : 'Enter a supported locale, two-decimal currency and IANA time zone to see the preview.'}</p>
+      {saved && <p className="success" role="status">Clinic localization saved.</p>}
+      <div className="detail-actions"><button className="btn primary" disabled={busy}>{busy ? 'Saving…' : 'Save localization'}</button></div>
+    </form> : !error && <p role="status">Loading localization…</p>}
+    <Alert error={error} />
+  </section>;
 }
 
 export function PasswordDialog({ offline, onClose }: { offline: boolean; onClose: () => void }) {

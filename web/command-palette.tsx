@@ -11,9 +11,10 @@ type SearchResults = {
 
 export type PaletteCommand = { id: string; label: string; hint?: string; run: () => void };
 
-export function CommandPalette({ commands, canOpenChart, onNavigate, onClose }: {
+export function CommandPalette({ commands, canOpenChart, patientsOnly, onNavigate, onClose }: {
   commands: PaletteCommand[];
   canOpenChart: boolean;
+  patientsOnly?: boolean;
   onNavigate: (route: string) => void;
   onClose: () => void;
 }) {
@@ -68,6 +69,7 @@ export function CommandPalette({ commands, canOpenChart, onNavigate, onClose }: 
       run: () => onNavigate('checkout/' + invoice.appointment_id),
     })) ?? []],
   ];
+  if (patientsOnly) groups.splice(0, groups.length, ...groups.filter(([label]) => label === 'Pets'));
   const options = groups.flatMap(([, entries]) => entries);
   const index = Math.max(0, options.findIndex(entry => entry.id === active));
   const selected = options[index];
@@ -90,11 +92,11 @@ export function CommandPalette({ commands, canOpenChart, onNavigate, onClose }: 
     onCancel={event => { event.preventDefault(); onClose(); }}
     onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
     <div className="palette-body">
-      <div className="dialog-head"><h2 id={prefix + '-title'}>Search workspace</h2>
+      <div className="dialog-head"><h2 id={prefix + '-title'}>{patientsOnly ? 'Find a patient' : 'Search workspace'}</h2>
         <button type="button" className="btn icon-btn" aria-label="Close command palette" onClick={onClose}><Icon name="cross" /></button></div>
-      <label className="search"><span className="sr-only">Search records and commands</span><Icon name="search" />
+      <label className="search"><span className="sr-only">{patientsOnly ? 'Search patients' : 'Search records and commands'}</span><Icon name="search" />
         <input ref={input} type="text" role="combobox" aria-expanded={true} aria-autocomplete="list" aria-controls={prefix + '-results'}
-          aria-activedescendant={selected && optionId(selected.id)} placeholder="Find a client, pet, invoice or command…"
+          aria-activedescendant={selected && optionId(selected.id)} placeholder={patientsOnly ? 'Find a patient by name or ID…' : 'Find a client, pet, invoice or command…'}
           maxLength={100} value={query} onChange={e => { setQuery(e.target.value); setActive(undefined); }} onKeyDown={onKeyDown} /></label>
       <div id={prefix + '-results'} className="palette-results" role="listbox" aria-label="Search results">
         {groups.map(([label, entries]) => entries.length > 0 && <div role="group" aria-label={label} key={label}>

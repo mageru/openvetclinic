@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { amount, paymentMethods, variance, type Charge, type Estimate, type MissedCharge, type PaymentMethod } from '../shared/billing.js';
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
@@ -16,14 +16,16 @@ import { SoapNote } from './soap-note.js';
 import { VisitActions } from './visit-actions.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { readDraft, useNavigationWarning, writeDraft } from './drafts.js';
+import { useOfferUndo } from './undo.js';
 
 const visitSections = [['notes', 'SOAP note'], ['consent', 'Consent forms'], ['discharge', 'Discharge instructions'],
   ['dental', 'Dental chart'], ['anesthesia', 'Anesthesia'], ['tasks', 'Staff tasks'], ['attachments', 'Attachments'],
   ['communications', 'Communications & intake']] as const;
 type VisitSection = typeof visitSections[number][0];
 
-export function VisitScreen({ id, clinic, user, branding, mode, revision, onChange }: {
+export function VisitScreen({ id, clinic, user, branding, mode, revision, onChange, initialSection }: {
   id: string; clinic: Clinic; user: AuthUser; branding?: ClinicBranding; mode: 'visit' | 'checkout'; revision: number; onChange: () => void;
+  initialSection?: string;
 }) {
   const [appointment, setAppointment] = useState<Appointment>();
   const [error, setError] = useState('');
@@ -32,8 +34,9 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
   const [clinicalRevision, refreshClinical] = useState(0);
   const [actionRevision, refreshActions] = useState(0);
   const [actionReady, setActionReady] = useState(false);
-  const [section, setSection] = useState<VisitSection>('notes');
-  const [openedSections, setOpenedSections] = useState<ReadonlySet<VisitSection>>(() => new Set(['notes']));
+  const [section, setSection] = useState<VisitSection>(() => visitSections.find(([key]) => key === initialSection &&
+    (key !== 'tasks' || can(user, 'clinical.tasks')))?.[0] ?? 'notes');
+  const [openedSections, setOpenedSections] = useState<ReadonlySet<VisitSection>>(() => new Set(['notes', section]));
   const openSection = (next: VisitSection) => {
     setOpenedSections(opened => opened.has(next) ? opened : new Set([...opened, next]));
     setSection(next);
@@ -69,7 +72,7 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
         {appointment.has_visit && <nav className="chart-sections" aria-label="Visit sections">
           {visitSections
             .filter(([key]) => key !== 'tasks' || can(user, 'clinical.tasks')).map(([key, label]) =>
-              <button key={key} type="button" className="btn" aria-current={section === key ? 'page' : undefined}
+              <button key={key} type="button" className="btn" data-park-section={key} aria-current={section === key ? 'page' : undefined}
                 onClick={() => openSection(key)}>{label}</button>)}
         </nav>}
         <div hidden={section !== 'notes'}>
@@ -174,6 +177,9 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const draftKey = 'ovc:invoice:' + user.id + ':' + appointment.id;
   const [draft, setDraft] = useState(() => readDraft<{ lines: Line[]; method: keyof typeof methods }>(draftKey)
     ?? { lines: [], method: 'cash' as const });
+  const draftRef = useRef(draft);
+  const undoLine = useRef<() => void>(undefined);
+  const offerUndo = useOfferUndo();
   const lines = canOverride ? draft.lines : [];
   const { method } = draft;
   const [receipt, setReceipt] = useState<Receipt | null>();
@@ -194,6 +200,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const [acceptedMissed, setAcceptedMissed] = useState('');
   const path = 'appointments/' + appointment.id + '/checkout';
   useNavigationWarning(storageError && !receipt, 'Your invoice lines could not be kept in this tab. Leave and lose them?');
+  useEffect(() => () => undoLine.current?.(), []);
+  useEffect(() => { if (receipt || busy || !canOverride) undoLine.current?.(); }, [receipt, busy, canOverride]);
   useEffect(() => {
     if (busy) return;
     let current = true;
@@ -213,10 +221,23 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     setMissed(undefined); setAcceptedMissed(''); setMissedRevision(value => value + 1); refresh();
   }
   function updateDraft(next: typeof draft) {
+    draftRef.current = next;
     setDraft(next);
     setStorageError(!writeDraft(draftKey, next));
   }
   function setLines(next: Line[]) { updateDraft({ ...draft, lines: next }); }
+  function removeLine(line: Line, index: number) {
+    setLines(lines.filter(item => item.id !== line.id));
+    undoLine.current = offerUndo({ label: 'Removed ' + (line.description.trim() || 'draft invoice line') + '.', run: () => {
+      const current = draftRef.current;
+      if (current.lines.length >= 50) throw new Error('The draft already has 50 lines.');
+      const restored = current.lines.some(row => row.id === line.id)
+        ? { ...line, id: Math.max(...current.lines.map(row => row.id)) + 1 } : line;
+      const next = [...current.lines];
+      next.splice(index, 0, restored);
+      updateDraft({ ...current, lines: next });
+    } });
+  }
   function update(index: number, key: 'description' | 'quantity' | 'price' | 'reason' | 'provider_id', value: string) {
     setLines(lines.map((line, i) => i === index ? { ...line, [key]: value } : line));
   }
@@ -301,7 +322,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
             {receipt.tax_exempt ? ' (client exempt)' : line.price_snapshot?.tax_category === 'medical_exempt' ? ' (medical exempt)' : ''}</small>
         </td></tr>)}</tbody></table></div>
     <div className="invoice-total"><span>Invoice total</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
-    <ReceiptLedger receipt={receipt} user={user} availableCredit={availableCredit} refresh={async () => {
+    <ReceiptLedger receipt={receipt} user={user} patient={appointment.patient} availableCredit={availableCredit} refresh={async () => {
       const result = await api<CheckoutStatus>(path + '?include=account');
       setReceipt(result.receipt);
       setAvailableCredit(Number(result.available_credit_minor));
@@ -338,10 +359,10 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
           <label>Production provider<select value={line.provider_id ?? ''} onChange={e => update(i, 'provider_id', e.target.value)}>
             <ProviderOptions providers={providers} appointment={appointment} /></select></label>
           <button type="button" className="btn icon-btn" aria-label={'Remove line ' + (i + 1)}
-            onClick={() => setLines(lines.filter(item => item.id !== line.id))}><Icon name="trash" /></button>
+            onClick={() => removeLine(line, i)}><Icon name="trash" /></button>
         </div>)}
         {canOverride && <button type="button" className="btn" disabled={lines.length >= 50}
-          onClick={() => setLines([...lines, makeLine((lines.at(-1)?.id ?? 0) + 1)])}>
+          onClick={() => setLines([...lines, makeLine(Math.max(0, ...lines.map(line => line.id)) + 1)])}>
           <Icon name="plus" size={17} /> Add custom line</button>}
         {stale && <Alert error="Exclude lines from a superseded or expired estimate before recording payment." />}
         {review && <div className="variance-review">
@@ -412,8 +433,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
 const receiptActions = { payments: 'Record additional payment', refunds: 'Issue refund', 'credit-notes': 'Issue credit note', void: 'Void invoice' };
 type ReceiptAction = keyof typeof receiptActions;
 
-function ReceiptLedger({ receipt, user, availableCredit, refresh }: {
-  receipt: Receipt; user: AuthUser; availableCredit: number; refresh: () => Promise<void>;
+function ReceiptLedger({ receipt, user, patient, availableCredit, refresh }: {
+  receipt: Receipt; user: AuthUser; patient: string; availableCredit: number; refresh: () => Promise<void>;
 }) {
   const [action, setAction] = useState<ReceiptAction>();
   const [busy, setBusy] = useState(false);
@@ -463,7 +484,8 @@ function ReceiptLedger({ receipt, user, availableCredit, refresh }: {
         <button className="btn" onClick={() => open('void')}>{receiptActions.void}</button>
       </>}
     </div>}
-    {action && <Dialog title={receiptActions[action]} onClose={() => { if (!busy) setAction(undefined); }}
+    {action && <Dialog title={action === 'void' ? `Void invoice #${receipt.invoice_number} for ${patient}?` : receiptActions[action]}
+      onClose={() => { if (!busy) setAction(undefined); }}
       hint={action === 'payments' ? 'Available account credit: ' + amount(availableCredit) : action === 'refunds'
         ? 'Record an external refund or return the amount as clinic account credit. Available to refund: ' + amount(netPaid)
         : action === 'credit-notes' ? 'Reduces the balance due first. Any remaining amount becomes client account credit.'

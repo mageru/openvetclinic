@@ -56,6 +56,33 @@ export const DEFAULT_BRANDING: Omit<ClinicBranding, 'clinic_name' | 'location_na
 };
 
 export const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+export const AA_TEXT_CONTRAST = 4.5;
+
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map(offset => {
+    const channel = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+export function contrastRatio(hexA: string, hexB: string) {
+  const a = luminance(hexA), b = luminance(hexB);
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+export function validateBrandingContrast({ sidebar_color, primary_color, accent_color }:
+  Pick<ClinicBranding, 'sidebar_color' | 'primary_color' | 'accent_color'>) {
+  return [
+    ['White sidebar text on sidebar color', '#ffffff', sidebar_color],
+    ['Sidebar accent on sidebar color', accent_color, sidebar_color],
+    ['White button text on primary color', '#ffffff', primary_color],
+  ].map(([label, foreground, background]) => {
+    const ratio = contrastRatio(foreground, background);
+    return { label, ratio, passes: ratio >= AA_TEXT_CONTRAST };
+  });
+}
+
 export const LOGO_DATA_URL_RE = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*$/;
 export const MAX_LOGO_BYTES = 512 * 1024; // 512 KB decoded
 export const MAX_LOGO_DATA_URL_LENGTH = Math.ceil((MAX_LOGO_BYTES * 4) / 3) + 64;

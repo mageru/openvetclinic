@@ -1,4 +1,15 @@
 import { useEffect } from 'react';
+import type { ScheduleView } from './schedule-calendar.js';
+
+export type ParkedTask = {
+  id: string; route: string; label: string; note?: string; parkedAt: string;
+  schedule?: { day: string; view: ScheduleView };
+};
+
+export const parkedTasksKey = (userId: string) => 'ovc:parked-tasks:' + userId;
+export const readParkedTasks = (userId: string) => readDraft<ParkedTask[]>(parkedTasksKey(userId), true) ?? [];
+export const saveParkedTasks = (userId: string, tasks: ParkedTask[]) =>
+  writeDraft(parkedTasksKey(userId), tasks.length ? tasks : undefined, true);
 
 export function readDraft<T>(key: string, durable = false): T | undefined {
   try {
@@ -42,6 +53,8 @@ export function draftKeys(prefix: string, durable = false) {
 }
 
 let navigationWarning = '';
+
+export const canParkTask = () => !navigationWarning;
 
 export function confirmNavigation() {
   return !navigationWarning || window.confirm(navigationWarning);
