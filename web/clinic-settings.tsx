@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { clinicSettingsApi, errorText, formatDay } from './api.js';
 import type { ClinicAppointmentType, ClinicHour, ClinicResource, ClinicResourceInput, ClinicSettingsResponse } from './api.js';
+import { SpeciesSettings } from './species.js';
 import { Alert, formValues } from './ui.js';
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -272,7 +273,7 @@ function TypeSettings({ initial, resources }: { initial: ClinicAppointmentType[]
   </section>;
 }
 
-export function ClinicSettingsScreen() {
+export function ClinicSettingsScreen({ manageSpecies }: { manageSpecies: boolean }) {
   const [settings, setSettings] = useState<ClinicSettingsResponse>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -295,6 +296,7 @@ export function ClinicSettingsScreen() {
       <ClosureSettings initial={settings.closures} />
       <ResourceSettings resources={settings.resources} onUpdate={updateResource} />
       <TypeSettings initial={settings.appointment_types} resources={settings.resources} />
+      {manageSpecies && <SpeciesSettings />}
     </div>}
   </>;
 }

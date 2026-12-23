@@ -7,6 +7,9 @@ import { date, found, id, parse, required, text, version } from './validation.js
 
 const kennelSize = z.enum(['small', 'medium', 'large', 'cat_condo', 'isolation']);
 const speciesAllowed = z.enum(['any', 'dog', 'cat', 'exotic']);
+type KennelSize = z.infer<typeof kennelSize>;
+type KennelFit = { id: string; code: string; size: KennelSize; species_allowed: z.infer<typeof speciesAllowed>; active: boolean };
+const regularSizes = ['small', 'medium', 'large'] as const;
 const blockType = z.enum(['cleaning', 'maintenance', 'inpatient']);
 const careCategory = z.enum(['feeding', 'medication', 'walk', 'observation']);
 const careStatus = z.enum(['completed', 'skipped']);
@@ -50,6 +53,9 @@ const updateReservationSchema = z.object({
   version,
 }).refine(v => v.check_out_date > v.check_in_date, { message: 'Check-out date must be after check-in date.' });
 
+const matchQuery = z.object({ patient_id: id, check_in_date: date, check_out_date: date, reservation_id: id.optional() })
+  .refine(v => v.check_out_date > v.check_in_date, { message: 'Check-out date must be after check-in date.' });
+
 const reservationStatusSchema = z.object({
   version,
   status: z.enum(['checked_in', 'checked_out', 'cancelled']),
@@ -83,18 +89,53 @@ function addDays(isoDate: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-export function checkSpeciesCompatible(kennelCode: string, allowed: string, patientSpecies: string) {
-  if (allowed === 'any') return;
+function speciesRestriction(allowed: string, patientSpecies: string) {
   const normalized = patientSpecies.trim().toLowerCase();
-  if (allowed === 'dog' && normalized !== 'dog') {
-    throw new BadRequestException(`Kennel ${kennelCode} is restricted to dogs.`);
-  }
-  if (allowed === 'cat' && normalized !== 'cat') {
-    throw new BadRequestException(`Kennel ${kennelCode} is restricted to cats.`);
-  }
-  if (allowed === 'exotic' && (normalized === 'dog' || normalized === 'cat')) {
-    throw new BadRequestException(`Kennel ${kennelCode} is reserved for exotic patients.`);
-  }
+  if (allowed === 'dog' && normalized !== 'dog') return 'is restricted to dogs';
+  if (allowed === 'cat' && normalized !== 'cat') return 'is restricted to cats';
+  if (allowed === 'exotic' && (normalized === 'dog' || normalized === 'cat')) return 'is reserved for exotic patients';
+}
+
+export function checkSpeciesCompatible(kennelCode: string, allowed: string, patientSpecies: string) {
+  const restriction = speciesRestriction(allowed, patientSpecies);
+  if (restriction) throw new BadRequestException(`Kennel ${kennelCode} ${restriction}.`);
+}
+
+async function latestBoardingWeight(db: PoolClient, patientId: string) {
+  const { rows: [row] } = await db.query<{ weight_kg: number }>(`
+    SELECT n.weight_kg::float8 AS weight_kg
+    FROM clinical.visit v
+    JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(v.tenant_id,v.location_id,v.id)
+    JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+    WHERE v.tenant_id=$1 AND v.location_id=$2 AND v.patient_id=$3 AND n.weight_kg IS NOT NULL
+    ORDER BY COALESCE(n.weight_recorded_at,a.starts_at) DESC,a.id DESC LIMIT 1`, [...scope, patientId]);
+  return row?.weight_kg ?? null;
+}
+
+function patientSize(species: string, weight: number | null) {
+  const normalized = species.trim().toLowerCase();
+  if (normalized === 'cat') return 'cat_condo';
+  if (normalized !== 'dog' || weight === null) return null;
+  return weight <= 10 ? 'small' : weight <= 25 ? 'medium' : 'large';
+}
+
+function kennelFit(kennel: KennelFit, species: string, tier: ReturnType<typeof patientSize>) {
+  const restriction = speciesRestriction(kennel.species_allowed, species);
+  if (restriction) return { error: restriction, rank: 0 };
+  const size = kennel.size;
+  if (size === 'cat_condo') return tier === 'cat_condo' ? { rank: 0 } : { error: 'is a cat condo', rank: 0 };
+  if (size === 'isolation') return { rank: 9 };
+  const sizeIndex = regularSizes.indexOf(size);
+  if (tier === 'cat_condo') return { rank: sizeIndex + 1 };
+  if (tier === null) return { rank: kennel.species_allowed === 'any' ? 1 : 0 };
+  const minimum = regularSizes.indexOf(tier);
+  return sizeIndex < minimum ? { error: `is too small; select a ${tier} kennel or larger`, rank: 0 } : { rank: sizeIndex - minimum };
+}
+
+async function assertBoardingFit(db: PoolClient, kennel: KennelFit, patientId: string, species: string) {
+  const tier = patientSize(species, await latestBoardingWeight(db, patientId));
+  const fit = kennelFit(kennel, species, tier);
+  if (fit.error) throw new BadRequestException(`Kennel ${kennel.code} ${fit.error}.`);
 }
 
 function boardingConflict(error: unknown): never {
@@ -128,6 +169,49 @@ async function assertKennelHasNoInpatient(db: PoolClient, kennelId: string) {
 
 @Controller('boarding')
 export class BoardingController {
+  @RequirePermission('boarding.read')
+  @Get('kennels/match')
+  matchKennels(@Query() raw: unknown) {
+    const input = parse(matchQuery, raw);
+    return transaction(async db => {
+      const { rows: [patient] } = await db.query<{ species: string; deceased: boolean }>(
+        'SELECT species,deceased FROM registry.patient WHERE tenant_id=$1 AND id=$2', [scope[0], input.patient_id]);
+      const pet = found(patient, 'Patient');
+      if (pet.deceased) throw new ConflictException('Cannot reserve boarding for a deceased patient.');
+      const weight = await latestBoardingWeight(db, input.patient_id);
+      const size = patientSize(pet.species, weight);
+      const { rows } = await db.query<KennelFit & { name: string }>(`
+        WITH current_reservation AS (
+          SELECT id,kennel_id,status FROM boarding.reservation WHERE (tenant_id,location_id,patient_id,id)=($1,$2,$3,$6)
+            AND status IN ('reserved','checked_in')
+        )
+        SELECT k.id,k.name,k.code,k.size,k.species_allowed,k.active FROM boarding.kennel k
+        JOIN identity.location l ON (l.tenant_id,l.id)=(k.tenant_id,k.location_id)
+        CROSS JOIN LATERAL (SELECT (now() AT TIME ZONE l.time_zone)::date AS today) clinic
+        WHERE (k.tenant_id,k.location_id)=($1,$2)
+          AND (k.active OR k.id IN (SELECT kennel_id FROM current_reservation))
+          AND NOT EXISTS (
+            SELECT FROM boarding.reservation r WHERE (r.tenant_id,r.location_id)=(k.tenant_id,k.location_id)
+              AND (r.kennel_id=k.id OR r.patient_id=$3)
+              AND NOT EXISTS (SELECT FROM current_reservation c WHERE c.id=r.id)
+              AND r.status IN ('reserved','checked_in')
+              AND daterange(r.check_in_date,r.check_out_date,'[)') && daterange($4::date,$5::date,'[)')
+          ) AND NOT EXISTS (
+            SELECT FROM boarding.kennel_block b WHERE (b.tenant_id,b.location_id,b.kennel_id)=(k.tenant_id,k.location_id,k.id)
+              AND daterange(b.starts_on,b.ends_on,'[)') && daterange($4::date,$5::date,'[)')
+          ) AND NOT EXISTS (
+            SELECT FROM inpatient.admission a WHERE (a.tenant_id,a.location_id,a.kennel_id)=(k.tenant_id,k.location_id,k.id)
+              AND a.status='admitted'
+              AND (($4::date<=clinic.today AND $5::date>clinic.today)
+                OR EXISTS (SELECT FROM current_reservation WHERE status='checked_in'))
+          ) ORDER BY k.code`, [...scope, input.patient_id, input.check_in_date, input.check_out_date, input.reservation_id ?? null]);
+      const kennels = rows.map(kennel => ({ kennel, ...kennelFit(kennel, pet.species, size) }))
+        .filter(fit => !fit.error)
+        .sort((a, b) => a.rank - b.rank).map(fit => fit.kennel);
+      return { species: pet.species, weight_kg: weight, size_tier: size, kennels };
+    });
+  }
+
   @RequirePermission('boarding.read')
   @Get('kennels')
   async listKennels() {
@@ -259,8 +343,8 @@ export class BoardingController {
   async createReservation(@CurrentUser() user: AuthUser, @Body() raw: unknown) {
     const input = parse(createReservationSchema, raw);
     return transaction(async db => {
-      const { rows: [kennel] } = await db.query<{ id: string; code: string; species_allowed: string; active: boolean }>(
-        'SELECT id, code, species_allowed, active FROM boarding.kennel WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+      const { rows: [kennel] } = await db.query<KennelFit>(
+        'SELECT id, code, size, species_allowed, active FROM boarding.kennel WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [...scope, input.kennel_id],
       );
       const k = found(kennel, 'Kennel');
@@ -272,7 +356,11 @@ export class BoardingController {
       );
       const p = found(patient, 'Patient');
       if (p.deceased) throw new ConflictException('Cannot reserve boarding for a deceased patient.');
-      checkSpeciesCompatible(k.code, k.species_allowed, p.species);
+      await assertBoardingFit(db, k, p.id, p.species);
+
+      const { rows: [{ today }] } = await db.query<{ today: string }>(`SELECT (now() AT TIME ZONE time_zone)::date::text AS today
+        FROM identity.location WHERE (tenant_id,id)=($1,$2)`, scope);
+      if (input.check_in_date <= today && input.check_out_date > today) await assertKennelHasNoInpatient(db, k.id);
 
       if (input.assigned_staff_id) {
         const { rows: [staff] } = await db.query<{ id: string; active: boolean }>(
@@ -332,13 +420,13 @@ export class BoardingController {
         throw new ConflictException('Completed or cancelled boarding stays cannot be edited.');
       }
 
-      const { rows: [kennel] } = await db.query<{ id: string; code: string; species_allowed: string; active: boolean }>(
-        'SELECT id, code, species_allowed, active FROM boarding.kennel WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
+      const { rows: [kennel] } = await db.query<KennelFit>(
+        'SELECT id, code, size, species_allowed, active FROM boarding.kennel WHERE tenant_id=$1 AND location_id=$2 AND id=$3 FOR UPDATE',
         [...scope, input.kennel_id],
       );
       const k = found(kennel, 'Kennel');
       if (!k.active && k.id !== res.kennel_id) throw new BadRequestException(`Kennel ${k.code} is inactive.`);
-      checkSpeciesCompatible(k.code, k.species_allowed, res.species);
+      await assertBoardingFit(db, k, res.patient_id, res.species);
       if (res.status === 'checked_in' || (input.check_in_date <= res.today && input.check_out_date > res.today)) {
         await assertKennelHasNoInpatient(db, k.id);
       }

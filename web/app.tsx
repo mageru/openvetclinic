@@ -11,6 +11,7 @@ import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.j
 import { ChartScreen } from './chart.js';
 import { ClinicImportScreen } from './clinic-import.js';
 import { ClinicSettingsScreen } from './clinic-settings.js';
+import { GroomingScreen } from './grooming.js';
 import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
 import { CommandPalette, type PaletteCommand } from './command-palette.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
@@ -44,6 +45,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['refills', 'Refill queue', 'receipt', 'clinical.read'],
   ['roster', 'Staff roster', 'clock'],
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
+  ['grooming', 'Grooming', 'kennel', 'boarding.read'],
   ['inpatient', 'Inpatient', 'kennel', 'clinical.read'],
   ['clients', 'Clients & pets', 'users', 'clients.read'],
   ['catalog', 'Price catalog', 'receipt', 'catalog.read'],
@@ -444,6 +446,8 @@ function App() {
           {page === 'boarding' && (can(user, 'boarding.read')
             ? <BoardingScreen clinic={clinic} user={user} />
             : <AccessDenied />)}
+          {page === 'grooming' && (can(user, 'boarding.read')
+            ? <GroomingScreen clinic={clinic} user={user} /> : <AccessDenied />)}
           {page === 'wall' && <AccessDenied />}
           {page === 'inpatient' && (can(user, 'clinical.read')
             ? <InpatientScreen clinic={clinic} user={user} id={id} revision={revision} onChange={refresh} /> : <AccessDenied />)}
@@ -470,7 +474,7 @@ function App() {
           }} /> : <AccessDenied />)}
           {page === 'clinic-import' && (canImportClinic ? <ClinicImportScreen /> : <AccessDenied />)}
           {page === 'audit' && (can(user, 'audit.read') ? <AuditScreen user={user} /> : <AccessDenied />)}
-          {page === 'clinic-settings' && (canManageClinic ? <ClinicSettingsScreen /> : <AccessDenied />)}
+          {page === 'clinic-settings' && (canManageClinic ? <ClinicSettingsScreen manageSpecies={can(user, 'branding.manage')} /> : <AccessDenied />)}
           {page === 'branding' && (can(user, 'branding.manage') && branding
             ? <BrandingScreen branding={branding} onUpdated={next => {
                 setBranding(next);

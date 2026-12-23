@@ -9,7 +9,9 @@
 
 - [Signing in](Signing-In)
 - [Clients & pets](Clients-and-Pets)
+- [CSV clinic import](Clients-and-Pets#csv-clinic-import)
 - [Schedule](Schedule)
+- [Clinic settings](Schedule#clinic-settings)
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
 - [Clinical workflows](Clinical-Workflows)
@@ -21,6 +23,8 @@
 - [Inpatient](Inpatient)
 - [Labs and attachments](Labs-and-Attachments)
 - [Checkout](Checkout)
+- [Wellness plans](Clients-and-Pets#wellness-plans)
+- [Pet insurance claims](Checkout#pet-insurance-claims)
 - [Inventory](Inventory)
 - [Reports](Reports)
 - [Accounts Receivable](Accounts-Receivable)

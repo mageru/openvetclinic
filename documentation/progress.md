@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `e544aba` (including PRs #34 and #37), plus the command palette, invoice lookup and dark mode in this change.
 
-**Summary:** 165 requirements — **82 Done**, **58 Partial**, **25 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **85 Done**, **56 Partial**, **24 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline or this change; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -40,7 +40,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | PT-4 | Patient lifecycle and deceased suppression | Partial | `server/registry.ts`, `test/registry-lifecycle.test.mjs`: active, inactive, deceased and transferred states; death date and cause; deceased patients are excluded from reminders and recalls. The app does not send marketing campaigns. |
 | PT-5 | Transfer ownership and retain history | Done | `server/registry-actions.ts`, `test/registry-lifecycle.test.mjs`: transfer moves the patient and open bookings to the new owner, retains original owners on prior visits and stays, and exposes audited ownership history. |
 | PT-6 | Vaccination history and signed certificates | Done | `server/vaccines.ts`, `server/pdf.ts`, `web/vaccines.tsx`: chart vaccination history, rabies tags, and a veterinarian-signing workflow with downloadable vaccine/rabies PDFs. Covered in `test/vaccines-recalls.test.mjs`. |
-| PT-7 | Configurable species and breed lists | Partial | `web/registry.tsx`: exotic species suggestions and free text; no managed lists. |
+| PT-7 | Configurable species and breed lists | Done | `database/045_species_and_grooming.sql`, `server/species.ts`, `web/species.tsx`, `web/registry.tsx`: tenant-scoped lists, exotic categories, and species-filtered breed suggestions without removing custom or historical values. `test/grooming-kennel-species.test.mjs`. |
 | PT-8 | Wellness plan enrollment and benefits | Done | `database/038_wellness_plans.sql`, `server/wellness.ts`, `server/visits.ts`, `web/wellness.tsx` and `test/wellness-insurance-import.test.mjs`: fixed-term tiers with manual renewal, cancellation, consent and eligibility, separate payment/refund records, and limited checkout redemption with invoice evidence. |
 
 ### 4.3 Medical appointments
@@ -105,10 +105,10 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | PS-3 | Hourly inpatient treatment flowsheet | Done | Clinic-local hourly orders, overdue alerts, and done/skipped entries with notes and vitals. |
 | PS-4 | Auto-charge completed treatments | Done | Done treatments with a catalog item capture one charge per slot for the visit invoice; skipped treatments are not billed. |
 | PS-5 | Owner SMS updates on patient status | Done | `server/communications.ts`, `web/schedule.tsx`, `web/inpatient.tsx`: send opted-in owner SMS or email from the status board and inpatient flowsheet; suppress deceased patients and record delivery outcomes. `test/communications-intake.test.mjs`. |
-| PS-6 | Boarding reservations, occupancy and care | Partial | [#8](https://github.com/mageru/openvetclinic/pull/8) added reservations, kennel blocks, check-in/out, intake fields and care logs; automated patient-size matching is not shown. |
+| PS-6 | Boarding reservations, occupancy and care | Done | [#8](https://github.com/mageru/openvetclinic/pull/8) added the calendar, stays, blocks, check-in/out, intake and care logs. `server/boarding.ts` and `web/boarding.tsx` now rank available kennels by species and latest weight and reject undersized assignments. `test/scheduling-boarding.test.mjs` and `test/grooming-kennel-species.test.mjs`. |
 | PS-7 | Wall-mounted TV board view | Done | Dedicated TV mode shows clinic lanes and inpatient ward with overdue alerts. |
 | PS-8 | Safe pointer, touch and keyboard board moves | Done | `web/board-dnd.ts`, `web/schedule.tsx`, `server/scheduling.ts`, `test/board.test.mjs`: supported moves, acknowledgments, conflict handling and standard audited transition path. |
-| PS-9 | Separate grooming booking and workflow | Missing | `server/scheduling.ts` has no grooming-specific workflow. |
+| PS-9 | Separate grooming booking and workflow | Done | `database/045_species_and_grooming.sql`, `server/grooming.ts` and `web/grooming.tsx`: service configuration, a daily grooming board, overlap protection and status progression through pickup. `test/grooming-kennel-species.test.mjs`. |
 
 ### 4.7 Prescriptions, pharmacy and inventory
 
