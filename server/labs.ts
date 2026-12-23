@@ -211,10 +211,18 @@ export class LabsController {
       throw new ForbiddenException('Only a veterinarian or administrator can review lab results.');
     }
     const orderId = parse(id, rawOrder);
-    const { notes } = parse(z.object({ notes: text(4000).default('') }), raw);
+    const { notes, expected_result_ids } = parse(z.object({
+      notes: text(4000).default(''), expected_result_ids: z.array(id).min(1),
+    }), raw);
     return transaction(async db => {
       const order = await lockOrder(db, orderId);
       if (order.status !== 'resulted') throw new ConflictException('Only resulted orders can be reviewed.');
+      const { rows: current } = await db.query<{ id: string }>(`SELECT id FROM clinical.lab_result
+        WHERE tenant_id=$1 AND location_id=$2 AND order_id=$3 ORDER BY id`, [...scope, orderId]);
+      const expected = expected_result_ids.map(resultId => resultId.toLowerCase()).sort();
+      if (current.length !== expected.length || current.some((result, i) => result.id !== expected[i])) {
+        throw new ConflictException('The lab results have changed. Refresh the results before signing off.');
+      }
       const { rows: [row] } = await db.query(`UPDATE clinical.lab_order
         SET status='reviewed',reviewed_by=$4,reviewed_at=now(),review_notes=$5,updated_at=now()
         WHERE tenant_id=$1 AND location_id=$2 AND id=$3 RETURNING *`, [...scope, orderId, user.id, notes]);

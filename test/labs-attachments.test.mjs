@@ -119,10 +119,18 @@ test('lab orders, doctor review, client follow-up and clinical attachments', { t
         grants: [{ permission: 'clinical.sign', effect: 'grant' }],
       });
       await request(actions + '/review', tech, 403, 'POST', {});
-      const { data: reviewed } = await request(actions + '/review', vet, 201, 'POST', { notes: 'Repeat chemistry next week.' });
+      await request(actions + '/review', vet, 400, 'POST', {});
+      const preview = (await queued(vet, 'scope=mine&status=pending_review')).find(order => order.id === first.id);
+      const { data: revised } = await record(first, [{ analyte_code: 'SMEAR', analyte_name: 'Smear comment', value_text: 'No clumping' }]);
+      const { data: conflict } = await request(actions + '/review', vet, 409, 'POST', {
+        expected_result_ids: preview.results.map(result => result.id),
+      });
+      assert.match(conflict.message, /refresh/i);
+      const input = { notes: 'Repeat chemistry next week.', expected_result_ids: revised.results.map(result => result.id).reverse() };
+      const { data: reviewed } = await request(actions + '/review', vet, 201, 'POST', input);
       assert.equal(reviewed.reviewed_by, doctor.id);
       assert.ok(reviewed.reviewed_at);
-      await request(actions + '/review', vet, 409, 'POST', {});
+      await request(actions + '/review', vet, 409, 'POST', input);
       await record(first, [{ ...glucose, value_numeric: 100 }], 409);
       assert.deepEqual(orderIds(await queued(vet, 'scope=mine&status=needs_followup')), [first.id]);
       await request(actions + '/client-followup', tech, 400, 'POST', { channel: 'phone', summary: '' });

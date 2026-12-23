@@ -241,7 +241,7 @@ function LabAction({ action: { order, kind }, clinic, close, saved }: { action: 
     return presets && !order.results.length ? presets.map((preset, id) => ({ id, preset })) : [{ id: 0 }];
   });
   if (kind === 'review') return <SaveDialog title="Review and sign off" hint={hint} label="Sign off" close={close} saved={saved}
-    submit={event => api(queuePath + '/review', 'POST', formValues(event))}>
+    submit={event => api(queuePath + '/review', 'POST', { ...formValues(event), expected_result_ids: order.results.map(r => r.id) })}>
     <Results results={order.results} clinic={clinic} /><label>Review notes<textarea name="notes" maxLength={4000} /></label>
   </SaveDialog>;
   if (kind === 'followup') return <SaveDialog title="Log client follow-up" hint={hint} label="Log follow-up" close={close} saved={saved}
