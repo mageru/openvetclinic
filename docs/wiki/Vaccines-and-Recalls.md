@@ -3,7 +3,7 @@
 ## Record and sign a vaccination
 
 1. In **Clients & pets**, open **Chart** for the patient and select **Vaccines & Recalls**.
-2. Select **Record vaccination**. Choose a catalog item or enter a vaccine name, then enter the administration date. Record the antigen, manufacturer, lot and expiration, dose, route, site, and notes as known. Enter a rabies tag only for a rabies vaccine; a backdated record will not replace a tag from a later tagged rabies vaccination.
+2. Select **Record vaccination**. Choose a catalog item or enter a vaccine name, then enter the administration date. Record the antigen, manufacturer, dose, route, site, and notes as known. For a stock-tracked vaccine, select a **Stock lot**; the record uses that lot's number and expiration and deducts one dose. Otherwise, enter the lot and expiration if known. Enter a rabies tag only for a rabies vaccine; a backdated record will not replace a tag from a later tagged rabies vaccination.
 3. Set a **Due date** to override the catalog interval. If left blank, an active rule supplies the next due date based on the administration date. If neither supplies a date, saving does not schedule a recall.
 4. A veterinarian or Admin with signing permission selects **Sign → Sign vaccination**. This locks the record and preserves the certificate details as they were at signing. Select **Download PDF** on the signed row for the vaccination or rabies certificate. Signing the vaccination is separate from signing a SOAP note; certificates are downloaded, not automatically emailed.
 
@@ -15,7 +15,7 @@ The chart timeline includes vaccinations and open recalls. Use **Add recall** to
 
 In **Reminders & Recalls → Recall rules**, select **Add recall rule** or edit an existing rule. Set one rule per catalog product or service, an interval in months, first and second notice lead times, and how many days past due the overdue notice begins. Choose email, SMS, and/or postcard and enter a message template. Available placeholders are `{pet}`, `{client}`, `{service}`, `{due_date}`, and `{clinic}`. The seeded rules use postcard only; edit a rule to try email or SMS with a fictional consenting client.
 
-An active rule can schedule follow-up when a linked vaccination is recorded or when checkout finalizes a matching catalog charge (for example, dental cleaning). Checkout calculates the due date from the clinic-local visit date and avoids adding a second recall when the matching vaccination already supplies one. Recording a vaccination does not itself add a billable charge or consume inventory.
+An active rule can schedule follow-up when a linked vaccination is recorded or when checkout finalizes a matching catalog charge or bundle component (for example, dental cleaning). Checkout calculates the due date from the clinic-local visit date and avoids adding a second recall when the matching vaccination already supplies one. Recording a vaccination does not itself add a billable charge.
 
 ![Recall rules with catalog links, intervals, and delivery channels](images/recall-rules.png)
 

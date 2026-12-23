@@ -28,15 +28,15 @@ npm run build
 npm test
 ```
 
-The Node test runner covers board rendering, a booking-to-payment workflow (including conflicts), and authentication, roles, staff, and branding. Integration suites create temporary PostgreSQL databases and launch isolated APIs on ports 3001 and 3002. `TEST_PORT` changes the first port; the second is one higher. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
+The Node test runner covers board rendering, a booking-to-payment workflow (including SOAP templates, signing, addenda, and conflicts), and authentication, roles, staff, and branding. Integration suites create temporary PostgreSQL databases and launch isolated APIs on ports 3001 and 3002. `TEST_PORT` changes the first port; the second is one higher. If you override `DATABASE_URL`, use a disposable test server and a role that can create databases.
 
 ## Where to work
 
 | Path | Responsibility |
 | --- | --- |
-| `web/` | React screens, hash navigation, API client, and tab-local drafts |
+| `web/` | React screens, hash navigation, API client, tab-local checkout edits, and browser-persisted clinical drafts (`soap-note.tsx`, `soap-draft.ts`, `drafts.ts`) |
 | `server/` | NestJS entry point, controllers, validation, authorization, and PostgreSQL access |
-| `shared/` | Role/permission, branding, and weight definitions shared by both sides |
+| `shared/` | Role/permission, clinical template and exam, branding, and weight definitions shared by both sides |
 | `database/` | Numbered SQL migrations and separate demo seed |
 | `scripts/database.mjs` | Migration and seed runner |
 | `test/` | Node test suites |

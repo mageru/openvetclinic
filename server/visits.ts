@@ -2,7 +2,7 @@ import { Body, ConflictException, Controller, ForbiddenException, Get, Param, Po
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { amount, variance } from '../shared/billing.js';
-import { vitalsFields, type VitalKey } from '../shared/clinical.js';
+import { examStatuses, examSystems, hasExamExceptions, vitalsFields, type NoteAddendum, type SoapText, type VitalKey } from '../shared/clinical.js';
 import { parseWeight, weightError } from '../shared/weight.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { charges, currentEstimate } from './billing.js';
@@ -12,13 +12,17 @@ import { createInvoiceRecalls } from './recalls.js';
 import { recordTransition } from './scheduling.js';
 import { found, id, noRawCardData, parse, required, text, version } from './validation.js';
 
-const fields = 'version, subjective, objective, assessment, plan, weight_kg, vitals, signed_at, updated_at';
+const fields = 'version, subjective, objective, assessment, plan, weight_kg, vitals, exam, author_id, signer_name, signed_at, updated_at, draft_write_id';
+const soapText = z.object({ subjective: text(12000), objective: text(12000), assessment: text(12000), plan: text(12000) });
+const exam = z.record(z.enum(Object.keys(examSystems) as (keyof typeof examSystems)[]), z.enum(examStatuses));
+const addendum = z.object({ id: id.optional(), body: required(12000), expected_author_id: id.optional() });
+const addendumFields = 'id, author_id, author_name, body, signed_at';
 function vital(key: VitalKey) {
   const { min, max, step } = vitalsFields[key];
   return z.number().min(min).max(max).multipleOf(step).optional();
 }
-const note = z.object({
-  version, subjective: text(12000), objective: text(12000), assessment: text(12000), plan: text(12000),
+const note = soapText.extend({
+  version, exam: exam.optional(), draft_write_id: id.optional(), expected_author_id: id.optional(),
   vitals: z.strictObject({
     temperature_c: vital('temperature_c'), heart_rate: vital('heart_rate'), respiratory_rate: vital('respiratory_rate'),
     mucous_membranes: text(100).optional(), crt_seconds: vital('crt_seconds'), pain_score: vital('pain_score'),
@@ -30,8 +34,14 @@ const note = z.object({
     ctx.addIssue({ code: 'custom', message: weightError });
     return z.NEVER;
   }).nullable(), sign: z.boolean().default(false),
-}).refine(n => !n.sign || [n.subjective, n.objective, n.assessment, n.plan].some(Boolean),
-  { message: 'Enter some clinical notes before signing.' });
+}).refine(n => !n.sign || [n.subjective, n.objective, n.assessment, n.plan].some(Boolean) || hasExamExceptions(n.exam),
+  { message: 'Enter clinical notes or record an exam exception before signing.' });
+
+function requireExpectedAuthor(user: AuthUser, expected?: string) {
+  if (expected && expected !== user.id) {
+    throw new ForbiddenException('The signed-in account changed. Sign back in as the original author to continue.');
+  }
+}
 
 const checkout = z.object({
   version, method: z.enum(['cash', 'check', 'external_card']).optional(), acknowledge_unsigned: z.boolean().default(false),
@@ -49,11 +59,12 @@ const checkout = z.object({
   .refine(value => !value.method || !value.payments, { message: 'Use either a payment method or split payments, not both.' });
 
 async function findVisit(db: PoolClient, appointmentId: string, lock = false) {
-  return found((await db.query<{ id: string; client_id: string; patient_id: string; visit_date: string; status: string; version: number; currency: string; today: string }>(`
-    SELECT v.id, a.client_id, a.patient_id, a.status, a.version, l.currency,
+  return found((await db.query<{ id: string; client_id: string; patient_id: string; type_id: string; type_name: string; visit_date: string; status: string; version: number; currency: string; today: string }>(`
+    SELECT v.id, a.client_id, a.patient_id, a.type_id, t.name AS type_name, a.status, a.version, l.currency,
       (a.starts_at AT TIME ZONE l.time_zone)::date::text AS visit_date,
       (now() AT TIME ZONE l.time_zone)::date::text AS today FROM clinical.visit v
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+    JOIN scheduling.appointment_type t ON (a.tenant_id,a.type_id)=(t.tenant_id,t.id)
     JOIN identity.location l ON (l.tenant_id,l.id)=(v.tenant_id,v.location_id)
     WHERE v.tenant_id=$1 AND v.location_id=$2 AND v.appointment_id=$3` + (lock ? ' FOR UPDATE OF a' : ''),
     [...scope, appointmentId])).rows[0], 'Visit (check in the patient first)');
@@ -100,6 +111,8 @@ export class VisitsController {
       const visit = await findVisit(db, appointmentId);
       const { rows: [current] } = await db.query(`SELECT ${fields} FROM clinical.note
         WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3`, [...scope, visit.id]);
+      const addenda = current?.signed_at ? (await db.query<NoteAddendum>(`SELECT ${addendumFields} FROM clinical.note_addendum
+        WHERE (tenant_id,location_id,visit_id)=($1,$2,$3) ORDER BY signed_at,id`, [...scope, visit.id])).rows : [];
       await audit(db, user.id, 'clinical.read', appointmentId, { subjectType: 'appointment' });
       const previousWeight = (await db.query(`SELECT n.weight_kg,
           (COALESCE(n.weight_recorded_at,prior_slot.starts_at) AT TIME ZONE l.time_zone)::date::text AS date
@@ -112,7 +125,24 @@ export class VisitsController {
         JOIN identity.location l ON (l.tenant_id,l.id)=(prior.tenant_id,prior.location_id)
         WHERE current_visit.tenant_id=$1 AND current_visit.location_id=$2 AND current_visit.id=$3 AND n.weight_kg IS NOT NULL
         ORDER BY COALESCE(n.weight_recorded_at,prior_slot.starts_at) DESC,prior_slot.id DESC LIMIT 1`, [...scope, visit.id])).rows[0] ?? null;
-      return { note: current ?? null, ...(previousWeight && { previous_weight: previousWeight }) };
+      return { note: current ?? null, ...(addenda.length && { addenda }), ...(previousWeight && { previous_weight: previousWeight }) };
+    });
+  }
+
+  @RequirePermission('clinical.read')
+  @Get('visit/template')
+  getTemplate(@Param('appointmentId') rawId: string) {
+    const appointmentId = parse(id, rawId);
+    return transaction(async db => {
+      const visit = await findVisit(db, appointmentId);
+      const { rows: [customTemplate] } = await db.query<SoapText>(`SELECT subjective,objective,assessment,plan
+        FROM clinical.soap_template WHERE (tenant_id,location_id,type_id)=($1,$2,$3)`, [...scope, visit.type_id]);
+      return customTemplate ?? {
+        subjective: visit.type_name + '\nHistory: ',
+        objective: 'Exam findings: ',
+        assessment: 'Clinical impression: ',
+        plan: 'Treatment and follow-up: ',
+      };
     });
   }
 
@@ -121,25 +151,81 @@ export class VisitsController {
   async saveNote(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown, @Req() req: AuthedRequest) {
     const appointmentId = parse(id, rawId);
     const n = parse(note, raw);
+    requireExpectedAuthor(user, n.expected_author_id);
     if (n.sign && !user.permissions.includes('clinical.sign')) {
       await auditPermissionDenied(user, 'clinical.sign', req.method, req.path);
       throw new ForbiddenException('You do not have permission to sign and lock SOAP notes.');
     }
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId, true);
-      const values = [...scope, visit.id, n.subjective, n.objective, n.assessment, n.plan, n.weight_kg, user.id, n.sign, n.vitals];
+      const values = [...scope, visit.id, n.subjective, n.objective, n.assessment, n.plan, n.weight_kg,
+        user.id, n.sign, n.vitals, n.exam, user.name, n.draft_write_id];
       const { rows: [updated] } = n.version === 0
-        ? await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,subjective,objective,assessment,plan,weight_kg,author_id,signed_at,vitals,weight_recorded_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9,CASE WHEN $10 THEN now() END,COALESCE($11::jsonb,'{}'),CASE WHEN $8 IS NOT NULL THEN now() END)
+        ? await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,subjective,objective,assessment,plan,
+            weight_kg,author_id,signed_at,vitals,weight_recorded_at,exam,signer_name,draft_write_id)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8::numeric,$9,CASE WHEN $10 THEN now() END,COALESCE($11::jsonb,'{}'),
+            CASE WHEN $8 IS NOT NULL THEN now() END,$12,CASE WHEN $10 THEN $13::text END,$14)
           ON CONFLICT DO NOTHING RETURNING ${fields}`, values)
         : await db.query(`UPDATE clinical.note SET subjective=$4,objective=$5,assessment=$6,plan=$7,weight_kg=$8,
           weight_recorded_at=CASE WHEN $8::numeric IS NULL THEN NULL WHEN $8 IS DISTINCT FROM weight_kg THEN now() ELSE weight_recorded_at END,
-          author_id=$9,signed_at=CASE WHEN $10 THEN now() END,vitals=COALESCE($11,vitals),updated_at=now(),version=version+1
-          WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3 AND signed_at IS NULL AND version=$12 RETURNING ${fields}`,
+          author_id=$9,signed_at=CASE WHEN $10 THEN now() END,vitals=COALESCE($11,vitals),exam=COALESCE($12,exam),
+          signer_name=CASE WHEN $10 THEN $13::text END,draft_write_id=$14,updated_at=now(),version=version+1
+          WHERE tenant_id=$1 AND location_id=$2 AND visit_id=$3 AND signed_at IS NULL AND version=$15 RETURNING ${fields}`,
           [...values, n.version]);
-      if (!updated) throw new ConflictException('This note has changed or is signed. Keep your text and reopen the current note before trying again.');
-      await audit(db, user.id, n.sign ? 'note.signed' : 'note.saved', visit.id);
+      if (!updated) {
+        if (n.draft_write_id) {
+          const { rows: [replayed] } = await db.query(`SELECT ${fields} FROM clinical.note
+            WHERE (tenant_id,location_id,visit_id,author_id,draft_write_id)=($1,$2,$3,$4,$5) AND (signed_at IS NOT NULL)=$6`,
+          [...scope, visit.id, user.id, n.draft_write_id, n.sign]);
+          if (replayed) return replayed;
+        }
+        throw new ConflictException('This note has changed or is signed. Keep your text and reopen the current note before trying again.');
+      }
+      await audit(db, user.id, n.sign ? 'note.signed' : 'note.saved', visit.id, { subjectType: 'visit' });
       return updated;
+    });
+  }
+
+  @RequirePermission('clinical.templates.manage')
+  @Put('visit/template')
+  saveTemplate(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
+    const appointmentId = parse(id, rawId);
+    const template = parse(soapText.refine(t => Object.values(t).some(Boolean), 'Enter at least one SOAP section.'), raw);
+    return transaction(async db => {
+      const visit = await findVisit(db, appointmentId, true);
+      await db.query(`INSERT INTO clinical.soap_template (tenant_id,location_id,type_id,subjective,objective,assessment,plan)
+        VALUES ($1,$2,$3,$4,$5,$6,$7)
+        ON CONFLICT (tenant_id,location_id,type_id) DO UPDATE SET
+          subjective=excluded.subjective,objective=excluded.objective,assessment=excluded.assessment,plan=excluded.plan`,
+      [...scope, visit.type_id, template.subjective, template.objective, template.assessment, template.plan]);
+      await audit(db, user.id, 'soap_template.saved', appointmentId, { subjectType: 'appointment', metadata: { type_id: visit.type_id } });
+      return template;
+    });
+  }
+
+  @RequirePermission('clinical.write', 'clinical.sign')
+  @Post('visit/addenda')
+  appendAddendum(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Body() raw: unknown) {
+    const appointmentId = parse(id, rawId);
+    const correction = parse(addendum, raw);
+    requireExpectedAuthor(user, correction.expected_author_id);
+    return transaction(async db => {
+      const visit = await findVisit(db, appointmentId, true);
+      if (!await signedNote(db, visit.id)) throw new ConflictException('Sign the SOAP note before adding an addendum.');
+      const { rows: [entry] } = await db.query<NoteAddendum>(`INSERT INTO clinical.note_addendum
+        (tenant_id,location_id,visit_id,id,author_id,author_name,body)
+        VALUES ($1,$2,$3,COALESCE($4,gen_random_uuid()),$5,$6,$7)
+        ON CONFLICT DO NOTHING RETURNING ${addendumFields}`,
+      [...scope, visit.id, correction.id, user.id, user.name, correction.body]);
+      if (!entry) {
+        const { rows: [replayed] } = await db.query<NoteAddendum>(`SELECT ${addendumFields} FROM clinical.note_addendum
+          WHERE (tenant_id,location_id,visit_id,id,author_id,body)=($1,$2,$3,$4,$5,$6)`,
+        [...scope, visit.id, correction.id, user.id, correction.body]);
+        if (replayed) return replayed;
+        throw new ConflictException('That addendum identifier has already been used.');
+      }
+      await audit(db, user.id, 'note.addendum_signed', entry.id, { subjectType: 'note_addendum', metadata: { visit_id: visit.id } });
+      return entry;
     });
   }
 
@@ -195,10 +281,16 @@ export class VisitsController {
       }
       if (review?.overage && !input.acknowledge_variance) throw new ConflictException('Review and acknowledge the estimate overage before recording payment.');
       const posted = [
-        ...draft.map(row => ({ id: row.id, price: row.price, quantity: row.quantity, description: row.price.description,
-          unit_price_minor: row.price.unit_price_minor, override_reason: row.price.override_reason ?? null,
-          ...amount(row.price, row.quantity, { taxExempt: tax_exempt }) })),
-        ...input.lines.map(row => ({ ...row, id: null, price: null, fee_minor: 0, discount_minor: 0, tax_minor: 0,
+        ...draft.flatMap(row => {
+          const parts = row.price.components ?? [{ price: row.price, quantity: 1 }];
+          return parts.map((part, index) => {
+            const quantity = row.quantity * part.quantity;
+            return { id: row.id, component: index, price: part.price, quantity, description: part.price.description,
+              unit_price_minor: part.price.unit_price_minor, override_reason: part.price.override_reason ?? null,
+              ...amount(part.price, quantity, { taxExempt: tax_exempt }) };
+          });
+        }),
+        ...input.lines.map(row => ({ ...row, id: null, component: 0, price: null, fee_minor: 0, discount_minor: 0, tax_minor: 0,
           total_minor: row.quantity * row.unit_price_minor })),
       ];
       const total = posted.reduce((sum, row) => sum + row.total_minor, 0);
@@ -214,18 +306,20 @@ export class VisitsController {
       for (const [index, line] of posted.entries()) {
         await db.query(`INSERT INTO billing.invoice_line
           (tenant_id,location_id,invoice_id,position,description,quantity,unit_price_minor,charge_id,price_snapshot,
-            override_reason,fee_minor,discount_minor,tax_minor,report_category)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,(
+            override_reason,fee_minor,discount_minor,tax_minor,report_category,charge_component)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,COALESCE($14,(
             SELECT i.category FROM billing.charge c JOIN billing.catalog_item i
               ON (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.item_id)
             WHERE (c.tenant_id,c.location_id,c.id)=($1,$2,$8)
-          ))`, [...scope, invoice.id, index + 1, line.description,
-          line.quantity, line.unit_price_minor, line.id, line.price, line.override_reason, line.fee_minor, line.discount_minor, line.tax_minor]);
+          )),$15)`, [...scope, invoice.id, index + 1, line.description,
+          line.quantity, line.unit_price_minor, line.id, line.price, line.override_reason, line.fee_minor, line.discount_minor,
+          line.tax_minor, line.price?.category, line.component]);
       }
       if (input.lines.length) await audit(db, user.id, 'invoice.custom_charges', invoice.id);
       if (review?.overage) await audit(db, user.id, 'invoice.variance_acknowledged', invoice.id);
       await recordPayments(db, user.id, invoice.id, visit.client_id, total, payments);
-      await createInvoiceRecalls(db, user.id, visit, appointmentId, draft.map(line => line.item_id));
+      await createInvoiceRecalls(db, user.id, visit, appointmentId,
+        draft.flatMap(line => [line.item_id, ...(line.price.components?.map(part => part.item_id) ?? [])]));
       await db.query("UPDATE scheduling.appointment SET status='checked_out',status_at=now(),version=version+1 WHERE tenant_id=$1 AND location_id=$2 AND id=$3",
         [...scope, appointmentId]);
       await audit(db, user.id, total > 0 ? 'invoice.posted' : 'invoice.closed_no_payment', invoice.id);

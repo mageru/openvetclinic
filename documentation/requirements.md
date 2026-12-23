@@ -145,10 +145,10 @@ Priority: **P0** = MVP, **P1** = v1 release, **P2** = later.
 | ID | Requirement | Pri |
 |---|---|---|
 | MR-1 | Single patient chart: timeline of visits, notes, labs, images, prescriptions, vaccines, communications and invoices, filterable | P0 |
-| MR-2 | SOAP note editor (Subjective, Objective, Assessment, Plan) with per-clinic templates by visit type, macros/quick text, and body-system exam checklist (normal/abnormal with defaults) | P0 |
+| MR-2 | SOAP note editor (Subjective, Objective, Assessment, Plan) with templates by clinic location and visit type, macros/quick text, and a body-system exam checklist (defaults to normal; mark exceptions as abnormal or not examined) | P0 |
 | MR-3 | Vitals capture: weight, temperature, heart rate, respiratory rate, mucous membranes, CRT, pain score, body condition score | P0 |
 | MR-4 | Problem list and diagnoses with standard coding (VeNom codes; SNOMED-CT veterinary extension optional) | P1 |
-| MR-5 | Record signing and locking; edits after signing create addenda with author and timestamp (legal medical record requirement) | P0 |
+| MR-5 | Signing locks the clinical record and records the signer and time. Corrections are separate, append-only addenda with their own author and signing time; neither a signed note nor a signed addendum can be edited or deleted (legal medical record requirement) | P0 |
 | MR-6 | Attachments: photos, PDFs, lab reports, radiographs (via integration), consent forms; capture from tablet camera | P0 |
 | MR-7 | Draft an itemized treatment estimate from catalog services, products and bundles. Display quantities, low/high lines and totals, applicable tax and discounts, optional items and expiry. Share in clinic or remotely; record approved, declined or expired status. Capture authorized approver, signature, time and exact approved version; edits create a revision and require fresh approval before treating it as approved. Convert approved lines to orders and actual charges (BL-4) | P0 |
 | MR-8 | Consent forms (anesthesia, euthanasia, surgery) with templates and e-signature | P1 |
@@ -302,6 +302,8 @@ This section summarizes published research and guidance on clinical software usa
 | UX-9 | Design for speech: dictation into any text field, and an optional AI scribe (MR-14) that produces a draft the clinician must review. AI-generated content is visually marked until accepted. |
 | UX-10 | Target 3 clicks or fewer for the top 10 tasks. Measure clicks and time on task for each release (see 5.3). |
 
+The demo implements UX-8 for SOAP drafts when browser storage is available. Unsynced changes can be recovered in the same browser by the same staff account after reconnecting; this is not the read-only offline mode in NF-3.
+
 **Alerts that are trusted**
 
 | ID | Requirement |
@@ -432,10 +434,10 @@ The **built** column describes the current local demo, not production readiness.
 |---|---|---|
 | 1. Secure the workspace | Seeded single clinic and fixed demo actor; basic write audit events | Staff sign-in, MFA and account lifecycle; default roles and server-side checks (including live board feeds); audit review and export; clinic logo and theme. Verify deactivation, denied actions and branding contrast (R-ROLE-1, R-ROLE-3, AD-4, AD-7) |
 | 2. Book and coordinate care | Client/pet registry and search, single-patient booking with overlap checks, day schedule and live board transitions | DVM/tech shifts, resource booking, multi-patient booking and calendar rescheduling; status-board drag-and-drop plus keyboard control. Verify conflict and concurrent-move handling (AP-1–AP-5, ST-2–ST-3, PS-8) |
-| 3. Document care and capture charges | Versioned SOAP draft, weight and signing; vaccination history and signed vaccine/rabies PDF certificates (PT-6) | Remaining patient chart workflows, vitals, templates, draft recovery, attachments and addenda; catalog and fee schedules, Rx, inventory and charge capture. Verify that a completed action records one charge and one applicable stock movement (MR-1–MR-6, RX-1, IN-1–IN-2, BL-16) |
+| 3. Document care and capture charges | Versioned SOAP notes with location/visit-type templates, quick text, default-normal body-system exam, continuous autosave and same-browser draft recovery; note signing and locking with attributed, append-only addenda; vaccination history with tracked-lot consumption and signed vaccine/rabies PDF certificates (PT-6, IN-3) | Remaining patient chart workflows, vitals and attachments; catalog and fee schedules, Rx, and remaining inventory and charge capture workflows. Verify that a completed action records one charge and one applicable stock movement (MR-1–MR-6, RX-1, IN-1–IN-2, BL-16) |
 | 4. Approve, collect and reconcile | Manual invoice lines, single full payment recorded and receipt; no funds moved by the app | Versioned, client-approved estimates and variance review; taxes, discounts, deposits, split payments, refunds and reconciliation. Verify approved prices survive catalog changes and totals reconcile across payment methods (MR-7, BL-1–BL-7, BL-13) |
 | 5. Automate follow-up | Appointment messaging; catalog-linked preventive care rules, staged email/SMS notices with consent checks and delivery history, and postcard CSV exports (CM-1–CM-2) | Validate provider delivery and opt-outs before rollout. Verify a reschedule, cancellation, opt-out and provider outage do not cause stale or duplicate messages (AP-10, CM-9–CM-11) |
-| 6. Validate pilot readiness | Local fictional-data demo and registry-to-checkout integration test | Core dashboard, accessibility, offline recovery, timed restore, compliance and end-to-end sign-off before using live clinic data. Rehearse imports and reconciliation before migrating an existing clinic; full PIMS import support is P1 (RP-1–RP-2, AD-3, AD-8, NF-3, NF-8–NF-9) |
+| 6. Validate pilot readiness | Local fictional-data demo and registry-to-checkout integration test | Core dashboard, accessibility, broader offline mode and pilot verification of clinical draft recovery, timed restore, compliance and end-to-end sign-off before using live clinic data. Rehearse imports and reconciliation before migrating an existing clinic; full PIMS import support is P1 (RP-1–RP-2, AD-3, AD-8, NF-3, NF-8–NF-9) |
 
 ## 10. Success metrics
 

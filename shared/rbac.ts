@@ -23,6 +23,7 @@ export const PERMISSIONS = [
   'clinical.read',
   'clinical.write',
   'clinical.sign',
+  'clinical.templates.manage',
   'billing.read',
   'billing.write',
   'billing.override',
@@ -202,6 +203,7 @@ export const PERMISSION_GROUPS: { group: string; items: { key: Permission; label
       { key: 'clinical.read', label: 'View visit & SOAP notes' },
       { key: 'clinical.write', label: 'Draft SOAP notes & weight' },
       { key: 'clinical.sign', label: 'Sign & lock SOAP notes' },
+      { key: 'clinical.templates.manage', label: 'Manage clinic SOAP templates' },
     ],
   },
   {
