@@ -34,6 +34,7 @@
 - [Boarding](Boarding)
 - [Grooming](Grooming)
 - [Labs and attachments](Labs-and-Attachments)
+- [Price catalog](Price-Catalog)
 - [Checkout](Checkout)
 - [Wellness plans](Clients-and-Pets#wellness-plans)
 - [Pet insurance claims](Checkout#pet-insurance-claims)

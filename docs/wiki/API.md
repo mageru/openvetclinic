@@ -163,7 +163,7 @@ Follow-up entries include `id`, `actor_id`, `actor_name`, the submitted values, 
 | Recall notices | `POST /recalls/process` processes due email/SMS notices and returns counts for `sent`, `failed`, and `suppressed`; `GET /recalls/postcards.csv` downloads a CSV **and marks the rows exported**, once per recall and stage |
 | Inpatient and TV board | See [Inpatient admissions, treatments, and wall view](#inpatient-admissions-treatments-and-wall-view) |
 | Boarding and grooming | See [Boarding and kennel matching](#boarding-and-kennel-matching) and [Grooming](#grooming) |
-| Price catalog | `GET /catalog`, `POST /catalog`, `PUT /catalog/:itemId`, `POST /catalog/:itemId/fees` |
+| Price catalog | See [Price catalog and fees](#price-catalog-and-fees) |
 | Checkout | `GET /appointments/:appointmentId/checkout?include=account`, `POST /appointments/:appointmentId/checkout`; see [Missed charges and checkout](#missed-charges-and-checkout) |
 | Client accounts | `GET /clients/:clientId/account`, `POST /clients/:clientId/deposits`, `PUT /clients/:clientId/tax-exemption` |
 | Invoice ledger | `POST /invoices/:invoiceId/payments`, `POST /invoices/:invoiceId/refunds`, `POST /invoices/:invoiceId/credit-notes`, `POST /invoices/:invoiceId/void` |
@@ -613,6 +613,40 @@ Categories are `photo`, `pdf`, `lab_report`, `radiograph`, `consent` and `other`
 
 An omitted date bound is open-ended. Visit dates use clinic time. The API returns an attachment; JSON includes `version`, `generated_at`, `range`, `patient`, and `records`. See [Clinical workflows](Clinical-Workflows#export-a-patient-record) for exclusions.
 
+## Price catalog and fees
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /catalog` | `catalog.read` | Returns catalog items, fees, inventory fields, and bundle components for the active location. |
+| `POST /catalog` | `catalog.manage` | Creates an item and optionally its first fee. Send `code`, `description`, `kind` (`service`, `product`, or `bundle`), `category`, and `unit`. Returns the item `{ "id": "…" }` (201). |
+| `PUT /catalog/:itemId` | `catalog.manage` | Updates item details and active status. Send `description`, `kind`, `category`, `unit`, and `active`; the code does not change. |
+| `POST /catalog/:itemId/fees` | `catalog.manage` | Adds an effective-dated fee to an existing item. Send the fee object described below as the request body. Returns the fee ID (201), or 409 if the level and date already have a fee. |
+
+Item writes also accept `tax_category`, `barcode`, `track_stock`, `purchase_unit`, `units_per_purchase`, `purchase_cost_minor`, `markup_bps`, and `components` (entries of `item_id` and `quantity`). Only products can track stock; components belong to bundles.
+
+On creation (`POST /api/v1/catalog`), omit `initial_fee` to create the item without a fixed fee, or send one fee object in `initial_fee`. The item, bundle components if supplied, and initial fee are saved in one transaction; if the fee is invalid or cannot be saved, the item is not created. The response still returns only the item ID. The [Price catalog UI](Price-Catalog#create-an-item) uses the Standard level for inline pricing, but the API accepts any of its four fee levels.
+
+```json
+{
+  "code": "WELLNESS-EXAM",
+  "description": "Wellness exam",
+  "kind": "service",
+  "category": "Exams",
+  "unit": "visit",
+  "initial_fee": {
+    "level": "standard",
+    "effective_on": "2027-01-01",
+    "unit_price_minor": 6500,
+    "minimum_minor": 0,
+    "dispensing_minor": 0,
+    "discount_bps": 0,
+    "tax_bps": 0
+  }
+}
+```
+
+All fee fields are required when supplying a fee. `level` is `standard`, `after_hours`, `staff`, or `shelter`; `effective_on` is `YYYY-MM-DD`. Money fields are integers from 0 to 10,000,000 in the currency's minor units (for example, cents); discount and tax are integers from 0 to 10,000 basis points (100 basis points = 1%). Send zero for unused adjustments.
+
 ## Inventory, catalog, and stock usage
 
 | Method and path | Permission | Behavior |
@@ -621,8 +655,6 @@ An omitted date bound is open-ended. Visit dates use clinic time. The API return
 | `POST /inventory/movements` | `catalog.manage` | Records a movement using the payload below and returns its `id`. |
 | `GET /inventory/clinical-lots?item_id=…` | `clinical.write` | Lists positive-balance, unexpired lots for that catalog item at the active location. |
 | `GET /inventory/report?from=YYYY-MM-DD&to=YYYY-MM-DD&location_id=…` | `reports.financial` | Returns `location`, `locations`, valuation/turnover/shrinkage `rows`, and `expiring` lots. Location is optional; dates are inclusive and the end date cannot be in the future at the selected location. |
-| `GET /catalog` | `catalog.read` | Returns catalog items, fees, inventory fields, and bundle components. |
-| `POST /catalog`, `PUT /catalog/:itemId` | `catalog.manage` | Accepts `barcode`, `track_stock`, `purchase_unit`, `units_per_purchase`, `purchase_cost_minor`, `markup_bps`, and `components` (entries of `item_id` and `quantity`). Only products can track stock; components belong to bundles. |
 | `GET /appointments/:appointmentId/estimates`, `POST /appointments/:appointmentId/estimates` | `estimate.read` for GET; `estimate.write` for POST | Reads or saves versioned estimates, with component price snapshots for bundles. Estimates alone do not deduct stock. |
 | `GET /appointments/:appointmentId/charges` | Any of `billing.read`, `billing.write`, `charges.write` | Returns `{charges, providers, approved, tax_exempt}` (200). The included charges have `id`, `item_id`, `quantity`, `price` (including frozen bundle components), `estimate_version`, `provider_id`, and `provider_name`. Providers are active location staff (`{id, name}`); `approved` is null without `estimate.read` or a current approved estimate. |
 | `POST /appointments/:appointmentId/charges` | `charges.write`; also `billing.override` for a price override | Send `{item_id, quantity, level, source_action?, provider_id?, override?}`. The override is `{unit_price_minor, reason}` and cannot apply to a bundle with components. Returns the charge without `provider_name` (201). |
