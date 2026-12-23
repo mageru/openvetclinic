@@ -219,18 +219,16 @@ export class OnlineBookingController {
     if (!hasProvider && !demo) throw new ServiceUnavailableException('We cannot send a code this way. Try another option or call the clinic.');
     const code = String(randomInt(1000000)).padStart(6, '0');
     const verificationId = randomUUID();
-    const ip = req.socket.remoteAddress ?? 'unknown';
+    const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
     await transaction(async db => {
-      for (const key of ['online-code-ip:' + ip, 'online-code-contact:' + contact]) {
-        await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [key]);
-      }
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', ['online-code-contact:' + contact]);
       const { rowCount } = await db.query(`INSERT INTO portal.booking_verification
         (tenant_id,location_id,id,contact_channel,contact_value,requester_ip,code_hash,expires_at)
         SELECT $1,$2,$3,$4,$5,$6,$7,now()+interval '15 minutes'
-        FROM (SELECT count(*) FILTER (WHERE (contact_channel,contact_value)=($4,$5)) AS contact_count,
-          count(*) FILTER (WHERE requester_ip=$6) AS ip_count FROM portal.booking_verification
-          WHERE (tenant_id,location_id)=($1,$2) AND created_at>now()-interval '15 minutes') limits
-        WHERE contact_count<4 AND ip_count<30`, [...scope, verificationId, channel, contact, ip, codeHash(verificationId, code)]);
+        WHERE (SELECT count(*) FROM portal.booking_verification
+          WHERE (tenant_id,location_id,contact_channel,contact_value)=($1,$2,$4,$5)
+            AND created_at>now()-interval '15 minutes')<4`,
+      [...scope, verificationId, channel, contact, ip, codeHash(verificationId, code)]);
       if (!rowCount) throw new HttpException('Too many codes requested. Please wait 15 minutes and try again.', 429);
     });
     if (hasProvider) {

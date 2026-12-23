@@ -241,6 +241,13 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       }));
       assert.equal(new Set(links).size, links.length);
     });
+    await t.test('one booking contact cannot exhaust the code quota for other contacts on the same network', async () => {
+      const first = 'shared-quota-0@example.test';
+      for (let i = 0; i < 4; i++) await requestCode(first);
+      await requestCode(first.toUpperCase(), 'email', 429);
+      for (let i = 1; i <= 30; i++) await requestCode(`shared-quota-${i}@example.test`);
+      await requestCode(first, 'email', 429);
+    });
   } finally {
     if (db) await db.end();
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
