@@ -1,6 +1,6 @@
 # OpenVetClinic architecture proposal
 
-**Status:** Proposed · **Scope:** Single-clinic MVP and path to v1 · **Input:** [Product requirements v0.3](requirements.md)
+**Status:** Proposed, with shipped sections labeled below · **Scope:** Single-clinic MVP and path to v1 · **Input:** [Product requirements v0.4](requirements.md)
 
 Start with a **modular monolith on PostgreSQL**. Run a web API and a separate worker from the same TypeScript codebase. Keep stock writes in the same transaction as the completed charge or vaccination that caused them; isolate vendor calls and background work so they cannot block that transaction. Keep clinic and location boundaries in the data model without building a multi-location product (AD-2, NF-11).
 
@@ -18,6 +18,8 @@ Start with a **modular monolith on PostgreSQL**. Run a web API and a separate wo
 | Identity | Staff OIDC, clinic-managed permissions; separate passwordless client sessions in v1 | Delegate staff credential security to an identity provider without coupling clinic permissions to IdP groups |
 
 ## 2. System context and containers
+
+The diagrams in this section show the proposed topology. Today, NestJS serves the React staff workspace, client portal, and REST API from the same process. The local Compose stack runs PostgreSQL and Mailpit only. A separate Node.js worker polls for reminders, recalls, and scheduled reports; webhook delivery runs in the API process. See [current architecture](../docs/wiki/Architecture.md) and the [deployment guide](admin-deployment.md).
 
 ```mermaid
 flowchart LR
@@ -465,6 +467,8 @@ erDiagram
     LOCATION ||--o{ APPOINTMENT : "hosts"
     APPOINTMENT_TYPE ||--o{ APPOINTMENT : "classifies"
     APPOINTMENT_TYPE ||--o{ APPOINTMENT_TYPE_EQUIPMENT : "requires"
+    APPOINTMENT_TYPE ||--o{ APPOINTMENT_TYPE_ELIGIBLE_PROVIDER : "limits"
+    STAFF ||--o{ APPOINTMENT_TYPE_ELIGIBLE_PROVIDER : "is eligible"
     RESOURCE ||--o{ APPOINTMENT_TYPE_EQUIPMENT : "is required equipment"
     RESOURCE o|--o{ APPOINTMENT : "is assigned room"
     APPOINTMENT ||--o{ APPOINTMENT_RESOURCE : "reserves equipment"
@@ -472,6 +476,8 @@ erDiagram
 ```
 
 Scheduling transactions take a shared location row lock; settings edits take a conflicting lock. Resource row locks serialize scheduling writes that could reserve the same room or equipment. The `appointment_room_overlap` GiST constraint rejects overlapping assignments to the same room, excluding canceled and no-show visits. Equipment conflicts are checked in the API under lock. Hours and closures are evaluated in the clinic's time zone. Booking, recurring booking, and rescheduling allow an hours or closure override only with `schedules.manage` and an audited reason; waitlist acceptance revalidates without overrides. Adding a closure flags overlapping booked or confirmed visits in the same transaction and leaves their times unchanged.
+
+Migration `065_ar_payment_plans_late_fees_and_provider_allowlists.sql` adds the location-scoped eligible staff list per appointment type. Booking and rescheduling apply it when selecting primary and assisting staff; waitlist offers use the same eligibility rules. Online booking additionally applies the separate online primary provider list.
 
 The single-location calendar uses inclusive date ranges of up to 14 days. The UI offers list, provider and room day views and a Monday–Sunday week view. Resizing is form-based; pointer resizing and a multi-location calendar are not implemented.
 
@@ -579,7 +585,14 @@ erDiagram
     PATIENT ||--o{ PRESCRIPTION_REFILL_REQUEST : concerns
     PRESCRIPTION ||--o{ PRESCRIPTION_REFILL_REQUEST : authorizes
     STAFF |o--o{ PRESCRIPTION_REFILL_REQUEST : reviews
+    CLIENT ||--o{ PORTAL_MESSAGE : exchanges
+    PATIENT o|--o{ PORTAL_MESSAGE : concerns
+    STAFF o|--o{ PORTAL_MESSAGE : replies
+    CLIENT o|--o{ ATTACHMENT : uploads
+    PATIENT ||--o{ ATTACHMENT : has
 ```
+
+Migration `063_portal_messaging_and_uploads.sql` adds household messages with an optional pet link and staff sender, and allows a clinical attachment to name a portal client instead of a staff uploader. The portal lists the household's own uploads only; staff use the clinical attachment routes.
 
 - Appointment requests and refills start pending. A partial unique index allows one pending refill per prescription in tenant/location scope. A separate unique index prevents a booking from fulfilling two appointment requests.
 - Refill approval checks current ownership, living status, and the remaining allowance under a prescription lock, then records a numbered refill and audit event without changing the original prescription or dispensing stock. Denial requires a note. Staff appointment decisions audit the chosen booking or the decline.
@@ -730,6 +743,7 @@ erDiagram
     VISIT o|--o{ LAB_ORDER : contextualizes
     LAB_ORDER ||--o{ LAB_RESULT : contains
     LAB_ORDER ||--o{ LAB_FOLLOWUP : records
+    PATIENT_COMMUNICATION o|--o{ LAB_FOLLOWUP : links
     PATIENT ||--o{ ATTACHMENT : has
     APPOINTMENT o|--o{ ATTACHMENT : contextualizes
     VISIT o|--o{ ATTACHMENT : contextualizes
@@ -740,8 +754,8 @@ erDiagram
 |---|---|
 | `clinical.lab_order` | Destination/provider, panel, accession, specimen, status, and optional appointment/visit links. Stores ordering staff, assigned doctor, reviewer, review notes, and the latest client follow-up. Indexed by patient and by assigned doctor/status. |
 | `clinical.lab_result` | Analyte code/name, numeric and/or text value, unit, reference limits/text, flag, observation time, and recording staff. The order foreign key includes the patient ID. Indexed by order and by patient/analyte/time for trends. |
-| `clinical.lab_followup` | One row per contact log entry, indexed by order, with staff, channel, summary, and timestamp. |
-| `clinical.attachment` | Base64 bytes, MIME type, decoded size, label/category, and uploader attribution. May link to a same-patient lab order; indexed by patient and, when linked, by appointment. |
+| `clinical.lab_followup` | One row per contact log entry, indexed by order, with staff, channel, summary, and timestamp. Migration `064_lab_followup_communication.sql` adds the optional link to an outbound communication. |
+| `clinical.attachment` | Base64 bytes, MIME type, decoded size, label/category, and staff or portal uploader attribution. May link to a same-patient lab order; indexed by patient and, when linked, by appointment. |
 
 ### Shipped dental, anesthesia, and production relationships
 
@@ -833,7 +847,7 @@ Accounting CSVs are generated on demand by `server/accounting-export.ts` via `GE
 | Grooming appointment | Scheduled → checked in → bathing → drying → styling → ready for pickup → picked up. Cancellation requires a reason and is allowed before pickup. Updates require the current version; only scheduled bookings can be edited. |
 | Inpatient admission | A checked-in appointment can be admitted to an available, compatible kennel. Admission creates a kennel block through the expected discharge date, inclusive. Discharge removes the block and retains the historical admission and treatment records. Cancellation and final invoice posting return a conflict while an admission is active. |
 | Clinical note | Draft writes check the expected version; an acknowledged write advances it, and a repeated write ID can reconcile a lost response. Signing freezes the note with the signer's identity, name and time. Corrections append independently attributed and timestamped addenda. Database triggers require a signed parent and prevent changes or deletions of signed notes and addenda. |
-| Consent and discharge | Signing locks the form row, creates and stores the PDF, and records the audit event in the same transaction. Database triggers reject updates/deletes of signed consent and saved discharge instructions. The API commits the discharge delivery attempt before calling SMTP and does not retry that saved copy. |
+| Consent and discharge | Signing locks the form row, creates and stores the PDF, and records the audit event in the same transaction. Database triggers reject updates/deletes of signed consent and saved discharge instructions. The API commits a discharge delivery attempt before calling SMTP or Twilio and does not retry that copy on the same channel. |
 | Staff task | Completion records the actor and time once. Today's daily dashboard counts open tasks whose due date is earlier than the clinic-local date; historical daily reports omit the metric. |
 | Inventory | Sum immutable movement rows for a lot at a stock location; no mutable balance row. Convert purchase quantities to dispense units on receipt. Counts append the difference; adjustments append a signed delta; transfers append paired deltas with a common ID. Reject negative resulting balances and reverse charge usage with compensating entries. |
 | Estimate and invoice | Preserve the client-approved estimate version for checkout variance. Finalization freezes prices, tax and discounts; corrections post a reversal or credit note against the original. |
@@ -879,6 +893,18 @@ After posting, billing staff can create and track external insurance claims. Cla
 `server/ar.ts` ages positive balances from `billing.invoice_account` into `0-30`, `31-60`, `61-90`, and `91+` day buckets from the original posting date in clinic time. Statement PDFs use the same open invoices, with available credit and net amount due shown separately. The API generates the PDF on request and sends it directly through SMTP for email requests.
 
 Migration `035_ar_collections_statements.sql` adds `billing.collections_flag` (one flag per location and client), `billing.collections_log` (channel, outcome, note, optional follow-up date and actor), and `billing.statement_log` (actor, as-of date, delivery method, email recipient if applicable and net total due). Downloads and SMTP-accepted sends append statement events; the database protects both logs from mutation except client relinking. The audited client merge moves the logs and ledger history to the retained account and preserves either account's collections flag at each location. See the [Accounts Receivable guide](../docs/wiki/Accounts-Receivable.md) and [API reference](../docs/wiki/API.md#accounts-receivable).
+
+Migration `065_ar_payment_plans_late_fees_and_provider_allowlists.sql` adds installment plans and manually assessed fees. Both may link to an invoice or the client balance. Installment payments and fee payments or waivers are audited separately from invoice payments.
+
+```mermaid
+erDiagram
+    LOCATION ||--o| AR_LATE_FEE_POLICY : configures
+    CLIENT ||--o{ PAYMENT_PLAN : arranges
+    INVOICE o|--o{ PAYMENT_PLAN : links
+    PAYMENT_PLAN ||--|{ PAYMENT_PLAN_INSTALLMENT : schedules
+    CLIENT ||--o{ AR_LATE_FEE : incurs
+    INVOICE o|--o{ AR_LATE_FEE : links
+```
 
 ### Proposed wellness flow with processor integration
 
@@ -1168,11 +1194,13 @@ Apply schema migrations separately from API startup. Use additive migrations and
 |---|---|
 | **MVP / P0** | Clinic settings, clients and patients, staff schedule and appointment calendar, status board, SOAP/vitals/signing, chart attachments, basic Rx, invoice/payment/tax/deposit/reconciliation, reminders, core reports, audit and RBAC. The demo also includes lot-based stock, bundles and stock reports. Validate offline check-in and restore targets before rollout. |
 | **v1 / P1** | [Online booking (implemented)](#implemented-online-booking-sequence), portal/forms, further roster enhancements, inpatient sheets and TV board, controlled-drug compliance and filing validation, analyzer/reference lab integrations, two-way SMS, AR/statement workflows, accounting, broader PIMS migration, and [public REST/webhooks (implemented)](#implemented-public-api-authorization-and-webhook-delivery). |
-| **Later / P2** | Multi-location and per-location roles, localization, imaging/PACS, AI drafts, insurer integrations, financing and other deferred workflows. Telemedicine meeting links shipped ahead of this phase; the external service hosts the call. Keep AI drafting outside the signed-note boundary. |
+| **Later / P2** | Multi-location and per-location roles, language translation, imaging/PACS, AI drafts, insurer integrations, financing and other deferred workflows. Location-level display formats and units have shipped, as have telemedicine links to an external video service. Keep AI drafting outside the signed-note boundary. |
 
 Boarding kennel matching, separate grooming booking and pickup, and configurable species and breed suggestions are in the demo (PS-6, PS-9, PT-7).
 
-The demo includes the mobile client portal, direct online booking, and staff review of appointment and refill requests (CM-4 partial, RX-3 done). Online payments, two-way portal messaging, and portal uploads are not implemented.
+Clinic settings persist location-level locale, currency, time zone, date and time formats, and weight units (migration `062_clinic_locale_and_units.sql`). Branding writes reject checked color pairs below the WCAG AA text contrast threshold; this is not a full accessibility audit.
+
+The demo includes the mobile client portal, direct online booking, staff review of appointment and refill requests, two-way portal messaging, and uploads to clinical attachments (CM-4 partial, RX-3 done). Online payments are not implemented.
 
 Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and registry-only CSV import are already in the demo (PT-8, BL-10, AD-3).
 

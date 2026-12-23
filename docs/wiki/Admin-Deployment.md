@@ -83,10 +83,10 @@ See [Offline schedule and check-in](Offline-Check-In) for the staff workflow.
 | `OVC_ADMIN_NAME` | Migration runner | `Clinic Admin` | Optional display name; trimmed and capped at 100 characters. |
 | `REMINDER_SMTP_URL` | API, worker | Unset | Set with `REMINDER_EMAIL_FROM` for live email. Use `smtp://` or `smtps://`. |
 | `REMINDER_EMAIL_FROM` | API, worker | Unset | Set with `REMINDER_SMTP_URL`. Use an address authorized by the SMTP provider. |
-| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Used for signed appointment and intake links, private discharge links, and Twilio appointment status callbacks. |
+| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Used for signed appointment, intake, remote estimate, and outreach links, private discharge links, and Twilio appointment status callbacks. |
 | `PORTAL_ORIGIN` | API | `APPOINTMENT_MESSAGE_ORIGIN` | Public HTTPS origin for client portal sign-in links; loopback HTTP is accepted for local testing. |
 | `PORTAL_DEV_LINKS` | API | Unset | Set to `false` for deployment. Demo links are limited to direct loopback requests outside production. |
-| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Private random value of at least 32 bytes. Set on the API for signed intake links and on both services for signed appointment links. Not needed for discharge links or Twilio callbacks. |
+| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Private random value of at least 32 bytes. Set on the API for signed intake, estimate, and outreach links, and on both services for signed appointment links. Not needed for discharge links or Twilio callbacks. |
 | `APPOINTMENT_CLINIC_PHONE` | API, worker | Unset | Optional public contact number for appointment emails and pages. After removing spaces, dots, parentheses, and hyphens, it must be 7–15 digits with an optional leading `+`; otherwise it is omitted. |
 | `APPOINTMENT_CLINIC_EMAIL` | API, worker | Unset | Optional public contact email for appointment emails and pages. Invalid addresses are omitted. This is not the sender setting. |
 | `TWILIO_ACCOUNT_SID` | API, worker | Unset | Required with the other Twilio variables for live SMS. Must be `AC` followed by 32 hexadecimal digits. |
@@ -175,13 +175,13 @@ Set `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM` together. Use `smtps://smtp.ex
 | Set SMTP on | What it sends |
 | --- | --- |
 | Worker | Queued appointment reminders and confirmations, preventive care recalls, and scheduled CSV reports. |
-| API | Staff-initiated owner updates, intake invitations, discharge instructions, sympathy cards, [account statement PDFs](Accounts-Receivable#download-or-email-a-statement), and [client portal sign-in links](Client-Portal#sign-in), plus manually triggered recalls. |
+| API | Staff-initiated owner updates, intake invitations, discharge instructions, lab follow-up, sympathy cards, [account statement PDFs](Accounts-Receivable#download-or-email-a-statement), and [client portal sign-in links](Client-Portal#sign-in), plus manually triggered recalls. |
 
 Set the public HTTPS `APPOINTMENT_MESSAGE_ORIGIN` and the same secret `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes on both services for appointment manage and unsubscribe links. Discharge email uses the origin alone to include a private 30-day link. Optionally set `APPOINTMENT_CLINIC_PHONE` and `APPOINTMENT_CLINIC_EMAIL` on both services for public contact details.
 
 To send client portal sign-in links, also set the API's `PORTAL_ORIGIN` or use the appointment origin fallback. Use `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` on a deployment. Portal delivery does not require the reminder worker.
 
-With neither SMTP setting, appointment and recall email and staff-initiated owner update and intake email are simulated. Scheduled reports are not processed, and the API cannot send discharge, sympathy, or account statement email. Statement PDFs can still be downloaded. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, initialization fails: the worker cannot start and staff-initiated communications record a failed delivery.
+With neither SMTP setting, appointment and recall email and staff-initiated owner update and intake email are simulated. Scheduled reports are not processed, and the API cannot send discharge, lab follow-up, sympathy, or account statement email. Statement PDFs can still be downloaded. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, initialization fails: the worker cannot start and staff-initiated communications record a failed delivery.
 
 **Sent** means SMTP accepted the message, not that it reached the inbox. The appointment worker retries explicit temporary SMTP rejections (4xx) up to four total attempts. It marks ambiguous outcomes as failed for staff follow-up rather than resending automatically. Check the appointment's **Messages** history and use the provider's logs for bounces and rejections.
 
@@ -210,6 +210,10 @@ Configure the public origin and signing key on the API for intake, including **L
 The SMS inbox uses the same [Twilio inbound webhook](#optional-twilio-sms) as appointment messages. Incoming messages require a valid Twilio signature; repeated provider message IDs are ignored. Replies, survey invitations and campaigns send from the API, not the reminder worker. Set SMTP or Twilio variables on the API for real delivery.
 
 Survey links and marketing email unsubscribe links use the same `APPOINTMENT_MESSAGE_ORIGIN` and private `APPOINTMENT_MESSAGE_KEY` as intake links. Test with fictional contacts before enabling live providers.
+
+### Lab follow-up
+
+Configure both SMTP settings on the API to send lab follow-up email, or all three Twilio settings on the API to send it by SMS. The reminder worker does not send these messages. This action does not simulate delivery when a provider is missing; it records an unconfirmed attempt without completing follow-up.
 
 ## Configure online booking and video visits
 

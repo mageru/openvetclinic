@@ -16,7 +16,7 @@ Booking confirms an available time immediately. A [portal appointment request](C
 In **Clinic settings → Appointment Types**, use **Show in online booking** on each active type to publish it. Staff can set:
 
 - **Allow new clients**, **Minimum notice (hours)** (0–168), and **Days available ahead** (1–180).
-- **Eligible online providers**. With none selected, any active provider in the type’s configured role may be eligible. Providers still need working shifts and must be free for the full visit.
+- **Eligible online providers**. This narrows the online primary providers who already meet the appointment type’s general **Eligible Providers** and role rules. With none selected, only the general rules apply. Providers still need working shifts and must be free for the full visit.
 - **Required deposit (cents)**. A zero amount means no deposit is required. This setting never collects payment.
 
 Open times must fit clinic hours and closures, provider and required technician availability, and room and equipment requirements. See [Clinic settings](Schedule#clinic-settings) and [deployment configuration](Admin-Deployment#configure-online-booking-and-video-visits).

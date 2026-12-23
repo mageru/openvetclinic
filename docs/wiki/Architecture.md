@@ -84,7 +84,7 @@ sequenceDiagram
     participant DB as PostgreSQL
     participant Mail as Email
     actor Staff
-    participant Queues as Staff request APIs
+    participant StaffAPI as Staff APIs
 
     Client->>Portal: Request sign-in link
     Portal->>DB: Find one eligible household and store link token hash
@@ -99,12 +99,19 @@ sequenceDiagram
     Client->>Portal: Read household summary or submit request
     Portal->>DB: Verify session and current contact, then scope to household
     Portal-->>Client: Return records or pending request
-    Staff->>Queues: Read pending requests with staff session
-    Queues->>DB: Read location queue
-    Staff->>Queues: Record decision with staff permission
-    Queues->>DB: Validate booking or refill eligibility and audit decision
+    Staff->>StaffAPI: Read pending requests with staff session
+    StaffAPI->>DB: Read location queue
+    Staff->>StaffAPI: Record decision with staff permission
+    StaffAPI->>DB: Validate booking or refill eligibility and audit decision
     Client->>Portal: Refresh household summary
     Portal-->>Client: Show request status and decision notes
+    Client->>Portal: Send a message or upload a pet document
+    Portal->>DB: Verify household scope and save message or attachment
+    Staff->>StaffAPI: Read or reply to messages, or view chart attachments
+    StaffAPI->>DB: Check staff permissions and read or write the record
+    Client->>Portal: Refresh messages or list household uploads
+    Portal->>DB: Read household-scoped records
+    Portal-->>Client: Return messages or upload metadata
 ```
 
 The database prevents duplicate pending refills for the same prescription. Approval locks the prescription and checks the remaining allowance before recording the next refill number. An appointment request does not create a booking; staff link an eligible existing appointment. Client merges relink requests and remove the source client's links and sessions. Ownership transfers cancel pending requests so a new household can submit its own.
@@ -118,7 +125,7 @@ See [Client portal API](API#client-portal), [staff request APIs](API#staff-porta
 - **Bereavement:** `registry.patient.status` is `active`, `inactive`, `deceased`, or `transferred`. A check constraint keeps `deceased` in sync and restricts `deceased_on` and `deceased_cause` to deceased patients. Recording a death cancels future booked/confirmed appointments and suppresses pending appointment messages and recall delivery. Staff can log or send a sympathy card through the API; this is separate from the reminder worker.
 - **Scheduling:** The schedule uses clinic-local dates and times. Database constraints protect against overlapping appointments; updates include version checks. The board endpoint returns a snapshot, and a server-sent event prompts the UI to reload when PostgreSQL LISTEN/NOTIFY reports a change.
 - **Clinical records:** Each checked-in visit has at most one SOAP note. The API resolves a template by tenant, location, and appointment type, with a built-in fallback. Draft writes check the expected note version and use a write ID for safe retries. Signing records the signer's name and time and locks the note. Database triggers reject changes to signed notes and addenda, and reject addenda for unsigned notes. Addendum creation and its audit event commit together.
-- **Clinical documents:** `clinical.document_template` stores location-level overrides by document kind. The API renders a consent PDF once at signing and stores it with the signature and witness in `clinical.consent_form`; a trigger protects the signed row. `clinical.discharge_instruction` stores immutable copies, with at most one `clinical.discharge_delivery` row per copy. The API records the attempt before sending by SMTP, then records the outcome. The optional client link looks up a token hash and expiration and serves only the saved instructions, without a staff session.
+- **Clinical documents:** `clinical.document_template` stores location-level overrides by document kind. The API renders a consent PDF once at signing and stores it with the signature and witness in `clinical.consent_form`; a trigger protects the signed row. `clinical.discharge_instruction` stores immutable copies, with at most one `clinical.discharge_delivery` row per copy and channel. The API records the attempt before sending by SMTP or Twilio, then records the outcome. The client link looks up a token hash and expiration and serves only the saved instructions, without a staff session.
 - **Staff follow-up and exports:** `clinical.staff_task` links the visit, assignee, clinic-local due date, and completion. Task endpoints do not require chart access; the daily dashboard counts overdue tasks for users with task access. The API assembles and audits the patient export from a consistent database snapshot; PDF and JSON downloads are not background jobs and do not include internal tasks.
 - **Prescriptions:** The chart calls the API for dose checks and issuance. Issuance locks the patient row (also locked when adding a chart allergy) and checks active allergies and safety rules against the final directions before committing an immutable `clinical.prescription` row and an audit event. The API generates PDF labels on demand; the timeline and clinical PDF/JSON exports read the issued records. The SOAP editor uses shared species reference data for rectal temperature advisories.
 - **Controlled drugs:** The API keeps a separate ledger in `clinical.controlled_bottle` (receipt) and `clinical.controlled_entry` (dispense, waste, or count). Transactions lock the bottle on staging and attestation; only one entry can be pending. Exact PostgreSQL decimal balances start from the receipt and update only for witnessed dispensing or waste. A witnessed count preserves the balance and records any discrepancy. Database constraints enforce a distinct witness and protect finalized entries from changes. The API generates the inspection CSV on demand, separately from the daily reports.

@@ -26,6 +26,11 @@ On **Appointments**, choose a pet and visit type. Enter a preferred date, time w
 
 On **Prescriptions & Refills**, choose **Request refill** for an eligible prescription. You can add a note for the vet. Only one request per prescription can be pending at a time; an approval uses one authorized refill. Approval does not dispense the medication or mean it is ready to pick up.
 
-You can cancel either kind of request while it is pending. After a pet changes owners, its pending requests are cancelled and the new household can submit its own. Online payment, two-way messaging, and document uploads are not part of the portal.
+You can cancel either kind of request while it is pending. After a pet changes owners, its pending requests are cancelled and the new household can submit its own. Online payment is not available.
 
 Clinic staff process requests from the [Refill queue](Prescriptions-and-Controlled-Drugs#review-refill-requests) and [Portal appointment requests](Schedule#review-portal-appointment-requests).
+
+## Message the clinic or upload a document
+
+- In **Messages**, write a non-urgent message and optionally select a pet. Choose **Send message**, then use **Refresh messages** to check for a reply. Call the clinic for urgent concerns.
+- In **Documents**, select a pet and upload a JPEG, PNG, WebP, or PDF up to 4 MB. The file appears in the pet's clinical attachments for staff. The portal lists uploads from your household; it does not show staff-uploaded files.

@@ -227,24 +227,27 @@ For [labs and attachments](Labs-and-Attachments), the existing clinical permissi
 | `clinical.read` | View lab orders, analyte results, trends, doctor list, and results queue; list, preview, and download attachments | Admin, Practice Manager, Veterinarian, Veterinary Technician |
 | `clinical.write` | Create lab orders, update their status, enter results, and log client follow-up after sign-off; upload or delete attachments | Admin, Veterinarian, Veterinary Technician |
 | `clinical.sign` and Admin or Veterinarian role | Sign off on a resulted lab order; granting the permission to another role does not allow sign-off | Admin, Veterinarian |
+| `clinical.write` and Admin or Veterinarian role | Send email or SMS follow-up after sign-off | Admin, Veterinarian |
 
 ## Accounts Receivable permissions
 
 | Action | Permission | Default roles |
 | --- | --- | --- |
 | View aging and open invoices; download statement PDFs | Either `billing.read` or `reports.financial` | Admin, Practice Manager, DVM, Receptionist / CSR, Accounting / Read-Only |
-| Read the collections follow-up log | `billing.read` | Admin, Practice Manager, DVM, Receptionist / CSR, Accounting / Read-Only |
-| Email statements, change the collections flag, or log a follow-up | `billing.write` | Admin, Practice Manager, Receptionist / CSR |
+| Read the collections follow-up log, payment plans, late fees, and the late fee policy | `billing.read` | Admin, Practice Manager, DVM, Receptionist / CSR, Accounting / Read-Only |
+| Email statements, change the collections flag, log a follow-up, manage payment plans and installment records, or manage the late fee policy and fee records | `billing.write` | Admin, Practice Manager, Receptionist / CSR |
 
 PDF statements do not require `reports.export`. See [Accounts Receivable](Accounts-Receivable) for the workflow.
 
-## Portal request queues
+## Portal requests and messages
 
 Client portal access is separate from staff permissions. Sign-in accepts the account's primary or additional email or an authorized household **Primary contact**.
 
 | Staff action | Permission | Default roles |
 | --- | --- | --- |
 | View prescription refill requests, including decided requests | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| Read household messages in the client profile | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| Reply to household messages | `clinical.write` | Admin, Veterinarian, Veterinary Technician |
 | Approve or deny a pending refill request | `clinical.sign` | Admin, Veterinarian |
 | View pending portal appointment requests | `appointments.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
 | Mark an appointment request scheduled or declined | `appointments.book` | Admin, Practice Manager, Veterinarian, Receptionist / CSR |

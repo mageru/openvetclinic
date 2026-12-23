@@ -43,8 +43,10 @@ Open **Clinic settings** in the sidebar with either `branding.manage` or `schedu
 | **Opening Hours** | Set regular local opening and closing times or mark a weekday closed. |
 | **Holidays & Closures** | Add or remove a full-day or timed closure with a reason. Adding a closure flags overlapping booked or confirmed visits without canceling or moving them. Reschedule flagged visits or use **Dismiss review** to clear a flag without changing the booking. |
 | **Rooms & Equipment** | Add or edit resources, choose their kind and category, or mark them inactive to prevent new assignments. |
-| **Appointment Types** | Set default duration, color, provider role, assisting technician and procedure options, required rooms and equipment, telemedicine, and [online booking rules](Online-Booking#configure-online-availability). |
+| **Appointment Types** | Set default duration, color, provider role, assisting technician and procedure options, required rooms and equipment, eligible staff, telemedicine, and [online booking rules](Online-Booking#configure-online-availability). |
 | **Species and breeds** | With `branding.manage`, manage clinic-wide [patient form suggestions](Clients-and-Pets#species-and-breeds). |
+
+**Eligible Providers** limits primary and assisting staff for an appointment type across staff booking, rescheduling, waitlist offers, and online booking. Leave it empty to use role and availability rules without an additional staff restriction. **Eligible online providers** is a separate filter for online primary providers.
 
 ## Review portal appointment requests
 

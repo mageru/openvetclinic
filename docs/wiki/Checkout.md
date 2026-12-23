@@ -22,6 +22,10 @@ After an [ownership transfer](Clients-and-Pets#transfer-ownership), past visits 
 
 Record cash, check, external terminal or hosted card payments, and gift cards only after receiving them outside OpenVetClinic. The app does not process payments or external refunds. Never enter card numbers or other card details.
 
+## Share an estimate for approval
+
+In the visit estimate, choose **Share remote approval link** for the current draft and send it privately to the authorized client. The link lets the client approve or decline that exact revision without a portal account. It expires after at most seven days and no later than the estimate's expiry day in clinic time. Review the recorded decision before converting the estimate to charges. See [deployment configuration](Admin-Deployment#configuration-reference) for the public origin and signing key.
+
 ## Apply wellness benefits
 
 After adding completed work and before entering payment amounts, review **Wellness benefits** for an eligible enrollment. The enrollment must be valid on the visit date and belong to the current owner on the visit. Select **Apply wellness benefits** to discount eligible catalog service units up to the remaining quantity, including eligible bundle components. The uncovered units are billed normally; custom lines are not eligible. Review the revised total before posting. If the benefits or charges change, review the updated selection before applying it again.

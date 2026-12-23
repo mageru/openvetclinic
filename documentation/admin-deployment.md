@@ -79,8 +79,10 @@ Serve the built app over HTTPS with `/sw.js` and built assets at the same origin
 | `OVC_ADMIN_NAME` | Migration runner | `Clinic Admin` | Optional display name; trimmed and capped at 100 characters. |
 | `REMINDER_SMTP_URL` | API, worker | Unset | Set with `REMINDER_EMAIL_FROM` for live email. Use `smtp://` or `smtps://`. |
 | `REMINDER_EMAIL_FROM` | API, worker | Unset | Set with `REMINDER_SMTP_URL`. Use an address authorized by the SMTP provider. |
-| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Required for signed appointment links, private discharge links, and Twilio appointment status callbacks. |
-| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Same private random value of at least 32 bytes on both services for signed appointment links. Not needed for discharge links or Twilio callbacks. |
+| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Used for signed appointment, intake, remote estimate, and outreach links, private discharge links, and Twilio appointment status callbacks. |
+| `PORTAL_ORIGIN` | API | `APPOINTMENT_MESSAGE_ORIGIN` | Public HTTPS origin for portal sign-in links; loopback HTTP is accepted for local testing. |
+| `PORTAL_DEV_LINKS` | API | Unset | Set to `false` in deployment. Demo links are limited to direct loopback requests outside production. |
+| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Private random value of at least 32 bytes. Set on the API for signed intake, estimate, and outreach links, and on both services for signed appointment links. Not needed for discharge links or Twilio callbacks. |
 | `APPOINTMENT_CLINIC_PHONE` | API, worker | Unset | Optional public contact number for appointment emails and pages. After removing spaces, dots, parentheses, and hyphens, it must be 7–15 digits with an optional leading `+`; otherwise it is omitted. |
 | `APPOINTMENT_CLINIC_EMAIL` | API, worker | Unset | Optional public contact email for appointment emails and pages. Invalid addresses are omitted. This is not the sender setting. |
 | `TWILIO_ACCOUNT_SID` | API, worker | Unset | Required with the other Twilio variables for live SMS. Must be `AC` followed by 32 hexadecimal digits. |
@@ -133,11 +135,13 @@ Set `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM` together. Use `smtps://smtp.ex
 | Set SMTP on | What it sends |
 | --- | --- |
 | Worker | Queued appointment reminders and confirmations, preventive care recalls, and scheduled CSV reports. |
-| API | Staff-initiated discharge instructions and sympathy cards, plus recalls triggered manually in the app. |
+| API | Staff-initiated owner updates, intake invitations, discharge instructions, lab follow-up, sympathy cards, account statements, and client portal sign-in links, plus manually triggered recalls. |
 
 Set the public HTTPS `APPOINTMENT_MESSAGE_ORIGIN` and the same secret `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes on both services for appointment manage and unsubscribe links. Discharge email uses the origin alone to include a private 30-day link. Optionally set `APPOINTMENT_CLINIC_PHONE` and `APPOINTMENT_CLINIC_EMAIL` on both services for public contact details.
 
-With neither SMTP setting, appointment and recall email is simulated, scheduled reports are not processed, and the API cannot send discharge or sympathy email. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, initialization fails: the worker cannot start and API actions that initialize the provider fail when called.
+For portal sign-in mail, set the API's `PORTAL_ORIGIN` or use the appointment origin fallback. Set `NODE_ENV=production` and `PORTAL_DEV_LINKS=false` in deployment. Portal mail does not require the reminder worker.
+
+With neither SMTP setting, appointment and recall email and on-demand owner updates and intake email are simulated. Scheduled reports are not processed, and the API cannot send discharge, lab follow-up, sympathy, or statement email. Simulated messages are not replayed when SMTP is enabled. With only one SMTP setting, provider initialization fails.
 
 **Sent** means SMTP accepted the message, not that it reached the inbox. The appointment worker retries explicit temporary SMTP rejections (4xx) up to four total attempts. It marks ambiguous outcomes as failed for staff follow-up rather than resending automatically. Check the appointment's **Messages** history and use the provider's logs for bounces and rejections.
 
@@ -154,6 +158,14 @@ In **Reminders & Recalls → Appointment reminders**, check that email is enable
 ### Optional Twilio SMS
 
 Set all three `TWILIO_*` variables on the API and worker for live SMS; if all are unset, SMS is simulated. Configure the Twilio number to POST incoming messages to `<origin>/api/v1/appointment-messages/twilio/inbound`. With the public origin set, the worker supplies the appointment status callback URL. Preserve the exact public URL and form parameters so the API can verify Twilio's signature. Verify sender registration, client consent, and opt-out handling before connecting a live number.
+
+### Owner updates, intake, and client outreach
+
+Configure the API as well as the worker when using on-demand email or SMS. Signed intake, survey, and marketing unsubscribe links use the public origin and stable private key on the API; the SMS inbox uses the same Twilio inbound webhook as appointment messages. See the [wiki runbook](https://github.com/openvetclinic/openvetclinic/wiki/Admin-Deployment#owner-updates-and-intake-links) for setup and verification.
+
+### Lab follow-up
+
+Configure both SMTP settings on the API to send lab follow-up email, or all three Twilio settings on the API to send it by SMS. The reminder worker does not send these messages. This action does not simulate delivery when a provider is missing; it records an unconfirmed attempt without completing follow-up.
 
 ## Configure online booking and video visits
 

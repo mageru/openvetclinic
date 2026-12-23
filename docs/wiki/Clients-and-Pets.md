@@ -42,6 +42,10 @@ The patient form suggests active species and the active breeds for the entered s
 
 In **Clinic settings → Species and breeds**, staff with `branding.manage` can add a species or select one under **Species to manage**. Set the name, category, **Display order**, and **Active** flag. Add or edit breeds under that species. The starting lists include companion species, birds, reptiles, small mammals, and horses. Deactivate an option to hide it from suggestions; changing a list does not rewrite patient records or expand clinical reference rules.
 
+## Portal messages
+
+Open **Client details → Portal Messages** to read the household conversation. With clinical write access, enter a reply, optionally select a pet, and choose **Send reply**. Replies appear in the [client portal](Client-Portal#message-the-clinic-or-upload-a-document), not in the SMS inbox. Portal uploads appear under **Attachments** in the patient's chart.
+
 ## Communication log
 
 In **Chart → Communications & intake**, filter by channel or select **Log communication** to record a call, SMS, email, or in-person conversation. Choose a direction, enter the details and optional subject, and either select a visit or leave it as **Patient only**. Logging records the contact without sending a message. Owner updates and intake invitations also appear in the log, and communication entries appear in the chart timeline.
