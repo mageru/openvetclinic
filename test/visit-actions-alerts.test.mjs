@@ -191,6 +191,26 @@ test('one-step visit actions and clinical alert overrides', { timeout: 45000 }, 
       assert.equal(fresh.note.objective, draft.objective);
       assert.match(fresh.addenda.at(-1).body, /No catalog vaccine/);
     });
+
+    await t.test('patient merge relinks visit actions and alert events without rewriting the audit details', async () => {
+      const { rows: [{ client_id }] } = await db.query('SELECT client_id FROM registry.patient WHERE id=$1', [dog.patient_id]);
+      const survivor = await request('clients/' + client_id + '/patients', 201, 'POST', { name: 'Surviving dog', species: 'Dog' }, manager);
+      const eventSnapshot = patientId => db.query(`SELECT to_jsonb(e) - 'patient_id' AS details FROM clinical.alert_event e
+        WHERE patient_id=$1 ORDER BY e.id`, [patientId]).then(result => result.rows);
+      const before = await eventSnapshot(dog.patient_id);
+      const actionIds = (await request(actions(dog))).actions.map(row => row.id);
+      assert.ok(before.length && actionIds.length);
+      await request('patients/' + dog.patient_id + '/merge', 201, 'POST', {
+        target_id: survivor.id, reason: 'Verified duplicate patient',
+      }, manager);
+      assert.deepEqual(await eventSnapshot(survivor.id), before);
+      const { rows } = await db.query('SELECT id,patient_id FROM clinical.visit_action WHERE appointment_id=$1', [dog.id]);
+      assert.deepEqual(rows.map(row => row.id).sort(), actionIds.sort());
+      assert.ok(rows.every(row => row.patient_id === survivor.id));
+      assert.equal((await db.query('SELECT id FROM registry.patient WHERE id=$1', [dog.patient_id])).rowCount, 0);
+      await assert.rejects(db.query("UPDATE clinical.alert_event SET source='edited' WHERE patient_id=$1", [survivor.id]),
+        /Posted records cannot be changed/);
+    });
   } finally {
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
     await db?.end();
