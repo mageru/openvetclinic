@@ -28,12 +28,12 @@ export async function ingestSms(db: PoolClient, from: string, to: string, sid: s
     INSERT INTO clinical.sms_threads AS t
       (tenant_id,location_id,phone,client_id,unread_count,last_message_at,last_message_preview)
     VALUES ($1,$2,$3,(SELECT CASE WHEN count(*)=1 THEN min(id::text)::uuid END
-      FROM registry.client WHERE tenant_id=$1 AND phone=$3),1,clock_timestamp(),left($4,160))
+      FROM registry.client WHERE tenant_id=$1 AND (phone=$3 OR $3=ANY(additional_phones))),1,clock_timestamp(),left($4,160))
     ON CONFLICT (tenant_id,location_id,phone) DO UPDATE SET
       (client_id,patient_id)=(SELECT CASE WHEN linked THEN t.client_id ELSE EXCLUDED.client_id END,
         CASE WHEN linked THEN t.patient_id END
         FROM (SELECT EXISTS (SELECT FROM registry.client c
-          WHERE (c.tenant_id,c.id,c.phone)=(t.tenant_id,t.client_id,t.phone)) AS linked) owner),
+          WHERE (c.tenant_id,c.id)=(t.tenant_id,t.client_id) AND (c.phone=t.phone OR t.phone=ANY(c.additional_phones))) AS linked) owner),
       unread_count=t.unread_count+1,status='open',last_message_at=clock_timestamp(),
       last_message_preview=EXCLUDED.last_message_preview,updated_at=clock_timestamp()
     RETURNING id`, [...scope, from, body]);
@@ -49,10 +49,10 @@ async function threadById(db: PoolClient, threadId: string, lock = false) {
 }
 
 async function verifyClient(db: PoolClient, clientId: string, phone?: string) {
-  const { rows: [client] } = await db.query<{ phone: string }>(`
-    SELECT phone FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, clientId]);
+  const { rows: [client] } = await db.query<{ phone: string; additional_phones: string[] }>(`
+    SELECT phone,additional_phones FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE`, [tenant, clientId]);
   found(client, 'Client');
-  if (!smsPhone.test(client.phone) || (phone && phone !== client.phone)) {
+  if (!smsPhone.test(phone ?? client.phone) || (phone && phone !== client.phone && !client.additional_phones.includes(phone))) {
     throw new ConflictException('The client must have the same valid mobile number as the thread.');
   }
   return client.phone;
@@ -160,7 +160,12 @@ export class SmsInboxController {
       if (!smsPhone.test(phone) || (await db.query('SELECT FROM scheduling.sms_opt_out WHERE (tenant_id,phone)=($1,$2)', [tenant, phone])).rowCount) {
         throw new ConflictException('This number is invalid or has opted out of SMS.');
       }
-      if (thread.client_id) await verifyClient(db, thread.client_id, phone);
+      if (thread.client_id) {
+        const client = found((await db.query<{ reminder_sms: boolean }>(`
+          SELECT reminder_sms FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE`,
+        [tenant, thread.client_id])).rows[0], 'Client');
+        if (!client.reminder_sms) throw new ConflictException('The linked client has not opted in to SMS.');
+      }
       if (thread.patient_id) await verifyPatient(db, thread.patient_id, thread.client_id, true);
       const { rows: [clinic] } = await db.query<{ name: string }>('SELECT name FROM identity.tenant WHERE id=$1', [tenant]);
       const messageId = randomUUID();

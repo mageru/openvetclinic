@@ -64,11 +64,14 @@ function totals(rows: Recipient[]) {
     deceased_count: suppressed.filter(row => row.deceased).length };
 }
 
-function sendRecipient(campaign: Campaign, snapshot: Recipient, expiry: Date, brand: Brand, providers: ReminderProviders) {
+function sendRecipient(connection: PoolClient, campaign: Campaign, snapshot: Recipient, expiry: Date, brand: Brand, providers: ReminderProviders) {
   return transaction(async db => {
     if (campaign.channel === 'sms' && !snapshot.suppression_reason) await lockSmsNumber(db, snapshot.contact_value);
     const { rows: [client] } = await db.query('SELECT id FROM registry.client WHERE (tenant_id,id)=($1,$2) FOR SHARE',
       [tenant, snapshot.client_id]);
+    if ((await db.query(`SELECT FROM clinical.marketing_campaign_recipients
+      WHERE (tenant_id,location_id,campaign_id,client_id)=($1,$2,$3,$4) LIMIT 1`,
+    [...scope, campaign.id, snapshot.client_id])).rowCount) return;
     if (client) {
       await db.query('SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR SHARE',
         [tenant, snapshot.client_id]);
@@ -98,10 +101,13 @@ function sendRecipient(campaign: Campaign, snapshot: Recipient, expiry: Date, br
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,CASE WHEN $9='sent' THEN clock_timestamp() END,$12,$12)`,
     [...scope, recipientId, campaign.id, snapshot.client_id, client?.id, current?.patient_id,
       reason ? null : current?.contact_value, status, reason, error, rev]);
-  });
+    await db.query(`UPDATE clinical.marketing_campaigns SET sent_count=sent_count+($4='sent')::int,
+      suppressed_count=suppressed_count+($4='suppressed')::int,failed_count=failed_count+($4='failed')::int
+      WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, campaign.id, status]);
+  }, connection);
 }
 
-function finishCampaign(campaignId: string, actor: string, status: 'sent' | 'failed') {
+function finishCampaign(connection: PoolClient, campaignId: string, actor: string, status: 'sent' | 'failed') {
   return transaction(async db => {
     const { rows: [campaign] } = await db.query(`WITH counts AS (
       SELECT count(*) FILTER (WHERE status='sent')::int AS sent,
@@ -110,13 +116,14 @@ function finishCampaign(campaignId: string, actor: string, status: 'sent' | 'fai
       FROM clinical.marketing_campaign_recipients WHERE (tenant_id,location_id,campaign_id)=($1,$2,$3)
     )
     UPDATE clinical.marketing_campaigns c SET status=$4,sent_at=CASE WHEN $4='sent' THEN clock_timestamp() END,
+      audience_count=CASE WHEN $4='sent' THEN counts.sent+counts.suppressed+counts.failed ELSE c.audience_count END,
       sent_count=counts.sent,suppressed_count=counts.suppressed,failed_count=counts.failed
     FROM counts WHERE (c.tenant_id,c.location_id,c.id)=($1,$2,$3) RETURNING c.*`, [...scope, campaignId, status]);
     await audit(db, actor, 'marketing.campaign_' + status, campaignId, { subjectType: 'marketing_campaign',
       outcome: status === 'failed' ? 'failure' : 'success',
       metadata: { sent: campaign.sent_count, suppressed: campaign.suppressed_count, failed: campaign.failed_count } });
     return campaign;
-  });
+  }, connection);
 }
 
 @Controller('marketing')
@@ -165,29 +172,58 @@ export class MarketingController {
   async send(@CurrentUser() user: AuthUser, @Param('id') raw: string) {
     const campaignId = parse(id, raw);
     const expiry = new Date(Date.now() + 10 * 365 * 86400_000);
-    const { campaign, recipients, providers, brand } = await transaction(async db => {
-      const campaign = found((await db.query<Campaign>(`SELECT * FROM clinical.marketing_campaigns
-        WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`, [...scope, campaignId])).rows[0], 'Campaign');
-      if (campaign.status !== 'draft') throw new ConflictException('Only a draft campaign can be sent.');
-      const recipients = await audience(db, campaign.channel, campaign.segment_filter);
-      const providers = reminderProviders(process.env);
-      const { rows: [brand] } = await db.query<Brand>(`SELECT t.name AS clinic,b.logo_data_url AS logo,b.primary_color AS primary,
-        b.sidebar_color AS sidebar,b.accent_color AS accent FROM identity.tenant t
-        LEFT JOIN identity.branding b ON b.tenant_id=t.id WHERE t.id=$1`, [tenant]);
-      if (campaign.channel === 'email' && recipients.some(row => !row.suppression_reason)) {
-        feedbackLink(marketingUnsubscribePath, campaignId, expiry);
-      }
-      await db.query(`UPDATE clinical.marketing_campaigns SET status='sending',sent_by=$4,audience_count=$5
-        WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, campaignId, user.id, recipients.length]);
-      return { campaign, recipients, providers, brand };
-    });
+    const connection = await pool.connect();
+    const key = scope.join(':') + ':marketing:' + campaignId;
+    let locked = false;
+    let releaseError: Error | undefined;
     try {
-      for (const snapshot of recipients) await sendRecipient(campaign, snapshot, expiry, brand, providers);
-    } catch (error) {
-      await finishCampaign(campaignId, user.id, 'failed');
-      throw error;
+      const { rows: [claim] } = await connection.query<{ locked: boolean }>(
+        'SELECT pg_try_advisory_lock(hashtextextended($1,0)) AS locked', [key]);
+      locked = claim.locked;
+      if (!locked) throw new ConflictException('This campaign is already being sent.');
+      const { campaign, recipients, providers, brand } = await transaction(async db => {
+        const campaign = found((await db.query<Campaign>(`SELECT * FROM clinical.marketing_campaigns
+          WHERE (tenant_id,location_id,id)=($1,$2,$3) FOR UPDATE`, [...scope, campaignId])).rows[0], 'Campaign');
+        if (campaign.status !== 'draft' && campaign.status !== 'sending') {
+          throw new ConflictException('Only a draft or interrupted campaign can be sent.');
+        }
+        const { rows: recorded } = await db.query<{ audience_client_id: string; client_id: string | null;
+          status: 'sent' | 'suppressed' | 'failed' }>(`
+          SELECT audience_client_id,client_id,status FROM clinical.marketing_campaign_recipients
+          WHERE (tenant_id,location_id,campaign_id)=($1,$2,$3)`, [...scope, campaignId]);
+        const processed = new Set(recorded.flatMap(row => [row.audience_client_id, row.client_id]));
+        const recipients = (await audience(db, campaign.channel, campaign.segment_filter)).filter(row => !processed.has(row.client_id));
+        const providers = reminderProviders(process.env);
+        const { rows: [brand] } = await db.query<Brand>(`SELECT t.name AS clinic,b.logo_data_url AS logo,b.primary_color AS primary,
+          b.sidebar_color AS sidebar,b.accent_color AS accent FROM identity.tenant t
+          LEFT JOIN identity.branding b ON b.tenant_id=t.id WHERE t.id=$1`, [tenant]);
+        if (campaign.channel === 'email' && recipients.some(row => !row.suppression_reason)) {
+          feedbackLink(marketingUnsubscribePath, campaignId, expiry);
+        }
+        const counts = { sent: 0, suppressed: 0, failed: 0 };
+        for (const row of recorded) counts[row.status]++;
+        await db.query(`UPDATE clinical.marketing_campaigns SET status='sending',sent_by=$4,audience_count=$5,
+          sent_count=$6,suppressed_count=$7,failed_count=$8 WHERE (tenant_id,location_id,id)=($1,$2,$3)`,
+        [...scope, campaignId, user.id, recorded.length + recipients.length, counts.sent, counts.suppressed, counts.failed]);
+        return { campaign, recipients, providers, brand };
+      }, connection);
+      try {
+        for (const snapshot of recipients) await sendRecipient(connection, campaign, snapshot, expiry, brand, providers);
+      } catch (error) {
+        await finishCampaign(connection, campaignId, user.id, 'failed');
+        throw error;
+      }
+      return await finishCampaign(connection, campaignId, user.id, 'sent');
+    } finally {
+      if (locked) {
+        try {
+          await connection.query('SELECT pg_advisory_unlock(hashtextextended($1,0))', [key]);
+        } catch {
+          releaseError = new Error('Could not release the campaign lock.');
+        }
+      }
+      connection.release(releaseError);
     }
-    return finishCampaign(campaignId, user.id, 'sent');
   }
 
   @Public()

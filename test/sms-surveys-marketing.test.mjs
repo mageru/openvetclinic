@@ -166,6 +166,9 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
       await call('clients/' + owner.id, 409, 'PUT', { ...stopped, marketing_sms: true });
       await inbound('START');
       assert.equal((await getClient(owner.id)).marketing_sms, false);
+      await asFront(path + '/messages', 409, 'POST', { body: 'START does not restore client consent' });
+      const ready = await getClient(owner.id);
+      await call('clients/' + owner.id, 200, 'PUT', { ...ready, reminder_sms: true });
       assert.equal((await asFront(path + '/messages', 201, 'POST', { body: 'Thanks for reaching out' })).delivery_status, 'sent');
       assert.ok((await asFront(path)).messages.some(message => message.body === 'Stop please'));
       await asFront(path, 200, 'PATCH', { client_id: null });
@@ -177,6 +180,8 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
         assert.ok(!(await call('patients/' + pet.id + '/communications')).some(row => row.id === clientOnly.id));
         await asFront('threads', 201, 'POST', { client_id: owner.id, patient_id: pet.id });
       }
+      const restore = await getClient(owner.id);
+      await call('clients/' + owner.id, 200, 'PUT', { ...restore, reminder_sms: false });
       await inbound('Unknown caller', { from: '+13125550189' });
       assert.equal((await asFront('threads?q=Unknown'))[0].client_id, null);
     });
@@ -331,6 +336,14 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
       const relinked = (await call(path)).thread;
       assert.equal(relinked.client_id, otherOwner.id);
       assert.equal(relinked.patient_id, null);
+      await db.query("UPDATE registry.client SET phone='+13125550198',additional_phones=ARRAY[$3]::text[] WHERE (tenant_id,id)=($1,$2)",
+        [scope[0], otherOwner.id, owner.phone]);
+      await call(path, 200, 'PATCH', { client_id: otherOwner.id, patient_id: otherPet.id });
+      await inbound('Still my secondary phone');
+      assert.equal((await call(path)).thread.patient_id, otherPet.id);
+      const secondary = await addClient({ name: 'New secondary phone owner', additional_phones: ['+13125550199'] });
+      await inbound('Only a secondary phone', { from: '+13125550199' });
+      assert.equal((await call(root + '?q=New secondary phone owner'))[0].client_id, secondary.id);
     });
 
     await t.test('commits earlier SMS deliveries while later recipients are waiting and prevents duplicate sends', async () => {
@@ -357,6 +370,8 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
         }
         assert.equal(committed?.client_id, first.id);
         assert.equal((await call(path)).campaign.status, 'sending');
+        assert.equal((await call(path)).recipients.length, 1);
+        assert.equal((await call('marketing/campaigns')).find(row => row.id === campaign.id).sent_count, 1);
         await call(path + '/send', 409, 'POST');
         await inbound('STOP', { from: first.phone });
         assert.equal((await getClient(first.id)).marketing_sms, false);
@@ -367,11 +382,34 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
       assert.equal((await sending).sent_count, 2);
     });
 
+    await t.test('resumes an interrupted campaign without redelivering recorded recipients', async () => {
+      const recorded = await addClient({ name: 'Already processed', phone: '+13125550195', marketing_sms: true });
+      const pending = await addClient({ name: 'Not yet processed', phone: '+13125550196', marketing_sms: true });
+      for (const client of [recorded, pending]) await addPet(client, { name: 'Resume pet', species: 'Resume SMS' });
+      const campaign = await call('marketing/campaigns', 201, 'POST', { name: 'Resume SMS', channel: 'sms',
+        body: 'Resume SMS delivery', segment_filter: { species: 'Resume SMS' } });
+      await db.query("UPDATE clinical.marketing_campaigns SET status='sending' WHERE id=$1", [campaign.id]);
+      const { rows: [logged] } = await db.query(`INSERT INTO clinical.marketing_campaign_recipients
+        (tenant_id,location_id,campaign_id,audience_client_id,client_id,contact_value,status,sent_at)
+        VALUES ($1,$2,$3,$4,$4,$5,'sent',clock_timestamp()) RETURNING id`, [...scope, campaign.id, recorded.id, recorded.phone]);
+      const path = 'marketing/campaigns/' + campaign.id;
+      assert.equal((await call(path)).recipients[0].id, logged.id);
+      const resumed = await call(path + '/send', 201, 'POST');
+      assert.equal(resumed.status, 'sent');
+      assert.equal(resumed.audience_count, 2);
+      assert.equal(resumed.sent_count, 2);
+      const detail = await call(path);
+      assert.deepEqual(new Set(detail.recipients.map(row => row.client_id)), new Set([recorded.id, pending.id]));
+      assert.equal(detail.recipients.find(row => row.client_id === recorded.id).id, logged.id);
+      await call(path + '/send', 409, 'POST');
+    });
+
     await t.test('reassigns survey and SMS history and keeps a valid same-email unsubscribe after merging', async () => {
       const sharedEmail = 'merge-' + email;
       const phone = '+13125550194';
       const source = await addClient({ name: 'Merge source', email: sharedEmail, phone, marketing_email: true });
-      const target = await addClient({ name: 'Merge target', email: sharedEmail, phone, marketing_email: true, reminder_email: true });
+      const target = await addClient({ name: 'Merge target', email: sharedEmail, phone: '+13125550197',
+        marketing_email: true, reminder_email: true, reminder_sms: true });
       const sourcePet = await addPet(source, { name: 'Merge source pet', species: 'Marketing merge' });
       await addPet(target, { name: 'Merge target pet', species: 'Marketing merge' });
       const encounter = await addVisit(source, sourcePet, 28);
@@ -395,6 +433,14 @@ test('SMS inbox, post-visit feedback, and consent-aware marketing', { timeout: 4
       await call('clients/' + source.id + '/merge', 201, 'POST', { target_id: target.id, reason: 'Same contact verified' });
       assert.deepEqual((await call(path)).recipients.map(row => row.client_id), [target.id, target.id]);
       assert.equal((await call('sms-inbox/threads/' + thread.id)).thread.client_id, target.id);
+      await inbound('I use my former primary phone', { from: phone });
+      const threadPath = 'sms-inbox/threads/' + thread.id;
+      assert.equal((await call(threadPath)).thread.client_id, target.id);
+      const reply = await call(threadPath + '/messages', 201, 'POST', { body: 'Reply to secondary phone' });
+      assert.equal(reply.to_phone, phone);
+      assert.equal(reply.delivery_status, 'sent');
+      await inbound('STOP', { from: phone });
+      await call(threadPath + '/messages', 409, 'POST', { body: 'STOP applies to the secondary phone too' });
       assert.equal((await call('surveys')).find(row => row.id === survey.id).client_id, target.id);
       assert.equal((await fetch(survey.link)).status, 200);
       assert.equal((await fetch(link, { method: 'POST', body: new URLSearchParams() })).status, 200);

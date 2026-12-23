@@ -107,7 +107,8 @@ export function Marketing() {
         {campaigns?.length === 0 && <Empty>No campaigns yet.</Empty>}
         <div className="sms-thread-list">{campaigns?.map(c => <button key={c.id} className="btn sms-thread"
           aria-pressed={c.id === selected} onClick={() => setSelected(c.id)}>
-          <strong>{c.name}</strong><span className={c.status === 'sent' ? 'badge tone-green' : 'badge'}>{c.status}</span><small>{c.channel}</small>
+          <strong>{c.name}</strong><span className={c.status === 'sent' ? 'badge tone-green' : 'badge'}>{c.status}</span>
+          <small>{c.channel}{c.status === 'sending' && ` · ${c.sent_count} sent`}</small>
         </button>)}</div>
       </section>
       <section className="panel outreach-panel"><h2>Campaign delivery</h2>
@@ -118,14 +119,14 @@ export function Marketing() {
           <p className="muted">{current.campaign.channel} · {current.campaign.status}</p>
           {current.campaign.subject && <strong>{current.campaign.subject}</strong>}
           <p className="outreach-message">{current.campaign.body}</p>
-          {current.campaign.status === 'draft' ? <button className="btn primary" disabled={busy} onClick={() => {
+          {(current.campaign.status === 'draft' || current.campaign.status === 'sending') && <button className="btn primary" disabled={busy} onClick={() => {
             if (!window.confirm('Send this campaign to currently eligible clients in its saved segment?')) return;
             void perform(async () => {
               await api(base + 'campaigns/' + selected + '/send', 'POST', {});
               return 'Campaign processed. Review its delivery log.';
             });
-          }}>Send campaign</button> : current.campaign.status === 'sending' ?
-            <p role="status">Sending campaign. Reopen it to refresh the delivery log.</p> : <>
+          }}>{current.campaign.status === 'sending' ? 'Resume campaign' : 'Send campaign'}</button>}
+          {current.campaign.status !== 'draft' && <>
             {current.campaign.status === 'failed' && <Alert error="Sending stopped early. Review recorded deliveries before contacting anyone again." />}
             <div className="outreach-stats"><span><strong>{current.campaign.sent_count}</strong> sent</span>
               <span><strong>{current.campaign.suppressed_count}</strong> suppressed</span><span><strong>{current.campaign.failed_count}</strong> failed</span></div>
