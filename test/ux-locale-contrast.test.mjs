@@ -114,16 +114,20 @@ test('clinic branding, location preferences and reversible board moves via HTTP'
         { date_format: 'YM' }, { time_format: 'hourly' }]) {
         await call(endpoint, 400, 'PUT', { ...localized, ...bad }, admin);
       }
+      const { result: rejected } = await call(endpoint, 400, 'PUT', localized, admin);
+      assert.match(rejected.message, /Clinic currency cannot be changed once billing records exist/);
+      assert.deepEqual((await call(endpoint, 200, 'GET', undefined, admin)).result, original);
+      const updated = { ...localized, currency: original.currency };
       try {
-        assert.deepEqual((await call(endpoint, 200, 'PUT', localized, admin)).result, localized);
-        assert.deepEqual((await call(endpoint, 200, 'GET', undefined, admin)).result, localized);
+        assert.deepEqual((await call(endpoint, 200, 'PUT', updated, admin)).result, updated);
+        assert.deepEqual((await call(endpoint, 200, 'GET', undefined, admin)).result, updated);
         const { result: clinic } = await call('clinic', 200, 'GET', undefined, frontDesk);
-        for (const [key, value] of Object.entries(localized)) assert.equal(clinic[key], value);
+        for (const [key, value] of Object.entries(updated)) assert.equal(clinic[key], value);
         const db = new pg.Client({ connectionString: url.href });
         await db.connect();
         try {
           const { rows: [event] } = await db.query("SELECT metadata FROM audit.event WHERE action='clinic.localization_updated'");
-          assert.deepEqual(event.metadata, localized);
+          assert.deepEqual(event.metadata, updated);
         } finally { await db.end(); }
       } finally { await call(endpoint, 200, 'PUT', original, admin); }
     });

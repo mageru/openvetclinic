@@ -163,6 +163,17 @@ export class AdminController {
     return transaction(async db => {
       const { rows: [zone] } = await db.query('SELECT name FROM pg_timezone_names WHERE name=$1', [input.time_zone]);
       if (!zone) throw new BadRequestException('Enter a time zone supported by the clinic database.');
+      const { rows: [current] } = await db.query('SELECT currency FROM identity.location WHERE (tenant_id,id)=($1,$2) FOR UPDATE', scope);
+      if (input.currency !== found(current, 'Clinic').currency) {
+        const { rows: [records] } = await db.query(`SELECT
+          EXISTS (SELECT 1 FROM billing.invoice WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.payment WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.credit_note WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.deposit WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.estimate_revision WHERE tenant_id=$1) OR
+          EXISTS (SELECT 1 FROM billing.charge WHERE tenant_id=$1) AS has_billing`, [tenant]);
+        if (records.has_billing) throw new BadRequestException('Clinic currency cannot be changed once billing records exist.');
+      }
       const { rows: [row] } = await db.query(`UPDATE identity.location
         SET locale=$3, currency=$4, time_zone=$5, date_format=$6, time_format=$7, weight_unit=$8
         WHERE (tenant_id,id)=($1,$2) RETURNING ${localeFields}`,
