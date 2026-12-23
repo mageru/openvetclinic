@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+test('compliance checklist, retention, legal holds, incident reviews and privacy rights', { timeout: 60000 }, async t => {
+  const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
+  const dbName = 'ovc_compliance_' + randomBytes(8).toString('hex');
+  const adminDb = new pg.Client({ connectionString: url.href });
+  await adminDb.connect();
+  let server, db;
+  try {
+    await adminDb.query('CREATE DATABASE ' + dbName);
+    url.pathname = '/' + dbName;
+    const port = Number(process.env.TEST_PORT ?? 3001) + 70;
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: String(port), HOST: '127.0.0.1', PORTAL_DEV_LINKS: 'true' };
+    execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+    db = new pg.Client({ connectionString: url.href });
+    await db.connect();
+    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let logs = '';
+    for (const stream of [server.stdout, server.stderr]) stream.on('data', chunk => { logs += chunk; });
+    for (let i = 0; i < 200 && !logs.includes('Nest application successfully started') && server.exitCode === null; i++) await delay(50);
+    assert.match(logs, /Nest application successfully started/);
+
+    function request(cookie, path, method, body) {
+      return fetch(`http://127.0.0.1:${port}/api/v1/${path}`, { method, headers: { cookie, 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body) });
+    }
+    async function call(cookie, path, expected = 200, method = 'GET', body) {
+      const response = await request(cookie, path, method, body ?? (method === 'POST' ? {} : undefined));
+      const data = await response.json();
+      assert.equal(response.status, expected, `${method} ${path}: ${JSON.stringify(data)}${response.status >= 500 ? logs.slice(-3500) : ''}`);
+      return data;
+    }
+    async function login(name) {
+      const response = await request('', 'auth/login', 'POST', { email: name + '@willowcreek.vet', password: 'demo1234' });
+      assert.equal(response.status, 200);
+      return response.headers.get('set-cookie').split(';')[0];
+    }
+    const [admin, manager, reception] = await Promise.all(['admin', 'manager', 'avery'].map(login));
+    const { rows: [client] } = await db.query("SELECT * FROM registry.client WHERE name='Olivia Bennett'");
+    const { rows: [visit] } = await db.query('SELECT * FROM clinical.visit WHERE patient_id=(SELECT id FROM registry.patient WHERE client_id=$1)', [client.id]);
+    const { rows: [vet] } = await db.query("SELECT id,name FROM identity.staff WHERE email='maya@willowcreek.vet'");
+    const location = visit.location_id;
+    const otherLocation = randomUUID();
+    await db.query(`INSERT INTO identity.location (tenant_id,id,name,time_zone,currency)
+      VALUES ($1,$2,'Secondary clinic','UTC','USD')`, [client.tenant_id, otherLocation]);
+    const overview = cookie => call(cookie, 'compliance/overview');
+    const root = 'compliance/';
+    const privacy = root + 'privacy-requests';
+
+    await t.test('role permissions, location defaults, checklist and policy validation', async () => {
+      await call('', root + 'overview', 401);
+      await call(reception, root + 'overview', 403);
+      await call(reception, root + 'retention-policy', 403, 'PATCH', { jurisdiction: 'US-IL' });
+      const initial = await overview(manager);
+      assert.deepEqual(initial.legal_holds, []);
+      assert.deepEqual(initial.incidents, []);
+      assert.deepEqual(initial.privacy_requests, []);
+      assert.equal(initial.checklist_items.length, 6);
+      assert.ok(initial.checklist_items.every(item => item.status === 'not_started'));
+      assert.equal(initial.retention_policy.controlled_drug_retention_years, 2);
+      assert.equal((await db.query('SELECT count(*)::int AS count FROM compliance.checklist_item WHERE location_id=$1',
+        [otherLocation])).rows[0].count, 6);
+      await call(admin, root + 'retention-policy', 400, 'PATCH', { controlled_drug_retention_years: 1 });
+      const policy = await call(admin, root + 'retention-policy', 200, 'PATCH', { jurisdiction: 'US-IL',
+        medical_record_retention_years: 8, controlled_drug_retention_years: 3, billing_retention_years: 6 });
+      assert.equal(policy.jurisdiction, 'US-IL');
+      assert.equal(policy.controlled_drug_retention_years, 3);
+      const item = await call(manager, root + 'checklist/' + initial.checklist_items[0].id, 200, 'PATCH',
+        { status: 'complete', evidence: 'Reviewed the clinic policy', jurisdiction_note: 'Local checklist verified' });
+      assert.equal(item.status, 'complete');
+      assert.equal(item.evidence, 'Reviewed the clinic policy');
+      assert.ok(item.reviewed_at && item.reviewed_by);
+      const custom = await call(admin, root + 'checklist', 201, 'POST',
+        { category: 'consent', title: 'Verify local consent language', description: 'Review current forms.' });
+      assert.equal(custom.status, 'not_started');
+      const other = (await db.query('SELECT id FROM compliance.checklist_item WHERE location_id=$1 LIMIT 1', [otherLocation])).rows[0];
+      await call(admin, root + 'checklist/' + other.id, 404, 'PATCH', { status: 'complete' });
+      assert.equal((await overview(admin)).checklist_items.length, 7);
+    });
+
+    await t.test('incident review records the reviewer, decision and remediation', async () => {
+      await call(manager, root + 'incidents', 400, 'POST', { title: 'Incomplete report' });
+      const incident = await call(manager, root + 'incidents', 201, 'POST',
+        { title: 'Incorrect recipient', category: 'privacy', severity: 'high', summary: 'Message sent to an outdated address.' });
+      assert.equal(incident.status, 'open');
+      assert.equal(incident.reviewed_at, null);
+      const reviewed = await call(admin, root + 'incidents/' + incident.id, 200, 'PATCH', {
+        status: 'resolved', root_cause: 'Stale contact information', remediation: 'Verified recipient',
+        regulatory_notification_required: true, regulatory_notified_at: '2024-07-01T10:00:00Z',
+      });
+      assert.equal(reviewed.status, 'resolved');
+      assert.equal(reviewed.remediation, 'Verified recipient');
+      assert.ok(reviewed.reviewed_by && reviewed.reviewed_at && reviewed.regulatory_notified_at);
+    });
+
+    const args = [client.tenant_id, location, visit.id, visit.patient_id, client.id, vet.id];
+    await db.query(`INSERT INTO clinical.note (tenant_id,location_id,visit_id,author_id,subjective,signed_at,signer_name)
+      VALUES ($1,$2,$3,$4,'Clinical follow-up',now(),'Attending veterinarian')`, [args[0], args[1], args[2], vet.id]);
+    await db.query(`INSERT INTO registry.household_member (tenant_id,client_id,name,email,roles)
+      VALUES ($1,$2,'Casey Bennett','casey@example.test',ARRAY['authorized_pickup'])`, [args[0], args[4]]);
+    await db.query(`UPDATE registry.client SET additional_emails=ARRAY['olivia-alt@example.test'],addresses=ARRAY['Test address'],
+      notes='Private note',alerts='Private alert',reminder_email=true,marketing_consent=true,marketing_sms=true WHERE id=$1`, [client.id]);
+    const { rows: [invoice] } = await db.query(`INSERT INTO billing.invoice (tenant_id,location_id,visit_id,currency,total_minor)
+      VALUES ($1,$2,$3,'USD',2500) RETURNING id`, args.slice(0, 3));
+    await db.query(`INSERT INTO billing.payment (tenant_id,location_id,invoice_id,amount_minor,method,client_id,payer_name)
+      VALUES ($1,$2,$3,2500,'cash',$4,'Olivia Bennett')`, [args[0], args[1], invoice.id, client.id]);
+    await db.query(`WITH rx AS (
+      INSERT INTO clinical.prescription (tenant_id,location_id,patient_id,drug,ingredients,strength,strength_unit,dose,dose_unit,
+        route,frequency,duration_days,quantity,quantity_unit,refills,prescriber_id,prescriber_name,safety)
+      VALUES ($1,$2,$3,'Hydromorphone','hydromorphone',2,'mg/mL',1,'mL','IV','Once',1,1,'mL',0,$4,'Attending','{}') RETURNING id
+    ), bottle AS (
+      INSERT INTO clinical.controlled_bottle (tenant_id,location_id,bottle_code,drug,strength,strength_unit,schedule,lot,unit,
+        opening_quantity,received_on,supplier_name,supplier_address,supplier_registration,receipt_reference,
+        registrant_name,registrant_address,registrant_number,recorded_by,recorded_by_name)
+      VALUES ($1,$2,'B-1','Hydromorphone',2,'mg/mL','II','Lot','mL',10,current_date,'Supplier','Address',
+        'Registration','Receipt','Clinic','Address','Registration',$4,'Attending') RETURNING id
+    ) INSERT INTO clinical.controlled_entry (tenant_id,location_id,bottle_id,kind,amount,balance_before,balance_after,
+      patient_id,prescription_id,patient_name,client_name,client_address,reference,actor_id,actor_name)
+    SELECT $1,$2,bottle.id,'dispense',1,10,9,$3,rx.id,'Maple','Olivia Bennett','Test address','RX-1',$4,'Attending'
+    FROM rx,bottle`, [args[0], args[1], args[3], args[5]]);
+    const portalRequest = await call('', 'portal/magic-link', 200, 'POST', { email: client.email });
+    const token = portalRequest.dev_token;
+    const portalLogin = await request('', 'portal/verify', 'POST', { token });
+    assert.equal(portalLogin.status, 200);
+    const portalCookie = portalLogin.headers.get('set-cookie').split(';')[0];
+
+    await t.test('subject export is audited, non-cacheable and excludes other clients and portal credentials', async () => {
+      await call(manager, privacy, 404, 'POST', { client_id: randomUUID(), request_type: 'export', regulation: 'gdpr' });
+      const record = await call(manager, privacy, 201, 'POST', { client_id: client.id, request_type: 'export', regulation: 'gdpr' });
+      const path = privacy + '/' + record.id + '/export';
+      await call(reception, path, 403);
+      await call(manager, privacy + '/' + record.id + '/execute-deletion', 409, 'POST');
+      const response = await request(admin, path);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('cache-control'), 'no-store');
+      const exported = await response.json();
+      assert.equal(exported.client.email, client.email);
+      assert.deepEqual(exported.contacts.addresses, ['Test address']);
+      assert.deepEqual(exported.household_members.map(member => member.name), ['Casey Bennett']);
+      assert.deepEqual(exported.patients.map(patient => patient.name), ['Maple']);
+      assert.ok(exported.appointments.every(appointment => appointment.patient_id === visit.patient_id));
+      assert.equal(exported.visits[0].note.subjective, 'Clinical follow-up');
+      assert.equal(exported.prescriptions[0].drug, 'Hydromorphone');
+      assert.equal(exported.invoices[0].id, invoice.id);
+      assert.equal(exported.payments[0].payer_name, 'Olivia Bennett');
+      assert.equal(exported.vaccines[0].patient_id, visit.patient_id);
+      for (const key of ['communications', 'consents']) assert.deepEqual(exported[key], []);
+      assert.doesNotMatch(JSON.stringify(exported), /token_hash|Marcus Lee/);
+      const completed = (await overview(admin)).privacy_requests.find(r => r.id === record.id);
+      assert.equal(completed.status, 'fulfilled');
+      assert.ok(completed.export_generated_at);
+    });
+
+    await t.test('all hold scopes block deletion, release enables anonymization while preserving records', async () => {
+      const deletion = await call(manager, privacy, 201, 'POST', { client_id: client.id, request_type: 'deletion',
+        regulation: 'ccpa', requester_name: 'Olivia Bennett', requester_email: client.email });
+      const action = privacy + '/' + deletion.id + '/execute-deletion';
+      await call(admin, privacy + '/' + deletion.id + '/export', 409);
+      await call(reception, action, 403, 'POST');
+      await call(admin, root + 'legal-holds', 400, 'POST', { scope_type: 'client', case_reference: 'Invalid', reason: 'No client' });
+      const holds = [];
+      for (const [ref, target] of [['CLIENT-1', { scope_type: 'client', client_id: client.id }],
+        ['PATIENT-1', { scope_type: 'patient', patient_id: visit.patient_id }], ['CLINIC-1', { scope_type: 'clinic' }]]) {
+        holds.push(await call(manager, root + 'legal-holds', 201, 'POST', { ...target, case_reference: ref, reason: 'Review pending' }));
+      }
+      const conflict = await call(admin, action, 409, 'POST');
+      for (const hold of holds) assert.ok(conflict.message.includes(hold.case_reference));
+      assert.equal((await overview(admin)).privacy_requests.find(r => r.id === deletion.id).status, 'in_review');
+      assert.equal((await db.query('SELECT email FROM registry.client WHERE id=$1', [client.id])).rows[0].email, client.email);
+      for (const hold of holds) {
+        const released = await call(manager, root + 'legal-holds/' + hold.id + '/release', 200, 'POST', { release_reason: 'Matter closed' });
+        assert.equal(released.status, 'released');
+      }
+      await call(manager, root + 'legal-holds/' + holds[0].id + '/release', 409, 'POST', { release_reason: 'Already released' });
+      const done = await call(admin, action, 200, 'POST');
+      assert.equal(done.status, 'partially_fulfilled');
+      assert.deepEqual(done.retained_exceptions.map(({ category, count }) => [category, count]),
+        [['billing_ledger', 2], ['controlled_drug_logs', 1], ['medical_records', 4]]);
+      assert.ok(done.retained_exceptions.every(entry => new Date(entry.retain_until) > new Date()));
+      assert.equal(done.requester_email, '');
+      assert.equal(done.requester_name, '');
+      const { rows: [redacted] } = await db.query('SELECT * FROM registry.client WHERE id=$1', [client.id]);
+      assert.equal(redacted.name, 'Redacted Client');
+      for (const field of ['email', 'phone', 'notes', 'alerts']) assert.equal(redacted[field], '');
+      for (const field of ['addresses', 'additional_phones', 'additional_emails']) assert.deepEqual(redacted[field], []);
+      for (const field of ['marketing_consent', 'marketing_sms', 'reminder_email']) assert.equal(redacted[field], false);
+      assert.equal((await db.query('SELECT id FROM registry.household_member WHERE client_id=$1', [client.id])).rowCount, 0);
+      assert.equal((await db.query('SELECT id FROM portal.magic_link WHERE client_id=$1', [client.id])).rowCount, 0);
+      await call(portalCookie, 'portal/summary', 401);
+      assert.equal((await db.query('SELECT subjective FROM clinical.note WHERE visit_id=$1', [visit.id])).rows[0].subjective, 'Clinical follow-up');
+      assert.equal((await db.query('SELECT client_address FROM clinical.controlled_entry WHERE patient_id=$1',
+        [visit.patient_id])).rows[0].client_address, 'Test address');
+      assert.equal((await db.query('SELECT payer_name FROM billing.payment WHERE invoice_id=$1', [invoice.id])).rows[0].payer_name, 'Olivia Bennett');
+      await call(admin, action, 409, 'POST');
+
+      const { rows: events } = await db.query("SELECT action,outcome FROM audit.event WHERE action LIKE 'compliance.%'");
+      const outcomes = Object.fromEntries(events.map(event => [event.action, event.outcome]));
+      for (const action of ['retention_policy.updated', 'checklist.created', 'checklist.updated', 'legal_hold.placed',
+        'legal_hold.released', 'incident.reported', 'incident.reviewed', 'privacy_export.generated', 'privacy_deletion.executed']) {
+        assert.equal(outcomes['compliance.' + action], 'success', action);
+      }
+      assert.equal(outcomes['compliance.privacy_deletion.blocked'], 'denied');
+    });
+
+    await t.test('a subject without retained records is fully fulfilled', async () => {
+      const { rows: [empty] } = await db.query("INSERT INTO registry.client (tenant_id,name) VALUES ($1,'No Records') RETURNING id",
+        [client.tenant_id]);
+      const record = await call(manager, privacy, 201, 'POST', { client_id: empty.id, request_type: 'deletion', regulation: 'other' });
+      const result = await call(manager, privacy + '/' + record.id + '/execute-deletion', 200, 'POST');
+      assert.equal(result.status, 'fulfilled');
+      assert.deepEqual(result.retained_exceptions, []);
+    });
+
+    await t.test('a hold on a merged duplicate still protects the surviving client', async () => {
+      const { rows: [source, target] } = await db.query(`INSERT INTO registry.client (tenant_id,name)
+        VALUES ($1,'Duplicate Record'),($1,'Surviving Record') RETURNING id`, [client.tenant_id]);
+      await call(manager, root + 'legal-holds', 201, 'POST', {
+        scope_type: 'client', client_id: source.id, case_reference: 'MERGED-HOLD', reason: 'Protect the subject record',
+      });
+      const record = await call(manager, privacy, 201, 'POST', { client_id: source.id, request_type: 'deletion', regulation: 'other' });
+      await call(manager, 'clients/' + source.id + '/merge', 201, 'POST', {
+        target_id: target.id, reason: 'Confirmed duplicate',
+      });
+      assert.equal((await overview(manager)).privacy_requests.find(request => request.id === record.id).client_id, target.id);
+      const blocked = await call(manager, privacy + '/' + record.id + '/execute-deletion', 409, 'POST');
+      assert.match(blocked.message, /MERGED-HOLD/);
+    });
+  } finally {
+    if (db) await db.end();
+    if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
+    await adminDb.query('DROP DATABASE IF EXISTS ' + dbName + ' WITH (FORCE)');
+    await adminDb.end();
+  }
+});

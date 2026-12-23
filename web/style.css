@@ -350,6 +350,8 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .chart-sections [aria-current] { background: #eaf3ed; border-color: #b6cebe; }
 .chart-summary, .chart-summary-grid, .chart-safety-grid { display: grid; gap: 12px; }
 .chart-summary-grid, .chart-safety-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+.compliance-progress { width: 100%; height: 10px; accent-color: var(--green); }
+.compliance-list { margin-top: 14px; }
 .chart-card { padding: 15px; min-width: 0; overflow-wrap: anywhere; }
 .chart-card header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; margin-bottom: 10px; }
 .chart-card h2 { font-size: 16px; }

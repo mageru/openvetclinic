@@ -530,6 +530,95 @@ async function jsonResponse<T>(response: Response): Promise<T> {
   return result;
 }
 
+export interface RetentionPolicy {
+  jurisdiction: string;
+  medical_record_retention_years: number;
+  controlled_drug_retention_years: number;
+  billing_retention_years: number;
+  notes: string;
+}
+
+export interface ComplianceCheck {
+  id: string;
+  category: string;
+  title: string;
+  description: string;
+  jurisdiction_note: string;
+  status: string;
+  evidence: string;
+  reviewer_name: string | null;
+  reviewed_at: string | null;
+}
+
+export interface ComplianceHold {
+  id: string;
+  subject_name: string;
+  scope_type: string;
+  case_reference: string;
+  reason: string;
+  status: 'active' | 'released';
+  placed_at: string;
+  release_reason: string | null;
+  released_at: string | null;
+}
+
+export interface ComplianceIncident {
+  id: string;
+  title: string;
+  category: string;
+  severity: string;
+  status: string;
+  summary: string;
+  affected_scope: string;
+  discovered_at: string;
+  root_cause: string;
+  remediation: string;
+  regulatory_notification_required: boolean;
+  regulatory_notified_at: string | null;
+  reporter_name: string;
+  reviewer_name: string | null;
+  reviewed_at: string | null;
+}
+
+export interface ComplianceRequest {
+  id: string;
+  client_name: string;
+  request_type: 'export' | 'deletion';
+  regulation: string;
+  status: string;
+  requester_name: string;
+  requester_email: string;
+  notes: string;
+  created_at: string;
+  due_at: string | null;
+  resolution_summary: string;
+  retained_exceptions: { category: string; count: number; immutable_count: number; retain_until: string | null }[];
+}
+
+export interface ComplianceOverview {
+  retention_policy: RetentionPolicy;
+  checklist_items: ComplianceCheck[];
+  legal_holds: ComplianceHold[];
+  incidents: ComplianceIncident[];
+  privacy_requests: ComplianceRequest[];
+  subjects: { id: string; name: string; patients: { id: string; name: string }[] }[];
+  retention_summary: { clinical_visits: number; controlled_drug_entries: number; invoices: number };
+}
+
+export const complianceApi = {
+  overview: (signal?: AbortSignal) => api<ComplianceOverview>('compliance/overview', 'GET', undefined, { signal }),
+  policy: (input: RetentionPolicy) => api('compliance/retention-policy', 'PATCH', input),
+  addCheck: (input: Record<string, string>) => api('compliance/checklist', 'POST', input),
+  reviewCheck: (id: string, input: Record<string, string>) => api('compliance/checklist/' + id, 'PATCH', input),
+  placeHold: (input: Record<string, string>) => api('compliance/legal-holds', 'POST', input),
+  releaseHold: (id: string, release_reason: string) => api(`compliance/legal-holds/${id}/release`, 'POST', { release_reason }),
+  saveIncident: (input: unknown, id?: string) => api(id ? 'compliance/incidents/' + id : 'compliance/incidents',
+    id ? 'PATCH' : 'POST', input),
+  createRequest: (input: unknown) => api('compliance/privacy-requests', 'POST', input),
+  export: (id: string) => api<Record<string, unknown>>(`compliance/privacy-requests/${id}/export`),
+  delete: (id: string) => api(`compliance/privacy-requests/${id}/execute-deletion`, 'POST'),
+};
+
 export const seriesApi = {
   create: (input: RecurringBooking) => api<AppointmentSeries & { appointments: SeriesOccurrence[] }>('appointments/series', 'POST', input),
   get: (id: string) => api<AppointmentSeries & { appointments: Appointment[] }>('appointments/series/' + id),

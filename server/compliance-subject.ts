@@ -1,0 +1,150 @@
+import type { PoolClient } from 'pg';
+import { scope } from './db.js';
+import { found } from './validation.js';
+
+// Unlinked patient records belong to the owner at the time of the record, not necessarily its current owner.
+function ownerAt(patient: string, timestamp: string) {
+  return `COALESCE((SELECT ownership.from_client_id FROM registry.ownership_event ownership
+    JOIN audit.event a ON a.id=ownership.audit_id
+    WHERE (ownership.tenant_id,ownership.patient_id)=(${patient}.tenant_id,${patient}.id) AND a.occurred_at>${timestamp}
+    ORDER BY a.occurred_at,a.id LIMIT 1),${patient}.client_id)`;
+}
+
+export async function buildSubjectExport(db: PoolClient, clientId: string) {
+  const args = [...scope, clientId];
+  const { rows: [client] } = await db.query(`SELECT id,name,email,phone,additional_emails,additional_phones,addresses,
+    preferred_contact,reminder_email,reminder_sms,appointment_contact,marketing_consent,marketing_email,marketing_sms,
+    notes,alerts,referral_source,referring_clinic,referring_vet,tags
+    FROM registry.client WHERE (tenant_id,id)=($1,$2)`, [scope[0], clientId]);
+  found(client, 'Client');
+  const { rows: household_members } = await db.query(`SELECT id,name,email,phone,roles FROM registry.household_member
+    WHERE (tenant_id,client_id)=($1,$2) ORDER BY name,id`, [scope[0], clientId]);
+  const { rows: patients } = await db.query(`SELECT id,name,species,breed,sex,birth_date,microchip,alerts,status
+    FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY name,id`, [scope[0], clientId]);
+  const queries = {
+    appointments: `SELECT id,patient_id,type_id,starts_at,ends_at,reason,status FROM scheduling.appointment
+      WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY starts_at,id`,
+    visits: `SELECT v.id,v.patient_id,v.appointment_id,v.opened_at,
+      CASE WHEN n.visit_id IS NOT NULL THEN jsonb_build_object('subjective',n.subjective,'objective',n.objective,
+        'assessment',n.assessment,'plan',n.plan,'signed_at',n.signed_at) END AS note
+      FROM clinical.visit v JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+      LEFT JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(v.tenant_id,v.location_id,v.id)
+      WHERE (a.tenant_id,a.location_id,a.client_id)=($1,$2,$3) ORDER BY v.opened_at,v.id`,
+    prescriptions: `SELECT r.id,r.patient_id,r.drug,r.ingredients,r.strength,r.strength_unit,r.dose,r.dose_unit,
+      r.route,r.frequency,r.duration_days,r.quantity,r.quantity_unit,r.refills,r.created_at
+      FROM clinical.prescription r JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.patient_id)
+      WHERE (r.tenant_id,r.location_id)=($1,$2) AND ${ownerAt('p', 'r.created_at')}=$3 ORDER BY r.created_at,r.id`,
+    vaccines: `SELECT v.id,v.patient_id,v.vaccine_name,v.antigen,v.manufacturer,v.lot_number,v.administered_on,v.due_on,
+      v.rabies_tag,v.notes,v.signed_at FROM clinical.vaccination v
+      JOIN registry.patient p ON (p.tenant_id,p.id)=(v.tenant_id,v.patient_id)
+      LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+      WHERE (v.tenant_id,v.location_id)=($1,$2) AND COALESCE(a.client_id,${ownerAt('p', 'v.created_at')})=$3
+      ORDER BY v.administered_on,v.id`,
+    communications: `SELECT id,patient_id,channel,direction,subject,body,contact_value,delivery_status,occurred_at
+      FROM clinical.patient_communications WHERE (tenant_id,location_id,client_id)=($1,$2,$3) ORDER BY occurred_at,id`,
+    invoices: `SELECT i.id,i.invoice_number,i.visit_id,i.posted_at,i.currency,i.total_minor,
+      (SELECT jsonb_agg(jsonb_build_object('description',l.description,'quantity',l.quantity,
+        'unit_price_minor',l.unit_price_minor,'total_minor',l.total_minor) ORDER BY l.position)
+       FROM billing.invoice_line l WHERE (l.tenant_id,l.location_id,l.invoice_id)=(i.tenant_id,i.location_id,i.id)) AS lines
+      FROM billing.invoice_account i WHERE (i.tenant_id,i.location_id,i.client_id)=($1,$2,$3) ORDER BY i.posted_at,i.id`,
+    payments: `SELECT p.id,p.invoice_id,p.amount_minor,p.method,p.payer_name,p.recorded_at FROM billing.payment p
+      JOIN billing.invoice_account i ON (i.tenant_id,i.location_id,i.id)=(p.tenant_id,p.location_id,p.invoice_id)
+      WHERE (p.tenant_id,p.location_id,COALESCE(p.client_id,i.client_id))=($1,$2,$3) ORDER BY p.recorded_at,p.id`,
+    consents: `SELECT c.id,c.visit_id,c.kind,c.title,c.body,c.signer_name,c.signer_capacity,c.signed_at,c.created_at
+      FROM clinical.consent_form c JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(c.tenant_id,c.location_id,c.visit_id)
+      JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+      WHERE (a.tenant_id,a.location_id,a.client_id)=($1,$2,$3) ORDER BY c.created_at,c.id`,
+  };
+  const records: Record<string, unknown[]> = {};
+  for (const [key, sql] of Object.entries(queries)) records[key] = (await db.query(sql, args)).rows;
+  return {
+    client, contacts: { email: client.email, phone: client.phone, additional_emails: client.additional_emails,
+      additional_phones: client.additional_phones, addresses: client.addresses },
+    household_members, patients, ...records,
+  };
+}
+
+export async function retentionExceptions(db: PoolClient, clientId: string) {
+  const { rows } = await db.query(`
+    WITH subject_visits AS (
+      SELECT v.tenant_id,v.location_id,v.id,v.patient_id,v.opened_at
+      FROM clinical.visit v JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+      WHERE (a.tenant_id,a.client_id)=($1,$2)
+    ), last_visits AS (
+      SELECT v.patient_id,max(v.opened_at) AS last_visit FROM clinical.visit v
+      WHERE v.tenant_id=$1 AND (v.patient_id IN (SELECT patient_id FROM subject_visits)
+        OR v.patient_id IN (SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2)))
+      GROUP BY v.patient_id
+    ), medical AS (
+      SELECT v.location_id,v.patient_id,v.opened_at AS record_at,false AS immutable FROM subject_visits v
+      UNION ALL SELECT v.location_id,v.patient_id,n.updated_at,n.signed_at IS NOT NULL FROM subject_visits v
+        JOIN clinical.note n ON (n.tenant_id,n.location_id,n.visit_id)=(v.tenant_id,v.location_id,v.id)
+      UNION ALL SELECT v.location_id,v.patient_id,c.created_at,c.signed_at IS NOT NULL FROM subject_visits v
+        JOIN clinical.consent_form c ON (c.tenant_id,c.location_id,c.visit_id)=(v.tenant_id,v.location_id,v.id)
+      UNION ALL SELECT v.location_id,v.patient_id,v.administered_on::timestamptz,v.signed_at IS NOT NULL
+        FROM clinical.vaccination v JOIN registry.patient p ON (p.tenant_id,p.id)=(v.tenant_id,v.patient_id)
+        LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+        WHERE v.tenant_id=$1 AND COALESCE(a.client_id,${ownerAt('p', 'v.created_at')})=$2
+      UNION ALL SELECT r.location_id,r.patient_id,r.created_at,true FROM clinical.prescription r
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(r.tenant_id,r.patient_id)
+        WHERE r.tenant_id=$1 AND ${ownerAt('p', 'r.created_at')}=$2
+    ), ledger AS (
+      SELECT location_id,posted_at AS record_at FROM billing.invoice_account WHERE (tenant_id,client_id)=($1,$2)
+      UNION ALL SELECT p.location_id,p.recorded_at FROM billing.payment p
+        JOIN billing.invoice_account i ON (i.tenant_id,i.location_id,i.id)=(p.tenant_id,p.location_id,p.invoice_id)
+        WHERE (p.tenant_id,COALESCE(p.client_id,i.client_id))=($1,$2)
+      UNION ALL SELECT location_id,recorded_at FROM billing.deposit WHERE (tenant_id,client_id)=($1,$2)
+      UNION ALL SELECT location_id,recorded_at FROM billing.refund WHERE (tenant_id,client_id)=($1,$2)
+      UNION ALL SELECT location_id,recorded_at FROM billing.credit_note WHERE (tenant_id,client_id)=($1,$2)
+      UNION ALL SELECT v.location_id,v.recorded_at FROM billing.invoice_void v
+        JOIN billing.invoice_account i ON (i.tenant_id,i.location_id,i.id)=(v.tenant_id,v.location_id,v.invoice_id)
+        WHERE (i.tenant_id,i.client_id)=($1,$2)
+    ), deadlines AS (
+      SELECT 'medical_records' AS category,m.immutable,
+        GREATEST(m.record_at,l.last_visit)+make_interval(years=>p.medical_record_retention_years) AS deadline
+        FROM medical m JOIN compliance.retention_policy p ON (p.tenant_id,p.location_id)=($1,m.location_id)
+        LEFT JOIN last_visits l ON l.patient_id=m.patient_id
+      UNION ALL SELECT 'controlled_drug_logs',true,
+        e.created_at+make_interval(years=>p.controlled_drug_retention_years)
+        FROM clinical.controlled_entry e JOIN compliance.retention_policy p USING (tenant_id,location_id)
+        JOIN registry.patient patient ON (patient.tenant_id,patient.id)=(e.tenant_id,e.patient_id)
+        WHERE e.tenant_id=$1 AND ${ownerAt('patient', 'e.created_at')}=$2
+      UNION ALL SELECT 'billing_ledger',true,
+        l.record_at+make_interval(years=>p.billing_retention_years)
+        FROM ledger l JOIN compliance.retention_policy p ON (p.tenant_id,p.location_id)=($1,l.location_id)
+    )
+    SELECT category,count(*)::int AS count,max(deadline) FILTER (WHERE deadline>now()) AS retain_until,
+      (count(*) FILTER (WHERE immutable))::int AS immutable_count
+    FROM deadlines WHERE immutable OR deadline>now() GROUP BY category ORDER BY category`, [scope[0], clientId]);
+  return rows;
+}
+
+export async function anonymizeSubject(db: PoolClient, clientId: string) {
+  const args = [scope[0], clientId];
+  found((await db.query(`UPDATE registry.client SET name='Redacted Client',email='',phone='',
+    additional_emails='{}',additional_phones='{}',addresses='{}',preferred_contact='none',
+    reminder_email=false,reminder_sms=false,reminder_email_changed_at=now(),reminder_sms_changed_at=now(),
+    appointment_contact='any',marketing_consent=false,marketing_email=false,marketing_sms=false,
+    marketing_email_changed_at=now(),marketing_sms_changed_at=now(),marketing_consent_source=NULL,
+    notes='',alerts='',referral_source='',referring_clinic='',referring_vet='',tags='{}',
+    tax_exempt_reason=NULL,version=version+1 WHERE (tenant_id,id)=($1,$2) RETURNING id`, args)).rows[0], 'Client');
+  for (const sql of [
+    'DELETE FROM portal.magic_link WHERE (tenant_id,client_id)=($1,$2)',
+    'DELETE FROM portal.session WHERE (tenant_id,client_id)=($1,$2)',
+    'DELETE FROM registry.household_member WHERE (tenant_id,client_id)=($1,$2)',
+    `UPDATE portal.appointment_request SET reason='Redacted',notes='',review_notes='',
+      status=CASE WHEN status='pending' THEN 'cancelled' ELSE status END WHERE (tenant_id,client_id)=($1,$2)`,
+    `UPDATE clinical.prescription_refill_request SET requested_by_name='Redacted',requested_by_email=''
+      WHERE (tenant_id,client_id)=($1,$2)`,
+    `UPDATE clinical.patient_communications SET contact_value=NULL,delivery_error=NULL
+      WHERE (tenant_id,client_id)=($1,$2)`,
+    `UPDATE clinical.intake_form_requests SET sent_to=NULL,submitted_by_name=NULL,
+      status=CASE WHEN status='sent' THEN 'revoked' ELSE status END WHERE (tenant_id,client_id)=($1,$2)`,
+    `UPDATE clinical.visit_surveys SET sent_to=NULL,comment=NULL,
+      status=CASE WHEN status='sent' THEN 'revoked' ELSE status END WHERE (tenant_id,client_id)=($1,$2)`,
+    `UPDATE clinical.marketing_campaign_recipients SET contact_value=NULL,delivery_error=NULL,
+      unsubscribe_current_revision=NULL WHERE tenant_id=$1 AND $2 IN (client_id,audience_client_id)`,
+    `UPDATE compliance.privacy_request SET requester_name='',requester_email='',notes='',updated_at=now()
+      WHERE (tenant_id,client_id)=($1,$2)`,
+  ]) await db.query(sql, args);
+}

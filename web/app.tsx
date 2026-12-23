@@ -6,6 +6,7 @@ import { ApiError, api, applyBranding, can, clinicSettingsApi, errorText, format
 import type { Appointment, AuthUser, Clinic, ClinicBranding, ClinicSettingsResponse, Patient, Permission, ThemePreference } from './api.js';
 import { BrandingScreen, PasswordDialog, SessionsDialog, TeamScreen } from './admin.js';
 import { AuditScreen } from './audit.js';
+import { ComplianceScreen } from './compliance.js';
 import { BoardingScreen } from './boarding.js';
 import { CatalogScreen, EstimateScreen, ReconciliationScreen } from './billing.js';
 import { ChartScreen } from './chart.js';
@@ -62,6 +63,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['team', 'Team & roles', 'shield', 'staff.read'],
   ['clinic-import', 'CSV clinic import', 'users', 'staff.manage'],
   ['audit', 'Audit log', 'shield', 'audit.read'],
+  ['compliance', 'Compliance & Privacy', 'shield', 'compliance.read'],
   ['branding', 'Branding', 'palette', 'branding.manage'],
   ['clinic-settings', 'Clinic settings', 'calendar'],
   ['clinical-templates', 'Clinical templates', 'receipt', 'clinical.templates.manage'],
@@ -480,6 +482,7 @@ function App() {
           }} /> : <AccessDenied />)}
           {page === 'clinic-import' && (canImportClinic ? <ClinicImportScreen /> : <AccessDenied />)}
           {page === 'audit' && (can(user, 'audit.read') ? <AuditScreen user={user} /> : <AccessDenied />)}
+          {page === 'compliance' && (can(user, 'compliance.read') ? <ComplianceScreen user={user} /> : <AccessDenied />)}
           {page === 'clinic-settings' && (canManageClinic ? <ClinicSettingsScreen manageSpecies={can(user, 'branding.manage')} /> : <AccessDenied />)}
           {page === 'branding' && (can(user, 'branding.manage') && branding
             ? <BrandingScreen branding={branding} onUpdated={next => {
