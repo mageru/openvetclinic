@@ -23,12 +23,19 @@ type LockedRecord = { id: string; name: string; client_id: string; status: strin
   tags: string[]; notes: string; alerts: string };
 export const patientAlertLimit = 500;
 
-function combinedText(target: string, source: string, limit: number) {
-  return [target, source].filter(Boolean).join('\n').slice(0, limit).replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+function withinMergeLimit<T extends { length: number }>(value: T, field: string, limit: number, unit: string) {
+  if (value.length > limit) {
+    throw new ConflictException(`Combined ${field} exceed the limit of ${limit} ${unit}. Edit the records before merging.`);
+  }
+  return value;
 }
 
-function combinedList(target: string[], source: string[], limit: number) {
-  return [...new Set([...target, ...source])].slice(0, limit);
+function combinedText(target: string, source: string, field: string, limit: number) {
+  return withinMergeLimit([target, source].filter(Boolean).join('\n'), field, limit, 'characters');
+}
+
+function combinedList(target: string[], source: string[], field: string, limit: number) {
+  return withinMergeLimit([...new Set([...target, ...source])], field, limit, 'entries');
 }
 
 async function lockPair(db: PoolClient, kind: 'client' | 'patient', sourceId: string, targetId: string) {
@@ -98,6 +105,19 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       FROM registry.${kind} r WHERE (r.tenant_id,r.id)=($1,$2)`, [...ids, kind, auditId]);
 
     if (kind === 'client') {
+      const profile = [
+        combinedList(target.additional_phones, [source.phone, ...source.additional_phones].filter(v => v && v !== target.phone),
+          'additional phones', profileLimits.contacts),
+        combinedList(target.additional_emails, [source.email, ...source.additional_emails].filter(v => v && v.toLowerCase() !== target.email.toLowerCase()),
+          'additional emails', profileLimits.contacts),
+        combinedList(target.addresses, source.addresses, 'addresses', profileLimits.contacts),
+        combinedList(target.tags, source.tags, 'tags', profileLimits.tags),
+        combinedText(target.notes, source.notes, 'client notes', profileLimits.notes),
+        combinedText(target.alerts, source.alerts, 'client alerts', profileLimits.alerts),
+      ];
+      const { rows: [{ count }] } = await db.query<{ count: number }>(`
+        SELECT count(*)::int AS count FROM registry.household_member WHERE tenant_id=$1 AND client_id IN ($2,$3)`, ids);
+      withinMergeLimit({ length: count }, 'household members', profileLimits.household, 'entries');
       const { rows: bookings } = await db.query<{ id: string; location_id: string; upcoming: boolean }>(`
         UPDATE scheduling.appointment SET version=version+1,message_revision=message_revision+1
         WHERE (tenant_id,client_id)=($1,$2)
@@ -113,29 +133,14 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
         referral_source=COALESCE(NULLIF(t.referral_source,''),s.referral_source),
         referring_clinic=COALESCE(NULLIF(t.referring_clinic,''),s.referring_clinic),
         referring_vet=COALESCE(NULLIF(t.referring_vet,''),s.referring_vet)
-        FROM registry.client s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`, [
-        ...ids,
-        combinedList(target.additional_phones, [source.phone, ...source.additional_phones].filter(v => v && v !== target.phone), profileLimits.contacts),
-        combinedList(target.additional_emails, [source.email, ...source.additional_emails].filter(v => v && v.toLowerCase() !== target.email.toLowerCase()), profileLimits.contacts),
-        combinedList(target.addresses, source.addresses, profileLimits.contacts),
-        combinedList(target.tags, source.tags, profileLimits.tags),
-        combinedText(target.notes, source.notes, profileLimits.notes),
-        combinedText(target.alerts, source.alerts, profileLimits.alerts),
-      ]);
-      await db.query(`WITH available AS (
-          SELECT greatest($4-count(*),0) AS slots FROM registry.household_member WHERE (tenant_id,client_id)=($1,$3)
-        ), retained AS (
-          SELECT id FROM registry.household_member WHERE (tenant_id,client_id)=($1,$2)
-          ORDER BY (roles @> ARRAY['primary']) DESC,name,id LIMIT (SELECT slots FROM available)
-        )
-        UPDATE registry.household_member SET client_id=$3
-        WHERE (tenant_id,client_id)=($1,$2) AND id IN (SELECT id FROM retained)`, [...ids, profileLimits.household]);
-      await db.query('DELETE FROM registry.household_member WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
+        FROM registry.client s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`, [...ids, ...profile]);
+      await db.query('UPDATE registry.household_member SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
       for (const booking of bookings) if (booking.upcoming) await queueReminders(db, booking.id, booking.location_id);
     } else {
+      const alerts = combinedText(target.alerts, source.alerts, 'patient alerts', patientAlertLimit);
       await db.query('SET CONSTRAINTS ALL DEFERRED');
       await db.query('UPDATE scheduling.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
@@ -154,7 +159,7 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
         deceased_on=COALESCE(t.deceased_on,s.deceased_on),
         deceased_cause=COALESCE(NULLIF(t.deceased_cause,''),s.deceased_cause)
         FROM registry.patient s WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3)`,
-      [...ids, source.microchip, combinedText(target.alerts, source.alerts, patientAlertLimit)]);
+      [...ids, source.microchip, alerts]);
     }
     await db.query(`DELETE FROM registry.${kind} WHERE (tenant_id,id)=($1,$2)`, ids.slice(0, 2));
     await publishBoardChange(db);
