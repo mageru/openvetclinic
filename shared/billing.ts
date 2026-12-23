@@ -62,6 +62,12 @@ export interface Estimate {
 
 export interface Charge {
   id: string; item_id: string; quantity: number; price: Price; estimate_version: number | null;
+  provider_id?: string | null; provider_name?: string | null;
+}
+
+export interface MissedCharge {
+  source_action: string; kind: 'dental' | 'anesthesia' | 'vaccination'; description: string;
+  catalog_item_id: string | null; provider_id: string | null;
 }
 
 export function estimateLines(estimate: Estimate) {

@@ -1,10 +1,12 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Put, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { catalogKinds, estimateLines, feeLevels, paymentMethods, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type Price } from '../shared/billing.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
+import { billingProviders, validateLineProvider } from './dental-anesthesia.js';
 import { consumeChargeStock, lockStock, reverseChargeStock } from './inventory.js';
+import { missedCharges } from './missed-charges.js';
 import { date, found, id, noRawCardData, parse, required, version } from './validation.js';
 
 const level = z.enum(feeLevels);
@@ -37,7 +39,7 @@ const decision = z.object({
   selected_optional: z.array(id).max(50), authorized: z.literal(true),
 });
 const charge = z.object({
-  item_id: id, quantity, level, source_action: id.optional(),
+  item_id: id, quantity, level, source_action: id.optional(), provider_id: id.nullish(),
   override: z.object({ unit_price_minor: minor, reason: noRawCardData(required(160)) }).optional(),
 });
 const conversion = z.object({
@@ -47,8 +49,8 @@ const conversion = z.object({
   { message: 'Use each converted line only once.' });
 
 async function appointment(db: PoolClient, appointmentId: string, lock = false) {
-  const row = found((await db.query<{ status: string; today: string; currency: string; has_visit: boolean; tax_exempt: boolean }>(`
-    SELECT a.status, (now() AT TIME ZONE l.time_zone)::date::text AS today, l.currency,c.tax_exempt,
+  const row = found((await db.query<{ status: string; today: string; currency: string; has_visit: boolean; tax_exempt: boolean; provider_id: string | null }>(`
+    SELECT a.status,a.provider_id, (now() AT TIME ZONE l.time_zone)::date::text AS today, l.currency,c.tax_exempt,
       EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
     FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
     JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
@@ -223,31 +225,21 @@ export async function currentEstimate(db: PoolClient, appointmentId: string, tod
 
 export async function charges(db: PoolClient, appointmentId: string) {
   return (await db.query<Charge>(`
-    SELECT id,item_id,quantity,price,estimate_version FROM billing.charge
-    WHERE tenant_id=$1 AND location_id=$2 AND appointment_id=$3 AND excluded_at IS NULL ORDER BY id`, [...scope, appointmentId])).rows;
+    SELECT c.id,c.item_id,c.quantity,c.price,c.estimate_version,c.provider_id,s.name AS provider_name FROM billing.charge c
+    LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(c.tenant_id,c.location_id,c.provider_id)
+    WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3) AND c.excluded_at IS NULL ORDER BY c.id`, [...scope, appointmentId])).rows;
 }
 
 async function insertCharge(db: PoolClient, appointmentId: string, itemId: string, qty: number, price: Price,
-  estimateVersion: number | null, source: string | null, actor: string, today: string) {
+  estimateVersion: number | null, source: string | null, actor: string, today: string, providerId: string | null) {
   if (price.components?.some(part => part.quantity * qty > 999)) {
     throw new BadRequestException('Each expanded bundle line can contain at most 999 units.');
   }
   const row = (await db.query<Charge>(`
-    INSERT INTO billing.charge (tenant_id,location_id,appointment_id,item_id,quantity,price,estimate_version,source_action)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-    ON CONFLICT (tenant_id,location_id,appointment_id,source_action) DO NOTHING
-    RETURNING id,item_id,quantity,price,estimate_version`,
-  [...scope, appointmentId, itemId, qty, price, estimateVersion, source])).rows[0];
-  if (!row) {
-    const existing = found((await db.query<Charge>(`
-      SELECT id,item_id,quantity,price,estimate_version FROM billing.charge
-      WHERE (tenant_id,location_id,appointment_id,source_action)=($1,$2,$3,$4)`,
-    [...scope, appointmentId, source])).rows[0], 'Charge');
-    if (existing.item_id !== itemId || existing.quantity !== qty) {
-      throw new ConflictException('That source action already has a different charge.');
-    }
-    return existing;
-  }
+    INSERT INTO billing.charge (tenant_id,location_id,appointment_id,item_id,quantity,price,estimate_version,source_action,provider_id)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    RETURNING id,item_id,quantity,price,estimate_version,provider_id`,
+  [...scope, appointmentId, itemId, qty, price, estimateVersion, source, providerId])).rows[0];
   if (price.components?.length) {
     for (const part of price.components) await consumeChargeStock(db, appointmentId, part.item_id, part.quantity * qty, today, actor, row.id);
   } else await consumeChargeStock(db, appointmentId, itemId, qty, today, actor, row.id);
@@ -261,11 +253,11 @@ export async function validateInpatientTreatmentPrice(db: PoolClient, appointmen
 
 export async function chargeInpatientTreatment(db: PoolClient, appointmentId: string, itemId: string,
   qty: number, source: string, actor: string) {
-  const { today, has_visit } = await appointment(db, appointmentId, true);
+  const { today, has_visit, provider_id } = await appointment(db, appointmentId, true);
   if (!has_visit) throw new ConflictException('Check the patient in before recording completed work.');
   await lockStock(db);
   const price = await pricing(db, itemId, 'standard', today);
-  const row = await insertCharge(db, appointmentId, itemId, qty, price, null, source, actor, today);
+  const row = await insertCharge(db, appointmentId, itemId, qty, price, null, source, actor, today, provider_id);
   await audit(db, actor, 'charge.completed', row.id);
   return row;
 }
@@ -332,7 +324,7 @@ export class EstimateController {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
       const { today, tax_exempt } = await appointment(db, appointmentId);
-      return { charges: await charges(db, appointmentId),
+      return { charges: await charges(db, appointmentId), providers: await billingProviders(db),
         approved: user.permissions.includes('estimate.read') ? await currentEstimate(db, appointmentId, today) : null, tax_exempt };
     });
   }
@@ -347,12 +339,13 @@ export class EstimateController {
       throw new ForbiddenException('Price override is restricted.');
     }
     return transaction(async db => {
-      const { today, has_visit } = await appointment(db, appointmentId, true);
+      const { today, has_visit, provider_id } = await appointment(db, appointmentId, true);
       if (!has_visit) throw new ConflictException('Check the patient in before recording completed work.');
+      await validateLineProvider(db, input.provider_id);
       if (input.source_action) {
         const existing = (await db.query<Charge>(`
-          SELECT id,item_id,quantity,price,estimate_version FROM billing.charge
-          WHERE tenant_id=$1 AND location_id=$2 AND appointment_id=$3 AND source_action=$4`,
+          SELECT id,item_id,quantity,price,estimate_version,provider_id FROM billing.charge
+          WHERE tenant_id=$1 AND location_id=$2 AND appointment_id=$3 AND source_action=$4 AND excluded_at IS NULL`,
         [...scope, appointmentId, input.source_action])).rows[0];
         if (existing) {
           if (existing.item_id !== input.item_id || existing.quantity !== input.quantity) {
@@ -369,8 +362,40 @@ export class EstimateController {
         price.unit_price_minor = input.override.unit_price_minor;
         price.override_reason = input.override.reason;
       }
-      const row = await insertCharge(db, appointmentId, input.item_id, input.quantity, price, null, input.source_action ?? null, user.id, today);
+      const row = await insertCharge(db, appointmentId, input.item_id, input.quantity, price, null, input.source_action ?? null,
+        user.id, today, input.provider_id ?? provider_id);
       await audit(db, user.id, input.override ? 'charge.price_overridden' : 'charge.completed', row.id);
+      return row;
+    });
+  }
+
+  @RequireAnyPermission('billing.read', 'billing.write', 'charges.write')
+  @Get('missed-charges')
+  listMissedCharges(@Param('appointmentId') rawId: string) {
+    const appointmentId = parse(id, rawId);
+    return transaction(async db => {
+      const { status } = await appointment(db, appointmentId);
+      return status === 'checked_out' ? [] : missedCharges(db, appointmentId);
+    });
+  }
+
+  @RequirePermission('charges.write')
+  @Patch('charges/:chargeId')
+  changeProvider(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Param('chargeId') rawCharge: string,
+    @Body() raw: unknown) {
+    const appointmentId = parse(id, rawId);
+    const chargeId = parse(id, rawCharge);
+    const input = parse(z.object({ provider_id: id.nullable() }), raw);
+    return transaction(async db => {
+      const { provider_id } = await appointment(db, appointmentId, true);
+      await validateLineProvider(db, input.provider_id);
+      const row = (await db.query<Charge>(`
+        UPDATE billing.charge SET provider_id=$5
+        WHERE (tenant_id,location_id,appointment_id,id)=($1,$2,$3,$4) AND excluded_at IS NULL
+        RETURNING id,item_id,quantity,price,estimate_version,provider_id`,
+      [...scope, appointmentId, chargeId, input.provider_id ?? provider_id])).rows[0];
+      if (!row) throw new ConflictException('This charge is no longer included.');
+      await audit(db, user.id, 'charge.provider_changed', chargeId, { metadata: { provider_id: row.provider_id } });
       return row;
     });
   }
@@ -381,7 +406,7 @@ export class EstimateController {
     const appointmentId = parse(id, rawId);
     const input = parse(conversion, raw);
     return transaction(async db => {
-      const { today, has_visit } = await appointment(db, appointmentId, true);
+      const { today, has_visit, provider_id } = await appointment(db, appointmentId, true);
       if (!has_visit) throw new ConflictException('Check the patient in before recording completed work.');
       const approved = await currentEstimate(db, appointmentId, today);
       if (!approved || approved.version !== input.version) throw new ConflictException('Only the current approved estimate can be converted.');
@@ -391,7 +416,7 @@ export class EstimateController {
         const estimate = included.find(row => row.item_id === line.item_id);
         if (!estimate) throw new BadRequestException('Convert only approved lines.');
         if (existing.has(line.item_id)) continue;
-        const row = await insertCharge(db, appointmentId, line.item_id, line.quantity, estimate.price, approved.version, null, user.id, today);
+        const row = await insertCharge(db, appointmentId, line.item_id, line.quantity, estimate.price, approved.version, null, user.id, today, provider_id);
         await audit(db, user.id, 'charge.estimate_converted', row.id);
       }
       return charges(db, appointmentId);

@@ -82,9 +82,19 @@ export async function financialMetrics(db: PoolClient, scope: string[], ctx: Rep
     ), categories AS (
       SELECT label, sum(revenue)::text AS revenue, sum(discount)::text AS discount
       FROM sales_lines GROUP BY label ORDER BY label
+    ), production_lines AS (
+      SELECT i.tenant_id,i.location_id,COALESCE(l.provider_id,i.provider_id) AS provider_id,
+        i.revenue AS invoice_net, COALESCE(l.amount_minor-l.tax_minor,0)::numeric AS line_net,
+        sum(COALESCE(l.amount_minor-l.tax_minor,0)) OVER (PARTITION BY i.id) AS subtotal,
+        sum(COALESCE(l.amount_minor-l.tax_minor,0)) OVER (PARTITION BY i.id ORDER BY l.position) AS running,
+        row_number() OVER (PARTITION BY i.id ORDER BY l.position) AS position
+      FROM invoices i LEFT JOIN billing.invoice_line l
+        ON (l.tenant_id,l.location_id,l.invoice_id)=(i.tenant_id,i.location_id,i.id)
     ), providers AS (
-      SELECT s.name AS label, sum(i.revenue)::text AS revenue
-      FROM invoices i JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(i.tenant_id,i.location_id,i.provider_id)
+      SELECT COALESCE(s.name,'Unassigned') AS label, sum(CASE
+        WHEN l.subtotal<>0 THEN round(l.invoice_net*l.running/l.subtotal)-round(l.invoice_net*(l.running-l.line_net)/l.subtotal)
+        WHEN l.position=1 THEN l.invoice_net ELSE 0 END)::text AS revenue
+      FROM production_lines l LEFT JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(l.tenant_id,l.location_id,l.provider_id)
       GROUP BY s.id,s.name ORDER BY s.name,s.id
     )
     SELECT COALESCE(sum(revenue),0)::text AS revenue, count(*)::int AS invoice_count,
@@ -128,7 +138,8 @@ export async function financialMetrics(db: PoolClient, scope: string[], ctx: Rep
     { title: 'Revenue by day', columns: [{ key: 'label', label: 'Day', format: 'date' }, money('revenue', 'Net revenue')], rows: sales.period },
     { title: 'Revenue by category', columns: [{ key: 'label', label: 'Category' }, money('revenue', 'Net revenue'),
       money('discount', 'Discounts given')], rows: sales.categories },
-    { title: 'Revenue by provider', columns: [{ key: 'label', label: 'Provider' }, money('revenue', 'Net revenue')], rows: sales.providers },
+    { title: 'Revenue by provider', description: 'Based on invoice line providers. Invoice credits are allocated in proportion to pre-tax line amounts.',
+      columns: [{ key: 'label', label: 'Provider' }, money('revenue', 'Net revenue')], rows: sales.providers },
     { title: 'Payments by method', description: 'Ledger activity recorded in the period. Account credit is internal and not new cash.',
       columns: [{ key: 'method', label: 'Method' }, money('payments', 'Payments'), money('deposits', 'Deposits'),
         money('refunds', 'Refunds'), money('net', 'Net movements')],
