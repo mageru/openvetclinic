@@ -383,21 +383,22 @@ const exportRange = z.object({ start: date, end: date })
   .refine(v => v.end >= v.start, { message: 'End date must be on or after start date.' });
 const openEntry = 'clock_out_at IS NULL';
 const ownOpenEntry = `(tenant_id,location_id,staff_id)=($1,$2,$3) AND ${openEntry}`;
-const elapsedBreak = `greatest(0,floor(extract(epoch FROM (clock_timestamp()-break_start_at))/60)::integer)`;
+const entryColumns = 'id,staff_id,clock_in_at,clock_out_at,break_start_at,break_seconds,break_minutes,notes';
+const elapsedBreak = `greatest(0,floor(extract(epoch FROM (clock_timestamp()-break_start_at)))::integer)`;
 
 async function timesheet(staffId: string | null, start?: string, end?: string) {
   const { rows } = await pool.query<{
     staff_name: string; staff_role: string; work_date: string; clock_in_at: Date; clock_out_at: Date | null;
-    break_minutes: number; net_hours: number; notes: string;
-  }>(`SELECT e.id,e.staff_id,e.clock_in_at,e.clock_out_at,e.break_start_at,e.break_minutes,e.notes,
+    break_seconds: number; net_hours: number; notes: string;
+  }>(`SELECT e.id,e.staff_id,e.clock_in_at,e.clock_out_at,e.break_start_at,e.break_seconds,e.break_minutes,e.notes,
       s.name AS staff_name,s.role AS staff_role,work.day::text AS work_date,
-      work.net_minutes, round(work.net_minutes/60.0,2)::float AS net_hours
+      (work.net_seconds/60.0)::float AS net_minutes, round(work.net_seconds/3600.0,4)::float AS net_hours
     FROM scheduling.time_entry e
     JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(e.tenant_id,e.location_id,e.staff_id)
     JOIN identity.location l ON (l.tenant_id,l.id)=(e.tenant_id,e.location_id)
     CROSS JOIN LATERAL (SELECT (e.clock_in_at AT TIME ZONE l.time_zone)::date AS day,
-      greatest(0, floor(extract(epoch FROM (coalesce(e.clock_out_at,now())-e.clock_in_at))/60)::integer
-        - e.break_minutes - coalesce(floor(extract(epoch FROM (now()-e.break_start_at))/60)::integer,0)) AS net_minutes) work
+      greatest(0, floor(extract(epoch FROM (coalesce(e.clock_out_at,now())-e.clock_in_at)))::integer
+        - e.break_seconds - greatest(0,floor(extract(epoch FROM (now()-e.break_start_at)))::integer)) AS net_seconds) work
     WHERE (e.tenant_id,e.location_id)=($1,$2) AND ($3::uuid IS NULL OR e.staff_id=$3)
       AND ($4::date IS NULL OR work.day >= $4) AND ($5::date IS NULL OR work.day <= $5)
     ORDER BY e.clock_in_at DESC,e.id`, [...scope, staffId, start ?? null, end ?? null]);
@@ -414,7 +415,7 @@ export class TimeClockController {
     const staffId = visibleStaff(user, input.staff_id, canViewAll) ?? (input.all === 'true' ? null : user.id);
     const [entries, { rows: [active] }] = await Promise.all([
       timesheet(staffId, input.start, input.end),
-      pool.query(`SELECT id,staff_id,clock_in_at,clock_out_at,break_start_at,break_minutes,notes
+      pool.query(`SELECT ${entryColumns}
         FROM scheduling.time_entry WHERE ${ownOpenEntry}`, [...scope, user.id]),
     ]);
     return { entries, active: active ?? null };
@@ -426,7 +427,7 @@ export class TimeClockController {
     return transaction(async db => {
       const { rows: [entry] } = await db.query(`INSERT INTO scheduling.time_entry (tenant_id,location_id,staff_id,notes)
         VALUES ($1,$2,$3,$4) ON CONFLICT (tenant_id,location_id,staff_id) WHERE ${openEntry}
-        DO NOTHING RETURNING id,staff_id,clock_in_at,clock_out_at,break_start_at,break_minutes,notes`, [...scope, user.id, notes]);
+        DO NOTHING RETURNING ${entryColumns}`, [...scope, user.id, notes]);
       if (!entry) throw new ConflictException('You are already clocked in.');
       await audit(db, user.id, 'time_entry.clocked_in', entry.id);
       return entry;
@@ -444,12 +445,12 @@ export class TimeClockController {
 
   private update(user: AuthUser, action: 'break_start' | 'break_end' | 'clock_out') {
     const settings = action === 'break_start' ? 'break_start_at=clock_timestamp()' :
-      `break_start_at=NULL,break_minutes=break_minutes+${elapsedBreak}${action === 'clock_out' ? ',clock_out_at=clock_timestamp()' : ''}`;
+      `break_start_at=NULL,break_seconds=break_seconds+${elapsedBreak}${action === 'clock_out' ? ',clock_out_at=clock_timestamp()' : ''}`;
     const extra = action === 'break_start' ? 'AND break_start_at IS NULL' :
       action === 'break_end' ? 'AND break_start_at IS NOT NULL' : '';
     return transaction(async db => {
       const { rows: [entry] } = await db.query(`UPDATE scheduling.time_entry SET ${settings} WHERE ${ownOpenEntry} ${extra}
-        RETURNING id,staff_id,clock_in_at,clock_out_at,break_start_at,break_minutes,notes`, [...scope, user.id]);
+        RETURNING ${entryColumns}`, [...scope, user.id]);
       if (!entry) throw new BadRequestException(action === 'break_start' ? 'Clock in before starting a break, and end any current break first.' :
         action === 'break_end' ? 'You are not on a break.' : 'You are not clocked in.');
       if (action === 'clock_out') await audit(db, user.id, 'time_entry.clocked_out', entry.id);
@@ -471,7 +472,8 @@ export class TimeClockController {
     for (const entry of entries) {
       if (!entry.clock_out_at) continue;
       lines.push([entry.staff_name, entry.staff_role, entry.work_date, entry.clock_in_at.toISOString(),
-        entry.clock_out_at.toISOString(), entry.break_minutes, entry.net_hours.toFixed(2), entry.notes].map(value => csvCell(value)).join(','));
+        entry.clock_out_at.toISOString(), Number((entry.break_seconds / 60).toFixed(4)),
+        entry.net_hours.toFixed(4), entry.notes].map(value => csvCell(value)).join(','));
     }
     await audit(pool, user.id, 'time_entry.payroll_exported', user.location_id, { metadata: { start, end } });
     res.attachment(`payroll-${start}-to-${end}.csv`).type('text/csv; charset=utf-8').send(lines.join('\r\n') + '\r\n');

@@ -234,13 +234,16 @@ test('staff credentials, scheduling requests, and time clock', { timeout: 30000 
       await db.query("UPDATE scheduling.time_entry SET clock_in_at=now()-interval '121 minutes' WHERE id=$1", [open.id]);
       await call(maya, 'time-clock/break-start', 201, 'POST');
       await call(maya, 'time-clock/break-start', 400, 'POST');
-      await db.query("UPDATE scheduling.time_entry SET break_start_at=now()-interval '7 minutes' WHERE id=$1", [open.id]);
-      assert.equal((await call(maya, 'time-clock/break-end', 201, 'POST')).break_minutes, 7);
+      await db.query("UPDATE scheduling.time_entry SET break_start_at=now()-interval '7 minutes 35 seconds' WHERE id=$1", [open.id]);
+      const firstBreak = await call(maya, 'time-clock/break-end', 201, 'POST');
+      assert.ok(firstBreak.break_seconds >= 455 && firstBreak.break_seconds < 460);
+      assert.equal(firstBreak.break_minutes, 7);
       await call(maya, 'time-clock/break-start', 201, 'POST');
-      await db.query("UPDATE scheduling.time_entry SET break_start_at=now()-interval '3 minutes' WHERE id=$1", [open.id]);
+      await db.query("UPDATE scheduling.time_entry SET break_start_at=now()-interval '3 minutes 40 seconds' WHERE id=$1", [open.id]);
       assert.equal((await call(maya, 'time-clock?' + range)).active.id, open.id);
       const closed = await call(maya, 'time-clock/clock-out', 201, 'POST');
-      assert.equal(closed.break_minutes, 10);
+      assert.ok(closed.break_seconds - firstBreak.break_seconds >= 220 && closed.break_seconds - firstBreak.break_seconds < 225);
+      assert.equal(closed.break_minutes, 11);
       assert.equal(closed.break_start_at, null);
       assert.ok(closed.clock_out_at);
       await call(maya, 'time-clock/clock-out', 400, 'POST');
@@ -250,8 +253,14 @@ test('staff credentials, scheduling requests, and time clock', { timeout: 30000 
       assert.equal(all.entries.length, 2);
       assert.equal(all.active, null);
       const filtered = await call(manager, 'time-clock?staff_id=' + doctor.id + '&' + range);
-      assert.equal(filtered.entries[0].net_minutes, 111);
-      assert.equal(filtered.entries[0].net_hours, 1.85);
+      const { rows: [{ seconds }] } = await db.query(`
+        SELECT floor(extract(epoch FROM clock_out_at - clock_in_at))::int AS seconds
+        FROM scheduling.time_entry WHERE id=$1`, [closed.id]);
+      const netSeconds = seconds - closed.break_seconds;
+      const netHours = (netSeconds / 3600).toFixed(4);
+      assert.equal(filtered.entries[0].break_seconds, closed.break_seconds);
+      assert.ok(Math.abs(filtered.entries[0].net_minutes - netSeconds / 60) < 0.00001);
+      assert.equal(filtered.entries[0].net_hours, Number(netHours));
       assert.equal((await call(manager, 'time-clock?all=true&start=' + addDays(clinic.today, 2))).entries.length, 0);
 
       const csv = await request(manager, 'time-clock/export?' + range, 'GET');
@@ -261,7 +270,7 @@ test('staff credentials, scheduling requests, and time clock', { timeout: 30000 
       const text = await csv.text();
       assert.match(text, /Staff name,Role,Date,Clock in,Clock out,Break minutes,Net hours,Notes/);
       assert.match(text, /"Dr\. Maya Chen","veterinarian"/);
-      assert.ok(text.includes(`"10","1.85","'=1+2,""reviewed"""`));
+      assert.ok(text.includes(`"${Number((closed.break_seconds / 60).toFixed(4))}","${netHours}","'=1+2,""reviewed"""`));
       assert.doesNotMatch(text, /Jamie Rivera/);
     });
 
