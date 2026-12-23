@@ -12,6 +12,7 @@
 - [Status board](Status-Board)
 - [Visit notes](Visit-Notes)
 - [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs)
+- [Labs and attachments](Labs-and-Attachments)
 - [Checkout](Checkout)
 - [Inventory](Inventory)
 - [Team & roles](Team-and-Roles)

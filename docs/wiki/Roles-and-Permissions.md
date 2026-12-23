@@ -30,3 +30,13 @@ For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and i
 | Export a bottle's inspection CSV | `controlled.read` and `reports.export` | Admin, Practice Manager, DVM |
 
 A witness must be a different staff member from the recorder. Staff with `controlled.read` and `controlled.record` can cancel their own pending entries; cancelling another staff member's pending entry also requires `clinical.sign`. See [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs) for the workflow.
+
+## Labs and attachments
+
+For [labs and attachments](Labs-and-Attachments), the existing clinical permissions also apply:
+
+| Permission | Actions | Default roles |
+| --- | --- | --- |
+| `clinical.read` | View lab orders, analyte results, trends, doctor list, and results queue; list, preview, and download attachments | Admin, Practice Manager, Veterinarian, Veterinary Technician |
+| `clinical.write` | Create lab orders, update their status, enter results, and log client follow-up after sign-off; upload or delete attachments | Admin, Veterinarian, Veterinary Technician |
+| `clinical.sign` and Admin or Veterinarian role | Sign off on a resulted lab order; granting the permission to another role does not allow sign-off | Admin, Veterinarian |
