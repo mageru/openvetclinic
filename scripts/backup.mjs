@@ -45,6 +45,7 @@ export function databaseUrl(connection, name) {
 
 export async function usingClient(connectionString, action) {
   const db = new pg.Client({ connectionString, connectionTimeoutMillis: 10000 });
+  db.on('error', () => {});
   await db.connect();
   try { return await action(db); }
   finally { await db.end(); }

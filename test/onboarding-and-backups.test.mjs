@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import pg from 'pg';
-import { databaseUrl, defaultDatabaseUrl, sha256 } from '../scripts/backup.mjs';
+import { databaseUrl, defaultDatabaseUrl, sha256, usingClient } from '../scripts/backup.mjs';
 import { restoreToTarget, verifiedDump } from '../scripts/restore.mjs';
 
 test('onboarding completion and backup recovery evidence', { timeout: 90000 }, async t => {
@@ -202,6 +202,16 @@ test('onboarding completion and backup recovery evidence', { timeout: 90000 }, a
       await call(reception.cookie, 'onboarding/tours/receptionist-front-desk/reset', 503, 'POST');
       await db.query('UPDATE ops.recovery_fence SET released_at=clock_timestamp()');
       assert.equal((await call(adminUser.cookie, 'backups/status')).recovery_hold, false);
+    });
+
+    await t.test('an idle recovery connection can be disconnected without an uncaught error', async () => {
+      await usingClient(env.DATABASE_URL, async client => {
+        const { rows: [{ pid }] } = await client.query('SELECT pg_backend_pid() AS pid');
+        const disconnected = new Promise(resolve => client.once('end', resolve));
+        await admin.query('SELECT pg_terminate_backend($1)', [pid]);
+        await disconnected;
+        await assert.rejects(client.query('SELECT 1'), /not queryable|closed/);
+      });
     });
   } finally {
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }
