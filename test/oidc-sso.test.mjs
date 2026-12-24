@@ -216,12 +216,17 @@ test('optional staff OIDC sign-on', { timeout: 45_000 }, async t => {
     const before = (await db.query('SELECT count(*) FROM identity.oidc_auth_state')).rows[0].count;
     const alternateHost = origin.replace('127.0.0.1', 'localhost');
     const redirect = await request(alternateHost + startPath, { status: 302 });
-    assert.equal(redirect.headers.get('location'), origin + startPath);
+    assert.equal(redirect.headers.get('location'), origin + startPath + '?canonical=1');
     assert.deepEqual(redirect.headers.getSetCookie(), []);
     assert.equal((await db.query('SELECT count(*) FROM identity.oidc_auth_state')).rows[0].count, before);
     const canonical = await request(redirect.headers.get('location'), { status: 302 });
     assert.equal(new URL(canonical.headers.get('location')).origin, provider.issuer);
     assert(canonical.headers.getSetCookie().some(value => value.startsWith('ovc_oidc_state=')));
+    const rewritten = await request(alternateHost + startPath + '?canonical=1', { status: 302 });
+    const authorization = new URL(rewritten.headers.get('location'));
+    assert.equal(authorization.origin, provider.issuer);
+    assert.equal(authorization.searchParams.get('redirect_uri'), origin + '/api/v1/auth/oidc/callback');
+    assert(rewritten.headers.getSetCookie().some(value => value.startsWith('ovc_oidc_state=')));
   });
 
   await t.test('PKCE login auto-links a verified email and subsequently uses subject', async () => {

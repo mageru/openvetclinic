@@ -288,8 +288,8 @@ export class OidcController {
     if (!provider?.enabled || !redirectUri) return loginFailure(req, res, 'not_configured');
     const callback = new URL(redirectUri);
     const protocol = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https:' : 'http:';
-    if (protocol !== callback.protocol || req.get('host')?.toLowerCase() !== callback.host) {
-      return res.redirect(callback.origin + startPath);
+    if (req.query.canonical !== '1' && (protocol !== callback.protocol || req.get('host')?.toLowerCase() !== callback.host)) {
+      return res.redirect(callback.origin + startPath + '?canonical=1');
     }
     let metadata: Discovery;
     try { metadata = await discover(provider.issuer_url); }
