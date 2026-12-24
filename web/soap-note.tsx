@@ -257,7 +257,7 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
       {!locked && <fieldset className="visit-vitals ai-scribe-panel">
         <legend><Icon name="sparkles" size={15} /> Dictation &amp; AI SOAP draft</legend>
         <div className="ai-scribe-head">
-          <p className="muted">Dictate directly into any SOAP section below, or dictate/paste encounter notes here to generate a clinician-reviewed AI SOAP draft.</p>
+          <p className="muted">Dictate directly into any SOAP section below, or dictate/paste encounter notes here to generate a clinician-reviewed AI SOAP draft. Browser dictation uses your browser&apos;s speech recognition service, which may transmit audio to the browser vendor.</p>
           {aiState?.enabled && aiState.provider && (
             <span className="badge badge-confirmed"><i />{AI_SCRIBE_PROVIDER_META[aiState.provider].label} · {aiState.model}</span>
           )}

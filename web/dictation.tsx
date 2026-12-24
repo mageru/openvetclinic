@@ -189,7 +189,9 @@ export function DictateButton({
       aria-pressed={dictation.listening}
       aria-label={ariaLabel ?? (dictation.listening ? `Stop ${label.toLowerCase()}` : label)}
       title={dictation.supported
-        ? (dictation.listening ? 'Stop browser dictation' : 'Dictate using browser microphone')
+        ? (dictation.listening
+          ? 'Stop browser dictation'
+          : 'Dictate using browser speech recognition (may transmit audio to your browser vendor)')
         : 'Browser speech dictation is unavailable in this browser'}
       onClick={dictation.toggle}
     >
@@ -216,6 +218,13 @@ function isDictatableField(node: EventTarget | null): node is EditableTextElemen
   return false;
 }
 
+function isVisibleDictatableField(node: EventTarget | null): node is EditableTextElement {
+  if (!isDictatableField(node)) return false;
+  if (!node.isConnected) return false;
+  if (node.getClientRects().length === 0) return false;
+  return window.getComputedStyle(node).visibility !== 'hidden';
+}
+
 function insertIntoField(field: EditableTextElement, transcript: string) {
   const clean = transcript.trim();
   if (!clean) return;
@@ -227,12 +236,15 @@ function insertIntoField(field: EditableTextElement, transcript: string) {
   const trailingSpace = after && !/^[\s\n]/.test(after) ? ' ' : '';
   const inserted = leadingSpace + clean + trailingSpace;
   const maxLength = field.maxLength > 0 ? field.maxLength : undefined;
-  const nextValue = (before + inserted + after).slice(0, maxLength);
+  const remaining = maxLength === undefined ? undefined : Math.max(0, maxLength - before.length - after.length);
+  const clipped = remaining === undefined ? inserted : inserted.slice(0, remaining);
+  if (!clipped) return;
+  const nextValue = before + clipped + after;
   const proto = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
   if (setter) setter.call(field, nextValue);
   else field.value = nextValue;
-  const cursor = Math.min(nextValue.length, before.length + inserted.length);
+  const cursor = Math.min(nextValue.length, before.length + clipped.length);
   try { field.setSelectionRange(cursor, cursor); } catch { /* input type may not support selection */ }
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
@@ -253,9 +265,11 @@ export function GlobalDictationControl({ lang }: { lang?: string }) {
   }, []);
 
   const handleFinal = useCallback((text: string) => {
-    const active = isDictatableField(document.activeElement) ? document.activeElement : targetRef.current;
-    if (!active || !active.isConnected || active.readOnly || active.disabled) {
-      setStatusMessage('Focus any editable text field to dictate into it.');
+    const active = isVisibleDictatableField(document.activeElement)
+      ? document.activeElement
+      : (isVisibleDictatableField(targetRef.current) ? targetRef.current : null);
+    if (!active) {
+      setStatusMessage('Focus a visible editable text field to dictate into it.');
       return;
     }
     insertIntoField(active, text);
@@ -269,9 +283,11 @@ export function GlobalDictationControl({ lang }: { lang?: string }) {
       dictation.stop();
       return;
     }
-    const active = isDictatableField(document.activeElement) ? document.activeElement : targetRef.current;
-    if (!active || !active.isConnected || active.readOnly || active.disabled) {
-      setStatusMessage('Click any text field first, then press Dictate.');
+    const active = isVisibleDictatableField(document.activeElement)
+      ? document.activeElement
+      : (isVisibleDictatableField(targetRef.current) ? targetRef.current : null);
+    if (!active) {
+      setStatusMessage('Click a visible text field first, then press Dictate.');
       return;
     }
     dictation.start();
@@ -283,7 +299,7 @@ export function GlobalDictationControl({ lang }: { lang?: string }) {
       className={'btn compact dictate-btn' + (dictation.listening ? ' dictating' : '')}
       aria-pressed={dictation.listening}
       title={dictation.supported
-        ? 'Dictate into the active text field'
+        ? 'Dictate into the active text field (uses browser speech recognition, which may process audio remotely)'
         : 'Browser speech dictation is unavailable in this browser'}
       onMouseDown={e => e.preventDefault()}
       onClick={toggleGlobal}
