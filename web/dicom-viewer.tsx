@@ -34,13 +34,15 @@ export function DicomViewer({ url }: { url: string }) {
   const [file, setFile] = useState<DicomFile>();
   const [frame, setFrame] = useState<Frame>();
   const [index, setIndex] = useState(0);
-  const [level, setLevel] = useState<Window>();
+  // Unset until the user adjusts it, so each frame gets its own automatic window.
+  const [adjusted, setLevel] = useState<Window>();
   const [view, setView] = useState(initialView);
   const [tool, setTool] = useState<'level' | 'pan'>('level');
   const [error, setError] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number }>(null);
+  const level = adjusted ?? frame?.initial;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -61,9 +63,7 @@ export function DicomViewer({ url }: { url: string }) {
     if (!file?.image) return;
     let active = true;
     loadFrame(file, index).then(next => {
-      if (!active) return;
-      setFrame(next);
-      setLevel(current => current ?? next.initial);
+      if (active) setFrame(next);
     }).catch(() => { if (active) setError('The image data could not be decoded.'); });
     return () => { active = false; };
   }, [file, index]);
@@ -104,7 +104,10 @@ export function DicomViewer({ url }: { url: string }) {
     if (tool === 'pan') setView(v => ({ ...v, x: v.x + dx, y: v.y + dy }));
     else if (frame?.gray) {
       const step = Math.max(1, frame.initial.width / 400);
-      setLevel(current => current && { center: current.center + dy * step, width: Math.max(1, current.width + dx * step) });
+      setLevel(current => {
+        const { center, width } = current ?? frame.initial;
+        return { center: center + dy * step, width: Math.max(1, width + dx * step) };
+      });
     }
   }
 
@@ -121,7 +124,7 @@ export function DicomViewer({ url }: { url: string }) {
           <button type="button" className="btn compact" aria-label="Zoom in" onClick={() => zoomBy(1.25)}>Zoom +</button>
           <button type="button" className="btn compact" aria-label="Zoom out" onClick={() => zoomBy(0.8)}>Zoom −</button>
           <button type="button" className="btn compact" aria-pressed={view.invert} onClick={() => setView(v => ({ ...v, invert: !v.invert }))}>Invert</button>
-          <button type="button" className="btn compact" onClick={() => { setView(initialView); setLevel(frame?.initial); }}>Reset</button>
+          <button type="button" className="btn compact" onClick={() => { setView(initialView); setLevel(undefined); }}>Reset</button>
         </div>
         <div ref={stage} className="dicom-stage" data-tool={tool}
           onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); drag.current = { x: event.clientX, y: event.clientY }; }}
