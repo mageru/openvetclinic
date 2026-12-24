@@ -62,6 +62,27 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     await request(orderPath + '.csv', 401, 'GET', undefined, null);
     await post(orderPath, {}, 400);
     await post(orderPath, { description: 'Wrong provider', provider_id: randomUUID() }, 400);
+    const adminCookie = cookie;
+    const frontDesk = await post('auth/login', { email: 'avery@willowcreek.vet', password: 'demo1234' }, 200);
+    const billingCookie = cookie;
+    cookie = adminCookie;
+    assert.ok(!frontDesk.user.permissions.includes('clinical.read'));
+    const clinicalNote = 'Private order instructions';
+    const noted = await post(orderPath, { description: 'Order with instructions', notes: clinicalNote });
+    const billingGet = endpoint => request(endpoint, 200, 'GET', undefined, billingCookie);
+    assert.equal((await request(orderPath))[0].notes, clinicalNote);
+    assert.equal((await billingGet(orderPath))[0].notes, '');
+    assert.equal((await billingGet(path + '/charges')).orders[0].notes, '');
+    assert.equal((await billingGet(path + '/charge-reconciliation')).pending_orders[0].notes, '');
+    assert.equal((await billingGet(path + '/checkout')).pending_orders[0].notes, '');
+    assert.match(await request(orderPath + '.csv'), /Private order instructions/);
+    assert.doesNotMatch(await billingGet(orderPath + '.csv'), /Private order instructions/);
+    const billingCsv = await billingGet(path + '/charge-reconciliation.csv');
+    assert.match(billingCsv, /Order with instructions/);
+    assert.doesNotMatch(billingCsv, /Private order instructions/);
+    assert.equal((await request(orderPath + '/' + noted.id, 200, 'PATCH', { quantity: 2 }, billingCookie)).notes, '');
+    assert.equal((await request(orderPath))[0].notes, clinicalNote);
+    await move(noted, 'cancelled', 201, 'No longer needed');
 
     const catalog = await request('catalog');
     const exam = catalog.find(row => row.code === 'EXAM');
@@ -80,11 +101,11 @@ test('prospective clinical orders preserve approved prices and reconcile perform
       version: estimate.version, status: 'approved', signer: 'Test', signature: 'Test', selected_optional: [], authorized: true,
     });
     await post(orderPath + '/from-estimate', { ...conversion, lines: [...conversion.lines, { item_id: procedure.id, quantity: 1 }] }, 400);
-    assert.deepEqual(await request(orderPath), []);
+    assert.deepEqual((await request(orderPath)).map(row => row.id), [noted.id]);
     await post(orderPath + '/from-estimate', { ...conversion, lines: [{ item_id: bundle.id, quantity: 500 }] }, 400);
-    const saved = await post(orderPath + '/from-estimate', conversion);
+    const saved = (await post(orderPath + '/from-estimate', conversion)).filter(row => row.estimate_version === estimate.version);
     assert.equal(saved.length, 3);
-    assert.deepEqual(await post(orderPath + '/from-estimate', conversion), saved);
+    assert.deepEqual((await post(orderPath + '/from-estimate', conversion)).filter(row => row.estimate_version === estimate.version), saved);
     assert.deepEqual(await charges(), []);
     const standalone = saved.find(row => row.estimate_bundle_id === null);
     const components = saved.filter(row => row.estimate_bundle_id === bundle.id);

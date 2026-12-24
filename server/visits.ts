@@ -253,7 +253,7 @@ export class VisitsController {
       const currentReceipt = await receipt(db, visit.id);
       const needsEstimateVersion = !currentReceipt && user.permissions.includes('billing.write') &&
         !user.permissions.includes('estimate.read');
-      const reconciliation = await chargeReconciliation(db, appointmentId);
+      const reconciliation = await chargeReconciliation(db, appointmentId, user.permissions.includes('clinical.read'));
       const result = { receipt: currentReceipt, note_signed: await signedNote(db, visit.id),
         ...reconciliation, missed_charges: currentReceipt ? [] : reconciliation.missed_charges,
         ...(needsEstimateVersion ? { estimate_version: (await currentEstimate(db, appointmentId, visit.today))?.version ?? null } : {}) };

@@ -78,8 +78,8 @@ async function insertOrder(db: PoolClient, appointmentId: string, patientId: str
   return id;
 }
 
-async function getOrder(db: PoolClient, appointmentId: string, orderId: string) {
-  return found((await listClinicalOrders(db, appointmentId, { orderId }))[0], 'Clinical order');
+async function getOrder(db: PoolClient, appointmentId: string, orderId: string, includeNotes = false) {
+  return found((await listClinicalOrders(db, appointmentId, { orderId, includeNotes }))[0], 'Clinical order');
 }
 
 async function capture(db: PoolClient, order: ClinicalOrder, actor: string, visit: Awaited<ReturnType<typeof writableVisit>>) {
@@ -104,35 +104,35 @@ async function capture(db: PoolClient, order: ClinicalOrder, actor: string, visi
 export class ClinicalOrdersController {
   @RequireAnyPermission('billing.read', 'billing.write', 'charges.write', 'estimate.read')
   @Get('orders')
-  list(@Param('appointmentId') rawId: string) {
+  list(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
       await appointment(db, appointmentId);
-      return listClinicalOrders(db, appointmentId);
+      return listClinicalOrders(db, appointmentId, { includeNotes: user.permissions.includes('clinical.read') });
     });
   }
 
   @RequireAnyPermission('billing.read', 'billing.write', 'charges.write', 'estimate.read')
   @Get('orders.csv')
-  async exportOrders(@Param('appointmentId') rawId: string, @Res() res: Response) {
-    const rows = await this.list(rawId);
+  async exportOrders(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Res() res: Response) {
+    const rows = await this.list(user, rawId);
     sendCsv(res, 'clinical-orders-' + rawId + '.csv', orderColumns, rows.map(row => orderColumns.map(key => row[key])));
   }
 
   @RequireAnyPermission('billing.read', 'billing.write', 'charges.write', 'estimate.read')
   @Get('charge-reconciliation')
-  reconciliation(@Param('appointmentId') rawId: string) {
+  reconciliation(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string) {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
       await appointment(db, appointmentId);
-      return chargeReconciliation(db, appointmentId);
+      return chargeReconciliation(db, appointmentId, user.permissions.includes('clinical.read'));
     });
   }
 
   @RequireAnyPermission('billing.read', 'billing.write', 'charges.write', 'estimate.read')
   @Get('charge-reconciliation.csv')
-  async exportReconciliation(@Param('appointmentId') rawId: string, @Res() res: Response) {
-    const { missed_charges, pending_orders, excluded_charges, duplicate_charges } = await this.reconciliation(rawId);
+  async exportReconciliation(@CurrentUser() user: AuthUser, @Param('appointmentId') rawId: string, @Res() res: Response) {
+    const { missed_charges, pending_orders, excluded_charges, duplicate_charges } = await this.reconciliation(user, rawId);
     const toChargeRow = (type: string, charge: (typeof duplicate_charges)[number]) =>
       [type, charge.id, charge.source_action, charge.price.description, charge.item_id, charge.quantity, charge.provider_id,
         charge.estimate_version, charge.exclusion_reason, charge.excluded_at];
@@ -162,7 +162,7 @@ export class ClinicalOrdersController {
         provider_id: input.provider_id ?? null, order_type: input.order_type ?? inferClinicalOrderType(item?.category ?? '', item?.kind ?? ''),
       });
       await audit(db, user.id, 'clinical_order.created', orderId);
-      return getOrder(db, appointmentId, orderId);
+      return getOrder(db, appointmentId, orderId, user.permissions.includes('clinical.read'));
     });
   }
 
@@ -196,7 +196,7 @@ export class ClinicalOrdersController {
             { metadata: { estimate_version: input.version, estimate_item_id: line.item_id } });
         }
       }
-      return listClinicalOrders(db, appointmentId);
+      return listClinicalOrders(db, appointmentId, { includeNotes: user.permissions.includes('clinical.read') });
     });
   }
 
@@ -209,7 +209,7 @@ export class ClinicalOrdersController {
     const input = parse(editable.refine(value => Object.keys(value).length > 0, 'Enter an order change.'), raw);
     return transaction(async db => {
       const visit = await writableVisit(db, appointmentId);
-      const order = await getOrder(db, appointmentId, orderId);
+      const order = await getOrder(db, appointmentId, orderId, true);
       if (order.status === 'cancelled') throw new ConflictException('Cancelled orders cannot be updated.');
       const mapped = input.catalog_item_id !== undefined && input.catalog_item_id !== order.catalog_item_id;
       if (mapped && order.price_snapshot) throw new ConflictException('The catalog item is fixed by the approved estimate snapshot.');
@@ -230,7 +230,7 @@ export class ClinicalOrdersController {
       }
       if (order.status === 'completed' && input.catalog_item_id) await capture(db, await getOrder(db, appointmentId, orderId), user.id, visit);
       await audit(db, user.id, mapped ? 'clinical_order.mapped' : 'clinical_order.updated', orderId);
-      return getOrder(db, appointmentId, orderId);
+      return getOrder(db, appointmentId, orderId, user.permissions.includes('clinical.read'));
     });
   }
 
@@ -243,7 +243,7 @@ export class ClinicalOrdersController {
     const input = parse(transition, raw);
     return transaction(async db => {
       const visit = await writableVisit(db, appointmentId);
-      const order = await getOrder(db, appointmentId, orderId);
+      const order = await getOrder(db, appointmentId, orderId, user.permissions.includes('clinical.read'));
       if (order.status === input.status) return order;
       if (order.status === 'cancelled' || order.status === 'completed') {
         throw new ConflictException('Completed and cancelled orders cannot change status.');
@@ -262,7 +262,7 @@ export class ClinicalOrdersController {
           [...params, user.id, input.reason]);
         await audit(db, user.id, 'clinical_order.cancelled', orderId, { reason: input.reason });
       }
-      return getOrder(db, appointmentId, orderId);
+      return getOrder(db, appointmentId, orderId, user.permissions.includes('clinical.read'));
     });
   }
 }

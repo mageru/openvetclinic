@@ -95,7 +95,7 @@ export async function missedCharges(db: PoolClient, appointmentId: string) {
   return [...unmatchedCharted, ...orders];
 }
 
-export async function chargeReconciliation(db: PoolClient, appointmentId: string): Promise<ChargeReconciliation> {
+export async function chargeReconciliation(db: PoolClient, appointmentId: string, includeNotes: boolean): Promise<ChargeReconciliation> {
   const { rows } = await db.query<ReconciliationCharge & { duplicate: boolean }>(`
     WITH visit_charges AS (
       SELECT c.id,c.item_id,c.quantity,c.price,c.estimate_version,c.estimate_bundle_id,c.provider_id,s.name AS provider_name,
@@ -113,7 +113,7 @@ export async function chargeReconciliation(db: PoolClient, appointmentId: string
     ORDER BY price->>'description',id`, [...scope, appointmentId]);
   const result: ChargeReconciliation = {
     missed_charges: await missedCharges(db, appointmentId),
-    pending_orders: await listClinicalOrders(db, appointmentId, { pending: true }),
+    pending_orders: await listClinicalOrders(db, appointmentId, { pending: true, includeNotes }),
     excluded_charges: [], duplicate_charges: [],
   };
   for (const { duplicate, ...charge } of rows) {

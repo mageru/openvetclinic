@@ -461,7 +461,9 @@ export class EstimateController {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
       const { today, tax_exempt } = await appointment(db, appointmentId);
-      return { charges: await charges(db, appointmentId), orders: await listClinicalOrders(db, appointmentId), providers: await billingProviders(db),
+      return { charges: await charges(db, appointmentId),
+        orders: await listClinicalOrders(db, appointmentId, { includeNotes: user.permissions.includes('clinical.read') }),
+        providers: await billingProviders(db),
         approved: user.permissions.includes('estimate.read') ? await currentEstimate(db, appointmentId, today) : null, tax_exempt };
     });
   }
