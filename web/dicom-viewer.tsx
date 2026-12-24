@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { applyWindow, colorFrame, grayValues, parseDicom, valueRange, type DicomFile } from '../shared/dicom.js';
+import { applyWindow, colorFrame, grayValues, jpegGrayValues, parseDicom, valueRange, type DicomFile } from '../shared/dicom.js';
 import { errorText } from './api.js';
 import { Alert } from './ui.js';
 
@@ -13,9 +13,10 @@ async function loadFrame(file: DicomFile, index: number): Promise<Frame> {
     const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
     context.drawImage(bitmap, 0, 0);
     const data = context.getImageData(0, 0, bitmap.width, bitmap.height);
-    const size = { width: bitmap.width, height: bitmap.height, initial: { center: 128, width: 256 } };
-    if (image.samples === 3) return { ...size, color: data };
-    return { ...size, gray: Float32Array.from({ length: data.width * data.height }, (_, i) => data.data[i * 4]!) };
+    const size = { width: bitmap.width, height: bitmap.height };
+    if (image.samples === 3) return { ...size, color: data, initial: { center: 128, width: 256 } };
+    const gray = jpegGrayValues(image, data.data);
+    return { ...size, gray, initial: image.window ?? valueRange(gray) };
   }
   const size = { width: image.columns, height: image.rows };
   if (image.samples === 3) {
@@ -70,8 +71,6 @@ export function DicomViewer({ url }: { url: string }) {
   useEffect(() => {
     const context = canvas.current?.getContext('2d');
     if (!context || !frame || !level) return;
-    context.canvas.width = frame.width;
-    context.canvas.height = frame.height;
     const output = new ImageData(frame.width, frame.height);
     const invert = view.invert !== (file?.image?.photometric === 'MONOCHROME1');
     if (frame.gray) applyWindow(frame.gray, level.center, level.width, invert, output.data);
@@ -79,7 +78,13 @@ export function DicomViewer({ url }: { url: string }) {
       output.data.set(frame.color!.data);
       if (view.invert) for (let i = 0; i < output.data.length; i++) if (i % 4 !== 3) output.data[i] = 255 - output.data[i]!;
     }
-    context.putImageData(output, 0, 0);
+    // Stretch the shorter pixel axis so anatomy keeps its physical proportions.
+    const aspect = file!.image!.aspect;
+    context.canvas.width = Math.round(frame.width * Math.max(1, 1 / aspect));
+    context.canvas.height = Math.round(frame.height * Math.max(1, aspect));
+    const source = new OffscreenCanvas(frame.width, frame.height);
+    source.getContext('2d')!.putImageData(output, 0, 0);
+    context.drawImage(source, 0, 0, context.canvas.width, context.canvas.height);
   }, [file, frame, level, view.invert]);
 
   const zoomBy = (factor: number) => setView(v => ({ ...v, zoom: Math.min(20, Math.max(0.2, v.zoom * factor)) }));

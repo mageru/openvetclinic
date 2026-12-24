@@ -1,6 +1,6 @@
 /** Minimal DICOM Part 10 builder for tests: a 2x2 16-bit grayscale image by default. */
 export function dicom({ syntax = '1.2.840.10008.1.2.1', pixels = [0, 100, 200, 300], rows = 2, columns = 2, signed = false,
-  intercept = 0, window = [40, 400], sequence = false, fragment, syntaxOnly = false, patientName = 'Biscuit^Demo', study } = {}) {
+  intercept = 0, window = [40, 400], sequence = false, fragment, syntaxOnly = false, patientName = 'Biscuit^Demo', study, spacing } = {}) {
   const implicit = syntax === '1.2.840.10008.1.2';
   const big = syntax === '1.2.840.10008.1.2.2';
   const u16 = (value, be = big) => { const b = Buffer.alloc(2); b[be ? 'writeUInt16BE' : 'writeUInt16LE'](value & 0xffff); return b; };
@@ -30,6 +30,7 @@ export function dicom({ syntax = '1.2.840.10008.1.2.1', pixels = [0, 100, 200, 3
       element(0x0020, 0x000e, 'UI', study.uid + '.1')] : []),
     element(0x0028, 0x0002, 'US', u16(1)), element(0x0028, 0x0004, 'CS', 'MONOCHROME2'),
     element(0x0028, 0x0010, 'US', u16(rows)), element(0x0028, 0x0011, 'US', u16(columns)),
+    ...(spacing ? [element(0x0028, 0x0030, 'DS', spacing)] : []),
     element(0x0028, 0x0100, 'US', u16(fragment ? 8 : 16)), element(0x0028, 0x0101, 'US', u16(fragment ? 8 : 16)),
     element(0x0028, 0x0103, 'US', u16(signed ? 1 : 0)),
     element(0x0028, 0x1050, 'DS', String(window[0])), element(0x0028, 0x1051, 'DS', String(window[1])),

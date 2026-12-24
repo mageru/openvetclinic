@@ -30,13 +30,17 @@ function StudyViewer({ path, study, onClose }: { path: string; study: Study; onC
   const { data, error } = useLoad<Instance[]>(base + '/instances');
   const [index, setIndex] = useState(0);
   const instance = data?.[index];
+  const url = instance && `/api/v1/${base}/series/${instance.series_uid}/instances/${instance.sop_uid}`;
   return <Dialog title={study.description || 'PACS study'} onClose={onClose}>
     <Alert error={error} />
     {!data && !error && <p role="status">Loading study from PACS…</p>}
     {data && !instance && <Empty>The PACS has no images for this study.</Empty>}
     {data && data.length > 1 && <label>Image {index + 1} of {data.length}
       <input type="range" min={0} max={data.length - 1} value={index} onChange={e => setIndex(Number(e.target.value))} /></label>}
-    {instance && <DicomViewer url={`/api/v1/${base}/series/${instance.series_uid}/instances/${instance.sop_uid}`} />}
+    {url && <>
+      <DicomViewer url={url} />
+      <a className="btn compact" href={url} download={instance.sop_uid + '.dcm'}>Download</a>
+    </>}
   </Dialog>;
 }
 

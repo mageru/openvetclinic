@@ -92,12 +92,13 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
 class AppModule {}
 
 const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
-// Signed-in staff may post larger bodies for DICOM uploads; everyone else keeps the global limit.
+// Staff with clinical.write may post larger bodies for DICOM uploads; everyone else keeps the global limit.
 const dicomUpload = json({ limit: '44mb' });
 app.use('/api/v1/patients/:patientId/attachments', (req: Request, res: Response, next: NextFunction) => {
   const token = req.method === 'POST' ? readSessionToken(req) : null;
   if (!token) { next(); return; }
-  void checkSession(hashToken(token), false).then(() => dicomUpload(req, res, next), () => next());
+  void checkSession(hashToken(token), false).then(
+    ({ user }) => user.permissions.includes('clinical.write') ? dicomUpload(req, res, next) : next(), () => next());
 });
 app.useBodyParser('json', { limit: '6mb' });
 app.useBodyParser('urlencoded', { limit: '128kb', extended: false });

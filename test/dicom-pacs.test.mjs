@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { createServer } from 'node:http';
 import test from 'node:test';
 import pg from 'pg';
-import { applyWindow, grayValues, parseDicom, valueRange } from '../dist/shared/dicom.js';
+import { applyWindow, grayValues, jpegGrayValues, parseDicom, valueRange } from '../dist/shared/dicom.js';
 import { dicom } from './dicom-fixture.mjs';
 
 test('DICOM parser handles transfer syntaxes, window/level and bad input', () => {
@@ -26,6 +26,12 @@ test('DICOM parser handles transfer syntaxes, window/level and bad input', () =>
   assert.match(parseDicom(dicom({ syntax: '1.2.840.10008.1.2.4.90', syntaxOnly: true })).unsupported, /compressed/);
   const jpeg = parseDicom(dicom({ syntax: '1.2.840.10008.1.2.4.50', fragment: [0xff, 0xd8, 0xff, 0xd9] }));
   assert.deepEqual([...jpeg.image.jpeg[0]], [0xff, 0xd8, 0xff, 0xd9]);
+  const rescaled = parseDicom(dicom({ syntax: '1.2.840.10008.1.2.4.50', fragment: [0xff, 0xd8, 0xff, 0xd9], intercept: -1024 })).image;
+  assert.deepEqual([...jpegGrayValues(rescaled, new Uint8ClampedArray([0, 0, 0, 255, 200, 200, 200, 255]))], [-1024, -824]);
+  assert.deepEqual(rescaled.window, { center: 40, width: 400 });
+  assert.equal(jpeg.image.aspect, 1);
+  assert.equal(parseDicom(dicom({ spacing: '0.5\\0.25' })).image.aspect, 2);
+  assert.equal(parseDicom(dicom({ spacing: '0\\0' })).image.aspect, 1);
   assert.throws(() => parseDicom(Buffer.from('not dicom')), /not a DICOM/);
   assert.throws(() => parseDicom(dicom({}).subarray(0, -3)), /truncated/);
 });
@@ -103,6 +109,7 @@ test('DICOM uploads, encrypted PACS settings, search, worklist linking and retri
       content_base64: large.toString('base64') };
     await request(path, null, 413, 'POST', body);
     await request(path, 'ovc_session=forged', 413, 'POST', body);
+    await request(path, reception, 413, 'POST', body);
     const { data: row } = await request(path, vet, 201, 'POST', body);
     assert.equal(row.size_bytes, large.length);
     assert.ok((await request(path + '/' + row.id + '/content', vet, 200)).data.equals(large));
@@ -133,11 +140,17 @@ test('DICOM uploads, encrypted PACS settings, search, worklist linking and retri
     await request('integrations/pacs', admin, 400, 'PUT', { ...settings(), secret: undefined, base_url: 'http://127.0.0.1:1/other' });
     await request('integrations/pacs', admin, 400, 'PUT', { ...settings(), base_url: 'http://user:pw@127.0.0.1/dicom-web' });
     await request('integrations/pacs/test', admin, 200, 'POST');
+    await request('integrations/pacs', admin, 200, 'PUT', { ...settings(), base_url: 'http://93.184.216.34/dicom-web' });
+    assert.match((await request('integrations/pacs/test', admin, 400, 'POST')).data.message, /private network/);
+    await request('integrations/pacs', admin, 200, 'PUT', settings());
   });
 
   await t.test('worklist request, study search, linking and image retrieval', async () => {
     const { data: order } = await request(imaging + '/orders', vet, 201, 'POST', { modality: 'DX', description: 'Thorax' });
     assert.match(order.accession_number, /^OVC[0-9A-F]{12}$/);
+    await db.query(`INSERT INTO clinical.imaging_order (tenant_id,location_id,patient_id,modality,description,accession_number,ordered_by,created_at)
+      SELECT tenant_id,location_id,patient_id,modality,'Backlog','OLD'||n,ordered_by,created_at - interval '1 day'
+      FROM clinical.imaging_order, generate_series(1,200) n WHERE id=$1`, [order.id]);
     assert.ok((await request('imaging/worklist', vet, 200)).data.some(row => row.id === order.id));
     await request('imaging/studies', vet, 400);
     await request('imaging/studies?patient_name=*', vet, 400);

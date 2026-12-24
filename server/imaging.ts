@@ -59,6 +59,7 @@ async function destinations(url: URL, signal: AbortSignal) {
     const found = await lookup(host, { all: true });
     if (found.length && found.every(({ address, family }) => privateNetworks.check(address, family === 4 ? 'ipv4' : 'ipv6'))) return found;
   }
+  if (url.protocol !== 'https:') throw new BadRequestException('Plain HTTP is only allowed for a PACS on a private network. Use HTTPS.');
   return resolvePublicDestination(url, signal, false);
 }
 
@@ -132,7 +133,8 @@ async function pacsGet(config: Config, path: string, accept: string, limit: numb
       req.on('error', reject);
       req.end();
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof BadRequestException) throw error;
     throw new BadGatewayException('The PACS could not be reached. Check the address and that it is running.');
   }
 }
@@ -240,7 +242,7 @@ export class ImagingController {
         JOIN registry.patient p ON (p.tenant_id,p.id)=(o.tenant_id,o.patient_id)
         JOIN registry.client c ON (c.tenant_id,c.id)=(p.tenant_id,p.client_id)
         JOIN identity.staff s ON (s.tenant_id,s.location_id,s.id)=(o.tenant_id,o.location_id,o.ordered_by)
-        WHERE o.tenant_id=$1 AND o.location_id=$2 AND o.status='requested' ORDER BY o.created_at,o.id LIMIT 200`, scope);
+        WHERE o.tenant_id=$1 AND o.location_id=$2 AND o.status='requested' ORDER BY o.created_at,o.id`, scope);
       await audit(db, user.id, 'imaging.worklist.viewed', scope[1]!);
       return rows;
     });

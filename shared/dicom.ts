@@ -19,6 +19,8 @@ export interface DicomImage {
   slope: number;
   intercept: number;
   window: { center: number; width: number } | null;
+  /** Pixel height divided by pixel width. */
+  aspect: number;
   pixels?: Uint8Array;
   jpeg?: Uint8Array[];
 }
@@ -159,6 +161,7 @@ export function parseDicom(bytes: Uint8Array): DicomFile {
     slope: number(0x00281053, 1) || 1,
     intercept: number(0x00281052, 0),
     window: Number.isFinite(center) && width >= 1 ? { center, width } : null,
+    aspect: pixelAspect(string(0x00280030) || string(0x00181164) || string(0x00280034)),
   };
   if (jpeg) {
     if (frames > 1 && jpeg.length !== frames) return file(null, 'This multi-frame JPEG layout is not supported.');
@@ -170,6 +173,18 @@ export function parseDicom(bytes: Uint8Array): DicomFile {
     image.pixels = pixels;
   }
   return file(image);
+}
+
+/** Pixel Spacing, Imager Pixel Spacing and Pixel Aspect Ratio all list the vertical value first. */
+function pixelAspect(value: string) {
+  const [vertical, horizontal] = value.split('\\').map(Number);
+  const aspect = vertical! / horizontal!;
+  return Number.isFinite(aspect) && aspect > 0 ? Math.min(10, Math.max(0.1, aspect)) : 1;
+}
+
+/** Modality values for a decoded grayscale JPEG frame. */
+export function jpegGrayValues(image: DicomImage, rgba: Uint8ClampedArray) {
+  return Float32Array.from({ length: rgba.length / 4 }, (_, i) => rgba[i * 4]! * image.slope + image.intercept);
 }
 
 export function concatBytes(parts: Uint8Array[]) {
