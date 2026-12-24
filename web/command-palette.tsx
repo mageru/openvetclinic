@@ -11,14 +11,15 @@ type SearchResults = {
 
 export type PaletteCommand = { id: string; label: string; hint?: string; run: () => void };
 
-export function CommandPalette({ commands, canOpenChart, patientsOnly, onNavigate, onClose }: {
+export function CommandPalette({ commands, canOpenChart, patientsOnly, initialQuery, onNavigate, onClose }: {
   commands: PaletteCommand[];
   canOpenChart: boolean;
   patientsOnly?: boolean;
+  initialQuery?: string;
   onNavigate: (route: string) => void;
   onClose: () => void;
 }) {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery ?? '');
   const [active, setActive] = useState<string>();
   const [search, setSearch] = useState<{ query: string; results?: SearchResults; error?: string }>();
   const dialog = useRef<HTMLDialogElement>(null);

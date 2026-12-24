@@ -17,6 +17,7 @@ import { ClinicSettingsScreen } from './clinic-settings.js';
 import { GroomingScreen } from './grooming.js';
 import { DocumentTemplatesScreen, TaskWorkspace } from './clinical-tools.js';
 import { CommandPalette, type PaletteCommand } from './command-palette.js';
+import { ScanLookup } from './scanner.js';
 import { ControlledDrugsScreen } from './controlled-drugs.js';
 import { canParkTask, clearUserDrafts, confirmNavigation, confirmSignOut, parkedTasksKey, readParkedTasks, saveParkedTasks, type ParkedTask } from './drafts.js';
 import { InpatientScreen } from './inpatient.js';
@@ -110,6 +111,7 @@ function App() {
   const [mfaModal, setMfaModal] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [palettePatients, setPalettePatients] = useState(false);
+  const [paletteInitialQuery, setPaletteInitialQuery] = useState('');
   const [workspaceDialog, setWorkspaceDialog] = useState<'park' | 'tray' | 'shortcuts'>();
   const [trayError, setTrayError] = useState('');
   const [parked, setParked] = useState<{ userId: string; tasks: ParkedTask[] }>();
@@ -164,6 +166,7 @@ function App() {
   useEffect(() => {
     if (!workspaceReady || offline) {
       setPaletteOpen(false);
+      setPaletteInitialQuery('');
       setThemeOverride(undefined);
       setThemeError('');
       return;
@@ -173,7 +176,7 @@ function App() {
           !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
       if (document.querySelector('dialog[open]:not(.command-palette)')) return;
       event.preventDefault();
-      if (!event.repeat) { setPalettePatients(false); setPaletteOpen(open => !open); }
+      if (!event.repeat) { setPaletteInitialQuery(''); setPalettePatients(false); setPaletteOpen(open => !open); }
     };
     window.addEventListener('keydown', shortcut);
     return () => window.removeEventListener('keydown', shortcut);
@@ -535,7 +538,7 @@ function App() {
     ? (appointments?.rows ?? []).map(row => displayedAppointment(row, sync.state(row))) : [];
   const clinicDisplayName = branding?.clinic_name ?? clinic?.name ?? 'OpenVetClinic';
   const clinicLocation = branding?.location_name ?? clinic?.location ?? 'Practice workspace';
-  const closePalette = () => setPaletteOpen(false);
+  const closePalette = () => { setPaletteOpen(false); setPaletteInitialQuery(''); };
   const navigateWorkspace = (target: string) => {
     if (location.hash !== '#' + target) {
       if (!confirmNavigation()) return false;
@@ -625,7 +628,7 @@ function App() {
     if (shortcut && (!shortcut.permission || can(user, shortcut.permission))) {
       event.preventDefault(); navigateWorkspace(shortcut.target);
     } else if (key === 'p' && canFindPatients) {
-      event.preventDefault(); setPalettePatients(true); setPaletteOpen(true);
+      event.preventDefault(); setPaletteInitialQuery(''); setPalettePatients(true); setPaletteOpen(true);
     }
   };
   const themeCommand = theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode';
@@ -653,7 +656,7 @@ function App() {
     id: 'toggle-theme', label: themeCommand, hint: 'Theme · Overnight dark mode', run: () => { closePalette(); void toggleTheme(); },
   });
   const palette = paletteOpen && <CommandPalette key={user.id + user.permissions.join(',')} commands={commands} patientsOnly={palettePatients}
-    canOpenChart={can(user, 'clinical.read')} onNavigate={navigateFromPalette} onClose={closePalette} />;
+    initialQuery={paletteInitialQuery} canOpenChart={can(user, 'clinical.read')} onNavigate={navigateFromPalette} onClose={closePalette} />;
 
   if (!offline && page === 'wall' && can(user, 'appointments.read')) {
     return <><SkipLink />{clinic ? <WallBoard name={clinicDisplayName} clinic={clinic} revision={revision} connection={connection} />
@@ -713,9 +716,13 @@ function App() {
         <div className="topbar-right">
           <button type="button" className="btn compact palette-trigger" disabled={offline} aria-keyshortcuts="Control+k Meta+k"
             title="Search workspace (Ctrl+K / Cmd+K); find patients (G then P)"
-            aria-haspopup="dialog" onClick={() => { setPalettePatients(false); setPaletteOpen(true); }}>
+            aria-haspopup="dialog" onClick={() => { setPaletteInitialQuery(''); setPalettePatients(false); setPaletteOpen(true); }}>
             <Icon name="search" size={15} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
+          {(can(user, 'clients.read') || can(user, 'billing.read') || can(user, 'catalog.manage')) &&
+            <ScanLookup key={[user.id, offline, ...user.permissions].join(':')} {...{ user, clinic, offline }}
+              navigate={navigateWorkspace} onCheckIn={refresh}
+              search={code => { setPaletteInitialQuery(code); setPalettePatients(false); setPaletteOpen(true); }} />}
           <GlobalDictationControl lang={clinic?.locale} />
           <button type="button" className="btn compact" title="Park task (Alt+P)" aria-keyshortcuts="Alt+P"
             aria-haspopup="dialog" onClick={() => setWorkspaceDialog('park')}>Park task</button>

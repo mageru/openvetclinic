@@ -3,6 +3,7 @@ import type { ClinicalAlert } from '../shared/clinical-alerts.js';
 import { amountText, decimalText, doseUnits, frequencies, quantityUnits, routes, strengthUnits } from '../shared/medication.js';
 import { api, ApiError, can, errorText, formatDay, type AuthUser, type Clinic } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
+import { ThermalPrint } from './thermal-print.js';
 import { Alert, ClinicalAlertList, Dialog, Icon } from './ui.js';
 
 type Prescription = {
@@ -50,7 +51,19 @@ export function Prescriptions({ id, patient, species, latestWeight, clinic, user
           <td>{amountText(row.dose, row.dose_unit)} · {row.route}<br />{row.frequency} for {amountText(row.duration_days, row.duration_days === 1 ? 'day' : 'days')}</td>
           <td>{amountText(row.quantity, row.quantity_unit)}<br />{amountText(row.refills, row.refills === 1 ? 'refill' : 'refills')}</td>
           <td>{row.prescriber_name}<br />{formatDay(row.created_at, clinic.time_zone)}</td>
-          <td><a className="btn compact" href={'/api/v1/' + path + '/' + row.id + '/label.pdf'} target="_blank" rel="noreferrer">Print label</a></td>
+          <td><div className="actions">
+            <a className="btn compact" href={'/api/v1/' + path + '/' + row.id + '/label.pdf'} target="_blank" rel="noreferrer">Print label</a>
+            <ThermalPrint kind="rx-label" label="Thermal label">
+              <header><h1>{clinic.name}</h1><p>Rx issued {formatDay(row.created_at, clinic.time_zone)}</p></header>
+              <p>{patient} · {species}</p>
+              <h2>{row.drug} · {amountText(row.strength, row.strength_unit)}</h2>
+              <p>{amountText(row.dose, row.dose_unit)} · {row.route}<br />
+                {row.frequency} for {amountText(row.duration_days, row.duration_days === 1 ? 'day' : 'days')}</p>
+              <p>Quantity: {amountText(row.quantity, row.quantity_unit)} · Refills: {row.refills}</p>
+              <p>Prescriber: {row.prescriber_name}</p>
+              <p><strong>For veterinary use only</strong><br />Rx ID: {row.id}</p>
+            </ThermalPrint>
+          </div></td>
         </tr>)}</tbody>
       </table></div>}
     {editor && <PrescriptionEditor id={id} path={path} patient={patient} species={species} latestWeight={latestWeight} writer={editor === 'write'}

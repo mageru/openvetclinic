@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `820adab`.
 
-**Summary:** 165 requirements — **127 Done**, **32 Partial**, **6 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **127 Done**, **33 Partial**, **5 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -170,7 +170,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | LB-1 | Lab orders, returned results and trends | Partial | `database/028_labs_and_attachments.sql`, `server/labs.ts`, `web/labs.tsx`, `test/labs-attachments.test.mjs`: orders for in-house and reference destinations, manual result entry, abnormal flags, and chart trends. Automated order transmission and result import from lab devices/vendors are not wired. |
 | LB-2 | Doctor results queue and client communication | Done | `server/labs.ts`, `web/labs.tsx`, `server/chart.ts`, `test/labs-attachments.test.mjs`: doctor-scoped review queue, DVM/admin sign-off, and attributed manual follow-up logging. After review, doctors and admins can also send opted-in email or SMS from the queue; delivery attempts are logged automatically to the chart timeline. |
 | LB-3 | DICOM worklist and PACS integration | Missing | No imaging module or viewer in `server/` or `web/`. |
-| LB-4 | Printer, scanner, terminal and scale integration | Missing | `web/visit.tsx` displays receipts, manually records external card payments and takes typed weights; no device integration. |
+| LB-4 | Printer, scanner, terminal and scale integration | Partial | `web/thermal-print.tsx`, `web/scanner.tsx`, `server/search.ts`, `web/scale.tsx`, `test/hardware.test.mjs`: 80mm thermal receipts and prescription labels, keyboard-wedge patient and inventory lookup with appointment check-in, and Web Serial scale capture with clinic units and manual fallback. Select 80mm stock in the printer settings. Physical card terminals remain unintegrated. |
 
 ### 4.11 Reporting and analytics
 
