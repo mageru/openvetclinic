@@ -209,9 +209,12 @@ function AppointmentResourceFields({ type, settings, settingsError, appointment 
   </fieldset>;
 }
 
-function OverrideReason({ canOverrideClinicHours }: { canOverrideClinicHours: boolean }) {
+function OverrideReason({ canOverrideClinicHours, value, onChange }: {
+  canOverrideClinicHours: boolean; value: string; onChange: (value: string) => void;
+}) {
   return <label>Scheduling override reason (audited)
-    <input name="override_reason" maxLength={300} placeholder="Explain why this time is needed" />
+    <input name="override_reason" maxLength={300} placeholder="Explain why this time is needed" value={value}
+      onChange={event => onChange(event.target.value)} />
     {!canOverrideClinicHours && <small>Overrides for clinic hours or closures require schedule management permission.</small>}
   </label>;
 }
@@ -879,6 +882,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const [early, setEarly] = useState(false);
   const [reschedule, setReschedule] = useState<Appointment>();
   const [needsOverride, setNeedsOverride] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
   const preflight = useStaffBookingPreflight(Boolean(reschedule) && !disabled, reschedule?.patient_id ?? '', settings, reschedule);
   const offerUndo = useOfferUndo();
   const canBook = can(user, 'appointments.book');
@@ -1022,7 +1026,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
       {!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed') &&
-        <button className="btn compact" onClick={() => { setError(''); setNeedsOverride(false); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
+        <button className="btn compact" onClick={() => { setError(''); setNeedsOverride(false); setOverrideReason(''); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
       {!primaryAction && canBook && a.needs_scheduling_review &&
         <button className="btn compact soft" disabled={busy} onClick={() => void resolveReview()}>Dismiss review</button>}
       {canCancelSeries && <button className="btn compact" disabled={isDisabled} onClick={() => {
@@ -1085,7 +1089,8 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       <AppointmentResourceFields type={rescheduleType} settings={settings} settingsError={settingsError} appointment={reschedule} />
       {isRescheduleProcedure && <ProcedureFields appointment={reschedule} />}
       <BookingWarnings {...preflight} />
-      {(needsOverride || preflight.canOverride) && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
+      {(needsOverride || preflight.canOverride) && <OverrideReason canOverrideClinicHours={canOverrideClinicHours}
+        value={overrideReason} onChange={setOverrideReason} />}
       <Alert error={error} />
       <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(() => setReschedule(undefined))}>Cancel</button>
         <button className="btn primary" disabled={busy || preflight.pending}>Save changes</button></div></form>
@@ -1113,6 +1118,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
   const [selectedDate, setSelectedDate] = useState(day);
   const [dayShifts, setDayShifts] = useState<StaffShift[]>([]);
   const [needsOverride, setNeedsOverride] = useState(false);
+  const [overrideReason, setOverrideReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState(patient?.name ?? '');
@@ -1243,7 +1249,8 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
       {selectedType?.is_procedure && <ProcedureFields key={`procedure-${selectedType.id}`} />}
       <label>Reason for visit<textarea name="reason" rows={3} required maxLength={500} /></label>
       <BookingWarnings {...preflight} />
-      {(needsOverride || preflight.canOverride) && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
+      {(needsOverride || preflight.canOverride) && <OverrideReason canOverrideClinicHours={canOverrideClinicHours}
+        value={overrideReason} onChange={setOverrideReason} />}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button className="btn primary" disabled={offline || busy || !patientId || preflight.pending}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
       {offline && <p role="status">Reconnect to book this appointment.</p>}
