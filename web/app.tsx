@@ -40,7 +40,7 @@ import { SmsInbox } from './sms-inbox.js';
 import { isTypingTarget, matchesLetter, navigationShortcut, navigationShortcuts, workflowShortcuts } from './shortcuts.js';
 import { Surveys } from './surveys.js';
 import { ParkTaskDialog, ParkedTasksTray } from './task-tray.js';
-import { Alert, Dialog, Icon, LoadingSkeleton, RoleBadge, initials } from './ui.js';
+import { Alert, Dialog, Icon, LoadingSkeleton, RoleBadge, SkipLink, initials } from './ui.js';
 import { UndoWorkspace } from './undo.js';
 import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
@@ -467,16 +467,16 @@ function App() {
     onCompleted={() => { setUser(null); setSignInMessage('Password saved. Sign in with your new password.'); location.hash = 'overview'; }} />;
 
   if (user === undefined) {
-    return <div className="login-shell"><p role="status" className="muted">Loading workspace…</p></div>;
+    return <><SkipLink /><main id="main-content" tabIndex={-1} className="login-shell"><p role="status" className="muted">Loading workspace…</p></main></>;
   }
 
   if (user === null) {
-    if (logoutPending) return <div className="login-shell">
+    if (logoutPending) return <><SkipLink /><main id="main-content" tabIndex={-1} className="login-shell">
       <p role="status">Signed out on this device. Reconnect to finish signing out of the clinic server.</p>
       <button className="btn" type="button" onClick={() => {
         void completePendingStaffLogout().then(() => setLogoutPending(pendingStaffLogout())).catch(() => {});
       }}>Retry server sign-out</button>
-    </div>;
+    </main></>;
     return <LoginScreen branding={branding} notice={signInMessage}
       onLogin={session => {
         localSignOut.current = false;
@@ -494,7 +494,7 @@ function App() {
     }).catch(e => setError(errorText(e)));
   };
 
-  if (needsMfa) return <div className="login-shell">
+  if (needsMfa) return <><SkipLink /><main id="main-content" tabIndex={-1} className="login-shell">
     <section className="panel login-card">
       <div className="eyebrow">ACCOUNT SECURITY</div>
       <h1>Two-factor authentication required</h1>
@@ -503,7 +503,7 @@ function App() {
       {offline ? <p>Reconnect to finish setting up two-factor authentication.</p> : <MfaSettings onChanged={refreshSecurity} />}
       <button type="button" className="btn" onClick={() => void signOut()}>Sign out</button>
     </section>
-  </div>;
+  </main></>;
 
   const allowedReports = reportKinds.filter(kind => canViewReport(user.permissions, kind));
   const reportKind = id === undefined ? allowedReports[0] : allowedReports.find(kind => kind === id);
@@ -640,13 +640,13 @@ function App() {
     canOpenChart={can(user, 'clinical.read')} onNavigate={navigateFromPalette} onClose={closePalette} />;
 
   if (!offline && page === 'wall' && can(user, 'appointments.read')) {
-    return <>{clinic ? <WallBoard name={clinicDisplayName} timeZone={clinic.time_zone} revision={revision} connection={connection} />
-      : <div className="login-shell">{clinicError ? <><Alert error={clinicError} /><a href="#board">Exit wall view</a></>
-        : <p role="status">Loading wall board…</p>}</div>}
+    return <><SkipLink />{clinic ? <WallBoard name={clinicDisplayName} clinic={clinic} revision={revision} connection={connection} />
+      : <main id="main-content" tabIndex={-1} className="login-shell">{clinicError ? <><Alert error={clinicError} /><a href="#board">Exit wall view</a></>
+        : <p role="status">Loading wall board…</p>}</main>}
       {themeError && <Alert error={themeError} />}{palette}</>;
   }
 
-  return <OfflineWorkspace.Provider value={sync}><PatientWorkspace key={scope || user.id}><UndoWorkspace><div className="shell">
+  return <OfflineWorkspace.Provider value={sync}><PatientWorkspace key={scope || user.id}><UndoWorkspace><SkipLink /><div className="shell">
     <aside className="sidebar">
       <a className="brand" href="#overview">
         <img className="brand-logo" src={branding?.logo_data_url ?? '/clinic.svg'} alt="" />
@@ -721,7 +721,7 @@ function App() {
           </button>
         </div>
       </header>
-      <main>
+      <main id="main-content" tabIndex={-1}>
         <OpenCharts active={page === 'chart' ? id : undefined} />
         {(offline || sync.queued.length > 0 || sync.syncing || sync.syncError) && <section className="offline-notice" aria-label="Offline check-in">
           <div role="status">{offline ? 'Offline — showing previously loaded data. Check-in is the only available change.' : 'Connected.'}

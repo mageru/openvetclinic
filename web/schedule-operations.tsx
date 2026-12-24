@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, can, errorText, formatDay, formatTime, triageApi, waitlistApi } from './api.js';
+import { api, can, errorText, formatDay, triageApi, waitlistApi, formatDateTime } from './api.js';
 import type { Appointment, AuthUser, Client, Clinic, OfferChannel, TriageEntry, TriagePriority, TriageStatus, TriageUpdate, WaitlistEntry, WaitlistInput } from './api.js';
 import { Alert, Dialog, Empty, formValues, Icon } from './ui.js';
 
@@ -34,7 +34,7 @@ function PatientPicker({ patientId, onChange }: { patientId: string; onChange: (
 }
 
 const appointmentLabel = (instant: string, clinic: Clinic) =>
-  formatDay(instant, clinic.time_zone) + ' at ' + formatTime(instant, clinic);
+  formatDateTime(instant, clinic);
 const pretty = (status: string) => status.charAt(0).toUpperCase() + status.slice(1).replaceAll('_', ' ');
 const providersFor = (clinic: Clinic, typeId: string) => {
   const type = clinic.types.find(type => type.id === typeId);

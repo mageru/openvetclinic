@@ -1,4 +1,4 @@
-import type { Appointment, ClinicSettingsResponse } from './api.js';
+import { formatTime, type Appointment, type ClinicSettingsResponse, type DateTimePreferences } from './api.js';
 
 export type ScheduleView = 'list' | 'providers' | 'rooms' | 'week';
 
@@ -19,11 +19,11 @@ export function appointmentQuery(day: string, view: ScheduleView) {
   return `appointments?from=${week[0]}&to=${week[6]}`;
 }
 
-export function clinicDay(settings: ClinicSettingsResponse | undefined, day: string) {
+export function clinicDay(settings: ClinicSettingsResponse | undefined, day: string, clinic?: Partial<DateTimePreferences>) {
   const hours = settings?.hours.find(row => row.weekday === new Date(day).getUTCDay());
   const closures = settings?.closures.filter(row => row.closure_date === day) ?? [];
   const label = closures.some(row => row.all_day) ? 'Holiday / closed'
-    : hours?.is_closed ? 'Closed' : hours ? `${hours.open_time}–${hours.close_time}` : 'Hours not configured';
+    : hours?.is_closed ? 'Closed' : hours ? `${formatTime(hours.open_time ?? '', clinic)}–${formatTime(hours.close_time ?? '', clinic)}` : 'Hours not configured';
   return { hours, closures, label };
 }
 

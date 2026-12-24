@@ -1,4 +1,4 @@
-import { can, formatDay, formatTime } from './api.js';
+import { can, formatDateTime } from './api.js';
 import type { AuthUser, Client, Clinic, HouseholdMember, HouseholdRole } from './api.js';
 import { ClientAttendance } from './attendance.js';
 import { PortalMessages } from './portal-messages.js';
@@ -103,6 +103,6 @@ export function ClientProfileDetails({ client, clinic, user }: { client: Client;
     {can(user, 'appointments.read') && <ClientAttendance clientId={client.id} clinic={clinic} user={user} />}
     {can(user, 'clinical.read') && <PortalMessages key={client.id} path={`clients/${client.id}/portal-messages`}
       pets={client.patients} staff write={can(user, 'clinical.write')}
-      stamp={value => formatDay(value, clinic) + ' · ' + formatTime(value, clinic)} />}
+      stamp={value => formatDateTime(value, clinic)} />}
   </div>;
 }

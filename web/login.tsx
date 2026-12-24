@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { api, errorText, type ClinicBranding, type Role, type TokenInfo } from './api.js';
 import type { StaffSession } from './offline.js';
 import { ROLE_META } from '../shared/rbac.js';
-import { Alert, Icon, RoleBadge } from './ui.js';
+import { Alert, Icon, RoleBadge, SkipLink } from './ui.js';
 
 const DEMO_ACCOUNTS: { email: string; name: string; role: Role }[] = [
   { email: 'admin@willowcreek.vet', name: 'Alex Rivera', role: 'admin' },
@@ -59,7 +59,7 @@ export function LoginScreen({ branding, notice, onLogin }: {
     }
   }
 
-  return <div className="login-shell">
+  return <><SkipLink /><main id="main-content" tabIndex={-1} className="login-shell">
     <div className={challenge ? 'login-verification' : 'login-layout'}>
       <section className="panel login-card">
         <div className="login-brand">
@@ -118,7 +118,7 @@ export function LoginScreen({ branding, notice, onLogin }: {
         </div>
       </section>}
     </div>
-  </div>;
+  </main></>;
 }
 
 export function TokenScreen({ token, branding, onCompleted }: {
@@ -152,7 +152,7 @@ export function TokenScreen({ token, branding, onCompleted }: {
     }
   }
 
-  return <div className="login-shell">
+  return <><SkipLink /><main id="main-content" tabIndex={-1} className="login-shell">
     <section className="panel login-card">
       <div className="login-brand">
         <img className="login-logo" src={branding?.logo_data_url ?? '/clinic.svg'} alt="" />
@@ -169,5 +169,5 @@ export function TokenScreen({ token, branding, onCompleted }: {
       </form>}
       <p><a href="#overview">Back to sign in</a></p>
     </section>
-  </div>;
+  </main></>;
 }

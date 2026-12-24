@@ -3,7 +3,7 @@ import { AI_SCRIBE_PROVIDER_META, type AiSoapDraft, type VisitAiDraftsResponse }
 import { defaultExam, examSystems, examStatuses, hasExamExceptions, vitalsFields, type ExamStatus, type NoteAddendum, type SoapText, type VitalKey, type Vitals } from '../shared/clinical.js';
 import { amountText, rectalTemperature } from '../shared/medication.js';
 import { formatWeight, isWeightWarning, kgToLb, parseWeight, parseWeightInUnit, weightDeviation } from '../shared/weight.js';
-import { api, ApiError, can, errorText, formatDay, formatTime, type Appointment, type AuthUser, type Clinic, type Note } from './api.js';
+import { api, ApiError, can, errorText, formatDay, formatDateTime, type Appointment, type AuthUser, type Clinic, type Note } from './api.js';
 import { appendDictatedText, DictateButton } from './dictation.js';
 import { draftKeys, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 import { usePatientWorkspace } from './patient-context.js';
@@ -416,7 +416,7 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
 }
 
 function RecordTime({ value, clinic }: { value: string; clinic: Clinic }) {
-  return <time dateTime={value}>{formatDay(value, clinic.time_zone)} at {formatTime(value, clinic)}</time>;
+  return <time dateTime={value}>{formatDateTime(value, clinic)}</time>;
 }
 
 function TemplateDialog({ path, type, template, onClose, onSaved }: {

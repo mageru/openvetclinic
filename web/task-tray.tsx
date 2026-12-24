@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { formatDateTime, formatRelativeTime } from './api.js';
 import type { ParkedTask } from './drafts.js';
 import { Alert, Dialog, formValues } from './ui.js';
 
@@ -28,7 +29,7 @@ export function ParkedTasksTray({ tasks, onResume, onDismiss, onClose, error }: 
     <Alert error={error} />
     {tasks.length ? <ul className="parked-tasks">{tasks.map(task => <li key={task.id}>
       <div><strong>{task.label}</strong>
-        <time dateTime={task.parkedAt}>{new Date(task.parkedAt).toLocaleString()}</time>
+        <time dateTime={task.parkedAt}>{formatDateTime(task.parkedAt)} · {formatRelativeTime(task.parkedAt)}</time>
         {task.note && <p>{task.note}</p>}
       </div>
       <div className="billing-inline">

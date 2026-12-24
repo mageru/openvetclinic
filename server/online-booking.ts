@@ -10,7 +10,7 @@ import { eligibleStaff, findClinicConflict, lockClinicSettings, requiredEquipmen
 import { pool, scope, tenant, transaction } from './db.js';
 import { devLinks, requirePortalSession } from './portal.js';
 import { clinicalEmailProvider, reminderProviders } from './reminder-providers.js';
-import { bookingConflict, createAppointment, lockStaffMembers } from './scheduling.js';
+import { bookingConflict, createAppointment, hasPatientOverlap, localStart, lockStaffMembers } from './scheduling.js';
 import { date, found, id, parse, required, text } from './validation.js';
 
 const email = z.string().trim().toLowerCase().pipe(z.email().max(254));
@@ -28,6 +28,13 @@ const guest = z.object({
   pets: z.array(z.object({ name: required(100), species: required(80), breed: text(100).default('') })).min(1).max(10),
 });
 const portalPets = z.array(id.transform(value => value.toLowerCase())).min(1).max(10);
+const petPreflight = visit.omit({ reason: true }).extend({ patient_ids: portalPets });
+
+async function requireOwnedPets(db: PoolClient, clientId: string, ids: string[]) {
+  const { rowCount } = await db.query(`SELECT id FROM registry.patient
+    WHERE (tenant_id,client_id)=($1,$2) AND id=ANY($3::uuid[])`, [tenant, clientId, ids]);
+  if (rowCount !== new Set(ids).size) throw new BadRequestException('Choose pets from your own account.');
+}
 const codeSecret = process.env.ONLINE_BOOKING_CODE_SECRET || randomBytes(32);
 const codeHash = (id: string, code: string) => createHmac('sha256', codeSecret).update(id + ':' + code).digest('hex');
 
@@ -192,7 +199,7 @@ export class OnlineBookingController {
   async config() {
     const [branding, { rows: [clinic] }, { rows: types }, { rows: species }] = await Promise.all([
       loadBranding(),
-      pool.query(`SELECT time_zone,currency,(now() AT TIME ZONE time_zone)::date::text AS today
+      pool.query(`SELECT time_zone,currency,locale,date_format,time_format,(now() AT TIME ZONE time_zone)::date::text AS today
         FROM identity.location WHERE (tenant_id,id)=($1,$2)`, scope),
       pool.query<OnlineType>(typeQuery + ' ORDER BY t.name,t.id', scope),
       pool.query<{ name: string }>('SELECT name FROM registry.species WHERE tenant_id=$1 AND active ORDER BY sort_order,name', [tenant]),
@@ -252,6 +259,21 @@ export class OnlineBookingController {
     return { verification_id: verificationId, ...(demo ? { dev_code: code } : {}) };
   }
 
+  @Post('check-pet-overlap')
+  @HttpCode(200)
+  checkPetOverlap(@Req() req: Request, @Body() raw: unknown) {
+    return transaction(async db => {
+      await db.query('SET TRANSACTION READ ONLY');
+      const session = await requirePortalSession(db, req);
+      const input = parse(petPreflight, raw);
+      await requireOwnedPets(db, session.client_id, input.patient_ids);
+      const type = await getType(db, input);
+      const start = await localStart(db, input.date, input.time);
+      const end = new Date(start.getTime() + type.duration_minutes * 60000);
+      return { overlap: await hasPatientOverlap(db, input.patient_ids, start, end, undefined, session.client_id) };
+    });
+  }
+
   @Post('book')
   async book(@Req() req: Request, @Body() raw: unknown) {
     const input = parse(visit, raw);
@@ -268,11 +290,7 @@ export class OnlineBookingController {
       if (!slot) throw new ConflictException('This time is no longer open. Please choose another time.');
       const { clientId, ids } = guestInput && verified ? await guestPets(db, guestInput, verified, type.online_allow_new_clients)
         : { clientId: session!.client_id, ids: patientIds! };
-      if (session) {
-        const { rowCount } = await db.query(`SELECT id FROM registry.patient
-          WHERE (tenant_id,client_id)=($1,$2) AND id=ANY($3::uuid[])`, [tenant, clientId, ids]);
-        if (rowCount !== new Set(ids).size) throw new BadRequestException('Choose pets from your own account.');
-      }
+      if (session) await requireOwnedPets(db, clientId, ids);
       const { provider, technician } = slot.matches[0];
       const appointment = await createAppointment(db, null, { ...input, patient_id: ids[0],
         additional_patient_ids: ids.slice(1), starts_at: slot.starts_at, ends_at: slot.ends_at,

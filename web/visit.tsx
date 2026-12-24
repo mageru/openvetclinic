@@ -3,7 +3,7 @@ import { amount, paymentMethods, variance, type Charge, type ChargeReconciliatio
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { wellnessRedemptions, type WellnessContext } from '../shared/wellness.js';
-import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
+import { api, can, errorText, methods, money, positiveMinor, formatDate, formatDateTime } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
 import { ChargeEditor, MissedChargeCheck, OrderExportLinks, ProviderOptions } from './billing.js';
@@ -310,7 +310,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
           <div className="eyebrow" style={{ marginBottom: 4 }}>{branding?.clinic_name ?? clinic.name}</div>
           <h2>Invoice #{receipt.invoice_number}</h2>
           {receipt.tax_exempt && <p>Client tax exemption applied</p>}
-          <p><time dateTime={recordedAt}>{formatDay(recordedAt, clinic.time_zone)} at {formatTime(recordedAt, clinic)}</time></p>
+          <p><time dateTime={recordedAt}>{formatDateTime(recordedAt, clinic)}</time></p>
         </div>
       </div>
       <span className="note-state">{receipt.voided_at ? 'Voided' : Number(receipt.balance_due_minor) ? 'Balance due' : 'Paid'}</span></div>
@@ -319,7 +319,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
         {line.provider_name && <small className="price-source">Provider: {line.provider_name}</small>}
-        {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {line.price_snapshot.effective_on}</small>}
+        {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {formatDate(line.price_snapshot.effective_on, clinic)}</small>}
         {!!line.wellness_quantity && <small className="price-source">Wellness benefit: {line.wellness_quantity} included · {money(line.wellness_savings_minor ?? 0, receipt.currency)} saved</small>}
         {line.override_reason && <small className="price-source">Override: {line.override_reason}</small>}</td><td>{line.quantity}</td>
         <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.total_minor, receipt.currency)}
@@ -327,7 +327,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
             {receipt.tax_exempt ? ' (client exempt)' : line.price_snapshot?.tax_category === 'medical_exempt' ? ' (medical exempt)' : ''}</small>
         </td></tr>)}</tbody></table></div>
     <div className="invoice-total"><span>Invoice total</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
-    <ReceiptLedger receipt={receipt} user={user} patient={appointment.patient} availableCredit={availableCredit} refresh={async () => {
+    <ReceiptLedger receipt={receipt} user={user} clinic={clinic} patient={appointment.patient} availableCredit={availableCredit} refresh={async () => {
       const result = await api<CheckoutStatus>(path + '?include=account');
       setReceipt(result.receipt);
       setAvailableCredit(Number(result.available_credit_minor));
@@ -439,8 +439,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
 const receiptActions = { payments: 'Record additional payment', refunds: 'Issue refund', 'credit-notes': 'Issue credit note', void: 'Void invoice' };
 type ReceiptAction = keyof typeof receiptActions;
 
-function ReceiptLedger({ receipt, user, patient, availableCredit, refresh }: {
-  receipt: Receipt; user: AuthUser; patient: string; availableCredit: number; refresh: () => Promise<void>;
+function ReceiptLedger({ receipt, user, clinic, patient, availableCredit, refresh }: {
+  receipt: Receipt; user: AuthUser; clinic: Clinic; patient: string; availableCredit: number; refresh: () => Promise<void>;
 }) {
   const [action, setAction] = useState<ReceiptAction>();
   const [textToPay, setTextToPay] = useState(false);
@@ -492,7 +492,7 @@ function ReceiptLedger({ receipt, user, patient, availableCredit, refresh }: {
         <button className="btn" onClick={() => open('void')}>{receiptActions.void}</button>
       </>}
     </div>}
-    {textToPay && <TextToPayLinkDialog invoiceId={receipt.invoice_id} onClose={() => setTextToPay(false)} />}
+    {textToPay && <TextToPayLinkDialog invoiceId={receipt.invoice_id} clinic={clinic} onClose={() => setTextToPay(false)} />}
     {action && <Dialog title={action === 'void' ? `Void invoice #${receipt.invoice_number} for ${patient}?` : receiptActions[action]}
       onClose={() => { if (!busy) setAction(undefined); }}
       hint={action === 'payments' ? 'Available account credit: ' + amount(availableCredit) : action === 'refunds'

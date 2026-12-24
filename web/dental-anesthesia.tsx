@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { anesthesiaPhases, dentalFindings, dentalProcedures, dentalSpecies, monitoringFields, quadrants, teethFor,
   type AnesthesiaDrug, type AnesthesiaLog, type AnesthesiaPhase, type ClinicalBillingOptions, type DentalChart, type DentalSpecies,
   type MonitoringField } from '../shared/dental-anesthesia.js';
-import { api, can, errorText, formatDay, formatTime, type Appointment, type AuthUser, type Clinic } from './api.js';
+import { api, can, errorText, formatDateTime, type Appointment, type AuthUser, type Clinic } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
 import { Alert, formValues } from './ui.js';
 
@@ -159,7 +159,7 @@ function DrugRows({ phase, initial, editable, clinic }: {
         onClick={() => setRows(old => [...old, { ...blankDrug(), id: (old.at(-1)?.id ?? 0) + 1 }])}>
         Add {anesthesiaPhases[phase].toLowerCase()} drug</button></div>
     </> : initial.length ? <ul>{initial.map((row, index) => <li key={index}>
-      {row.drug} · {row.dose} · {row.route} · {formatDay(row.time, clinic.time_zone)} at {formatTime(row.time, clinic)}</li>)}</ul>
+      {row.drug} · {row.dose} · {row.route} · {formatDateTime(row.time, clinic)}</li>)}</ul>
       : <p className="muted">No drugs charted.</p>}
   </div>;
 }
@@ -216,7 +216,7 @@ export function AnesthesiaWorkspace(props: WorkspaceProps) {
           {phaseKeys.map(phase => <DrugRows key={phase} phase={phase} initial={record[phase]} editable={false} clinic={clinic} />)}
           <p>Airway: {record.airway_notes || 'Not recorded'} · Fluids: {record.fluid_rate_ml_hr == null ? 'Not recorded' : record.fluid_rate_ml_hr + ' mL/hr'}</p>
           <p>Recovery: {record.recovery_status || 'Not recorded'}{record.recovery_notes && ' · ' + record.recovery_notes}</p>
-          {record.extubated_at && <p>Extubated: {formatDay(record.extubated_at, clinic.time_zone)} at {formatTime(record.extubated_at, clinic)}</p>}
+          {record.extubated_at && <p>Extubated: {formatDateTime(record.extubated_at, clinic)}</p>}
           {record.catalog_item_id && <p>Catalog item: {data.catalog_items.find(item => item.id === record.catalog_item_id)?.description ?? 'Inactive item'}</p>}
           {record.provider_id && <p>Provider: {data.providers.find(provider => provider.id === record.provider_id)?.name ?? 'Inactive provider'}</p>}
         </>)}
@@ -251,7 +251,7 @@ export function AnesthesiaWorkspace(props: WorkspaceProps) {
           <div className="table-scroll"><table><thead><tr><th>Observed at</th>
             {metricKeys.map(key => <th key={key}>{monitoringFields[key].label}</th>)}<th>Plane</th><th>Notes</th>
             {editable && <th>Action</th>}</tr></thead>
-            <tbody>{data.monitoring.map(row => <tr key={row.id}><td>{formatDay(row.recorded_at, clinic.time_zone)} · {formatTime(row.recorded_at, clinic)}</td>
+            <tbody>{data.monitoring.map(row => <tr key={row.id}><td>{formatDateTime(row.recorded_at, clinic)}</td>
               {metricKeys.map(key => <td key={key}>{row[key] ?? '—'}</td>)}<td>{row.plane || '—'}</td><td>{row.notes || '—'}</td>
               {editable && <td><button type="button" className="btn compact" disabled={busy}
                 onClick={() => void save('/monitoring/' + row.id, 'DELETE', undefined)}>Delete</button></td>}</tr>)}</tbody>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { api, errorText, money, type ClinicBranding } from './api.js';
-import { Alert, Dialog } from './ui.js';
+import { api, errorText, formatDateTime, money, type Clinic, type ClinicBranding } from './api.js';
+import { Alert, Dialog, SkipLink } from './ui.js';
 
 export type OnlinePayments = { configured: boolean; mode: 'disabled' | 'mock' | 'live' };
 type PaySummary = {
@@ -41,7 +41,7 @@ export function TextToPayScreen({ token, state }: { token: string; state?: strin
   const unavailable = data?.status === 'changed' ? 'The invoice balance has changed. Ask the clinic for a new link.' :
     data?.status === 'closed' ? 'This invoice has been closed. Contact the clinic for details.' :
     data?.status === 'expiring' ? 'This link expires too soon to start a checkout. Ask the clinic for a new link.' : '';
-  return <main className="login-shell">
+  return <><SkipLink /><main id="main-content" tabIndex={-1} className="login-shell">
     <section className="panel login-card portal-sign-in">
       <div className="login-brand"><img className="login-logo" src={data?.branding.logo_data_url || '/clinic.svg'} alt="" />
         <div><h1>{data?.branding.clinic_name ?? 'Clinic payment'}</h1><small>{data?.branding.location_name}</small></div></div>
@@ -64,10 +64,10 @@ export function TextToPayScreen({ token, state }: { token: string; state?: strin
         </>}
       </div>}
     </section>
-  </main>;
+  </main></>;
 }
 
-export function TextToPayLinkDialog({ invoiceId, onClose }: { invoiceId: string; onClose: () => void }) {
+export function TextToPayLinkDialog({ invoiceId, clinic, onClose }: { invoiceId: string; clinic: Clinic; onClose: () => void }) {
   const path = 'payments/invoices/' + invoiceId + '/text-to-pay';
   const [data, setData] = useState<LinkList>();
   const [url, setUrl] = useState<{ id: string; href: string }>();
@@ -112,7 +112,7 @@ export function TextToPayLinkDialog({ invoiceId, onClose }: { invoiceId: string;
         const expired = Date.parse(link.expires_at) < Date.now();
         return <div className="billing-inline" key={link.id}>
           <span>{money(link.amount_minor, link.currency)} · {link.revoked_at ? 'Revoked' : link.paid_at ? 'Paid' :
-            expired ? 'Expired' : 'Expires ' + new Date(link.expires_at).toLocaleString()}</span>
+            expired ? 'Expired' : <>Expires <time dateTime={link.expires_at}>{formatDateTime(link.expires_at, clinic)}</time></>}</span>
           {!expired && !link.revoked_at && !link.paid_at && <button className="btn" disabled={busy}
             onClick={() => void change(link.id)}>Revoke link</button>}
         </div>;

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, errorText, money, type Clinic } from './api.js';
+import { api, errorText, money, formatDate, type Clinic } from './api.js';
 import { PurchasingPanel, purchasingTabs, type InventoryTab, type Product } from './purchasing.js';
 import { Alert, formValues } from './ui.js';
 
@@ -91,7 +91,7 @@ export function InventoryScreen({ showReport }: { showReport: boolean }) {
         Expired or expiring in 30 days</label></div>
       <div className="table-scroll"><table><thead><tr><th>Product</th><th>Lot number</th><th>Expiry</th><th>On hand</th></tr></thead>
         <tbody>{eligible.map(row => <tr key={row.id}><td>{productFor(row.item_id)?.code} · {productFor(row.item_id)?.description}</td>
-          <td>{row.lot_number}</td><td>{row.expires_on ?? '—'}
+          <td>{row.lot_number}</td><td>{row.expires_on ? formatDate(row.expires_on) : '—'}
             {row.on_hand > 0 && row.expires_on && row.expires_on <= expiryLimit(today) &&
               <small className="price-source">{row.expires_on < today ? 'Expired' : 'Expiring soon'}</small>}</td>
           <td>{row.on_hand} {productFor(row.item_id)?.unit}</td></tr>)}
@@ -189,7 +189,7 @@ export function StockReportScreen({ clinic, showStock }: { clinic: Clinic; showS
         <p>Lots on hand that expired or will expire within 30 days of the report end date.</p></div></div>
         <div className="table-scroll"><table><thead><tr><th>Product</th><th>Lot number</th><th>Expiry</th><th>On hand</th></tr></thead>
           <tbody>{data.expiring.map(row => <tr key={row.item_id + ':' + row.lot_number}><td>{row.code}</td>
-            <td>{row.lot_number}</td><td>{row.expires_on}</td><td>{row.on_hand}</td></tr>)}</tbody></table></div>
+            <td>{row.lot_number}</td><td>{row.expires_on ? formatDate(row.expires_on) : '—'}</td><td>{row.on_hand}</td></tr>)}</tbody></table></div>
         {!data.expiring.length && <p className="detail-form muted">No stock is expired or expiring soon.</p>}</section>
     </>}
   </div>;

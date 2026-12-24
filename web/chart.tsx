@@ -1,8 +1,8 @@
 import { useContext, useEffect, useState } from 'react';
 import { entryKinds, safetyKinds, type EntryKind } from '../shared/clinical.js';
-import { formatWeight, kgToLb } from '../shared/weight.js';
+import { kgToLb, formatWeight } from '../shared/weight.js';
 import { localShortcut } from './shortcuts.js';
-import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
+import { api, can, errorText, formatDay, formatDateTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
 import { CommunicationLog, SubmittedIntake } from './communications.js';
 import { ExportRecord } from './clinical-tools.js';
@@ -121,7 +121,7 @@ export function ChartScreen({ id, clinic, user, initialSection }: { id: string; 
       else setActionError('No image is attached to this imaging record.');
     } catch (e) { setActionError(errorText(e)); }
   }
-  const instant = (value: string) => formatDay(value, clinic.time_zone) + ', ' + formatTime(value, clinic);
+  const instant = (value: string) => formatDateTime(value, clinic);
   if (offline) {
     const summary = readOfflineSnapshot<Summary>(scope, path);
     return <>
@@ -224,7 +224,7 @@ function SummaryCards({ summary, clinic, drill, setSection }: {
   summary: Summary; clinic: Clinic; drill?: (kind: TimelineKind) => void; setSection?: (section: ChartSection) => void;
 }) {
   const lastVisit = summary.visits[0];
-  const instant = (value: string) => formatDay(value, clinic.time_zone) + ', ' + formatTime(value, clinic);
+  const instant = (value: string) => formatDateTime(value, clinic);
   const labEntries = summary.entries.filter(row => row.kind === 'lab');
   return <div className="chart-summary">
     <div className="chart-safety-grid">{categories.map(([kind, label]) => <section className="panel chart-card" key={kind}>
@@ -337,7 +337,7 @@ function EntryEditor({ initial, chart, clinic, user, path, onClose, onSave }: {
         <small>Use the code from the official VeNom terminology list.</small></label>}
       {!!chart.visits.length && <label>Related visit<select name="appointment_id"><option value="">No linked visit</option>
         {chart.visits.map(row => <option key={row.appointment_id} value={row.appointment_id}>
-          {formatDay(row.starts_at, clinic.time_zone)} · {row.reason}</option>)}</select></label>}
+          {formatDay(row.starts_at, clinic)} · {row.reason}</option>)}</select></label>}
       {kind === 'image' && <label>Image (up to 250 KB)<input name="image" type="file" accept={photoTypes} /></label>}
       <label>Details<textarea name="detail" rows={3} maxLength={6000} /></label>
       <Alert error={error} /><div className="dialog-actions">

@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react';
-import { api, errorText } from './api.js';
-import type { OnSiteBoard, WardPatient } from './api.js';
+import { api, errorText, formatDay, formatTime } from './api.js';
+import type { DateTimePreferences, OnSiteBoard, WardPatient } from './api.js';
 
 const lanes = ['Lobby / Front desk', 'Exam rooms', 'Treatment / Surgery', 'Boarding'] as const;
 const lanePageSize = 3;
 const wardPageSize = 4;
 const laneIndex = { lobby: 0, exam: 1, treatment: 2, boarding: 3 } as const;
 
-export function WallBoard({ name, timeZone, revision, connection }: {
-  name: string; timeZone: string; revision: number; connection: string;
+export function WallBoard({ name, clinic, revision, connection }: {
+  name: string; clinic: DateTimePreferences; revision: number; connection: string;
 }) {
   const [time, setTime] = useState(() => new Date());
   const [poll, setPoll] = useState(0);
@@ -39,11 +39,9 @@ export function WallBoard({ name, timeZone, revision, connection }: {
   }
   const pages = Math.max(1, Math.ceil(ward.length / wardPageSize), ...columns.map(rows => Math.ceil(rows.length / lanePageSize)));
   const page = rotation % pages;
-  const displayTime = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit', second: '2-digit' });
-  const displayDate = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'long', month: 'short', day: 'numeric' });
-  return <main className="wall-board">
+  return <main id="main-content" tabIndex={-1} className="wall-board">
     <header className="wall-head"><div><div className="wall-kicker">{name} · CLINIC OPERATIONS</div><h1>Clinic status board</h1></div>
-      <div className="wall-clock"><time dateTime={time.toISOString()}>{displayTime.format(time)}</time><span>{displayDate.format(time)}</span></div>
+      <div className="wall-clock"><time dateTime={time.toISOString()}>{formatTime(time, clinic, true)}</time><span>{formatDay(time, clinic)}</span></div>
     </header>
     {error && <p className="wall-error" role="status">{snapshot ? 'Showing the last update. ' : ''}{error}</p>}
     {!snapshot && !error && <p className="wall-error" role="status">Loading clinic status…</p>}

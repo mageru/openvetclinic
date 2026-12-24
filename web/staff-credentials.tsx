@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, errorText, type CredentialAlert, type CredentialType, type StaffCredential, type StaffMember } from './api.js';
+import { api, errorText, formatDate, type CredentialAlert, type CredentialType, type StaffCredential, type StaffMember } from './api.js';
 import { Alert, Dialog, formValues } from './ui.js';
 
 const credentialLabels: Record<CredentialType, string> = {
@@ -24,7 +24,7 @@ export function CredentialAlerts({ revision = 0 }: { revision?: number }) {
       <strong>Credential expiry alerts</strong>
       <ul>
         {alerts.map(alert => <li key={alert.id}>
-          {alert.staff_name} · {alert.title} — {alert.alert_status === 'expired' ? 'Expired' : 'Expires'} {alert.expires_on}
+          {alert.staff_name} · {alert.title} — {alert.alert_status === 'expired' ? 'Expired' : 'Expires'} {alert.expires_on && formatDate(alert.expires_on)}
         </li>)}
       </ul>
     </section>}
@@ -71,8 +71,8 @@ export function StaffCredentialsDialog({ member, canManage, credentials, skills,
           {credential.credential_number && ' · ' + credential.credential_number}
           {credential.issuing_authority && ' · ' + credential.issuing_authority}
         </div>
-        <div>{credential.issued_on && 'Issued ' + credential.issued_on + ' · '}
-          {credential.expires_on ? 'Expires ' + credential.expires_on : 'No expiration date'}
+        <div>{credential.issued_on && 'Issued ' + formatDate(credential.issued_on) + ' · '}
+          {credential.expires_on ? 'Expires ' + formatDate(credential.expires_on) : 'No expiration date'}
         </div>
         {credential.notes && <div>{credential.notes}</div>}
         {canManage && <div className="actions">

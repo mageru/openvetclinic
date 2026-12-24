@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, can, errorText, money } from './api.js';
+import { api, can, errorText, money, formatTime } from './api.js';
 import type { AuthUser, Client, Clinic } from './api.js';
 import { Alert, Dialog, Empty, formValues } from './ui.js';
 
@@ -170,7 +170,7 @@ export function GroomingScreen({ clinic, user }: { clinic: Clinic; user: AuthUse
   const manage = can(user, 'boarding.manage');
   const cancel = editor?.kind === 'cancel' ? editor.row : undefined;
   function time(value: string) {
-    return new Intl.DateTimeFormat(undefined, { timeZone: clinic.time_zone, timeStyle: 'short' }).format(new Date(value));
+    return formatTime(value, clinic);
   }
   return <>
     <header className="page-head"><div><div className="eyebrow">PATIENT SERVICES</div><h1>Grooming</h1>
@@ -191,7 +191,7 @@ export function GroomingScreen({ clinic, user }: { clinic: Clinic; user: AuthUse
         const [, label, action] = flow[index];
         return <article className="panel detail-form" key={row.id}>
           <h2>{row.patient} <span className={row.status === 'ready_for_pickup' ? 'badge badge-confirmed' : 'badge'}>{label}</span></h2>
-          <p>{row.local_time}–{row.local_end_time} · {row.service} · Groomer: {row.groomer} · Client: {row.client}</p>
+          <p>{time(row.local_time)}–{time(row.local_end_time)} · {row.service} · Groomer: {row.groomer} · Client: {row.client}</p>
           {row.coat_notes && <p><strong>Coat:</strong> {row.coat_notes}</p>}
           {row.style_instructions && <p><strong>Style:</strong> {row.style_instructions}</p>}
           {row.special_handling && <p><strong>Special handling:</strong> {row.special_handling}</p>}
