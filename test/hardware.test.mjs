@@ -126,17 +126,24 @@ test('exact scan lookup scopes patient, appointment and inventory results', { ti
   assert.equal(patient.name, 'Biscuit');
   assert.equal(booked.status, 'booked');
   assert.equal(booked.reason, 'Vaccination visit');
+  assert.equal(booked.primary_patient_name, 'Biscuit');
+  assert.equal(booked.is_shared_booking, false);
   assert.ok(booked.starts_at);
   const sharedTag = (await scan(admin, 'rb-biscuit')).patients;
   assert.deepEqual(sharedTag.map(match => [match.name, match.check_in_appointment?.id ?? null]),
-    [['Biscuit', booked.id], ['Maple', null]]);
+    [['Biscuit', booked.id], ['Maple', booked.id]]);
   assert.equal(sharedTag[0].id, patient.id);
-  assert.equal((await scan(admin, '985141000000001')).patients[0].check_in_appointment, null);
-  const { result: checkIn } = await call('appointments/' + booked.id + '/status', {
-    cookie: admin, body: { status: 'checked_in', version: booked.version }, status: 200,
+  const [secondary] = (await scan(admin, '985141000000001')).patients;
+  assert.equal(secondary.name, 'Maple');
+  const shared = secondary.check_in_appointment;
+  assert.deepEqual(shared, { ...booked, is_shared_booking: true });
+  const { result: checkIn } = await call('appointments/' + shared.id + '/status', {
+    cookie: admin, body: { status: 'checked_in', version: shared.version }, status: 200,
   });
   assert.equal(checkIn.status, 'checked_in');
-  assert.equal((await scan(admin, 'rb-biscuit')).patients[0].check_in_appointment, null);
+  const { rows: [visit] } = await db.query('SELECT patient_id FROM clinical.visit WHERE appointment_id=$1', [shared.id]);
+  assert.equal(visit.patient_id, patient.id);
+  assert.deepEqual((await scan(admin, 'rb-biscuit')).patients.map(match => match.check_in_appointment), [null, null]);
   const [sku] = (await scan(admin, ' flea ')).inventory_items;
   assert.deepEqual({ ...sku, id: undefined }, {
     id: undefined, code: 'FLEA', name: 'Flea prevention', category: 'Pharmacy', track_stock: true, on_hand: 12, lot: null,

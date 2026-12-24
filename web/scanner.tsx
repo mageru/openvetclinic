@@ -76,9 +76,10 @@ export function ScanLookup({ user, clinic, offline, navigate, search, onCheckIn 
     try {
       await api('appointments/' + appointment.id + '/status', 'POST', { status: 'checked_in', version: appointment.version },
         { expectedStaff: user.id });
-      setMessage(patient.name + ' checked in.');
+      setMessage(appointment.is_shared_booking ? 'Checked in shared visit under ' + appointment.primary_patient_name + '.'
+        : patient.name + ' checked in.');
       setResult(previous => previous && { ...previous, patients: previous.patients.map(match =>
-        match.id === patient.id ? { ...match, check_in_appointment: null } : match) });
+        match.check_in_appointment?.id === appointment.id ? { ...match, check_in_appointment: null } : match) });
       onCheckIn();
     } catch (e) { setError(errorText(e)); }
     finally { setCheckingIn(false); }
@@ -104,22 +105,26 @@ export function ScanLookup({ user, clinic, offline, navigate, search, onCheckIn 
       {busy && <p role="status">Looking up code…</p>}
       <Alert error={error} />
       {message && <p role="status">{message}</p>}
-      {result?.patients.map(patient => <section key={patient.id}>
+      {result?.patients.map(patient => {
+        const appointment = patient.check_in_appointment;
+        const sharedLabel = appointment?.is_shared_booking
+          ? 'Check in shared visit (' + appointment.primary_patient_name + ')' : undefined;
+        return <section key={patient.id}>
         <h3>{patient.name}</h3>
         <p>{patient.species} · {patient.client_name}<br />
           {patient.microchip && <>Microchip: {patient.microchip}<br /></>}
           {patient.rabies_tag && <>Rabies tag: {patient.rabies_tag}</>}</p>
-        {patient.check_in_appointment && <p>Today{clinic && ' · ' + formatDateTime(patient.check_in_appointment.starts_at, clinic)}
-          {' · ' + patient.check_in_appointment.reason}</p>}
+        {appointment && <p>Today{clinic && ' · ' + formatDateTime(appointment.starts_at, clinic)} · {appointment.reason}</p>}
         <div className="actions">
-          {patient.check_in_appointment && can(user, 'appointments.status') && <button className="btn primary" type="button"
-            aria-label={'Check in now: ' + patient.name} disabled={checkingIn}
-            onClick={() => void checkIn(patient)}>{checkingIn ? 'Checking in…' : 'Check in now'}</button>}
+          {appointment && can(user, 'appointments.status') && <button className="btn primary" type="button"
+            aria-label={sharedLabel ?? 'Check in now: ' + patient.name} disabled={checkingIn}
+            onClick={() => void checkIn(patient)}>{checkingIn ? 'Checking in…' : sharedLabel ?? 'Check in now'}</button>}
           {can(user, 'clinical.read') && <button className="btn" type="button"
             onClick={() => go('chart/' + patient.id)} disabled={checkingIn}>Open chart</button>}
           <button className="btn" type="button" onClick={() => go('clients/' + patient.client_id)} disabled={checkingIn}>Open client</button>
         </div>
-      </section>)}
+      </section>;
+      })}
       {result?.inventory_items.map(item => <section key={item.id}>
         <h3>{item.name}</h3>
         <p>SKU: {item.code} · {item.track_stock ? 'On hand: ' + item.on_hand : 'Stock not tracked'}</p>

@@ -45,12 +45,18 @@ export class SearchController {
             CASE WHEN appointment.id IS NOT NULL THEN row_to_json(appointment) END AS check_in_appointment
           FROM registry.patient p JOIN registry.client c ON (c.tenant_id,c.id)=(p.tenant_id,p.client_id)
           LEFT JOIN LATERAL (
-            SELECT a.id,a.version,a.starts_at,a.status,a.reason
+            SELECT a.id,a.version,a.starts_at,a.status,a.reason,primary_pet.name AS primary_patient_name,
+              a.patient_id<>p.id AS is_shared_booking
             FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
-            WHERE $4 AND (a.tenant_id,a.location_id,a.patient_id)=(p.tenant_id,$3,p.id)
+            JOIN registry.patient primary_pet ON (primary_pet.tenant_id,primary_pet.id)=(a.tenant_id,a.patient_id)
+            WHERE $4 AND (a.tenant_id,a.location_id)=(p.tenant_id,$3)
+              AND (a.patient_id=p.id OR EXISTS (
+                SELECT 1 FROM scheduling.appointment_patient ap
+                WHERE (ap.tenant_id,ap.location_id,ap.appointment_id,ap.patient_id)=(a.tenant_id,a.location_id,a.id,p.id)
+              ))
               AND a.status IN ('booked','confirmed')
               AND (a.starts_at AT TIME ZONE l.time_zone)::date=(now() AT TIME ZONE l.time_zone)::date
-            ORDER BY a.starts_at,a.id LIMIT 1
+            ORDER BY (a.patient_id=p.id) DESC,a.starts_at,a.id LIMIT 1
           ) appointment ON true
           WHERE p.tenant_id=$1 AND ((btrim(p.microchip) <> '' AND lower(btrim(p.microchip))=lower($2))
             OR lower(btrim(p.rabies_tag))=lower($2))
