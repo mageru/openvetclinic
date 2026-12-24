@@ -133,6 +133,15 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
       onSave();
       setToolMessage('Reviewed AI SOAP draft accepted and saved to the note. Review and sign when ready.');
     } catch (e) {
+      if (e instanceof ApiError && e.status === 409) {
+        try {
+          const fresh = await api<VisitRecord>(path);
+          draft.openSaved(fresh.note ?? blank);
+          setRecord(fresh);
+          setAiError('The SOAP note changed in another session and has been refreshed below. Review the updated note, then click Accept again to apply your edited AI draft.');
+          return;
+        } catch { /* fall through to default error text */ }
+      }
       setAiError(errorText(e));
     } finally {
       setAiBusy(false);
