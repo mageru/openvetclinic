@@ -106,6 +106,8 @@ function useStaffBookingPreflight(enabled: boolean, patientId: string, settings?
   const form = useRef<HTMLFormElement>(null);
   const [revision, setRevision] = useState(0);
   const [request, setRequest] = useState<string>();
+  const [writeConflict, setWriteConflict] = useState<{ request: string | undefined }>();
+  const [draft, setDraft] = useState<{ signature: string; value: string }>();
   useEffect(() => {
     if (!enabled || !patientId || !form.current) { setRequest(undefined); return; }
     const data = new FormData(form.current);
@@ -127,8 +129,22 @@ function useStaffBookingPreflight(enabled: boolean, patientId: string, settings?
   }, [enabled, patientId, settings, appointment, revision]);
   const check = useBookingPreflight<{ conflicts: BookingConflict[] }>('appointments/check-conflicts', enabled ? request : undefined);
   const conflicts = check.data?.conflicts ?? [];
+  const signature = !enabled || check.pending ? undefined
+    : conflicts.length > 0 && conflicts.every(conflict => conflict.overridable)
+      ? JSON.stringify(['preflight', ...conflicts.map(conflict => conflict.message).sort()])
+      : writeConflict && writeConflict.request === request ? JSON.stringify(['write', request]) : undefined;
+  useEffect(() => {
+    if (!check.pending) setDraft(current => current?.signature === signature ? current : undefined);
+  }, [check.pending, signature]);
+  useEffect(() => {
+    setWriteConflict(current => enabled && current?.request === request ? current : undefined);
+  }, [enabled, request]);
   return { form, changed: () => setRevision(value => value + 1), conflicts, error: check.error, pending: check.pending,
-    canOverride: conflicts.length > 0 && conflicts.every(conflict => conflict.overridable) };
+    canOverride: signature !== undefined,
+    overrideReason: draft?.signature === signature ? draft?.value ?? '' : '',
+    setOverrideReason: (value: string) => { if (signature !== undefined) setDraft({ signature, value }); },
+    requireOverride: () => setWriteConflict({ request }),
+  };
 }
 
 function BookingWarnings({ conflicts, error, pending }: { conflicts: BookingConflict[]; error?: string; pending: boolean }) {
@@ -881,8 +897,6 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const [seriesNotice, setSeriesNotice] = useState('');
   const [early, setEarly] = useState(false);
   const [reschedule, setReschedule] = useState<Appointment>();
-  const [needsOverride, setNeedsOverride] = useState(false);
-  const [overrideReason, setOverrideReason] = useState('');
   const preflight = useStaffBookingPreflight(Boolean(reschedule) && !disabled, reschedule?.patient_id ?? '', settings, reschedule);
   const offerUndo = useOfferUndo();
   const canBook = can(user, 'appointments.book');
@@ -927,7 +941,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         time: data.time,
         provider_id: data.provider_id || reschedule.provider_id,
         technician_id: data.technician_id || null,
-        override_reason: data.override_reason || undefined,
+        override_reason: preflight.overrideReason || undefined,
         version: reschedule.version,
         ...(isRescheduleProcedure ? procedurePayload(data) : {}),
         ...resources,
@@ -949,10 +963,10 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         try { await api('appointments/' + a.id, 'PATCH', original); onRescheduled?.(original.date); }
         finally { onChange(); }
       } });
-      setReschedule(undefined); setNeedsOverride(false); onRescheduled?.(data.date); onChange();
+      setReschedule(undefined); onRescheduled?.(data.date); onChange();
     } catch (e) {
       const msg = errorText(e);
-      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
+      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) preflight.requireOverride();
       setError(msg);
     } finally { setBusy(false); }
   }
@@ -978,7 +992,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   }
 
   function closeDialog(close: () => void) {
-    if (!busy) { close(); setError(''); setNeedsOverride(false); }
+    if (!busy) { close(); setError(''); }
   }
   const phase = workspace?.state(a)?.phase;
   const chartLink = user && canVisit && a.patient_id
@@ -1026,7 +1040,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
       {!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed') &&
-        <button className="btn compact" onClick={() => { setError(''); setNeedsOverride(false); setOverrideReason(''); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
+        <button className="btn compact" onClick={() => { setError(''); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
       {!primaryAction && canBook && a.needs_scheduling_review &&
         <button className="btn compact soft" disabled={busy} onClick={() => void resolveReview()}>Dismiss review</button>}
       {canCancelSeries && <button className="btn compact" disabled={isDisabled} onClick={() => {
@@ -1089,8 +1103,8 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       <AppointmentResourceFields type={rescheduleType} settings={settings} settingsError={settingsError} appointment={reschedule} />
       {isRescheduleProcedure && <ProcedureFields appointment={reschedule} />}
       <BookingWarnings {...preflight} />
-      {(needsOverride || preflight.canOverride) && <OverrideReason canOverrideClinicHours={canOverrideClinicHours}
-        value={overrideReason} onChange={setOverrideReason} />}
+      {preflight.canOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours}
+        value={preflight.overrideReason} onChange={preflight.setOverrideReason} />}
       <Alert error={error} />
       <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(() => setReschedule(undefined))}>Cancel</button>
         <button className="btn primary" disabled={busy || preflight.pending}>Save changes</button></div></form>
@@ -1117,8 +1131,6 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
   const [technicianId, setTechnicianId] = useState('');
   const [selectedDate, setSelectedDate] = useState(day);
   const [dayShifts, setDayShifts] = useState<StaffShift[]>([]);
-  const [needsOverride, setNeedsOverride] = useState(false);
-  const [overrideReason, setOverrideReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState(patient?.name ?? '');
@@ -1169,7 +1181,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
         date: data.date,
         time: data.time,
         reason: data.reason,
-        override_reason: data.override_reason || undefined,
+        override_reason: preflight.overrideReason || undefined,
         ...(selectedType?.is_procedure ? procedurePayload(data) : {}),
         ...resources,
         ...visitPayload(form),
@@ -1179,7 +1191,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
       onSaved(data.date);
     } catch (e) {
       const msg = errorText(e);
-      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
+      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) preflight.requireOverride();
       setError(msg);
     } finally { setBusy(false); }
   }
@@ -1201,7 +1213,6 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
           setTypeId(e.target.value);
           setProviderId('');
           setTechnicianId('');
-          setNeedsOverride(false);
         }}><option value="">Select a type</option>
           {types.map(t => (
             <option key={t.id} value={t.id}>
@@ -1249,8 +1260,8 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
       {selectedType?.is_procedure && <ProcedureFields key={`procedure-${selectedType.id}`} />}
       <label>Reason for visit<textarea name="reason" rows={3} required maxLength={500} /></label>
       <BookingWarnings {...preflight} />
-      {(needsOverride || preflight.canOverride) && <OverrideReason canOverrideClinicHours={canOverrideClinicHours}
-        value={overrideReason} onChange={setOverrideReason} />}
+      {preflight.canOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours}
+        value={preflight.overrideReason} onChange={preflight.setOverrideReason} />}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
         <button className="btn primary" disabled={offline || busy || !patientId || preflight.pending}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
       {offline && <p role="status">Reconnect to book this appointment.</p>}
