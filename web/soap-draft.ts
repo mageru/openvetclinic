@@ -81,14 +81,14 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, au
     persist({ note: next, revision: crypto.randomUUID(), attempt: current.current?.attempt });
   }
 
-  const save = useCallback(async (mode: 'auto' | 'manual' | 'sign') => {
-    if (!loaded || conflict || !canWrite || !note || note.signed_at || writing.current) return false;
+  const save = useCallback(async (mode: 'auto' | 'manual' | 'sign'): Promise<number | null> => {
+    if (!loaded || conflict || !canWrite || !note || note.signed_at || writing.current) return null;
     const sign = mode === 'sign';
     const local = current.current;
-    if (mode === 'auto' && !local) return false;
+    if (mode === 'auto' && !local) return null;
     if (sign && local?.attempt && !local.attempt.sign) {
       setError('Wait for the current draft save to finish before signing.');
-      return false;
+      return null;
     }
     const snapshot = local?.attempt?.note ?? local?.note ?? note;
     const { weight_input, ...record } = snapshot;
@@ -97,7 +97,7 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, au
     if (invalidInput || (weight && parseWeight(weight) === null)) {
       if (mode !== 'auto') setError(weight_input?.unit === 'lb'
         ? 'Enter a weight in lb with up to 3 decimal places that converts to 0.001–9999 kg.' : weightError);
-      return false;
+      return null;
     }
     const revision = local?.revision ?? crypto.randomUUID();
     const attempt = local?.attempt ?? { id: crypto.randomUUID(), revision, note: snapshot, sign };
@@ -111,7 +111,7 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, au
         ...record, sign: attempt.sign, weight_kg: weight || null, exam: attempt.note.exam ?? defaultExam, draft_write_id: attempt.id,
         expected_author_id: authorId,
       }, { passive: mode === 'auto' && !attempt.sign, signal: AbortSignal.timeout(12000) });
-      if (!live.current) return false;
+      if (!live.current) return null;
       const latest = current.current;
       if (latest && latest.revision !== attempt.revision) {
         const next = { ...latest.note, version: updated.version };
@@ -125,9 +125,9 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, au
       }
       setMessage(attempt.sign ? 'Note signed and locked.' : mode === 'manual' ? 'Draft saved.' : 'Draft autosaved.');
       onSaved.current();
-      return attempt.sign;
+      return updated.version;
     } catch (e) {
-      if (!live.current) return false;
+      if (!live.current) return null;
       if (e instanceof ApiError && e.status === 409) setConflict(changed);
       else if (e instanceof ApiError && e.status < 500) {
         if (current.current) persist({ ...current.current, attempt: undefined });
@@ -135,7 +135,7 @@ export function useSoapDraft(path: string, prefix: string, legacyKey: string, au
       } else {
         setError('Unable to reach the server. The editor will retry when it reconnects.');
       }
-      return false;
+      return null;
     } finally {
       writing.current = false;
       if (live.current) { setSaving(false); setBusy(false); }

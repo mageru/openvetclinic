@@ -6,6 +6,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { Request, Response, NextFunction } from 'express';
 import { fileURLToPath } from 'node:url';
 import { AdminController } from './admin.js';
+import { AiScribeSettingsController, AiSoapDraftsController } from './ai-scribe.js';
 import { AccountsReceivableController } from './ar.js';
 import { AttachmentsController } from './attachments.js';
 import { estimateLinkPath, messagePath } from './appointment-message-links.js';
@@ -81,7 +82,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     SpeciesController, GroomingController, ComplianceController, OnboardingController, BackupsController,
     PortalController, PortalAppointmentsController, StaffPortalMessagesController, RefillsController, OnlineBookingController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
-    IntegrationsController, PublicApiController, VisitActionsController, ClinicalAlertsController,
+    IntegrationsController, AiScribeSettingsController, AiSoapDraftsController, PublicApiController, VisitActionsController, ClinicalAlertsController,
     PortalStripeController, StripePublicController, TextToPayController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })

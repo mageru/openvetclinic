@@ -1,4 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import {
+  AI_SCRIBE_PROVIDER_META,
+  AI_SCRIBE_PROVIDERS,
+  type AiScribeConfigSummary,
+  type AiScribeProvider,
+} from '../shared/ai-scribe.js';
 import { api, errorText } from './api.js';
 import { Alert, Dialog, Empty, Icon } from './ui.js';
 
@@ -108,6 +114,159 @@ function OneTimeSecret({ secret, onDismiss }: { secret: Secret; onDismiss: () =>
   </section>;
 }
 
+function AiScribePanel() {
+  const [config, setConfig] = useState<AiScribeConfigSummary>();
+  const [enabled, setEnabled] = useState(false);
+  const [provider, setProvider] = useState<AiScribeProvider>('openai');
+  const [baseUrl, setBaseUrl] = useState(AI_SCRIBE_PROVIDER_META.openai.defaultBaseUrl);
+  const [model, setModel] = useState(AI_SCRIBE_PROVIDER_META.openai.defaultModel);
+  const [apiKey, setApiKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
+
+  function applySummary(summary: AiScribeConfigSummary) {
+    setConfig(summary);
+    setEnabled(summary.enabled);
+    setProvider(summary.provider);
+    setBaseUrl(summary.base_url);
+    setModel(summary.model);
+    setApiKey('');
+  }
+
+  useEffect(() => {
+    let active = true;
+    api<AiScribeConfigSummary>(root + 'ai-scribe')
+      .then(summary => { if (active) applySummary(summary); })
+      .catch(e => { if (active) setError(errorText(e)); });
+    return () => { active = false; };
+  }, []);
+
+  function onProviderChange(next: AiScribeProvider) {
+    const prevMeta = AI_SCRIBE_PROVIDER_META[provider];
+    const nextMeta = AI_SCRIBE_PROVIDER_META[next];
+    setProvider(next);
+    setBaseUrl(current => !current || current === prevMeta.defaultBaseUrl ? nextMeta.defaultBaseUrl : current);
+    setModel(current => !current || current === prevMeta.defaultModel ? nextMeta.defaultModel : current);
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const updated = await api<AiScribeConfigSummary>(root + 'ai-scribe', 'PUT', {
+        enabled,
+        provider,
+        base_url: baseUrl,
+        model,
+        ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
+      });
+      applySummary(updated);
+      setMessage(updated.enabled
+        ? 'AI SOAP Scribe settings saved and enabled. Clinicians must still review every draft before saving or signing.'
+        : 'AI SOAP Scribe settings saved.');
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function clearKey() {
+    if (!window.confirm('Remove the saved BYO LLM API key and disable AI SOAP drafting?')) return;
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const updated = await api<AiScribeConfigSummary>(root + 'ai-scribe', 'PUT', {
+        enabled: false,
+        provider,
+        base_url: baseUrl,
+        model,
+        clear_api_key: true,
+      });
+      applySummary(updated);
+      setMessage('Saved AI API key removed. Browser dictation remains available without an AI key.');
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function testConnection() {
+    setTesting(true);
+    setError('');
+    setMessage('');
+    try {
+      const result = await api<{ ok: boolean; provider: string; model: string; latency_ms: number }>(root + 'ai-scribe/test', 'POST');
+      setMessage(`Connected to ${result.provider} (${result.model}) in ${result.latency_ms} ms.`);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  const providerMeta = AI_SCRIBE_PROVIDER_META[provider];
+  const badgeClass = config?.enabled ? 'badge-confirmed' : config?.has_api_key ? 'badge-checked_in' : 'badge-booked';
+  const badgeLabel = config?.enabled ? 'Enabled' : config?.has_api_key ? 'Key saved · Disabled' : 'Not configured';
+
+  return <section className="panel" style={{ marginBottom: 14 }}>
+    <div className="panel-head">
+      <div>
+        <h2>AI SOAP Scribe (BYO LLM)</h2>
+        <p>Optional clinic-supplied LLM key for generating clinician-reviewed SOAP note drafts from dictation. Browser dictation works without any AI key.</p>
+      </div>
+      <span className={`badge ${badgeClass}`}><i />{badgeLabel}</span>
+    </div>
+    <form className="detail-form billing-stack" onSubmit={save}>
+      <div className="form-grid">
+        <label>Provider
+          <select value={provider} disabled={busy || testing} onChange={e => onProviderChange(e.target.value as AiScribeProvider)}>
+            {AI_SCRIBE_PROVIDERS.map(item => <option key={item} value={item}>{AI_SCRIBE_PROVIDER_META[item].label}</option>)}
+          </select>
+        </label>
+        <label>Model
+          <input value={model} maxLength={120} required disabled={busy || testing}
+            onChange={e => setModel(e.target.value)} placeholder={providerMeta.defaultModel} />
+        </label>
+        <label>Base URL
+          <input type="url" value={baseUrl} maxLength={500} required disabled={busy || testing || !providerMeta.customUrlEditable}
+            onChange={e => setBaseUrl(e.target.value)} placeholder={providerMeta.defaultBaseUrl} />
+          <small>{providerMeta.customUrlEditable ? 'HTTPS endpoint supporting /chat/completions.' : 'Canonical provider endpoint.'}</small>
+        </label>
+        <label>API key {config?.api_key_hint && <small>Saved: {config.api_key_hint}</small>}
+          <input type="password" value={apiKey} maxLength={500} autoComplete="off" disabled={busy || testing}
+            onChange={e => setApiKey(e.target.value)}
+            placeholder={config?.has_api_key ? 'Leave blank to keep saved key' : 'Enter your clinic LLM API key'} />
+        </label>
+      </div>
+      <label className="checkbox-label">
+        <input type="checkbox" checked={enabled} disabled={busy || testing} onChange={e => setEnabled(e.target.checked)} />
+        Enable AI SOAP draft generation for clinicians (drafts are always visually marked and require review before signing)
+      </label>
+      <p className="muted">Keys are encrypted at rest and never returned after saving. Every draft generation, acceptance, and discard is written to the clinic audit log.</p>
+      <Alert error={error} />
+      {message && <p className="success" role="status">{message}</p>}
+      <div className="billing-inline">
+        <button className="btn primary" disabled={busy || testing}>{busy ? 'Saving…' : 'Save AI settings'}</button>
+        {config?.has_api_key && <>
+          <button type="button" className="btn" disabled={busy || testing} onClick={() => void testConnection()}>
+            {testing ? 'Testing…' : 'Test connection'}
+          </button>
+          <button type="button" className="btn" disabled={busy || testing} onClick={() => void clearKey()}>
+            Remove saved key
+          </button>
+        </>}
+      </div>
+    </form>
+  </section>;
+}
+
 export function IntegrationsScreen() {
   const [meta, setMeta] = useState<Metadata>();
   const [keys, setKeys] = useState<ApiKey[]>([]);
@@ -191,6 +350,7 @@ export function IntegrationsScreen() {
     <Alert error={error} />
     {!meta && !error && <p role="status">Loading integrations…</p>}
     {secret && <OneTimeSecret key={secret.value} secret={secret} onDismiss={() => setSecret(undefined)} />}
+    <AiScribePanel />
     <section className="panel" style={{ marginBottom: 14 }}>
       <div className="panel-head"><div><h2>API keys</h2><p>Grant only the scopes each integration needs.</p></div>
         <button className="btn primary" disabled={!meta || busy} onClick={() => setEditor({ kind: 'key' })}><Icon name="plus" /> Create API key</button>
