@@ -6,6 +6,7 @@ import { examStatuses, examSystems, hasExamExceptions, vitalsFields, type NoteAd
 import { parseWeight, weightError } from '../shared/weight.js';
 import { checkoutParts, wellnessAmount, wellnessRedemptions } from '../shared/wellness.js';
 import { auditPermissionDenied, CurrentUser, RequireAnyPermission, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
+import { hasPendingAiDraft } from './ai-scribe.js';
 import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
 import { validateLineProvider } from './dental-anesthesia.js';
@@ -173,6 +174,9 @@ export class VisitsController {
     }
     return transaction(async (db) => {
       const visit = await findVisit(db, appointmentId, true);
+      if (n.sign && await hasPendingAiDraft(db, visit.id)) {
+        throw new ConflictException('Review and accept or discard the pending AI SOAP draft before signing this note.');
+      }
       const values = [...scope, visit.id, n.subjective, n.objective, n.assessment, n.plan, n.weight_kg,
         user.id, n.sign, n.vitals, n.exam, user.name, n.draft_write_id];
       const { rows: [updated] } = n.version === 0
