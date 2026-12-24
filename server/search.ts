@@ -17,18 +17,34 @@ export function searchTerms(raw: unknown) {
   return { query, pattern, phone, invoice };
 }
 
-export const contactMatch = `c.name ILIKE $2 OR c.email ILIKE $2 OR ($3 <> '' AND c.phone_digits LIKE '%' || $3 || '%')`;
-export const clientMatch = `${contactMatch}
-  OR EXISTS (SELECT FROM unnest(c.additional_emails || c.tags) v WHERE v ILIKE $2)
-  OR ($3 <> '' AND EXISTS (SELECT FROM unnest(c.additional_phones) v
-    WHERE regexp_replace(v,'[^0-9]','','g') LIKE '%' || $3 || '%'))
-  OR EXISTS (SELECT FROM registry.household_member h WHERE (h.tenant_id,h.client_id)=(c.tenant_id,c.id)
+// Each branch is a separate UNION arm so that it can use its own index; an OR across them scans every row.
+// Parameters: $1 tenant, $2 pattern, $3 phone digits.
+export const contactIds = `SELECT id FROM registry.client WHERE tenant_id=$1 AND name ILIKE $2
+  UNION SELECT id FROM registry.client WHERE tenant_id=$1 AND email ILIKE $2
+  UNION SELECT id FROM registry.client WHERE tenant_id=$1 AND $3 <> '' AND phone_digits LIKE '%' || $3 || '%'`;
+export const clientIds = `${contactIds}
+  UNION SELECT c.id FROM registry.client c WHERE c.tenant_id=$1
+    AND (cardinality(c.additional_emails) > 0 OR cardinality(c.additional_phones) > 0 OR cardinality(c.tags) > 0)
+    AND (EXISTS (SELECT FROM unnest(c.additional_emails || c.tags) v WHERE v ILIKE $2)
+      OR ($3 <> '' AND EXISTS (SELECT FROM unnest(c.additional_phones) v
+        WHERE regexp_replace(v,'[^0-9]','','g') LIKE '%' || $3 || '%')))
+  UNION SELECT h.client_id FROM registry.household_member h WHERE h.tenant_id=$1
     AND (h.name ILIKE $2 OR h.email ILIKE $2
-      OR ($3 <> '' AND regexp_replace(h.phone,'[^0-9]','','g') LIKE '%' || $3 || '%')))`;
+      OR ($3 <> '' AND regexp_replace(h.phone,'[^0-9]','','g') LIKE '%' || $3 || '%'))`;
 
 export const invoiceAppointmentJoin = `FROM billing.invoice i
   JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.id)=(i.tenant_id,i.location_id,i.visit_id)
   JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)`;
+
+// Parameters: $1 tenant, $2 location.
+function invoiceIdsFor(owner: 'client' | 'patient', pattern: string) {
+  return `SELECT i.id FROM registry.${owner} named
+    JOIN scheduling.appointment a ON (a.tenant_id,a.${owner}_id)=(named.tenant_id,named.id) AND a.location_id=$2
+    JOIN clinical.visit v ON (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)
+    JOIN billing.invoice i ON (i.tenant_id,i.location_id,i.visit_id)=(v.tenant_id,v.location_id,v.id)
+    WHERE named.tenant_id=$1 AND named.name ILIKE ${pattern}
+    ORDER BY i.invoice_number DESC LIMIT 8`;
+}
 
 @Controller('search')
 export class SearchController {
@@ -42,12 +58,16 @@ export class SearchController {
     const clientsAllowed = user.permissions.includes('clients.read');
     const [clients, pets, invoices] = await Promise.all([
       clientsAllowed ? pool.query(`SELECT c.id, c.name, c.phone, c.email
-        FROM registry.client c WHERE c.tenant_id=$1 AND (${contactsOnly ? contactMatch : clientMatch})
+        FROM registry.client c WHERE c.tenant_id=$1 AND c.id IN (${contactsOnly ? contactIds : clientIds})
         ORDER BY (lower(c.name)=lower($4)) DESC, c.name, c.id LIMIT 8`, [tenant, pattern, phone, query]) : null,
       clientsAllowed && !contactsOnly ? pool.query(`SELECT p.id, p.client_id, p.name, p.species, p.microchip,
         p.rabies_tag, c.name AS client_name
         FROM registry.patient p JOIN registry.client c ON (c.tenant_id,c.id)=(p.tenant_id,p.client_id)
-        WHERE p.tenant_id=$1 AND (p.name ILIKE $2 OR p.microchip ILIKE $2 OR p.rabies_tag ILIKE $2 OR c.name ILIKE $2)
+        WHERE p.tenant_id=$1 AND p.id IN (
+          SELECT id FROM registry.patient WHERE tenant_id=$1 AND (name ILIKE $2 OR microchip ILIKE $2 OR rabies_tag ILIKE $2)
+          UNION SELECT owned.id FROM registry.client owner JOIN registry.patient owned
+            ON (owned.tenant_id,owned.client_id)=(owner.tenant_id,owner.id)
+            WHERE owner.tenant_id=$1 AND owner.name ILIKE $2)
         ORDER BY (lower(p.microchip)=lower($3) OR lower(p.rabies_tag)=lower($3)) DESC,
           (lower(p.name)=lower($3)) DESC, p.name, p.id LIMIT 8`, [tenant, pattern, query]) : null,
       user.permissions.includes('billing.read') ? pool.query(`WITH matches AS MATERIALIZED (
@@ -56,12 +76,16 @@ export class SearchController {
         ${invoiceAppointmentJoin}
         JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
         ${contactsOnly ? '' : 'JOIN registry.patient p ON (p.tenant_id,p.id)=(a.tenant_id,a.patient_id)'}
-        WHERE i.tenant_id=$1 AND i.location_id=$2 AND
-          (i.invoice_number=$3::bigint OR i.id=$5::uuid OR c.name ILIKE $4 ${contactsOnly ? '' : 'OR p.name ILIKE $4'})
+        WHERE i.tenant_id=$1 AND i.location_id=$2 AND i.id IN (
+          SELECT id FROM billing.invoice WHERE tenant_id=$1 AND location_id=$2 AND invoice_number=$3::bigint
+          UNION SELECT $5::uuid
+          UNION (${invoiceIdsFor('client', '$4')})
+          ${contactsOnly ? '' : `UNION (${invoiceIdsFor('patient', '$4')})`})
         ORDER BY number_match DESC NULLS LAST, i.invoice_number DESC LIMIT 8
       )
       SELECT m.id, m.appointment_id, m.invoice_number, m.client_name, m.pet_name, i.currency, i.total_minor, i.status
-      FROM matches m JOIN billing.invoice_account i ON i.tenant_id=$1 AND i.location_id=$2 AND i.id=m.id
+      FROM matches m CROSS JOIN LATERAL (SELECT currency, total_minor, status FROM billing.invoice_account
+        WHERE tenant_id=$1 AND location_id=$2 AND id=m.id OFFSET 0) i -- OFFSET keeps the view to one lookup per match
       ORDER BY m.number_match DESC NULLS LAST, m.invoice_number DESC`, [tenant, location, invoice, pattern, invoiceId]) : null,
     ]);
     return { clients: clients?.rows ?? [], pets: pets?.rows ?? [], invoices: invoices?.rows ?? [] };

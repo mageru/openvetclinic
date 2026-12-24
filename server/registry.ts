@@ -7,7 +7,7 @@ import { emailField, getClientProfile, householdField, householdSelect, marketin
   profileColumns, profileFields, saveClientProfile, saveMarketingConsent } from './client-profile.js';
 import { audit, pool, scope, tenant, transaction } from './db.js';
 import { applyBereavement, mergeRecord, patientAlertLimit, patientHistory, recordSympathyCard, transferPatient } from './registry-actions.js';
-import { billingContactsOnly, clientMatch, contactMatch, invoiceAppointmentJoin, searchTerms } from './search.js';
+import { billingContactsOnly, clientIds, contactIds, invoiceAppointmentJoin, searchTerms } from './search.js';
 import { lockSmsNumber, smsPhone } from './sms-inbox.js';
 import { date, found, id, parse, required, text } from './validation.js';
 import { emitWebhookEvent } from './webhooks.js';
@@ -61,10 +61,12 @@ export class RegistryController {
       WHERE i.tenant_id=$1 AND i.location_id=$6 AND i.invoice_number=$5::bigint
     ) matched_invoice ON matched_invoice.client_id=c.id`;
     const params = [tenant, pattern, phone, clientId, user.permissions.includes('billing.read') ? invoice : null, scope[1]];
+    const invoiceClientIds = `SELECT a.client_id ${invoiceAppointmentJoin}
+      WHERE i.tenant_id=$1 AND i.location_id=$6 AND i.invoice_number=$5::bigint`;
     if (billingContactsOnly(user)) {
       return (await pool.query(`SELECT c.id, c.name, c.email, c.phone, '[]'::json AS patients
         FROM registry.client c ${invoiceMatch} WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4)
-        AND (${contactMatch} OR matched_invoice.client_id IS NOT NULL)
+        AND ($2='%%' OR c.id IN (${contactIds} UNION ${invoiceClientIds}))
         ORDER BY (matched_invoice.client_id IS NOT NULL) DESC, c.name, c.id LIMIT 100`, params)).rows;
     }
     return (await pool.query(`
@@ -74,10 +76,9 @@ export class RegistryController {
           (SELECT ${user.role === 'kennel' ? patientDemographics : patientFields}
            FROM registry.patient WHERE tenant_id=c.tenant_id AND client_id=c.id) p), '[]') AS patients
       FROM registry.client c ${invoiceMatch}
-      WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4) AND ($7='' OR $7=ANY(c.tags)) AND (
-        ${clientMatch} OR matched_invoice.client_id IS NOT NULL
-        OR EXISTS (SELECT FROM registry.patient p WHERE p.tenant_id=c.tenant_id AND p.client_id=c.id
-          AND (p.name ILIKE $2 OR p.microchip ILIKE $2)))
+      WHERE c.tenant_id=$1 AND ($4::uuid IS NULL OR c.id=$4) AND ($7='' OR $7=ANY(c.tags))
+        AND ($2='%%' OR c.id IN (${clientIds} UNION ${invoiceClientIds}
+          UNION SELECT client_id FROM registry.patient WHERE tenant_id=$1 AND (name ILIKE $2 OR microchip ILIKE $2)))
       ORDER BY (matched_invoice.client_id IS NOT NULL) DESC, c.name, c.id LIMIT 100`, [...params, tag])).rows;
   }
 

@@ -151,6 +151,17 @@ if (videoBase.protocol !== 'https:' || videoBase.username || videoBase.password 
   throw new Error('TELEMEDICINE_VIDEO_BASE_URL must be an HTTPS URL without credentials, query or fragment.');
 }
 
+// The bounds are bound as parameters so the planner can estimate the date range; derived from a join, it cannot
+// and scans whole tables.
+async function localDays(from?: string | null, to?: string | null) {
+  const { rows: [bounds] } = await pool.query<{ starts: Date; ends: Date }>(`
+    SELECT COALESCE($3::date, today)::timestamp AT TIME ZONE time_zone AS starts,
+      (COALESCE($4::date, $3::date, today) + 1)::timestamp AT TIME ZONE time_zone AS ends
+    FROM (SELECT time_zone, (now() AT TIME ZONE time_zone)::date AS today FROM identity.location
+      WHERE tenant_id=$1 AND id=$2) location`, [...scope, from ?? null, to ?? null]);
+  return found(bounds, 'Clinic location');
+}
+
 export async function localStart(db: PoolClient, dateValue: string, timeValue: string) {
   const { rows: [result] } = await db.query<{ starts_at: Date; valid: boolean }>(`
     SELECT local_time AT TIME ZONE time_zone AS starts_at,
@@ -585,12 +596,12 @@ export class SchedulingController {
         AND a.patient_id=$3 AND a.starts_at>now() AND a.status IN ('booked','confirmed')
         ORDER BY a.starts_at,a.id`, [...scope, parse(id, rawPatient)])).rows;
     }
+    const { starts, ends } = await localDays(range.from ?? range.date, range.to);
     return (await pool.query(appointments(user) + `
-      AND a.starts_at >= COALESCE($3::date, (now() AT TIME ZONE l.time_zone)::date)::timestamp AT TIME ZONE l.time_zone
-      AND a.starts_at < (COALESCE($6::date, $3::date, (now() AT TIME ZONE l.time_zone)::date) + 1)::timestamp AT TIME ZONE l.time_zone
-      AND ($4::uuid IS NULL OR a.provider_id = $4::uuid OR a.technician_id = $4::uuid)
-      AND ($5::text IS NULL OR s.role = $5::text OR ($5::text = 'technician' AND a.technician_id IS NOT NULL))
-      ORDER BY a.starts_at, a.id`, [...scope, range.from ?? range.date, providerId, role ?? null, range.to])).rows;
+      AND a.starts_at >= $3 AND a.starts_at < $4
+      AND ($5::uuid IS NULL OR a.provider_id = $5::uuid OR a.technician_id = $5::uuid)
+      AND ($6::text IS NULL OR s.role = $6::text OR ($6::text = 'technician' AND a.technician_id IS NOT NULL))
+      ORDER BY a.starts_at, a.id`, [...scope, starts, ends, providerId, role ?? null])).rows;
   }
 
   @RequireAnyPermission('appointments.read', 'clinical.read', 'billing.read', 'billing.write', 'estimate.read')
@@ -651,15 +662,14 @@ export class SchedulingController {
   @RequirePermission('appointments.read')
   @Get('board')
   async board(@CurrentUser() user: AuthUser) {
+    const { starts, ends } = await localDays();
     return (await pool.query(appointments(user) + `
       AND (
-        a.status IN ('checked_in', 'in_room', 'with_doctor', 'ready_for_checkout')
-        OR (a.status IN ('booked', 'confirmed')
-          AND (a.starts_at AT TIME ZONE l.time_zone)::date = (now() AT TIME ZONE l.time_zone)::date)
-        OR (a.status = 'checked_out'
-          AND (a.status_at AT TIME ZONE l.time_zone)::date = (now() AT TIME ZONE l.time_zone)::date)
+        a.status IN ${onSiteStatuses}
+        OR (a.status IN ('booked', 'confirmed') AND a.starts_at >= $3 AND a.starts_at < $4)
+        OR (a.status = 'checked_out' AND a.status_at >= $3 AND a.status_at < $4)
       )
-      ORDER BY a.starts_at, a.id`, scope)).rows;
+      ORDER BY a.starts_at, a.id`, [...scope, starts, ends])).rows;
   }
 
   @RequirePermission('appointments.read')
