@@ -52,14 +52,23 @@ const timestamp = z.iso.datetime({ offset: true }).refine(value => !/\.\d{7}/.te
 const appointmentStatus = z.enum(['booked', 'confirmed', 'checked_in', 'in_room', 'with_doctor', 'ready_for_checkout',
   'checked_out', 'no_show', 'cancelled']);
 const visitStatuses = new Set(['checked_in', 'in_room', 'with_doctor', 'ready_for_checkout', 'checked_out']);
+const bundleComponents = optional(z.string().transform((value, ctx): unknown => {
+  try { return JSON.parse(value); }
+  catch {
+    ctx.addIssue({ code: 'custom', message: 'Enter a JSON array of component codes and quantities.' });
+    return z.NEVER;
+  }
+}).pipe(z.array(z.object({ code: required(32), quantity: z.int().min(1).max(999) })).max(20)));
 const schemas = {
   clients: z.object({ source_id: sourceId, name: required(100), email: emailField.default(''), phone: text(40).default('') }),
   patients: z.object({ source_id: sourceId, client_source_id: sourceId, name: required(100), species: required(50),
     breed: text(80).default(''), sex: text(30).default('Unknown'), birth_date: optional(cutoverDate), microchip: text(50).default('') }),
   catalog: z.object({ source_id: sourceId, code: required(32), description: required(160), kind: z.enum(catalogKinds),
-    category: required(60), unit: required(40), unit_price_minor: price, active: optional(z.enum(['true', 'false'])),
+    category: required(60), unit: required(40), unit_price_minor: optional(price), active: optional(z.enum(['true', 'false'])),
     level: optional(z.enum(feeLevels)), effective_on: optional(cutoverDate), minimum_minor: optional(price), dispensing_minor: optional(price),
-    discount_bps: optional(bps), tax_bps: optional(bps), tax_category: optional(z.enum(taxCategories)) }),
+    discount_bps: optional(bps), tax_bps: optional(bps), tax_category: optional(z.enum(taxCategories)), bundle_components: bundleComponents,
+  }).refine(data => data.unit_price_minor !== undefined || (data.kind === 'bundle' && data.bundle_components?.length),
+    { path: ['unit_price_minor'], message: 'A price is required unless the bundle has components.' }),
   opening_balances: z.object({ source_id: sourceId, client_source_id: sourceId, as_of_date: cutoverDate,
     amount_minor: integer(-2147483648, 2147483647).refine(value => value !== 0, 'Opening balance must not be zero.'),
     currency: optional(z.string().toUpperCase().regex(/^[A-Z]{3}$/)), reference: text(160).default(''), notes: text(2000).default('') }),
@@ -73,7 +82,8 @@ type Data<K extends ImportFile> = z.output<typeof schemas[K]>;
 type PatientRef = { id: string; client_id: string };
 type AppointmentRef = { id: string; starts_at: string; version: number; message_revision: number };
 type Booking = PatientRef & { provider_id: string; patient_id: string; starts_at: string; ends_at: string };
-type Links = { patients: string; opening_balances: string; appointments: Booking; reminders: AppointmentRef };
+type Links = { patients: string; catalog: { item_id: string; quantity: number }[];
+  opening_balances: string; appointments: Booking; reminders: AppointmentRef };
 type Candidate<T, Link> = ImportRow & { data?: T; id: string; link?: Link };
 type Cutover = { [K in ImportFile]: Candidate<Data<K>, K extends keyof Links ? Links[K] : never>[] };
 
@@ -218,13 +228,34 @@ async function inspectCatalogAndBalances(db: PoolClient, rows: Cutover, owners: 
   const catalog = ready(rows.catalog);
   if (catalog.length) {
     const codes = counts(catalog.map(row => fold(row.data.code)));
-    const { rows: existing } = await db.query<{ code: string }>(`SELECT lower(btrim(code)) AS code FROM billing.catalog_item
-      WHERE (tenant_id,location_id)=($1,$2) AND lower(btrim(code))=ANY($3::text[])`, [...scope, [...codes.keys()]]);
-    const existingCodes = new Set(existing.map(row => row.code));
+    const lookupCodes = new Set([...codes.keys(), ...catalog.flatMap(row => (row.data.bundle_components ?? []).map(part => fold(part.code)))]);
+    const { rows: existing } = await db.query<{ id: string; code: string; kind: string; active: boolean }>(
+      `SELECT id,lower(btrim(code)) AS code,kind,active FROM billing.catalog_item
+       WHERE (tenant_id,location_id)=($1,$2) AND lower(btrim(code))=ANY($3::text[])`, [...scope, [...lookupCodes]]);
+    const existingCodes = counts(existing.map(row => row.code));
+    const components = new Map(existing.filter(row => row.active && row.kind !== 'bundle' && existingCodes.get(row.code) === 1)
+      .map(row => [row.code, row.id]));
     for (const row of catalog) {
       const code = fold(row.data.code);
       if (existingCodes.has(code)) flag(row, 'duplicate', 'Catalog code already exists at this location.');
       else if ((codes.get(code) ?? 0) > 1) flag(row, 'duplicate', 'Catalog code occurs more than once in this CSV.');
+      else if (row.data.kind !== 'bundle') {
+        if (row.data.bundle_components?.length) flag(row, 'rejected', 'Only bundles may contain components.');
+        else if (row.data.active !== 'false') components.set(code, row.id);
+      }
+    }
+    for (const row of ready(rows.catalog)) {
+      const parts = row.data.bundle_components ?? [];
+      if (!parts.length) continue;
+      const keys = parts.map(part => fold(part.code));
+      if (new Set(keys).size !== keys.length) flag(row, 'rejected', 'Bundle components must use distinct catalog codes.');
+      const links = parts.flatMap((part, index) => {
+        const item = components.get(keys[index]);
+        if (item) return [{ item_id: item, quantity: part.quantity }];
+        flag(row, 'rejected', 'Component must be an active service or product: ' + part.code + '.');
+        return [];
+      });
+      if (row.status === 'ready') row.link = links;
     }
   }
 
@@ -352,10 +383,18 @@ async function applyImport(db: PoolClient, actor: string, source: string, rows: 
     await db.query(`INSERT INTO billing.catalog_item (tenant_id,location_id,id,code,description,kind,category,unit,active,tax_category)
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [...scope, id, data.code, data.description, data.kind, data.category, data.unit, data.active !== 'false', data.tax_category ?? 'standard']);
-    await db.query(`INSERT INTO billing.fee (tenant_id,location_id,item_id,level,effective_on,unit_price_minor,minimum_minor,
-      dispensing_minor,discount_bps,tax_bps) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-    [...scope, id, data.level ?? 'standard', data.effective_on ?? today, data.unit_price_minor, data.minimum_minor ?? 0,
-      data.dispensing_minor ?? 0, data.discount_bps ?? 0, data.tax_bps ?? 0]);
+    if (data.unit_price_minor !== undefined) {
+      await db.query(`INSERT INTO billing.fee (tenant_id,location_id,item_id,level,effective_on,unit_price_minor,minimum_minor,
+        dispensing_minor,discount_bps,tax_bps) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [...scope, id, data.level ?? 'standard', data.effective_on ?? today, data.unit_price_minor, data.minimum_minor ?? 0,
+        data.dispensing_minor ?? 0, data.discount_bps ?? 0, data.tax_bps ?? 0]);
+    }
+  }
+  for (const { id, link } of ready(rows.catalog)) {
+    if (!link?.length) continue;
+    await db.query(`INSERT INTO billing.bundle_component (tenant_id,location_id,bundle_id,item_id,quantity)
+      SELECT $1,$2,$3,item_id,quantity FROM unnest($4::uuid[],$5::integer[]) parts(item_id,quantity)`,
+    [...scope, id, link.map(part => part.item_id), link.map(part => part.quantity)]);
   }
   for (const { id, link, data } of ready(rows.opening_balances)) {
     await db.query(`INSERT INTO billing.opening_balance (tenant_id,location_id,id,client_id,as_of_date,currency,
@@ -428,7 +467,7 @@ export class ClinicImportController {
     };
     if (importFiles.every(kind => !rows[kind].length)) throw new BadRequestException('Include at least one CSV data row.');
     return transaction(async db => {
-      if (apply) await db.query(`LOCK TABLE registry.client, registry.patient, billing.catalog_item, billing.fee,
+      if (apply) await db.query(`LOCK TABLE registry.client, registry.patient, billing.catalog_item, billing.fee, billing.bundle_component,
         billing.opening_balance, scheduling.appointment, scheduling.appointment_patient, scheduling.reminder,
         registry.csv_import_record IN SHARE ROW EXCLUSIVE MODE`);
       else await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
