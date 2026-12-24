@@ -123,7 +123,7 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
       const fresh = await api<VisitRecord>(path);
       draft.openSaved(fresh.note ?? blank);
       setRecord(fresh);
-      onSaved();
+      onSave();
       setToolMessage('Reviewed AI SOAP draft accepted and saved to the note. Review and sign when ready.');
     } catch (e) {
       setAiError(errorText(e));
