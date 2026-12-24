@@ -335,7 +335,8 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       const files = {
         clients: [['=C6', 'Cutover household', 'cutover@example.test', '+15551230033']],
         patients: [['P6', '=C6', 'Cutover pet', 'Dog']],
-        catalog: [['I6', 'CUTOVER-FEE', 'Cutover examination', 'service', 'Care', 'visit', 2450]],
+        catalog: [['I6', 'CUTOVER-FEE', 'Cutover examination', 'service', 'Care', 'visit', 2450,
+          '', '', '', '', '', '', 750, 'medical_exempt']],
         opening_balances: [['B6', '=C6', '2090-07-01', -450, '', 'Prior credit', "''=legacy-note"]],
         appointments: [['A6', 'P6', provider.toUpperCase(), 'wellness', start, end, 'Cutover appointment']],
         reminders: [['R6', 'A6', 'email', schedule, 'Cutover reminder']],
@@ -416,7 +417,7 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
         JOIN scheduling.reminder r ON (r.tenant_id,r.location_id,r.appointment_id)=(a.tenant_id,a.location_id,a.id)
         WHERE i.code='CUTOVER-FEE' AND a.reason='Cutover appointment'`);
       assert.deepEqual(stored, { active: true, level: 'standard', unit_price_minor: 2450, minimum_minor: 0,
-        dispensing_minor: 0, discount_bps: 0, tax_bps: 0, local_today: true, amount_minor: -450, local_currency: true,
+        dispensing_minor: 0, discount_bps: 0, tax_bps: 750, local_today: true, amount_minor: -450, local_currency: true,
         notes: "'=legacy-note", booking_status: 'booked', transition_status: 'booked', version: 1, reminder_status: 'queued',
         booking_version: 1, linked_time: true, scheduled: true });
       const after = await counts();
@@ -463,6 +464,15 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
         assert.deepEqual(header, headers[kind]);
         const imported = rows.find(row => row[0] === expected[kind][0]);
         assert.deepEqual(imported?.slice(0, expected[kind].length), expected[kind]);
+        if (kind === 'catalog') {
+          assert.equal(imported[header.indexOf('tax_category')], 'medical_exempt');
+          const copy = imported.slice();
+          copy[header.indexOf('code')] = 'CUTOVER-TAX-COPY';
+          await request('clinic-import/apply', 'POST', { source: 'Catalog tax round trip', catalog: csv([header, copy]) }, 201);
+          const { rows: taxes } = await db.query(`SELECT tax_category FROM billing.catalog_item
+            WHERE code IN ('CUTOVER-FEE','CUTOVER-TAX-COPY') ORDER BY code`);
+          assert.deepEqual(taxes, [{ tax_category: 'medical_exempt' }, { tax_category: 'medical_exempt' }]);
+        }
         expectedAudits.push({ kind, rows: rows.length });
         exportRoundTrip[kind] = csv([header, imported]);
         await request('clinic-import/export/' + kind, 'GET', undefined, 403, reception);

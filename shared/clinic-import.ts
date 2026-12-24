@@ -3,7 +3,7 @@ export const importFields = {
   patients: { required: ['source_id', 'client_source_id', 'name', 'species'],
     optional: ['breed', 'sex', 'birth_date', 'microchip'] },
   catalog: { required: ['source_id', 'code', 'description', 'kind', 'category', 'unit', 'unit_price_minor'],
-    optional: ['active', 'level', 'effective_on', 'minimum_minor', 'dispensing_minor', 'discount_bps', 'tax_bps'] },
+    optional: ['active', 'level', 'effective_on', 'minimum_minor', 'dispensing_minor', 'discount_bps', 'tax_bps', 'tax_category'] },
   opening_balances: { required: ['source_id', 'client_source_id', 'as_of_date', 'amount_minor'],
     optional: ['currency', 'reference', 'notes'] },
   appointments: { required: ['source_id', 'patient_source_id', 'provider_email', 'type_id', 'starts_at', 'ends_at', 'reason'],

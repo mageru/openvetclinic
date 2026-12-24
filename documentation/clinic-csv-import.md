@@ -6,7 +6,7 @@ Open **CSV clinic import** in the sidebar with staff-management permission. Prev
 |---|---|---|
 | Clients | `source_id,name` | `email,phone` |
 | Pets | `source_id,client_source_id,name,species` | `breed,sex,birth_date,microchip` |
-| Pricing catalog | `source_id,code,description,kind,category,unit,unit_price_minor` | `active,level,effective_on,minimum_minor,dispensing_minor,discount_bps,tax_bps` |
+| Pricing catalog | `source_id,code,description,kind,category,unit,unit_price_minor` | `active,level,effective_on,minimum_minor,dispensing_minor,discount_bps,tax_bps,tax_category` |
 | Opening balances | `source_id,client_source_id,as_of_date,amount_minor` | `currency,reference,notes` |
 | Appointments | `source_id,patient_source_id,provider_email,type_id,starts_at,ends_at,reason` | `status` |
 | Reminders | `source_id,appointment_source_id,channel,scheduled_at,template` | `status` |

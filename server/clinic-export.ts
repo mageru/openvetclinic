@@ -43,7 +43,7 @@ const queries: Record<ImportFile, string> = {
     WHERE p.tenant_id=$1 ORDER BY source_id`,
   catalog: `SELECT COALESCE(a.source_id,i.id::text) AS source_id,i.code,i.description,i.kind,i.category,i.unit,i.active::text,
       f.unit_price_minor,f.level,to_char(f.effective_on,'YYYY-MM-DD') AS effective_on,
-      f.minimum_minor,f.dispensing_minor,f.discount_bps,f.tax_bps
+      f.minimum_minor,f.dispensing_minor,f.discount_bps,f.tax_bps,i.tax_category
     FROM billing.catalog_item i JOIN identity.location l ON (l.tenant_id,l.id)=(i.tenant_id,i.location_id)
     LEFT JOIN alias a ON a.kind='catalog' AND a.record_id=i.id
     LEFT JOIN LATERAL (

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { catalogKinds, feeLevels } from '../shared/billing.js';
+import { catalogKinds, feeLevels, taxCategories } from '../shared/billing.js';
 import { importFields, importFiles, importRecordKinds, type ImportFile, type ImportMapping, type ImportReport, type ImportRow } from '../shared/clinic-import.js';
 import type { Permission } from '../shared/rbac.js';
 import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
@@ -59,7 +59,7 @@ const schemas = {
   catalog: z.object({ source_id: sourceId, code: required(32), description: required(160), kind: z.enum(catalogKinds),
     category: required(60), unit: required(40), unit_price_minor: price, active: optional(z.enum(['true', 'false'])),
     level: optional(z.enum(feeLevels)), effective_on: optional(cutoverDate), minimum_minor: optional(price), dispensing_minor: optional(price),
-    discount_bps: optional(bps), tax_bps: optional(bps) }),
+    discount_bps: optional(bps), tax_bps: optional(bps), tax_category: optional(z.enum(taxCategories)) }),
   opening_balances: z.object({ source_id: sourceId, client_source_id: sourceId, as_of_date: cutoverDate,
     amount_minor: integer(-2147483648, 2147483647).refine(value => value !== 0, 'Opening balance must not be zero.'),
     currency: optional(z.string().toUpperCase().regex(/^[A-Z]{3}$/)), reference: text(160).default(''), notes: text(2000).default('') }),
@@ -349,9 +349,9 @@ async function applyImport(db: PoolClient, actor: string, source: string, rows: 
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, [tenant, id, link, name, species, breed, sex || 'Unknown', birth_date, microchip]);
   }
   for (const { id, data } of ready(rows.catalog)) {
-    await db.query(`INSERT INTO billing.catalog_item (tenant_id,location_id,id,code,description,kind,category,unit,active)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-    [...scope, id, data.code, data.description, data.kind, data.category, data.unit, data.active !== 'false']);
+    await db.query(`INSERT INTO billing.catalog_item (tenant_id,location_id,id,code,description,kind,category,unit,active,tax_category)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+    [...scope, id, data.code, data.description, data.kind, data.category, data.unit, data.active !== 'false', data.tax_category ?? 'standard']);
     await db.query(`INSERT INTO billing.fee (tenant_id,location_id,item_id,level,effective_on,unit_price_minor,minimum_minor,
       dispensing_minor,discount_bps,tax_bps) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
     [...scope, id, data.level ?? 'standard', data.effective_on ?? today, data.unit_price_minor, data.minimum_minor ?? 0,
