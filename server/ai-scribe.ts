@@ -526,7 +526,7 @@ export class AiSoapDraftsController {
       const { rows } = await db.query<DraftRow>(
         `${draftSelect}
          WHERE (d.tenant_id, d.location_id, d.visit_id) = ($1, $2, $3)
-         ORDER BY d.created_at DESC, d.id DESC
+         ORDER BY (d.status = 'pending_review') DESC, d.created_at DESC, d.id DESC
          LIMIT 20`,
         [...scope, visit.id],
       );
@@ -621,6 +621,15 @@ export class AiSoapDraftsController {
     }
 
     return transaction(async db => {
+      await findVisit(db, appointmentId, true);
+      const { rows: [currentNote] } = await db.query<{ signed_at: Date | null }>(
+        `SELECT signed_at FROM clinical.note
+         WHERE (tenant_id, location_id, visit_id) = ($1, $2, $3) FOR UPDATE`,
+        [...scope, context.visitId],
+      );
+      if (currentNote?.signed_at) {
+        throw new ConflictException('This note was signed while the AI draft was generating. Use an addendum instead.');
+      }
       const { rows: [inserted] } = await db.query<{ id: string }>(
         `INSERT INTO clinical.ai_soap_draft
            (tenant_id, location_id, visit_id, author_id, provider, model, transcript,
