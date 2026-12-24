@@ -20,6 +20,7 @@ import { ClinicSettingsController } from './clinic-settings.js';
 import { ClinicalAlertsController } from './clinical-alerts.js';
 import { ClientDischargeController, ClinicalDocumentsController, DocumentTemplatesController } from './clinical-documents.js';
 import { ClinicalExportController, SharedRecordController } from './clinical-export.js';
+import { ClinicalOrdersController } from './clinical-orders.js';
 import { ClinicalTasksController } from './clinical-tasks.js';
 import { ClinicImportController } from './clinic-import.js';
 import { CommunicationsController } from './communications.js';
@@ -69,7 +70,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
 
 @Module({
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
-    AuditController, CatalogController, ClientEstimateController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController, AccountsReceivableController,
+    AuditController, CatalogController, ClientEstimateController, EstimateController, ReconciliationController, ClinicalOrdersController, PatientChartController, PaymentsController, ReportsController, AccountsReceivableController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, PurchasingController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, SharedRecordController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,

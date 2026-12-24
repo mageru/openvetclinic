@@ -1,10 +1,14 @@
 import type { PoolClient } from 'pg';
-import { convertedBundles, type Charge, type EstimateLine, type MissedCharge } from '../shared/billing.js';
+import {
+  convertedBundles, type Charge, type ChargeReconciliation, type EstimateLine, type MissedCharge, type ReconciliationCharge,
+} from '../shared/billing.js';
 import { scope } from './db.js';
+import { listClinicalOrders } from './order-records.js';
 
 export async function missedCharges(db: PoolClient, appointmentId: string) {
-  const { rows: [{ charted, active, revisions }] } = await db.query<{
-    charted: MissedCharge[];
+  const { rows: [{ charted, active, revisions, orders }] } = await db.query<{
+    charted: Omit<MissedCharge, 'issue'>[];
+    orders: MissedCharge[];
     active: (Charge & { source_action: string | null;
       category: string; code: string; description: string; vaccinations: string[] })[];
     revisions: { version: number; lines: EstimateLine[] }[];
@@ -30,8 +34,17 @@ export async function missedCharges(db: PoolClient, appointmentId: string) {
           WHERE (v.tenant_id,v.location_id,v.charge_id)=(c.tenant_id,c.location_id,c.id)) AS vaccinations
       FROM billing.charge c JOIN billing.catalog_item i ON (i.tenant_id,i.location_id,i.id)=(c.tenant_id,c.location_id,c.item_id)
       WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3) AND c.excluded_at IS NULL
+    ), uncharged_orders AS (
+      SELECT o.id AS order_id,'order:' || o.id AS source_action,'clinical_order' AS kind,o.description,o.catalog_item_id,
+        o.provider_id,o.estimate_version,CASE WHEN o.catalog_item_id IS NULL THEN 'missing_mapping' ELSE 'uncharged' END AS issue
+      FROM clinical.clinical_order o
+      WHERE (o.tenant_id,o.location_id,o.appointment_id)=($1,$2,$3) AND o.status='completed'
+        AND NOT EXISTS (SELECT FROM billing.charge c
+          WHERE (c.tenant_id,c.location_id,c.appointment_id)=(o.tenant_id,o.location_id,o.appointment_id)
+            AND c.excluded_at IS NULL AND (c.id=o.charge_id OR c.source_action='order:' || o.id))
     )
     SELECT COALESCE((SELECT json_agg(charted ORDER BY kind,description,source_action) FROM charted),'[]') AS charted,
+      COALESCE((SELECT json_agg(uncharged_orders ORDER BY description,order_id) FROM uncharged_orders),'[]') AS orders,
       COALESCE((SELECT json_agg(active ORDER BY id) FROM active),'[]') AS active,
       COALESCE((SELECT json_agg(e ORDER BY e.version DESC) FROM (
         SELECT version,lines FROM billing.estimate_revision
@@ -70,7 +83,7 @@ export async function missedCharges(db: PoolClient, appointmentId: string) {
     charge.vaccinations.includes(treatment.source_action) && take(charge, treatment.catalog_item_id)));
   const needsFallback = unlinked.filter(treatment => !treatment.catalog_item_id ||
     !(available.some(charge => take(charge, treatment.catalog_item_id)) || takeBundle(treatment.catalog_item_id)));
-  return needsFallback.filter(treatment => !available.some(charge => {
+  const unmatchedCharted: MissedCharge[] = needsFallback.filter(treatment => !available.some(charge => {
     if (treatment.kind === 'anesthesia') {
       if ([charge.category, charge.price.category].some(category => category?.toLowerCase() === 'anesthesia') && take(charge)) return true;
       const part = charge.components.find(component => component.category?.toLowerCase() === 'anesthesia' && component.remaining > 0);
@@ -78,5 +91,33 @@ export async function missedCharges(db: PoolClient, appointmentId: string) {
     }
     return treatment.kind === 'vaccination' && !treatment.catalog_item_id
       && [charge.code, charge.description].some(name => name.toLowerCase() === treatment.description.toLowerCase()) && take(charge);
-  }));
+  })).map(row => ({ ...row, issue: row.catalog_item_id ? 'uncharged' : 'missing_mapping' }));
+  return [...unmatchedCharted, ...orders];
+}
+
+export async function chargeReconciliation(db: PoolClient, appointmentId: string, includeNotes: boolean): Promise<ChargeReconciliation> {
+  const { rows } = await db.query<ReconciliationCharge & { duplicate: boolean }>(`
+    WITH visit_charges AS (
+      SELECT c.id,c.item_id,c.quantity,c.price,c.estimate_version,c.estimate_bundle_id,c.provider_id,s.name AS provider_name,
+        c.source_action,c.excluded_at,c.exclusion_reason,
+        count(*) FILTER (WHERE c.excluded_at IS NULL) OVER (PARTITION BY c.item_id) AS item_count,
+        count(*) FILTER (WHERE c.excluded_at IS NULL) OVER (PARTITION BY c.source_action) AS source_count
+      FROM billing.charge c LEFT JOIN identity.staff s
+        ON (s.tenant_id,s.location_id,s.id)=(c.tenant_id,c.location_id,c.provider_id)
+      WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3)
+    )
+    SELECT id,item_id,quantity,price,estimate_version,estimate_bundle_id,provider_id,provider_name,
+      source_action,excluded_at,exclusion_reason,excluded_at IS NULL AS duplicate
+    FROM visit_charges WHERE excluded_at IS NOT NULL OR item_count>1
+      OR (source_action IS NOT NULL AND source_count>1)
+    ORDER BY price->>'description',id`, [...scope, appointmentId]);
+  const result: ChargeReconciliation = {
+    missed_charges: await missedCharges(db, appointmentId),
+    pending_orders: await listClinicalOrders(db, appointmentId, { pending: true, includeNotes }),
+    excluded_charges: [], duplicate_charges: [],
+  };
+  for (const { duplicate, ...charge } of rows) {
+    (duplicate ? result.duplicate_charges : result.excluded_charges).push(charge);
+  }
+  return result;
 }

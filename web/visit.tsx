@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { amount, paymentMethods, variance, type Charge, type Estimate, type MissedCharge, type PaymentMethod } from '../shared/billing.js';
+import { amount, paymentMethods, variance, type Charge, type ChargeReconciliation, type ClinicalOrder, type Estimate, type PaymentMethod } from '../shared/billing.js';
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { wellnessRedemptions, type WellnessContext } from '../shared/wellness.js';
 import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
-import { ChargeEditor, MissedChargeCheck, ProviderOptions } from './billing.js';
+import { ChargeEditor, MissedChargeCheck, OrderExportLinks, ProviderOptions } from './billing.js';
 import { TaskWorkspace, VisitDocuments } from './clinical-tools.js';
 import { CommunicationLog, IntakeAction, SubmittedIntake } from './communications.js';
 import { AnesthesiaWorkspace, DentalWorkspace } from './dental-anesthesia.js';
@@ -113,8 +113,9 @@ export function VisitScreen({ id, clinic, user, branding, mode, revision, onChan
 
 type Line = { id: number; description: string; quantity: string; price: string; reason: string; provider_id?: string };
 const makeLine = (id: number): Line => ({ id, description: '', quantity: '1', price: '', reason: '' });
-type DraftCharges = { charges: Charge[]; approved: Estimate | null; tax_exempt: boolean; providers: ClinicalBillingOptions['providers'] };
-const emptyCharges: DraftCharges = { charges: [], approved: null, tax_exempt: false, providers: [] };
+type DraftCharges = { charges: Charge[]; orders: ClinicalOrder[]; approved: Estimate | null; tax_exempt: boolean;
+  providers: ClinicalBillingOptions['providers'] };
+const emptyCharges: DraftCharges = { charges: [], orders: [], approved: null, tax_exempt: false, providers: [] };
 
 function useCharges(id: string, revision: number) {
   const [draft, setDraft] = useState<DraftCharges>();
@@ -134,20 +135,20 @@ function VisitCharges({ appointment, clinic, user, revision }: {
   appointment: Appointment; clinic: Clinic; user: AuthUser; revision: number;
 }) {
   const { draft, error, refresh } = useCharges(appointment.id, revision);
-  const [missing, setMissing] = useState<MissedCharge[]>();
+  const [reconciliation, setReconciliation] = useState<ChargeReconciliation>();
   const [missedError, setMissedError] = useState('');
   const [changes, setChanges] = useState(0);
   useEffect(() => {
     let current = true;
-    api<MissedCharge[]>('appointments/' + appointment.id + '/missed-charges', 'GET', undefined, { passive: true }).then(rows => {
-      if (current) { setMissing(rows); setMissedError(''); }
+    api<ChargeReconciliation>('appointments/' + appointment.id + '/charge-reconciliation', 'GET', undefined, { passive: true }).then(result => {
+      if (current) { setReconciliation(result); setMissedError(''); }
     }).catch(e => { if (current) setMissedError(errorText(e)); });
     return () => { current = false; };
   }, [appointment.id, changes, revision]);
-  function reload() { setMissing(undefined); setChanges(value => value + 1); refresh(); }
+  function reload() { setReconciliation(undefined); setChanges(value => value + 1); refresh(); }
   return <><Alert error={error || missedError} />
     {draft && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...draft} onChange={reload} />}
-    {missing && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user} rows={missing} onChange={reload} />}</>;
+    {reconciliation && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user} reconciliation={reconciliation} onChange={reload} />}</>;
 }
 function minor(value: string) {
   if (!/^\d{1,6}(\.\d{1,2})?$/.test(value)) return null;
@@ -157,8 +158,8 @@ function minor(value: string) {
 }
 
 type Tender = { id: number; method: PaymentMethod; amount: string; payer: string; reference: string };
-type CheckoutStatus = { receipt: Receipt | null; note_signed: boolean; tax_exempt: boolean; available_credit_minor: string;
-  estimate_version?: number | null; missed_charges: MissedCharge[]; wellness: WellnessContext | null };
+type CheckoutStatus = ChargeReconciliation & { receipt: Receipt | null; note_signed: boolean; tax_exempt: boolean; available_credit_minor: string;
+  estimate_version?: number | null; wellness: WellnessContext | null };
 const nextTender = (rows: Tender[], method: PaymentMethod = 'cash', amount = '') =>
   [...rows, { id: (rows.at(-1)?.id ?? 0) + 1, method, amount, payer: '', reference: '' }];
 
@@ -195,7 +196,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [acceptedReview, setAcceptedReview] = useState('');
-  const [missed, setMissed] = useState<MissedCharge[]>();
+  const [reconciliation, setReconciliation] = useState<ChargeReconciliation>();
   const [missedRevision, setMissedRevision] = useState(0);
   const [acceptedMissed, setAcceptedMissed] = useState('');
   const path = 'appointments/' + appointment.id + '/checkout';
@@ -208,7 +209,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     api<CheckoutStatus>(path + '?include=account', 'GET', undefined, { passive: true }).then(result => {
       if (!current) return;
       setReceipt(result.receipt); setNoteSigned(result.note_signed);
-      setMissed(result.missed_charges);
+      setReconciliation(result);
       setTaxExempt(result.tax_exempt); setAvailableCredit(Number(result.available_credit_minor));
       setWellness(result.wellness);
       setEstimateVersion(result.estimate_version ?? null);
@@ -218,7 +219,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     return () => { current = false; };
   }, [path, draftKey, revision, missedRevision, busy]);
   function reloadCharges() {
-    setMissed(undefined); setAcceptedMissed(''); setMissedRevision(value => value + 1); refresh();
+    setReconciliation(undefined); setAcceptedMissed(''); setMissedRevision(value => value + 1); refresh();
   }
   function updateDraft(next: typeof draft) {
     draftRef.current = next;
@@ -274,9 +275,10 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   const applicable = Math.min(remaining, Math.max(0, availableCredit - (payments ? usedCredit : 0)));
   const paymentError = total === null || total === 0 ? '' : totalPayment > total ? 'Payments cannot exceed the invoice balance due.'
     : usedCredit > availableCredit ? 'The selected payments exceed available account credit.' : '';
-  const missedKey = JSON.stringify(missed?.map(row => row.source_action) ?? []);
-  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || !missed
-    || (missed.length > 0 && missedKey !== acceptedMissed)
+  const missed = reconciliation?.missed_charges ?? [];
+  const missedKey = JSON.stringify(missed.map(row => row.source_action));
+  const blocked = total === null || charges.length + lines.length === 0 || stale || !!chargeError || !reconciliation
+    || reconciliation.pending_orders.length > 0 || (missed.length > 0 && missedKey !== acceptedMissed)
     || (!!review?.overage && acceptedReview !== reviewKey) || Boolean(paymentError)
     || (total !== 0 && payments !== null && intended.length !== payments.length);
   async function pay(acknowledgeUnsigned = false) {
@@ -311,6 +313,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         </div>
       </div>
       <span className="note-state">{receipt.voided_at ? 'Voided' : Number(receipt.balance_due_minor) ? 'Balance due' : 'Paid'}</span></div>
+    <div className="detail-form"><OrderExportLinks appointment={appointment} /></div>
     {receipt.voided_at && <div className="detail-form"><Alert error={'Invoice voided: ' + receipt.void_reason} /></div>}
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
@@ -335,7 +338,8 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     return <div className="billing-stack"><p className="reconnecting" role="status">Read-only payment view. Only receptionists, practice managers, or admins can create invoices and record payments.</p>
       <Alert error={chargeError || error} />
       {recorded && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...recorded} onChange={reloadCharges} />}
-      {missed && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user} rows={missed} onChange={reloadCharges} />}
+      {reconciliation && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user}
+        reconciliation={reconciliation} onChange={reloadCharges} />}
     </div>;
   }
   if (appointment.status !== 'ready_for_checkout') {
@@ -343,7 +347,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
   }
   return <div className="billing-stack"><Alert error={chargeError} />
     {recorded && <ChargeEditor appointment={appointment} clinic={clinic} user={user} {...recorded} onChange={reloadCharges} />}
-    {missed && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user} rows={missed} onChange={reloadCharges}
+    {reconciliation && <MissedChargeCheck appointment={appointment} clinic={clinic} user={user} reconciliation={reconciliation} onChange={reloadCharges}
       acknowledged={acceptedMissed === missedKey} onAcknowledge={checked => setAcceptedMissed(checked ? missedKey : '')} />}
     <section className="panel detail-panel">
     <div className="panel-head"><div><h2>Visit invoice</h2><p>Add the services or products provided during this visit.</p></div></div>
