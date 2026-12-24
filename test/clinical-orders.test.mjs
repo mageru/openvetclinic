@@ -138,13 +138,12 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     assert.equal((await post(path + '/checkout', { version: visit.version, acknowledge_unsigned: true }, 409)).message,
       'Complete or cancel pending clinical orders before checkout.');
 
+    const [converted] = await post(path + '/charges/convert', {
+      version: estimate.version, lines: [{ item_id: exam.id, quantity: 1 }],
+    });
     const oneStep = await post(path + '/charges', { item_id: exam.id, quantity: 1, level: 'standard', source_action: randomUUID() });
-    assert.match((await move(standalone, 'completed', 409)).message, /already has an active charge/);
-    const examPart = components.find(row => row.catalog_item_id === exam.id);
-    assert.match((await move(examPart, 'completed', 409)).message, /already has an active charge/);
     assert.equal((await request(orderPath)).find(row => row.id === standalone.id).status, 'ordered');
-    assert.deepEqual((await charges()).map(row => row.id), [oneStep.id]);
-    await post(path + '/charges/' + oneStep.id + '/exclude', { reason: 'Reconcile earlier capture' });
+    assert.deepEqual(new Set((await charges()).map(row => row.id)), new Set([oneStep.id, converted.id]));
 
     const fees = { level: 'standard', effective_on: today, minimum_minor: 0, dispensing_minor: 0, discount_bps: 0, tax_bps: 0 };
     await post('catalog/' + exam.id + '/fees', { ...fees, unit_price_minor: 12345 });
@@ -186,11 +185,6 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     const finished = await move(missing, 'completed');
     assert.equal(finished.charge_id, null);
     assert.deepEqual((await reconcile()).missed_charges.map(row => [row.order_id, row.issue]), [[missing.id, 'missing_mapping']]);
-    const wrongQuantity = await post(path + '/charges', { item_id: exam.id, quantity: 1, level: 'standard' });
-    assert.match((await patch(orderPath + '/' + missing.id, { catalog_item_id: exam.id }, 409)).message,
-      /already has an active charge/);
-    assert.equal((await reconcile()).missed_charges[0].issue, 'missing_mapping');
-    await post(path + '/charges/' + wrongQuantity.id + '/exclude', { reason: 'Different quantity' });
     const mapped = await patch(orderPath + '/' + missing.id, { catalog_item_id: lab.id, provider_id: provider.id });
     assert.equal(mapped.charge_status, 'included');
     assert.equal((await charges()).find(row => row.id === mapped.charge_id).price.unit_price_minor,
@@ -200,15 +194,16 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     await patch(orderPath + '/' + missing.id, { catalog_item_id: correctedItem.id }, 409);
     assert.equal((await charges()).filter(row => row.id === mapped.charge_id)[0].quantity, 2);
     const examCharges = (await charges()).filter(row => row.item_id === exam.id);
-    assert.equal(examCharges.length, 2);
+    assert.equal(examCharges.length, 4);
     assert.ok(examCharges.some(row => row.estimate_bundle_id === bundle.id));
+    assert.ok(examCharges.some(row => row.id === completed.charge_id));
     assert.deepEqual((await reconcile()).duplicate_charges.map(row => row.id).sort(), examCharges.map(row => row.id).sort());
     await post(path + '/charges/' + mapped.charge_id + '/exclude', { reason: 'Incorrect mapping' });
     const summary = await reconcile();
     assert.deepEqual(summary.missed_charges.map(row => [row.order_id, row.issue]), [[missing.id, 'uncharged']]);
     assert.equal(summary.missed_charges[0].estimate_version, null);
     assert.equal(summary.missed_charges[0].catalog_item_id, lab.id);
-    assert.deepEqual(summary.excluded_charges.map(row => row.id).sort(), [oneStep.id, wrongQuantity.id, mapped.charge_id].sort());
+    assert.deepEqual(summary.excluded_charges.map(row => row.id), [mapped.charge_id]);
     assert.deepEqual(summary.duplicate_charges.map(row => row.id).sort(), examCharges.map(row => row.id).sort());
     const checkoutSummary = await request(path + '/checkout');
     for (const [key, value] of Object.entries(summary)) assert.deepEqual(checkoutSummary[key], value);
@@ -220,10 +215,17 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     assert.match(exportReconciliation, /"clinical_order".*"uncharged"/);
     assert.match(exportReconciliation, /"excluded_charge".*"Incorrect mapping"/);
     const duplicateRows = exportReconciliation.split('\r\n').filter(row => row.startsWith('"duplicate_charge",'));
-    assert.equal(duplicateRows.length, 2);
+    assert.equal(duplicateRows.length, examCharges.length);
     for (const charge of examCharges) {
       assert.ok(duplicateRows.some(row => row.startsWith('"duplicate_charge","' + charge.id + '",')));
     }
+    await post(path + '/charges/' + oneStep.id + '/exclude', { reason: 'Reconcile earlier capture' });
+    await post(path + '/charges/' + converted.id + '/exclude', { reason: 'Reconcile direct estimate charge' });
+    assert.deepEqual((await reconcile()).duplicate_charges.map(row => row.id).sort(),
+      examCharges.filter(row => row.id !== oneStep.id && row.id !== converted.id).map(row => row.id).sort());
+    const { rowCount: excludedAudit } = await db.query(
+      "SELECT 1 FROM audit.event WHERE subject_id=$1 AND action='charge.excluded'", [oneStep.id]);
+    assert.equal(excludedAudit, 1);
     const recaptured = await patch(orderPath + '/' + missing.id, { catalog_item_id: correctedItem.id });
     assert.notEqual(recaptured.charge_id, mapped.charge_id);
     assert.equal(recaptured.catalog_item_id, correctedItem.id);
@@ -242,7 +244,7 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     assert.equal(invoice.lines.find(row => row.unit_price_minor === String(standalone.price_snapshot.unit_price_minor)
       && row.quantity === 1).provider_id, provider.id);
 
-    const { rows: [otherVisit] } = await db.query(`SELECT a.id FROM scheduling.appointment a JOIN clinical.visit v
+    const { rows: [otherVisit] } = await db.query(`SELECT a.id,a.provider_id FROM scheduling.appointment a JOIN clinical.visit v
       ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
       WHERE a.status IN ('checked_in','with_doctor') ORDER BY a.id LIMIT 1`);
     const otherPath = 'appointments/' + otherVisit.id;
@@ -264,17 +266,20 @@ test('prospective clinical orders preserve approved prices and reconcile perform
 
     const treatment = await post(otherPath + '/clinical-actions', { kind: 'treatment', catalog_item_id: lab.id });
     const finishStandalone = order => post(otherPath + '/orders/' + order.id + '/status', { status: 'completed' });
-    const newStandalone = () => post(otherPath + '/orders', { catalog_item_id: lab.id });
-    const billed = await newStandalone();
-    const linked = await finishStandalone(billed);
-    assert.equal(linked.charge_id, treatment.charge_id);
-    assert.deepEqual(await finishStandalone(billed), linked);
-    assert.deepEqual((await request(otherPath + '/charges')).charges.map(row => row.id), [treatment.charge_id]);
-    const separate = await Promise.all([newStandalone(), newStandalone()]);
+    const alternateProvider = doctors.find(row => row.id !== otherVisit.provider_id);
+    const newStandalone = provider_id => post(otherPath + '/orders', { catalog_item_id: lab.id, provider_id });
+    const separate = await Promise.all([newStandalone(alternateProvider.id), newStandalone()]);
     const captured = await Promise.all(separate.map(finishStandalone));
-    assert.equal(new Set([linked, ...captured].map(row => row.charge_id)).size, 3);
+    assert.deepEqual(await finishStandalone(separate[0]), captured[0]);
+    assert.equal(new Set([treatment.charge_id, ...captured.map(row => row.charge_id)]).size, 3);
     assert.ok(captured.every(row => row.charge_status === 'included'));
-    assert.equal((await request(otherPath + '/charges')).charges.length, 3);
+    const { duplicate_charges: overlapping } = await request(otherPath + '/charge-reconciliation');
+    assert.deepEqual(new Set(overlapping.map(row => row.id)),
+      new Set([treatment.charge_id, ...captured.map(row => row.charge_id)]));
+    assert.deepEqual(captured.map(row => overlapping.find(charge => charge.id === row.charge_id).provider_id),
+      [alternateProvider.id, otherVisit.provider_id]);
+    assert.deepEqual(captured.map(row => overlapping.find(charge => charge.id === row.charge_id).source_action),
+      separate.map(row => 'order:' + row.id));
   } finally {
     if (server && server.exitCode === null && server.signalCode === null) {
       server.kill();
