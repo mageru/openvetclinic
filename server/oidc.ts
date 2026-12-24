@@ -13,7 +13,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { canManageStaffRole } from '../shared/rbac.js';
 import {
-  createSession, createStaffMfaChallenge, CurrentUser, hashToken, loadPermissionGrants, Public, RequirePermission,
+  createSession, createStaffMfaChallenge, CurrentUser, hashToken, invalidateMfaChallenges, loadPermissionGrants, Public, RequirePermission,
   setOidcMfaCookie, setSessionCookie, type AuthUser,
 } from './auth.js';
 import { audit, location, pool, scope, transaction } from './db.js';
@@ -461,6 +461,7 @@ export class OidcController {
       const result = await db.query(`DELETE FROM identity.staff_oidc_identity
         WHERE (tenant_id,location_id,issuer_url,staff_id)=($1,$2,$3,$4)`, [...scope, provider.issuer_url, staff.id]);
       if (!result.rowCount) throw new NotFoundException('OIDC identity link not found.');
+      await invalidateMfaChallenges(db, staff.id);
       await audit(db, actor.id, 'admin.oidc_identity_unlinked', staff.id, { subjectType: 'staff' });
     });
     return { unlinked: true };

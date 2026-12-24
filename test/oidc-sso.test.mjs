@@ -269,6 +269,17 @@ test('optional staff OIDC sign-on', { timeout: 45_000 }, async t => {
 
     const direct = await complete(await authorize({ claims: { amr: ['pwd', 'mfa'] } }));
     assert.equal((await request('auth/me', { cookie: direct })).data.user.id, staffId);
+
+    const pendingAttempt = await authorize();
+    const pendingResponse = await request(pendingAttempt.callbackUrl, { cookie: pendingAttempt.stateCookie, status: 302 });
+    const pendingMfaCookie = pendingResponse.headers.getSetCookie().find(value => value.startsWith('ovc_oidc_mfa=')).split(';')[0];
+    await request('admin/staff/' + staffId + '/oidc-link', { method: 'DELETE', cookie: admin, body: {} });
+    assert.equal((await db.query('SELECT 1 FROM identity.staff_mfa_challenge WHERE staff_id=$1', [staffId])).rowCount, 0);
+    const revoked = await request('auth/mfa/verify', {
+      method: 'POST', cookie: pendingMfaCookie, body: { code: generateTotpCode(secret) }, status: 401,
+    });
+    assert.equal(revoked.cookie, undefined);
+
     await request('admin/staff/' + staffId + '/mfa/reset', { method: 'POST', cookie: admin, body: {} });
   });
 
