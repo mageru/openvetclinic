@@ -117,6 +117,8 @@ function workload(origin, data) {
   const stats = { samples: new Map(), errors: new Map(), recording: false };
   let arrival = 0, booking = 0;
 
+  const fail = key => stats.errors.set(key, (stats.errors.get(key) ?? 0) + 1);
+
   async function call(user, label, path, { method = 'GET', body, passive } = {}) {
     const start = performance.now();
     let status, value;
@@ -134,8 +136,7 @@ function workload(origin, data) {
       stats.samples.get(label).push(performance.now() - start);
     }
     if (typeof status !== 'number' || status >= 300) {
-      const key = label + ' -> ' + status + ' ' + (value?.message ?? '');
-      stats.errors.set(key, (stats.errors.get(key) ?? 0) + 1);
+      fail(label + ' -> ' + status + ' ' + (value?.message ?? ''));
       return undefined;
     }
     return value;
@@ -231,7 +232,7 @@ function workload(origin, data) {
         void actions.today(user).finally(() => { fetching = false; });
       }
     } catch (error) {
-      if (!signal.aborted) throw error;
+      if (!signal.aborted) fail('Board event stream -> ' + error.message);
     }
   }
 
