@@ -473,7 +473,7 @@ function App() {
         void completePendingStaffLogout().then(() => setLogoutPending(pendingStaffLogout())).catch(() => {});
       }}>Retry server sign-out</button>
     </div>;
-    return <LoginScreen branding={branding} notice={signInMessage}
+    return <LoginScreen branding={branding} notice={signInMessage} ssoError={new URLSearchParams(location.search).get('sso_error')}
       onLogin={session => {
         localSignOut.current = false;
         resumeStaffSession();

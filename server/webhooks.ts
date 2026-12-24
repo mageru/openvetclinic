@@ -40,23 +40,31 @@ export function webhookUrl(value: string) {
   return url;
 }
 
-export async function sendWebhook(target: string, secret: string, eventId: string, eventType: string, body: string) {
-  const url = webhookUrl(target);
+export async function resolvePublicDestination(url: URL, signal: AbortSignal, allowLoopback: boolean) {
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  const timeout = 8_000;
-  const deadline = performance.now() + timeout;
-  const signal = AbortSignal.timeout(timeout);
+  signal.throwIfAborted();
   let onAbort: () => void;
   const destinations = await new Promise<LookupAddress[]>((resolve, reject) => {
     onAbort = () => reject(signal.reason);
     signal.addEventListener('abort', onAbort, { once: true });
     void lookup(host, { all: true }).then(resolve, reject);
   }).finally(() => signal.removeEventListener('abort', onAbort));
-  if (!destinations.length || (!localReceiver(url) && destinations.some(({ address, family }) =>
-    family === 4 ? blocked.check(address, 'ipv4') :
-      family !== 6 || blocked.check(address, 'ipv6') || !globalV6.check(address, 'ipv6')))) {
-    throw new Error('Webhook destination must resolve to a public IP address.');
+  if (!destinations.length || destinations.some(({ address, family }) => {
+    if (allowLoopback && (address === '127.0.0.1' || address === '::1')) return false;
+    return family === 4 ? blocked.check(address, 'ipv4') :
+      family !== 6 || blocked.check(address, 'ipv6') || !globalV6.check(address, 'ipv6');
+  })) {
+    throw new Error('Destination must resolve to a public IP address.');
   }
+  return destinations;
+}
+
+export async function sendWebhook(target: string, secret: string, eventId: string, eventType: string, body: string) {
+  const url = webhookUrl(target);
+  const timeout = 8_000;
+  const deadline = performance.now() + timeout;
+  const signal = AbortSignal.timeout(timeout);
+  const destinations = await resolvePublicDestination(url, signal, localReceiver(url));
 
   const headers = {
     'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body),

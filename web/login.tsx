@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, errorText, type ClinicBranding, type Role, type TokenInfo } from './api.js';
-import type { StaffSession } from './offline.js';
+import { api, errorText, oidcApi, type ClinicBranding, type Role, type TokenInfo } from './api.js';
+import { resumeStaffSession, type StaffSession } from './offline.js';
 import { ROLE_META } from '../shared/rbac.js';
 import { Alert, Icon, RoleBadge } from './ui.js';
 
@@ -14,9 +14,10 @@ const DEMO_ACCOUNTS: { email: string; name: string; role: Role }[] = [
   { email: 'sam@willowcreek.vet', name: 'Sam Patel', role: 'kennel' },
 ];
 
-export function LoginScreen({ branding, notice, onLogin }: {
+export function LoginScreen({ branding, notice, ssoError, onLogin }: {
   branding?: ClinicBranding;
   notice?: string;
+  ssoError?: string | null;
   onLogin: (session: StaffSession) => void;
 }) {
   const [email, setEmail] = useState('');
@@ -25,6 +26,25 @@ export function LoginScreen({ branding, notice, onLogin }: {
   const [busy, setBusy] = useState(false);
   const [challenge, setChallenge] = useState<string>();
   const [code, setCode] = useState('');
+  const [providerName, setProviderName] = useState<string>();
+  const [ssoNotice, setSsoNotice] = useState(ssoError === 'account'
+    ? 'Your single sign-on account could not be matched to an active staff account. Contact your clinic administrator or sign in with your password.'
+    : ssoError ? 'Single sign-on could not be completed. Try again or sign in with your password.' : '');
+
+  useEffect(() => {
+    const abort = new AbortController();
+    oidcApi.status(abort.signal).then(status => {
+      if (!abort.signal.aborted && status.enabled) setProviderName(status.provider_name || 'Single Sign-On');
+    }).catch(() => {});
+    return () => abort.abort();
+  }, []);
+
+  useEffect(() => {
+    if (ssoError === undefined || ssoError === null) return;
+    const url = new URL(location.href);
+    url.searchParams.delete('sso_error');
+    history.replaceState(history.state, '', url);
+  }, [ssoError]);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -42,6 +62,7 @@ export function LoginScreen({ branding, notice, onLogin }: {
 
   async function signIn(nextEmail: string, nextPassword: string) {
     setError('');
+    setSsoNotice('');
     setBusy(true);
     try {
       const session = await api<StaffSession | { mfa_required: true; challenge_token: string }>('auth/login', 'POST', {
@@ -88,12 +109,13 @@ export function LoginScreen({ branding, notice, onLogin }: {
             <input name="password" type="password" autoComplete="current-password" required placeholder="Enter your password"
               value={password} onChange={e => setPassword(e.target.value)} disabled={busy} />
           </label>
-          <Alert error={error || (notice?.startsWith('Your session') ? notice : '')} />
+          <Alert error={error || ssoNotice || (notice?.startsWith('Your session') ? notice : '')} />
           {!error && notice && !notice.startsWith('Your session') && <p role="status">{notice}</p>}
           <button className="btn primary login-submit" disabled={busy}>
             <Icon name="lock" size={17} /> {busy ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
+        {providerName && <a className="btn login-submit" href="/api/v1/auth/oidc/start" onClick={resumeStaffSession}>Sign in with {providerName}</a>}
         </>}
         <a className="btn link-btn" href="#portal">Client portal</a>
         <a className="btn link-btn" href="#book">Book an appointment online</a>

@@ -133,7 +133,7 @@ function cookieAttributes(req: Request, maxAge: number): string {
   return parts.join('; ');
 }
 
-function setSessionCookie(req: Request, res: Response, token: string) {
+export function setSessionCookie(req: Request, res: Response, token: string) {
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; ${cookieAttributes(req, SESSION_TTL_SECONDS)}`);
 }
 
@@ -294,7 +294,7 @@ function unusedTotpStep(staff: MfaStaff, code: string) {
   return step !== null && (staff.mfa_last_step === null || step > Number(staff.mfa_last_step)) ? step : null;
 }
 
-async function createSession(db: PoolClient, staff: MfaStaff, tokenHash: string) {
+export async function createSession(db: PoolClient, staff: Omit<AuthUser, 'permissions'>, tokenHash: string) {
   const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
     INSERT INTO identity.session (token_hash, tenant_id, location_id, staff_id, expires_at)
     VALUES ($1, $2, $3, $4, now() + ($5 || ' seconds')::interval)

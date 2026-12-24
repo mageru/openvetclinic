@@ -272,6 +272,12 @@ See the [Reports guide](docs/wiki/Reports.md) and the [original reporting screen
 
 **Reports → Stock report** is a separate location- and date-filtered view for valuation at current catalog cost, unit turnover, expired and expiring stock, and shrinkage.
 
+## Optional staff single sign-on
+
+Clinic administrators can configure a bring-your-own OpenID Connect provider in **Team & roles → OIDC Single Sign-On**. Register the callback URL shown there with the provider and configure the issuer URL, client ID, and client secret if required. Use the discovery test before enabling SSO. Configure the provider to require MFA, and enable email auto-linking only if it verifies and controls staff addresses. Otherwise, link each staff account by its provider subject. Password sign-in and local TOTP remain available even if the provider is down.
+
+In production, configure `OIDC_CALLBACK_ORIGIN` (or `APPOINTMENT_MESSAGE_ORIGIN`) with the public HTTPS origin and set `OIDC_ENCRYPTION_KEY` (or `SESSION_SECRET`) before saving a client secret. The OIDC provider must be reachable over HTTPS at a public address. Loopback HTTP is supported for non-production testing.
+
 ## Tests
 
 ```sh
@@ -292,7 +298,7 @@ Posting an invoice checks out the visit even if the client still owes a balance.
 
 Staff record completed work directly; issuing a prescription does not record a dispense or transmit an order to a pharmacy. The dose calculator covers a limited set of drug/species references, not a full formulary. The controlled-drug CSV supports inspection preparation, but clinic-specific DEA and state compliance and filing procedures still need validation.
 
-Eligible inpatient treatments can add draft charges automatically. Invoiced catalog items can create preventive-care recalls when a rule applies. Generalized order fulfillment and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. [Offline mode](docs/wiki/Offline-Check-In.md) provides previously loaded schedule, board, and patient summaries, and queues check-ins until reconnect. Unsynced clinical drafts can also be recovered locally, but opening full visit notes and signing notes or addenda still require a connection. Other planned capabilities—including broader offline workflows, OIDC, and audit export—remain future work (see [Requirements progress](documentation/progress.md) for current status).
+Eligible inpatient treatments can add draft charges automatically. Invoiced catalog items can create preventive-care recalls when a rule applies. Generalized order fulfillment and external inventory integrations are not implemented. The demo seeds one clinic location; location-specific stock and transfers do not enable multi-clinic scheduling or billing. [Offline mode](docs/wiki/Offline-Check-In.md) provides previously loaded schedule, board, and patient summaries, and queues check-ins until reconnect. Unsynced clinical drafts can also be recovered locally, but opening full visit notes and signing notes or addenda still require a connection. See [Requirements progress](documentation/progress.md) for other planned capabilities.
 
 ## Documentation
 
