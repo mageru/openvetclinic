@@ -208,6 +208,26 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     assert.equal(invoice.lines.length, 4);
     assert.equal(invoice.lines.find(row => row.unit_price_minor === String(standalone.price_snapshot.unit_price_minor)
       && row.quantity === 1).provider_id, provider.id);
+
+    const { rows: [otherVisit] } = await db.query(`SELECT a.id FROM scheduling.appointment a JOIN clinical.visit v
+      ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+      WHERE a.status IN ('checked_in','with_doctor') ORDER BY a.id LIMIT 1`);
+    const otherPath = 'appointments/' + otherVisit.id;
+    const otherEstimate = { version: 0, expires_on: today, level: 'standard', lines: [line(lab.id)] };
+    const approve = version => post(otherPath + '/estimates/decision', {
+      version, status: 'approved', signer: 'Test', signature: 'Test', selected_optional: [], authorized: true,
+    });
+    const original = await post(otherPath + '/estimates', otherEstimate);
+    await approve(original.version);
+    const [outdated] = await post(otherPath + '/orders/from-estimate', {
+      version: original.version, lines: [{ item_id: lab.id, quantity: 1 }],
+    });
+    const revised = await post(otherPath + '/estimates', { ...otherEstimate, version: original.version });
+    await approve(revised.version);
+    assert.match((await post(otherPath + '/orders/' + outdated.id + '/status', { status: 'completed' }, 409)).message,
+      /Cancel this outdated estimate order/);
+    assert.deepEqual((await request(otherPath + '/charges')).charges, []);
+    assert.equal((await request(otherPath + '/orders'))[0].status, 'ordered');
   } finally {
     if (server && server.exitCode === null && server.signalCode === null) {
       server.kill();

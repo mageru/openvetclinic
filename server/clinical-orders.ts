@@ -84,6 +84,10 @@ async function getOrder(db: PoolClient, appointmentId: string, orderId: string, 
 
 async function capture(db: PoolClient, order: ClinicalOrder, actor: string, visit: Awaited<ReturnType<typeof writableVisit>>) {
   if (!order.catalog_item_id || order.charge_status === 'included') return;
+  if (order.estimate_version !== null &&
+    (await currentEstimate(db, order.appointment_id, visit.today))?.version !== order.estimate_version) {
+    throw new ConflictException('Cancel this outdated estimate order and reorder from the current approved estimate.');
+  }
   if ((await db.query(`
     SELECT 1 FROM billing.charge WHERE ${appointmentScope} AND excluded_at IS NULL AND item_id=$4
       AND (estimate_bundle_id IS NOT DISTINCT FROM $5::uuid
