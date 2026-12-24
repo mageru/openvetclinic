@@ -13,6 +13,7 @@ import { estimateLinkPath, messagePath } from './appointment-message-links.js';
 import { AppointmentMessagesController } from './appointment-messages.js';
 import { AuditController } from './audit.js';
 import { AuthController, AuthGuard } from './auth.js';
+import { OidcController } from './oidc.js';
 import { BackupsController, recoveryHoldActive } from './backups.js';
 import { BoardingController } from './boarding.js';
 import { CatalogController, ClientEstimateController, EstimateController, ReconciliationController } from './billing.js';
@@ -71,7 +72,7 @@ import { WellnessEnrollmentsController, WellnessPlansController } from './wellne
 import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js';
 
 @Module({
-  controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
+  controllers: [AuthController, OidcController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
     AuditController, CatalogController, ClientEstimateController, EstimateController, ReconciliationController, ClinicalOrdersController, PatientChartController, PaymentsController, ReportsController, AccountsReceivableController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, PurchasingController, DocumentTemplatesController, ClinicalDocumentsController,
     ClientDischargeController, ClinicalTasksController, ClinicalExportController, SharedRecordController, PrescriptionsController, ControlledDrugsController,

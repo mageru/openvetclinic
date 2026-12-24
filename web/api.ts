@@ -10,6 +10,39 @@ import type { Permission, PermissionGrant, Role } from '../shared/rbac.js';
 export type { ClinicBranding, Permission, Role };
 export type ThemePreference = 'light' | 'dark';
 
+export interface OidcProviderInput {
+  enabled: boolean;
+  provider_name: string;
+  issuer_url: string;
+  client_id: string;
+  scopes: string;
+  auto_link_by_email: boolean;
+  client_secret?: string;
+  clear_client_secret?: boolean;
+}
+interface OidcLink {
+  staff_id: string;
+  issuer_url: string;
+  subject: string;
+  email: string | null;
+  linked_at: string;
+  last_login_at: string | null;
+}
+export interface OidcConfig extends OidcProviderInput {
+  has_client_secret: boolean;
+  callback_url: string | null;
+  links: OidcLink[];
+}
+
+export const oidcApi = {
+  status: (signal: AbortSignal) => api<{ enabled: boolean; provider_name?: string }>('auth/oidc/status', 'GET', undefined, { signal }),
+  config: (signal?: AbortSignal) => api<OidcConfig>('admin/oidc', 'GET', undefined, { signal }),
+  save: (input: OidcProviderInput) => api<OidcConfig>('admin/oidc', 'PUT', input),
+  discover: (issuer_url: string) => api<{ issuer: string }>('admin/oidc/test', 'POST', { issuer_url }),
+  link: (staffId: string, subject: string) => api<OidcLink>('admin/staff/' + staffId + '/oidc-link', 'PUT', { subject }),
+  unlink: (staffId: string) => api('admin/staff/' + staffId + '/oidc-link', 'DELETE'),
+};
+
 export const backupsApi = {
   status: (signal?: AbortSignal) => api<BackupStatus>('backups/status', 'GET', undefined, { signal }),
   run: () => api<BackupRun>('backups/runs', 'POST'),

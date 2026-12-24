@@ -54,6 +54,10 @@ import { IntegrationsScreen } from './integrations.js';
 import { GlobalDictationControl } from './dictation.js';
 import './style.css';
 
+function notifyStaffAccount(user: AuthUser) {
+  try { localStorage.setItem(offlineAccountKey, staffScope(user)); } catch { /* Storage is optional. */ }
+}
+
 const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | 'kennel' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
   ['overview', 'Overview', 'home'],
   ['schedule', 'Schedule', 'calendar', 'appointments.read'],
@@ -125,6 +129,7 @@ function App() {
   const sync = useOfflineWorkspace(needsMfa ? null : user, offline || publicPage || page === 'token', refresh);
   const scope = user && staffScope(user);
   const localSignOut = useRef(signedOutLocally());
+  const ssoMfa = useRef(new URLSearchParams(location.search).get('sso_mfa') === '1');
   const staffId = user?.id;
   const appointmentDetail = ['visit', 'checkout', 'estimate'].includes(page);
   const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page === 'chart' ? 'clients' : page;
@@ -291,7 +296,9 @@ function App() {
   useEffect(() => {
     if (publicPage) return;
     if (page === 'token') { clearOfflineReads(); setUser(null); return; }
-    if (localSignOut.current || pendingStaffLogout()) { setUser(null); return; }
+    const url = new URL(location.href);
+    const ssoLogin = url.searchParams.get('sso_login') === '1';
+    if (ssoMfa.current || (localSignOut.current && !ssoLogin) || pendingStaffLogout()) { setUser(null); return; }
     let current = true;
     const restore = () => {
       const cached = offlineSession();
@@ -303,7 +310,15 @@ function App() {
     const authenticate = () => {
       if (!navigator.onLine) { restore(); return; }
       api<StaffSession>('auth/me').then(session => {
-        if (!current || localSignOut.current || pendingStaffLogout()) return;
+        if (!current || (localSignOut.current && !ssoLogin) || pendingStaffLogout()) return;
+        if (ssoLogin) {
+          localSignOut.current = false;
+          resumeStaffSession();
+          notifyStaffAccount(session.user);
+          const currentUrl = new URL(location.href);
+          currentUrl.searchParams.delete('sso_login');
+          history.replaceState(history.state, '', currentUrl);
+        }
         rememberStaffSession(session); setUser(session.user); setOffline(false);
       }).catch(e => {
         if (!current) return;
@@ -477,12 +492,13 @@ function App() {
         void completePendingStaffLogout().then(() => setLogoutPending(pendingStaffLogout())).catch(() => {});
       }}>Retry server sign-out</button>
     </main></>;
-    return <LoginScreen branding={branding} notice={signInMessage}
+    return <LoginScreen branding={branding} notice={signInMessage} ssoMfa={ssoMfa.current} ssoError={new URLSearchParams(location.search).get('sso_error')}
       onLogin={session => {
+        ssoMfa.current = false;
         localSignOut.current = false;
         resumeStaffSession();
         rememberStaffSession(session);
-        try { localStorage.setItem(offlineAccountKey, staffScope(session.user)); } catch { /* Storage is optional. */ }
+        notifyStaffAccount(session.user);
         setUser(session.user); setOffline(false); setSignInMessage(''); refresh();
       }} />;
   }

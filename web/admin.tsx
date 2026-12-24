@@ -30,7 +30,10 @@ import {
   formatRelativeTime,
   formatTime,
   money,
+  oidcApi,
   type AuthUser,
+  type OidcConfig,
+  type OidcProviderInput,
   type StaffCredentials,
   type StaffMember,
   type StaffSession,
@@ -157,6 +160,8 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
       )}
     </section>
 
+    {canManage && <OidcSettings user={user} staff={staff} />}
+
     <section className="panel">
       <div className="panel-head">
         <div>
@@ -212,6 +217,130 @@ export function TeamScreen({ user, onSelfUpdated }: { user: AuthUser; onSelfUpda
       : <StaffActionDialog member={action.member} kind={action.kind} onClose={() => setAction(undefined)}
         onRevoked={() => { setAction(undefined); setRevision(v => v + 1); }} />)}
   </>;
+}
+
+function OidcSettings({ user, staff }: { user: AuthUser; staff: StaffMember[] }) {
+  const [config, setConfig] = useState<OidcConfig>();
+  const [form, setForm] = useState<OidcProviderInput>();
+  const [staffId, setStaffId] = useState('');
+  const [subject, setSubject] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const editable = user.role === 'admin';
+  const eligible = staff.filter(member => canManageStaffRole(user, member.role, member.grants));
+  const link = config?.links.find(row => row.staff_id === staffId);
+
+  function applyConfig(next: OidcConfig) {
+    setConfig(next);
+    const { enabled, provider_name, issuer_url, client_id, scopes, auto_link_by_email } = next;
+    setForm({ enabled, provider_name, issuer_url, client_id, scopes, auto_link_by_email });
+  }
+
+  useEffect(() => {
+    const abort = new AbortController();
+    oidcApi.config(abort.signal).then(data => {
+      if (!abort.signal.aborted) applyConfig(data);
+    }).catch(err => { if (!abort.signal.aborted) setError(errorText(err)); });
+    return () => abort.abort();
+  }, []);
+
+  function edit<Key extends keyof OidcProviderInput>(key: Key, value: OidcProviderInput[Key]) {
+    setNotice('');
+    setForm(current => current && { ...current, [key]: value });
+  }
+
+  async function run(operation: () => Promise<string>) {
+    setBusy(true); setError(''); setNotice('');
+    try { setNotice(await operation()); }
+    catch (err) { setError(errorText(err)); }
+    finally { setBusy(false); }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!form) return;
+    void run(async () => {
+      const next = await oidcApi.save(form);
+      if (config?.issuer_url !== next.issuer_url) { setStaffId(''); setSubject(''); }
+      applyConfig(next);
+      return 'Single sign-on settings saved.';
+    });
+  }
+
+  function changeLink(unlink: boolean) {
+    void run(async () => {
+      if (!unlink) {
+        const updated = await oidcApi.link(staffId, subject.trim());
+        setConfig(current => current && { ...current, links: [...current.links.filter(row => row.staff_id !== staffId), updated] });
+        setSubject(updated.subject);
+        return 'Staff identity linked.';
+      }
+      await oidcApi.unlink(staffId);
+      setConfig(current => current && { ...current, links: current.links.filter(row => row.staff_id !== staffId) });
+      setSubject('');
+      return 'Staff identity unlinked.';
+    });
+  }
+
+  return <section className="panel detail-panel" style={{ marginBottom: 22 }}>
+    <div className="panel-head"><div>
+      <h2>OIDC Single Sign-On</h2>
+      <p>Use your clinic’s identity provider for staff sign-in. Staff can still sign in with a password and local two-factor authentication.</p>
+    </div></div>
+    <Alert error={error} />
+    {config && form ? <>
+      <form className="detail-form" onSubmit={save}>
+        {!editable && <p className="muted">Only clinic administrators can change the trusted sign-in provider.</p>}
+        <fieldset className="workflow-fields" disabled={busy || !editable}>
+          <div className="form-grid">
+            <label>Provider name<input required maxLength={100} value={form.provider_name} onChange={e => edit('provider_name', e.target.value)} /></label>
+            <label>Issuer URL<input type="url" maxLength={2048} placeholder="https://login.example.org" value={form.issuer_url}
+              onChange={e => edit('issuer_url', e.target.value)} /></label>
+            <label>Client ID<input maxLength={512} value={form.client_id} onChange={e => edit('client_id', e.target.value)} /></label>
+            <label>Client secret<input type="password" autoComplete="new-password" maxLength={4096}
+              placeholder={config.has_client_secret ? 'Saved; leave blank to keep' : 'Optional for public clients'}
+              disabled={form.clear_client_secret} value={form.client_secret ?? ''} onChange={e => edit('client_secret', e.target.value)} /></label>
+            <label>Scopes<input required maxLength={512} value={form.scopes} onChange={e => edit('scopes', e.target.value)} /></label>
+          </div>
+          <label className="checkbox-label"><input type="checkbox" checked={form.enabled} onChange={e => edit('enabled', e.target.checked)} /> Enable single sign-on</label>
+          <label className="checkbox-label"><input type="checkbox" checked={form.auto_link_by_email}
+            onChange={e => edit('auto_link_by_email', e.target.checked)} /> Auto-link by verified email</label>
+          {config.has_client_secret && <label className="checkbox-label"><input type="checkbox" checked={form.clear_client_secret ?? false}
+            onChange={e => edit('clear_client_secret', e.target.checked)} /> Clear saved client secret</label>}
+        </fieldset>
+        <label>Callback URL<input readOnly value={config.callback_url ?? 'Configure the public HTTPS callback origin on the server'} /></label>
+        <p className="muted">Require MFA in your identity provider for SSO users. Use auto-linking only if your provider verifies and controls staff email addresses.</p>
+        <div className="detail-actions">
+          <button type="button" className="btn" disabled={busy || !form.issuer_url.trim()} onClick={() =>
+            void run(async () => 'Discovery succeeded for ' + (await oidcApi.discover(form.issuer_url)).issuer)}>Test Discovery</button>
+          {editable && <button className="btn primary" disabled={busy}>Save SSO settings</button>}
+        </div>
+      </form>
+      {config.issuer_url && <form className="detail-form" onSubmit={event => { event.preventDefault(); changeLink(false); }}>
+        <h3>Staff identity links</h3>
+        {config.auto_link_by_email && <p className="muted">Unlinked identities can link again on sign-in while verified email auto-linking is enabled.</p>}
+        <div className="form-grid">
+          <label>Staff member<select value={staffId} disabled={busy} onChange={e => {
+            setStaffId(e.target.value);
+            setSubject(config.links.find(row => row.staff_id === e.target.value)?.subject ?? '');
+            setNotice('');
+          }}>
+            <option value="">Select staff member</option>
+            {eligible.map(member => <option key={member.id} value={member.id}>
+              {member.name} — {config.links.some(row => row.staff_id === member.id) ? 'Linked' : 'Not linked'}
+            </option>)}
+          </select></label>
+          <label>OIDC subject<input required maxLength={255} value={subject} disabled={busy || !staffId} onChange={e => setSubject(e.target.value)} /></label>
+        </div>
+        <div className="detail-actions">
+          {link && <button type="button" className="btn" disabled={busy} onClick={() => changeLink(true)}>Unlink identity</button>}
+          <button className="btn primary" disabled={busy || !staffId || !subject.trim()}>Save identity link</button>
+        </div>
+      </form>}
+    </> : !error && <p role="status">Loading single sign-on settings…</p>}
+    {notice && <p className="success" role="status">{notice}</p>}
+  </section>;
 }
 
 function StaffEditor({ user, editor, onClose, onSaved }: {

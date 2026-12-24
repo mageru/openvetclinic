@@ -32,6 +32,7 @@ import { parse } from './validation.js';
 const scrypt = promisify(scryptCallback);
 
 export const SESSION_COOKIE = 'ovc_session';
+const oidcMfaCookie = 'ovc_oidc_mfa';
 const SESSION_TTL_SECONDS = 60 * 60 * 24;
 const configuredIdleTimeout = Number(process.env.SESSION_IDLE_TIMEOUT_SECONDS ?? 1800);
 const SESSION_IDLE_TIMEOUT_SECONDS = Number.isSafeInteger(configuredIdleTimeout) && configuredIdleTimeout > 0 &&
@@ -104,14 +105,14 @@ export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-export function readSessionToken(req: Request): string | null {
+function readCookie(req: Request, name: string): string | null {
   const raw = req.headers.cookie;
   if (!raw) return null;
   for (const part of raw.split(';')) {
     const idx = part.indexOf('=');
     if (idx < 0) continue;
     const key = part.slice(0, idx).trim();
-    if (key === SESSION_COOKIE) {
+    if (key === name) {
       const value = part.slice(idx + 1).trim();
       try {
         return value ? decodeURIComponent(value) : null;
@@ -121,6 +122,21 @@ export function readSessionToken(req: Request): string | null {
     }
   }
   return null;
+}
+
+export function readSessionToken(req: Request): string | null {
+  return readCookie(req, SESSION_COOKIE);
+}
+
+function oidcMfaCookieOptions(req: Request) {
+  return {
+    path: '/api/v1/auth', httpOnly: true, sameSite: 'lax' as const,
+    secure: req.secure || req.get('x-forwarded-proto') === 'https',
+  };
+}
+
+export function setOidcMfaCookie(req: Request, res: Response, token: string) {
+  res.cookie(oidcMfaCookie, token, { ...oidcMfaCookieOptions(req), maxAge: 300_000 });
 }
 
 function cookieAttributes(req: Request, maxAge: number): string {
@@ -135,7 +151,7 @@ function cookieAttributes(req: Request, maxAge: number): string {
   return parts.join('; ');
 }
 
-function setSessionCookie(req: Request, res: Response, token: string) {
+export function setSessionCookie(req: Request, res: Response, token: string) {
   res.setHeader('Set-Cookie', `${SESSION_COOKIE}=${encodeURIComponent(token)}; ${cookieAttributes(req, SESSION_TTL_SECONDS)}`);
 }
 
@@ -297,7 +313,17 @@ function unusedTotpStep(staff: MfaStaff, code: string) {
   return step !== null && (staff.mfa_last_step === null || step > Number(staff.mfa_last_step)) ? step : null;
 }
 
-async function createSession(db: PoolClient, staff: MfaStaff, tokenHash: string) {
+export async function createStaffMfaChallenge(db: PoolClient, staffId: string, token: string, action: 'auth.mfa_challenge' | 'auth.oidc_mfa_challenge') {
+  await db.query(`DELETE FROM identity.staff_mfa_challenge WHERE (tenant_id,location_id,staff_id)=($1,$2,$3)
+    AND (expires_at <= now() OR used_at IS NOT NULL)`, [...scope, staffId]);
+  const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
+    INSERT INTO identity.staff_mfa_challenge (tenant_id,location_id,staff_id,token_hash,expires_at)
+    VALUES ($1,$2,$3,$4,now()+interval '5 minutes') RETURNING expires_at`, [...scope, staffId, hashToken(token)]);
+  await audit(db, staffId, action, staffId, { subjectType: 'staff' });
+  return { mfa_required: true, challenge_token: token, expires_at };
+}
+
+export async function createSession(db: PoolClient, staff: Omit<AuthUser, 'permissions'>, tokenHash: string) {
   const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
     INSERT INTO identity.session (token_hash, tenant_id, location_id, staff_id, expires_at)
     VALUES ($1, $2, $3, $4, now() + ($5 || ' seconds')::interval)
@@ -367,13 +393,7 @@ export class AuthController {
         return null;
       }
       if (current.mfa_enabled) {
-        await db.query(`DELETE FROM identity.staff_mfa_challenge WHERE (tenant_id,location_id,staff_id)=($1,$2,$3)
-          AND (expires_at <= now() OR used_at IS NOT NULL)`, [...scope, staff.id]);
-        const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
-          INSERT INTO identity.staff_mfa_challenge (tenant_id,location_id,staff_id,token_hash,expires_at)
-          VALUES ($1,$2,$3,$4,now()+interval '5 minutes') RETURNING expires_at`, [...scope, staff.id, tokenHash]);
-        await audit(db, staff.id, 'auth.mfa_challenge', staff.id, { subjectType: 'staff' });
-        return { mfa_required: true, challenge_token: token, expires_at };
+        return createStaffMfaChallenge(db, staff.id, token, 'auth.mfa_challenge');
       }
       return createSession(db, current, tokenHash);
     });
@@ -388,8 +408,9 @@ export class AuthController {
   @Post('mfa/verify')
   @HttpCode(200)
   async verifyMfa(@Body() raw: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    const { challenge_token, code } = parse(z.object({ challenge_token: tokenSchema, code: z.string().trim().min(1).max(32) }), raw);
-    const challengeHash = hashToken(challenge_token);
+    const { challenge_token, code } = parse(z.object({ challenge_token: tokenSchema.optional(), code: z.string().trim().min(1).max(32) }), raw);
+    const challenge = challenge_token ?? parse(tokenSchema, readCookie(req, oidcMfaCookie));
+    const challengeHash = hashToken(challenge);
     const token = randomBytes(32).toString('base64url');
     const result = await transaction(async db => {
       const { rows: [target] } = await db.query<{ staff_id: string }>(`SELECT staff_id FROM identity.staff_mfa_challenge
@@ -419,6 +440,7 @@ export class AuthController {
     if (!result) throw invalidMfaChallenge();
     res.setHeader('Cache-Control', 'no-store');
     setSessionCookie(req, res, token);
+    if (challenge_token === undefined) res.clearCookie(oidcMfaCookie, oidcMfaCookieOptions(req));
     return result;
   }
 
