@@ -436,15 +436,22 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       const { data: later } = await request('clinic-import/apply', 'POST', {
         source,
         opening_balances: encode('opening_balances', [['B8', '=C6', '2090-07-01', 100]]),
-        appointments: encode('appointments', [['A8', 'P6', provider, 'telemedicine', end, '2090-07-23T09:00:00-04:00', 'Next slot', 'checked_in']]),
+        appointments: encode('appointments', [
+          ['A8', 'P6', provider, 'telemedicine', end, '2090-07-23T09:00:00-04:00', 'Next slot', 'checked_in'],
+          ['A9', 'P6', provider, 'wellness', '2000-07-23T08:00:00.123456-04:00', '2000-07-23T09:00:00-04:00', 'Past slot', 'checked_out'],
+        ]),
         reminders: encode('reminders', [['R8', 'A6', 'sms', schedule, 'Other channel']]),
       }, 201);
-      assert.deepEqual(later.created, { ...cutoverZeros, opening_balances: 1, appointments: 1, reminders: 1 });
+      assert.deepEqual(later.created, { ...cutoverZeros, opening_balances: 1, appointments: 2, reminders: 1 });
       const { rows: visits } = await db.query(`SELECT a.status,v.patient_id=a.patient_id AS linked,
-        v.opened_at=a.starts_at AS opened_at_appointment_start FROM clinical.visit v
+        v.opened_at=a.starts_at AS opened_at_appointment_start, v.opened_at<=now() AS opened_not_in_future
+        FROM clinical.visit v
         JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
-        WHERE a.reason IN ('Cutover appointment','Next slot')`);
-      assert.deepEqual(visits, [{ status: 'checked_in', linked: true, opened_at_appointment_start: true }]);
+        WHERE a.reason IN ('Cutover appointment','Next slot','Past slot') ORDER BY a.starts_at`);
+      assert.deepEqual(visits, [
+        { status: 'checked_out', linked: true, opened_at_appointment_start: true, opened_not_in_future: true },
+        { status: 'checked_in', linked: true, opened_at_appointment_start: false, opened_not_in_future: true },
+      ]);
       const { rows: [inPerson, video] } = await db.query(`SELECT id,video_link FROM scheduling.appointment
         WHERE reason IN ('Cutover appointment','Next slot') ORDER BY starts_at`);
       assert.equal(inPerson.video_link, null);

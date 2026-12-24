@@ -413,7 +413,7 @@ async function applyImport(db: PoolClient, actor: string, source: string, rows: 
       is_telemedicine ? generatedVideoLink(id) : null]);
     if (visitStatuses.has(status)) {
       await db.query(`INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id,opened_at)
-        VALUES ($1,$2,$3,$4,$5)`, [...scope, id, patient_id, data.starts_at]);
+        VALUES ($1,$2,$3,$4,LEAST($5::timestamptz, now()))`, [...scope, id, patient_id, data.starts_at]);
     }
     await db.query(`INSERT INTO scheduling.transition (tenant_id,location_id,appointment_id,version,actor_id,status)
       VALUES ($1,$2,$3,1,$4,$5)`, [...scope, id, actor, status]);
