@@ -440,10 +440,11 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
         reminders: encode('reminders', [['R8', 'A6', 'sms', schedule, 'Other channel']]),
       }, 201);
       assert.deepEqual(later.created, { ...cutoverZeros, opening_balances: 1, appointments: 1, reminders: 1 });
-      const { rows: visits } = await db.query(`SELECT a.status,v.patient_id=a.patient_id AS linked FROM clinical.visit v
+      const { rows: visits } = await db.query(`SELECT a.status,v.patient_id=a.patient_id AS linked,
+        v.opened_at=a.starts_at AS opened_at_appointment_start FROM clinical.visit v
         JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
         WHERE a.reason IN ('Cutover appointment','Next slot')`);
-      assert.deepEqual(visits, [{ status: 'checked_in', linked: true }]);
+      assert.deepEqual(visits, [{ status: 'checked_in', linked: true, opened_at_appointment_start: true }]);
       const { rows: [inPerson, video] } = await db.query(`SELECT id,video_link FROM scheduling.appointment
         WHERE reason IN ('Cutover appointment','Next slot') ORDER BY starts_at`);
       assert.equal(inPerson.video_link, null);
