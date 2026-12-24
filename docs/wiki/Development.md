@@ -24,6 +24,7 @@ npm start
 - `034_staff_credentials_swaps_timeclock.sql` adds staff credentials and skills, time-off and shift swap requests, and time entries. It also updates the working-shift overlap constraint.
 - `041_client_portal_refills.sql` adds portal authentication and appointment requests, plus prescription refill requests. `test/client-portal-refills.test.mjs` covers session isolation, household-scoped data, both decision queues, and ownership changes.
 - `045_species_and_grooming.sql` seeds tenant species and breed suggestions and adds grooming service and appointment tables. `test/grooming-kennel-species.test.mjs` covers the grooming workflow, kennel matching, and species settings.
+- `066_staff_totp_mfa_and_record_sharing.sql` adds staff TOTP enrollment, challenges, recovery codes, and clinical record shares. `test/mfa-and-record-sharing.test.mjs` covers authentication, recovery hold, and the share lifecycle.
 - `npm run build` uses TypeScript and Vite. `npm start` serves the result; rebuild after modifying source. There is no `npm run dev` script.
 - `npm run reminders:work` runs separately from the API and checks for due preventive care recalls about once a minute. Review the [vaccines and recalls guide](Vaccines-and-Recalls) for on-demand processing and test delivery settings.
 - `DATABASE_URL` overrides the local Compose connection on loopback port 55432. The app defaults to `HOST=127.0.0.1` and `PORT=3000`; keep the demo on loopback. Compose stores data in a named volume. `docker compose stop` preserves it.

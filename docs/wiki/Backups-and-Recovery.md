@@ -20,4 +20,6 @@ The logical drill is not a PITR exercise or proof that production recovery meets
 
 A restored database starts on recovery hold. The API blocks most writes; the reminder worker and outbound webhook dispatcher pause, and database checks prevent new invoices, payments, deposits, and refunds. Reconcile against provider logs and payment records before releasing the hold. Leave delivery workers, public ingress, and live processors disconnected until an authorized operator signs off; never release the hold on an abandoned drill copy.
 
+Staff who already enrolled can sign in with their authenticator or a restored, unused recovery code while the hold is active. Keep the same MFA encryption key for restores. MFA enrollment, recovery-code regeneration, and administrator resets are blocked until the hold is released, so make sure a recovery operator can sign in with the restored credentials.
+
 See the [backup and recovery API](API#backup-and-recovery).

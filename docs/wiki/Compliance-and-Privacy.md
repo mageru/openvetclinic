@@ -34,3 +34,5 @@ Choose **Report incident** to record the category, severity, discovery time, sum
 2. For an export, choose **Download JSON export**. The app marks the request fulfilled when it generates the file, not when the client receives it. Verify the intended recipient and deliver the file securely outside the app.
 3. For a deletion request, confirm the client and choose **Execute anonymization**. An active hold leaves the request **In review** with a reason. Revisit it only after the applicable holds have been released.
 4. Review **Retained exceptions** after processing. The app redacts client contact and household data, removes portal access, and preserves required clinical, controlled-drug, and billing records. **Partially fulfilled** means there are reported retention exceptions; **Fulfilled** means none were reported, not that the entire client record was erased.
+
+Anonymization also revokes owner-type clinical record links issued under that client and redacts those shares' recipient details and message.

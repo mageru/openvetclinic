@@ -2,7 +2,23 @@
 
 With the local server running, see [Swagger UI](http://localhost:3000/api/docs) for the REST route reference. The base URL is `http://localhost:3000/api/v1`. The paths below are relative to that base.
 
-`POST /auth/login` accepts a JSON email and password and sets an HTTP-only `ovc_session` cookie. Keep and send that cookie for protected staff requests. Staff writes expect same-origin JSON. An unauthenticated request to a protected route returns 401; a signed-in account without the required permission receives 403. `GET /branding` and login are public.
+Keep and send the HTTP-only `ovc_session` cookie issued at staff sign-in for protected staff requests. Staff writes expect same-origin JSON. An unauthenticated request to a protected route returns 401; a signed-in account without the required permission receives 403. `GET /branding`, login, and MFA challenge verification are public.
+
+## Staff authentication and MFA
+
+| Route | Behavior |
+| --- | --- |
+| `POST /auth/login` | Accepts JSON `email` and `password`. If MFA is enrolled, returns `{ mfa_required: true, challenge_token, expires_at }` without issuing a session cookie; the challenge lasts five minutes. Otherwise, returns `{ user, session }` and sets the cookie. |
+| `POST /auth/mfa/verify` | Send `challenge_token` and `code` (a six-digit authenticator code or an unused recovery code). Success consumes the challenge, returns `{ user, session }`, and sets the cookie. Invalid or expired challenges and rejected codes return 401. |
+| `GET /auth/mfa/status` | Returns `enabled`, `required`, `enrolled_at`, and `recovery_codes_remaining`. |
+| `POST /auth/mfa/enroll/start` | Starts setup and returns `secret`, `otpauth_uri`, `issuer`, and `account`. Treat the secret and URI as credentials. |
+| `POST /auth/mfa/enroll/confirm` | Accepts a six-digit `code` and returns `enabled: true` and eight `recovery_codes` on success. Revokes the account's other sessions. |
+| `POST /auth/mfa/recovery-codes/regenerate` | Accepts the current `password` and returns new `recovery_codes`, replacing all prior codes. |
+| `POST /auth/mfa/disable` | Accepts the current `password` and a fresh six-digit authenticator `code`. Returns `enabled: false`; forbidden when MFA is required. |
+| `PATCH /admin/staff/:staffId/mfa/policy` | Requires `staff.manage` and permission to manage the target. Send boolean `mfa_required`; returns the updated staff record. |
+| `POST /admin/staff/:staffId/mfa/reset` | Same permissions as the policy route. Clears enrollment, recovery codes, and pending challenges, revokes all target sessions, and returns the updated staff record. Does not change the requirement. |
+
+After login, a staff account with required but unenrolled MFA can use `GET /auth/me`, MFA status and enrollment, and `POST /auth/logout`; other protected requests return 403 until enrollment. The `user` in login, verification, and `GET /auth/me` includes `mfa_enabled` and `mfa_required`. During recovery hold, login, MFA verification, and logout still work, but MFA management writes are blocked.
 
 ## Public integrations
 
@@ -678,6 +694,26 @@ Categories are `photo`, `pdf`, `lab_report`, `radiograph`, `consent` and `other`
 | `GET /patients/:patientId/record-export/:format` | `clinical.read` and `clinical.export` | PDF or JSON includes issued prescriptions and structured lab orders and analytes. Optional inclusive `from` and `to` dates (YYYY-MM-DD) use clinic-local issue dates for prescriptions and observation dates for lab results; lab orders with no results use the order date. |
 
 An omitted date bound is open-ended. Visit dates use clinic time. The API returns an attachment; JSON includes `version`, `generated_at`, `range`, `patient`, and `records`. See [Clinical workflows](Clinical-Workflows#export-a-patient-record) for exclusions.
+
+### Direct clinical record sharing
+
+All staff routes below require both `clinical.read` and `clinical.export`.
+
+| Route | Behavior |
+| --- | --- |
+| `POST /patients/:patientId/record-export/share` | Send required `recipient_email` and optional `recipient_name`, `recipient_type` (`owner`, `clinic`, or default `other`), `message`, inclusive `from` and `to` dates, `attachment_ids` (up to 100 IDs belonging to the patient), and `expires_in_days` (1–30, default 7). Returns 201 with share metadata, `share_url`, and `email_sent`. |
+| `GET /patients/:patientId/record-export/shares` | Lists the 50 most recent shares, including delivery status, expiry, revocation, and share-page view counts. Does not return share URLs. |
+| `POST /patients/:patientId/record-export/shares/:shareId/revoke` | Revokes an active share and returns updated metadata. Returns 404 if no matching active share exists. |
+
+Creation snapshots the summary PDF. SMTP delivery requires a valid public message origin; if SMTP is configured but the origin is unset, the endpoint returns 503. Status is `sent`, `unconfirmed` after a delivery error, or `link_only` when no mail provider is configured (`pending` while the send is in progress). Without a configured origin the link-only response can contain a relative URL. Creation and manual revocation are audited; delivery is logged in the patient's communications. Ownership transfer revokes existing shares.
+
+The recipient routes require neither a session nor an integration API key. Treat the complete URL as a credential. Invalid, expired, or revoked links return 404.
+
+| Route | Behavior |
+| --- | --- |
+| `GET /shared-records/:token` | HTML download page; increments the share's view count. |
+| `GET /shared-records/:token/summary.pdf` | Downloads the saved summary PDF. |
+| `GET /shared-records/:token/attachments/:attachmentId` | Downloads a selected attachment that still exists; unshared or missing files return 404. |
 
 ## Price catalog and fees
 

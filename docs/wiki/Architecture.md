@@ -127,6 +127,7 @@ See [Client portal API](API#client-portal), [staff request APIs](API#staff-porta
 - **Clinical records:** Each checked-in visit has at most one SOAP note. The API resolves a template by tenant, location, and appointment type, with a built-in fallback. Draft writes check the expected note version and use a write ID for safe retries. Signing records the signer's name and time and locks the note. Database triggers reject changes to signed notes and addenda, and reject addenda for unsigned notes. Addendum creation and its audit event commit together.
 - **Clinical documents:** `clinical.document_template` stores location-level overrides by document kind. The API renders a consent PDF once at signing and stores it with the signature and witness in `clinical.consent_form`; a trigger protects the signed row. `clinical.discharge_instruction` stores immutable copies, with at most one `clinical.discharge_delivery` row per copy and channel. The API records the attempt before sending by SMTP or Twilio, then records the outcome. The client link looks up a token hash and expiration and serves only the saved instructions, without a staff session.
 - **Staff follow-up and exports:** `clinical.staff_task` links the visit, assignee, clinic-local due date, and completion. Task endpoints do not require chart access; the daily dashboard counts overdue tasks for users with task access. The API assembles and audits the patient export from a consistent database snapshot; PDF and JSON downloads are not background jobs and do not include internal tasks.
+- **Direct record sharing:** `clinical.record_share` stores the summary PDF snapshot, original client, token hash, expiry, revocation, and delivery metadata. `clinical.record_share_attachment` links only the selected attachments. Public downloads check the link on every request and serve only the saved summary or a selected file that still exists. See [API routes](API#direct-clinical-record-sharing).
 - **Prescriptions:** The chart calls the API for dose checks and issuance. Issuance locks the patient row (also locked when adding a chart allergy) and checks active allergies and safety rules against the final directions before committing an immutable `clinical.prescription` row and an audit event. The API generates PDF labels on demand; the timeline and clinical PDF/JSON exports read the issued records. The SOAP editor uses shared species reference data for rectal temperature advisories.
 - **Controlled drugs:** The API keeps a separate ledger in `clinical.controlled_bottle` (receipt) and `clinical.controlled_entry` (dispense, waste, or count). Transactions lock the bottle on staging and attestation; only one entry can be pending. Exact PostgreSQL decimal balances start from the receipt and update only for witnessed dispensing or waste. A witnessed count preserves the balance and records any discrepancy. Database constraints enforce a distinct witness and protect finalized entries from changes. The API generates the inspection CSV on demand, separately from the daily reports.
 - **Dental and anesthesia:** `shared/dental-anesthesia.ts` defines the Modified Triadan tooth maps, clinical options, and monitoring fields shared by `web/dental-anesthesia.tsx` and `server/dental-anesthesia.ts`. The controller scopes records to checked-in visits, locks the appointment when editing, and checks `expected_updated_at` on anesthesia updates that supply it. These records save independently of SOAP.
@@ -289,6 +290,30 @@ flowchart LR
 ```
 
 Migration `049_online_booking_multipet_telemedicine.sql` adds `scheduling.appointment_patient` for all pets on a visit and keeps `appointment.patient_id` primary for notes and checkout. It also adds type-level booking rules and telemedicine, the location-specific `appointment_type_provider` allowlist, appointment fields `booked_online`, `deposit_required_cents`, and HTTPS `video_link`, and `portal.booking_verification` for expiring guest codes. The API sends codes directly. It records deposits without taking payment, and the external video provider hosts the call.
+
+## Staff sign-in and MFA
+
+Migration `066_staff_totp_mfa_and_record_sharing.sql` adds encrypted enrolled and pending TOTP seeds and the per-account policy to `identity.staff`. `identity.staff_mfa_challenge` holds hashed, short-lived login challenges; `identity.staff_mfa_recovery_code` stores hashes and consumption timestamps for one-time recovery codes. The API rate-limits failed code attempts and prevents authenticator code reuse.
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant API as Staff auth API
+    participant DB as PostgreSQL
+    Staff->>API: POST /auth/login with email and password
+    alt Authenticator enrolled
+        API->>DB: Store five-minute challenge hash
+        API-->>Staff: Challenge token, no session cookie
+        Staff->>API: POST /auth/mfa/verify with token and code
+        API->>DB: Consume challenge and record accepted code
+        API-->>Staff: Issue session cookie
+    else No authenticator enrolled
+        API-->>Staff: Issue session cookie
+        Note over Staff,API: If enrollment is required, workspace routes stay blocked until setup
+    end
+```
+
+See [staff authentication routes](API#staff-authentication-and-mfa).
 
 ## Staff onboarding and recovery
 

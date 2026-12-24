@@ -32,7 +32,7 @@ The bundled Dockerfile packages the web/API and database scripts. Its default st
 
 Use a dedicated Railway project and PostgreSQL service with persistent storage. **The nightly job deletes all demo records and sessions.** Use only fictional data, keep the demo behind trusted access (the seed creates shared staff credentials), and do not connect live email, SMS, webhooks, or payment integrations.
 
-Railway has deprecated [Config as Code](https://docs.railway.com/config-as-code); new services cannot use it. Configure the demo directly in the dashboard or use [Railway Infrastructure as Code](https://docs.railway.com/infrastructure-as-code) with [`.railway/railway.ts`](https://github.com/openvetclinic/openvetclinic/blob/main/.railway/railway.ts).
+The repository defines the Railway demo in [`.railway/railway.ts`](https://github.com/openvetclinic/openvetclinic/blob/main/.railway/railway.ts) using [Railway Infrastructure as Code](https://docs.railway.com/infrastructure-as-code). For a new deployment, use IaC below. The dashboard settings are listed for manual setup or to compare with an existing deployment.
 
 ### Option A: Configure the dashboard
 
@@ -52,11 +52,11 @@ railway link
 railway config plan
 ```
 
-Link only the demo project and environment. The definition sets up `Postgres`, `web`, and `demo-reset` without public domains. Review the plan; do not proceed if it would remove or replace an existing database, volume, or service you intend to keep. Run `railway config apply` only after reviewing the plan. If you enable a web domain in the dashboard, use trusted ingress.
+Link only the demo project and environment. The definition sets up `Postgres`, `web`, and `demo-reset` without public domains. Both app services build the repository's `main` branch with the Dockerfile and use the same private database. Review the plan; do not proceed if it would remove or replace an existing database, volume, or service you intend to keep. Run `railway config apply` only after reviewing the plan. If you enable a web domain in the dashboard, use trusted ingress.
 
-For an existing demo, match the service names, the exact PostgreSQL image and tag (or digest), and the database volume mount path to the running deployment before planning. The definition uses Railway's PostgreSQL 17 image for new demos. Do not apply a cutover plan that changes the existing database image or mount path: changing the image does not migrate an existing data directory to a different major version. Handle any [major version upgrade](https://docs.railway.com/databases/postgresql-major-upgrade) separately.
+The definition pins the database to `ghcr.io/railwayapp-templates/postgres-ssl:17` with a volume at `/var/lib/postgresql/data`. For an existing demo, match the service names, exact PostgreSQL image and tag (or digest), and database volume mount path to the running deployment before planning. Do not apply a cutover plan that changes the existing database image or mount path: changing the image does not migrate an existing data directory to a different major version. Handle any [major version upgrade](https://docs.railway.com/databases/postgresql-major-upgrade) separately.
 
-Before deploying the commit that removes the legacy files, copy their settings into the dashboard as shown above and clear any old **Config File** paths in the service settings. See [Railway's cutover instructions](https://docs.railway.com/infrastructure-as-code#migrating-from-config-as-code), then preview and apply as above if adopting IaC.
+If the existing demo still uses legacy Config as Code, preserve its effective settings in the dashboard and clear the old **Config File** paths in the service settings before deploying from current `main`. Follow [Railway's cutover instructions](https://docs.railway.com/infrastructure-as-code#migrating-from-config-as-code), then review the IaC plan before applying it.
 
 ### Verify the scheduled reset
 
@@ -84,7 +84,8 @@ Configure the proxy to:
 - Overwrite client-supplied `X-Forwarded-Proto` with `https` on HTTPS requests. The application uses it to set the session cookie's `Secure` attribute.
 - Preserve streaming at `/api/v1/board/events`: disable response buffering and use a read timeout longer than the stream's 15-second periodic events.
 - Allow 6 MB JSON request bodies for uploads. The app accepts attachments up to 4 MB before base64 encoding.
-- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, and `/api/v1/intake/:token`.
+- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, `/api/v1/intake/:token`, and `/api/v1/shared-records/:token` (including its download subpaths). Do not cache shared record responses.
+| `MFA_ENCRYPTION_KEY` | API | Local-development key when neither this nor `SESSION_SECRET` is set outside production | Set a dedicated, private stable random value before staff enroll. Use the same key across API instances and restores. If lost or changed, affected staff need an unused recovery code or a staff manager reset and re-enrollment. |
 
 ## Verify offline operation
 
@@ -107,10 +108,10 @@ See [Offline schedule and check-in](Offline-Check-In) for the staff workflow.
 | `OVC_ADMIN_NAME` | Migration runner | `Clinic Admin` | Optional display name; trimmed and capped at 100 characters. |
 | `REMINDER_SMTP_URL` | API, worker | Unset | Set with `REMINDER_EMAIL_FROM` for live email. Use `smtp://` or `smtps://`. |
 | `REMINDER_EMAIL_FROM` | API, worker | Unset | Set with `REMINDER_SMTP_URL`. Use an address authorized by the SMTP provider. |
-| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Used for signed appointment, intake, remote estimate, and outreach links, private discharge links, and Twilio appointment status callbacks. |
+| `APPOINTMENT_MESSAGE_ORIGIN` | API, worker | Unset | Exact public HTTPS origin without credentials, path, query, or fragment. HTTP is allowed on loopback for demos. Used for signed appointment, intake, remote estimate, and outreach links, private discharge and clinical record share links, and Twilio appointment status callbacks. Required on the API to email clinical record share links. |
 | `PORTAL_ORIGIN` | API | `APPOINTMENT_MESSAGE_ORIGIN` | Public HTTPS origin for client portal sign-in links; loopback HTTP is accepted for local testing. |
 | `PORTAL_DEV_LINKS` | API | Unset | Set to `false` for deployment. Demo links are limited to direct loopback requests outside production. |
-| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Private random value of at least 32 bytes. Set on the API for signed intake, estimate, and outreach links, and on both services for signed appointment links. Not needed for discharge links or Twilio callbacks. |
+| `APPOINTMENT_MESSAGE_KEY` | API, worker | Unset | Private random value of at least 32 bytes. Set on the API for signed intake, estimate, and outreach links, and on both services for signed appointment links. Clinical record links use this key if configured; changing it invalidates existing links. Not needed for discharge links or Twilio callbacks. |
 | `APPOINTMENT_CLINIC_PHONE` | API, worker | Unset | Optional public contact number for appointment emails and pages. After removing spaces, dots, parentheses, and hyphens, it must be 7–15 digits with an optional leading `+`; otherwise it is omitted. |
 | `APPOINTMENT_CLINIC_EMAIL` | API, worker | Unset | Optional public contact email for appointment emails and pages. Invalid addresses are omitted. This is not the sender setting. |
 | `TWILIO_ACCOUNT_SID` | API, worker | Unset | Required with the other Twilio variables for live SMS. Must be `AC` followed by 32 hexadecimal digits. |
@@ -199,7 +200,7 @@ Set `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM` together. Use `smtps://smtp.ex
 | Set SMTP on | What it sends |
 | --- | --- |
 | Worker | Queued appointment reminders and confirmations, preventive care recalls, and scheduled CSV reports. |
-| API | Staff-initiated owner updates, intake invitations, discharge instructions, lab follow-up, sympathy cards, [account statement PDFs](Accounts-Receivable#download-or-email-a-statement), and [client portal sign-in links](Client-Portal#sign-in), plus manually triggered recalls. |
+| API | Staff-initiated owner updates, intake invitations, discharge instructions, clinical record shares, lab follow-up, sympathy cards, [account statement PDFs](Accounts-Receivable#download-or-email-a-statement), and [client portal sign-in links](Client-Portal#sign-in), plus manually triggered recalls. |
 
 Set the public HTTPS `APPOINTMENT_MESSAGE_ORIGIN` and the same secret `APPOINTMENT_MESSAGE_KEY` of at least 32 bytes on both services for appointment manage and unsubscribe links. Discharge email uses the origin alone to include a private 30-day link. Optionally set `APPOINTMENT_CLINIC_PHONE` and `APPOINTMENT_CLINIC_EMAIL` on both services for public contact details.
 
