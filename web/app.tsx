@@ -50,6 +50,7 @@ import { OnlineBooking } from './online-booking.js';
 import { Onboarding } from './onboarding.js';
 import { RefillQueueScreen } from './refills.js';
 import { IntegrationsScreen } from './integrations.js';
+import { GlobalDictationControl } from './dictation.js';
 import './style.css';
 
 const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | 'kennel' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
@@ -696,6 +697,7 @@ function App() {
             aria-haspopup="dialog" onClick={() => { setPalettePatients(false); setPaletteOpen(true); }}>
             <Icon name="search" size={15} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
+          <GlobalDictationControl lang={clinic?.locale} />
           <button type="button" className="btn compact" title="Park task (Alt+P)" aria-keyshortcuts="Alt+P"
             aria-haspopup="dialog" onClick={() => setWorkspaceDialog('park')}>Park task</button>
           <button type="button" className="btn compact" aria-haspopup="dialog" onClick={() => { setTrayError(''); setWorkspaceDialog('tray'); }}>
