@@ -20,6 +20,7 @@ import { id, parse, required, text } from './validation.js';
 import { resolvePublicDestination } from './webhooks.js';
 
 const stateCookie = 'ovc_oidc_state';
+const startPath = '/api/v1/auth/oidc/start';
 const callbackPath = '/api/v1/auth/oidc/callback';
 const stateTtlMs = 600_000;
 const mfaMethods = new Set(['mfa', 'otp', 'hwk', 'swk', 'fido', 'webauthn']);
@@ -284,6 +285,11 @@ export class OidcController {
     const provider = await loadProvider(pool);
     const redirectUri = callbackUrl(req);
     if (!provider?.enabled || !redirectUri) return loginFailure(req, res, 'not_configured');
+    const callback = new URL(redirectUri);
+    const protocol = req.secure || req.get('x-forwarded-proto') === 'https' ? 'https:' : 'http:';
+    if (protocol !== callback.protocol || req.get('host')?.toLowerCase() !== callback.host) {
+      return res.redirect(callback.origin + startPath);
+    }
     let metadata: Discovery;
     try { metadata = await discover(provider.issuer_url); }
     catch { return loginFailure(req, res, 'discovery_failed'); }

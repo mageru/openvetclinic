@@ -211,6 +211,19 @@ test('optional staff OIDC sign-on', { timeout: 45_000 }, async t => {
     return result.cookie;
   }
 
+  await t.test('start redirects to the callback origin before setting a cookie or creating authorization state', async () => {
+    const startPath = '/api/v1/auth/oidc/start';
+    const before = (await db.query('SELECT count(*) FROM identity.oidc_auth_state')).rows[0].count;
+    const alternateHost = origin.replace('127.0.0.1', 'localhost');
+    const redirect = await request(alternateHost + startPath, { status: 302 });
+    assert.equal(redirect.headers.get('location'), origin + startPath);
+    assert.deepEqual(redirect.headers.getSetCookie(), []);
+    assert.equal((await db.query('SELECT count(*) FROM identity.oidc_auth_state')).rows[0].count, before);
+    const canonical = await request(redirect.headers.get('location'), { status: 302 });
+    assert.equal(new URL(canonical.headers.get('location')).origin, provider.issuer);
+    assert(canonical.headers.getSetCookie().some(value => value.startsWith('ovc_oidc_state=')));
+  });
+
   await t.test('PKCE login auto-links a verified email and subsequently uses subject', async () => {
     const attempt = await authorize();
     const cookie = await complete(attempt);
