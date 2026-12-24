@@ -290,6 +290,40 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.deepEqual(later.created, { ...cutoverZeros, patients: 1 });
     });
 
+    await t.test('clinic cutover requires the permissions for each requested dataset', async () => {
+      const manager = await login('manager');
+      const { data: { user } } = await request('auth/me', 'GET', undefined, 200, manager);
+      const grantPath = 'staff/' + user.id + '/grants';
+      const grants = (permission) => request(grantPath, 'PUT', { grants: permission ? [{ permission, effect: 'revoke' }] : [] });
+      const permissions = {
+        clients: [['clients.write'], 'clients.read'], patients: [['clients.write'], 'clients.read'],
+        catalog: [['catalog.manage'], 'catalog.read'], opening_balances: [['billing.write'], 'billing.read'],
+        appointments: [['appointments.book', 'appointments.status'], 'appointments.read'],
+        reminders: [['reminders.manage'], 'appointments.read'],
+      };
+      try {
+        for (const [kind, [write, read]] of Object.entries(permissions)) {
+          const csv = importFields[kind].required.join(',') + '\n' + importFields[kind].required.map(() => 'x').join(',');
+          for (const permission of write) {
+            await grants(permission);
+            for (const action of ['preview', 'apply']) {
+              await request('clinic-import/' + action, 'POST', { source: 'Permission test', [kind]: csv }, 403, manager);
+            }
+          }
+          await grants(read);
+          await request('clinic-import/export/' + kind, 'GET', undefined, 403, manager);
+        }
+        await grants('clients.write');
+        const { data } = await request('clinic-import/preview', 'POST', {
+          source: 'Permission test', catalog: 'source_id,code,description,kind,category,unit,unit_price_minor\nI,PERM-TEST,Permission test,service,Care,visit,100',
+        }, 201, manager);
+        assert.equal(data.can_apply, true);
+        await request('clinic-import/export/clients', 'GET', undefined, 200, manager);
+      } finally {
+        await grants();
+      }
+    });
+
     await t.test('six-dataset clinic cutover validates, rolls back, reuses provenance, and exports with an audit', async () => {
       const csv = rows => rows.map(row => row.map(value => '"' + String(value).replaceAll('"', '""') + '"').join(',')).join('\r\n');
       const source = 'Cutover six';
@@ -434,7 +468,7 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.equal(roundtrip.can_apply, true);
       for (const kind of importFiles) assert.deepEqual(statuses(roundtrip, kind), ['already imported']);
       const { rows: exports } = await db.query(`SELECT actor_email,subject_type,metadata FROM audit.event
-        WHERE action='registry.csv_export_downloaded' ORDER BY occurred_at,id`);
+        WHERE action='registry.csv_export_downloaded' AND actor_email='admin@willowcreek.vet' ORDER BY occurred_at,id`);
       assert.deepEqual(exports, expectedAudits.map(metadata => ({ actor_email: 'admin@willowcreek.vet', subject_type: 'csv_export', metadata })));
       const { rows: [owner] } = await db.query("SELECT id FROM registry.client WHERE email='cutover@example.test'");
       await request('clients/' + owner.id + '/merge', 'POST', { target_id: dog.client_id, reason: 'Reconcile cutover owner' }, 201);

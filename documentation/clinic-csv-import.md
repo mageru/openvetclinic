@@ -1,6 +1,6 @@
 # Clinic cutover CSV import and export
 
-Open **CSV clinic import** in the sidebar with both staff-management and registry-write permissions. The tool creates new records; it does not update existing records, change reminder consent, or emit per-record webhooks. Provide separate UTF-8 CSVs of up to 1,000 data rows and 500 KB each. Submit any nonempty subset of files and use the mapping controls for alternate headers.
+Open **CSV clinic import** in the sidebar with staff-management permission. Preview and apply also require the relevant write permissions: registry write for clients and pets, catalog management for pricing, billing write for opening balances, booking and status permissions for appointments, and reminder management for reminders. Exports require the corresponding read permission (appointment read for reminders). The tool creates new records; it does not update existing records, change reminder consent, or emit per-record webhooks. Provide separate UTF-8 CSVs of up to 1,000 data rows and 500 KB each. Submit any nonempty subset of files and use the mapping controls for alternate headers.
 
 | Dataset | Required headers | Optional headers |
 |---|---|---|

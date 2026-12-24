@@ -505,7 +505,7 @@ function App() {
   const reportKind = id === undefined ? allowedReports[0] : allowedReports.find(kind => kind === id);
   const canViewReceivables = can(user, 'billing.read') || can(user, 'reports.financial');
   const canManageClinic = can(user, 'branding.manage') || can(user, 'schedules.manage');
-  const canImportClinic = can(user, 'staff.manage') && can(user, 'clients.write');
+  const canImportClinic = can(user, 'staff.manage');
   const canViewWellness = can(user, 'billing.read') || can(user, 'billing.write') || can(user, 'catalog.manage');
   const visibleNav = nav.filter(([key, , , perm]) => key === 'reports' ? allowedReports.length > 0 || canViewReceivables
     : key === 'clinic-settings' ? canManageClinic : key === 'clinic-import' ? canImportClinic

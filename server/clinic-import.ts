@@ -1,11 +1,12 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, Param, Post, Res } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Param, Post, Req, Res } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Response } from 'express';
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { catalogKinds, feeLevels } from '../shared/billing.js';
 import { importFields, importFiles, importRecordKinds, type ImportFile, type ImportMapping, type ImportReport, type ImportRow } from '../shared/clinic-import.js';
-import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
+import type { Permission } from '../shared/rbac.js';
+import { auditPermissionDenied, CurrentUser, RequirePermission, type AuthedRequest, type AuthUser } from './auth.js';
 import { emailField } from './client-profile.js';
 import { clinicCsv, csvDateTime, decodeCsvCell } from './clinic-export.js';
 import { audit, scope, tenant, transaction } from './db.js';
@@ -13,6 +14,23 @@ import { readCsv } from './import-csv.js';
 import { date, parse, required, text } from './validation.js';
 
 const mapping = z.record(required(80), required(120));
+const writePermissions: Record<ImportFile, readonly Permission[]> = {
+  clients: ['clients.write'], patients: ['clients.write'], catalog: ['catalog.manage'],
+  opening_balances: ['billing.write'], appointments: ['appointments.book', 'appointments.status'], reminders: ['reminders.manage'],
+};
+const readPermissions: Record<ImportFile, Permission> = {
+  clients: 'clients.read', patients: 'clients.read', catalog: 'catalog.read', opening_balances: 'billing.read',
+  appointments: 'appointments.read', reminders: 'appointments.read',
+};
+
+async function requireDatasetPermissions(user: AuthUser, req: AuthedRequest, permissions: readonly Permission[]) {
+  const missing = permissions.find(permission => !user.permissions.includes(permission));
+  if (missing) {
+    await auditPermissionDenied(user, missing, req.method, req.path);
+    throw new ForbiddenException('You do not have permission to perform this action.');
+  }
+}
+
 const csv = z.string().max(500000).default('');
 const inputSchema = z.object({
   source: required(80).transform(value => value.toLowerCase()),
@@ -374,25 +392,27 @@ async function applyImport(db: PoolClient, actor: string, source: string, rows: 
 
 @Controller('clinic-import')
 export class ClinicImportController {
-  @RequirePermission('staff.manage', 'clients.write')
+  @RequirePermission('staff.manage')
   @Post('preview')
-  preview(@CurrentUser() user: AuthUser, @Body() raw: unknown) { return this.run(user.id, raw, false); }
+  preview(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest, @Body() raw: unknown) { return this.run(user, req, raw, false); }
 
-  @RequirePermission('staff.manage', 'clients.write')
+  @RequirePermission('staff.manage')
   @Post('apply')
-  apply(@CurrentUser() user: AuthUser, @Body() raw: unknown) { return this.run(user.id, raw, true); }
+  apply(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest, @Body() raw: unknown) { return this.run(user, req, raw, true); }
 
-  @RequirePermission('staff.manage', 'clients.write')
+  @RequirePermission('staff.manage')
   @Get('export/:kind')
-  async export(@CurrentUser() user: AuthUser, @Param('kind') raw: string, @Res() response: Response) {
+  async export(@CurrentUser() user: AuthUser, @Req() req: AuthedRequest, @Param('kind') raw: string, @Res() response: Response) {
     const kind = parse(z.enum(importFiles), raw);
+    await requireDatasetPermissions(user, req, [readPermissions[kind]]);
     const csv = await clinicCsv(user.id, kind);
     response.set('Cache-Control', 'no-store').attachment('clinic-' + kind + '-export.csv')
       .type('text/csv; charset=utf-8').send(csv);
   }
 
-  private run(actor: string, raw: unknown, apply: boolean): Promise<ImportReport> {
+  private async run(user: AuthUser, req: AuthedRequest, raw: unknown, apply: boolean): Promise<ImportReport> {
     const input = parse(inputSchema, raw);
+    await requireDatasetPermissions(user, req, importFiles.filter(kind => input[kind].trim()).flatMap(kind => writePermissions[kind]));
     const rows: Cutover = {
       clients: candidates(input.clients, 'clients', input.mapping, schemas.clients),
       patients: candidates(input.patients, 'patients', input.mapping, schemas.patients),
@@ -412,7 +432,7 @@ export class ClinicImportController {
       if (apply && !canApply) throw new ConflictException('No records were written. Preview again and resolve duplicates or rejected rows.');
       const created = Object.fromEntries(importFiles.map(kind =>
         [kind, apply ? rows[kind].filter(row => row.status === 'ready').length : 0])) as ImportReport['created'];
-      const batchId = importFiles.some(kind => created[kind]) ? await applyImport(db, actor, input.source, rows, created, defaults) : null;
+      const batchId = importFiles.some(kind => created[kind]) ? await applyImport(db, user.id, input.source, rows, created, defaults) : null;
       const report = Object.fromEntries(importFiles.map(kind => [kind, reportRows(rows[kind])])) as Record<ImportFile, ImportRow[]>;
       return { ...report, can_apply: canApply, batch_id: batchId, created };
     }).catch((error: { code?: string }) => {
