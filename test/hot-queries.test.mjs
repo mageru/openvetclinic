@@ -76,6 +76,26 @@ test('optimized search, calendar and board queries keep every match and day boun
       assert.deepEqual(await ids('board'), [done, waiting, first, last]);
     });
 
+    await t.test('board keeps the first pass through a repeated midnight', async () => {
+      // A POSIX zone whose clocks fall back from 01:00 to 00:00 today, so that midnight happens twice.
+      const { day, date } = await insert(`SELECT extract(doy FROM d)::int - 1 AS day, d::text AS date
+        FROM (SELECT (now() AT TIME ZONE 'UTC')::date AS d) today`);
+      const { time_zone } = await insert('SELECT time_zone FROM identity.location WHERE tenant_id=$1 AND id=$2', scope);
+      const setZone = zone => db.query('UPDATE identity.location SET time_zone=$3 WHERE tenant_id=$1 AND id=$2', [...scope, zone]);
+      await setZone(`AAA0BBB,${(day + 180) % 365}/2,${day}/1`);
+      try {
+        const early = await insert(`INSERT INTO scheduling.appointment (tenant_id,location_id,client_id,patient_id,provider_id,
+            type_id,starts_at,ends_at,reason,status,status_at)
+          SELECT $1,$2,$3,$4,$5,'wellness',at,at + interval '15 minutes','Repeated midnight','checked_out',at
+          FROM (SELECT ($6::timestamp AT TIME ZONE 'UTC') - interval '30 minutes' AS at) first RETURNING id`,
+        [...scope, client.id, patient.id, provider.id, date]);
+        assert.ok((await get('board')).some(row => row.id === early.id));
+        await db.query('DELETE FROM scheduling.appointment WHERE id=$1', [early.id]);
+      } finally {
+        await setZone(time_zone);
+      }
+    });
+
     const visit = await insert(`INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id)
       VALUES ($1,$2,$3,$4) RETURNING id`, [...scope, done, patient.id]);
     const invoice = await insert(`INSERT INTO billing.invoice (tenant_id,location_id,visit_id,currency,total_minor)

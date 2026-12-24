@@ -666,8 +666,13 @@ export class SchedulingController {
     return (await pool.query(appointments(user) + `
       AND (
         a.status IN ${onSiteStatuses}
-        OR (a.status IN ('booked', 'confirmed') AND a.starts_at >= $3 AND a.starts_at < $4)
-        OR (a.status = 'checked_out' AND a.status_at >= $3 AND a.status_at < $4)
+        -- The padded ranges use the indexes; the date tests keep both passes of a repeated midnight.
+        OR (a.status IN ('booked', 'confirmed')
+          AND a.starts_at >= $3::timestamptz - interval '1 day' AND a.starts_at < $4::timestamptz + interval '1 day'
+          AND (a.starts_at AT TIME ZONE l.time_zone)::date = (now() AT TIME ZONE l.time_zone)::date)
+        OR (a.status = 'checked_out'
+          AND a.status_at >= $3::timestamptz - interval '1 day' AND a.status_at < $4::timestamptz + interval '1 day'
+          AND (a.status_at AT TIME ZONE l.time_zone)::date = (now() AT TIME ZONE l.time_zone)::date)
       )
       ORDER BY a.starts_at, a.id`, [...scope, starts, ends])).rows;
   }
