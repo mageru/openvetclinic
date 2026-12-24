@@ -32,11 +32,35 @@ The bundled Dockerfile packages the web/API and database scripts. Its default st
 
 Use a dedicated Railway project and PostgreSQL service with persistent storage. **The nightly job deletes all demo records and sessions.** Use only fictional data, keep the demo behind trusted access (the seed creates shared staff credentials), and do not connect live email, SMS, webhooks, or payment integrations.
 
-1. Add a web service from the repository root using the Dockerfile. Set `DATABASE_URL=${{Postgres.DATABASE_URL}}` in its service variables (substitute the name of your PostgreSQL service if different). Leave the start command at the Dockerfile default. It applies migrations, seeds only if there is no clinic tenant, and serves on `0.0.0.0` using Railway's `PORT`. Data persists across deploys and restarts.
-2. Set the web deployment healthcheck to `/` (timeout: 300 seconds). The root URL serves the frontend after startup migration and seeding have completed. Use trusted ingress if enabling a domain.
-3. Add a separate Cron Service from the same repository and branch, using the same Dockerfile. Set its `DATABASE_URL` to the same demo PostgreSQL service and set `ALLOW_DEMO_RESET=true` **only on the Cron Service**. Set the start command to `npm run demo:reset`, the schedule to `0 8 * * *` (08:00 UTC daily, after midnight in the demo clinic’s `America/Chicago` time zone), and the restart policy to **Never**. Do not configure a domain or healthcheck for the job; it does not listen on a port.
-4. For services that still use Railway Config as Code, the web settings are in `/railway.json`; configure the Cron Service's custom config path to `/railway.cron.json` so it does not inherit the web healthcheck. Otherwise apply the settings above directly in Railway.
-5. Check the first scheduled run in Railway's logs. Success logs `Demo database reset complete.` and exits 0. The job drops the application schemas and migration history, then migrates and reloads demo fixtures in one transaction. Requests during the reset can briefly fail; sign in again after it completes. For an intentional manual reset, run `ALLOW_DEMO_RESET=true npm run demo:reset` only with `DATABASE_URL` pointing to the disposable demo database.
+Railway has deprecated [Config as Code](https://docs.railway.com/config-as-code); new services cannot use it. Configure the demo directly in the dashboard or use [Railway Infrastructure as Code](https://docs.railway.com/infrastructure-as-code) with [`.railway/railway.ts`](https://github.com/openvetclinic/openvetclinic/blob/main/.railway/railway.ts).
+
+### Option A: Configure the dashboard
+
+1. Create a dedicated demo project and add a PostgreSQL 17 service named `Postgres` with persistent storage.
+2. Add a `web` service from the repository root using the Dockerfile. Set `DATABASE_URL=${{Postgres.DATABASE_URL}}` in its service variables (substitute the name of your PostgreSQL service if different). Leave the start command at the Dockerfile default. It applies migrations, seeds only if there is no clinic tenant, and serves on `0.0.0.0` using Railway's `PORT`. Data persists across deploys and restarts.
+3. Set the web deployment healthcheck to `/` (timeout: 300 seconds). The root URL serves the frontend after startup migration and seeding have completed. Use trusted ingress if enabling a domain.
+4. Add a separate `demo-reset` service from the same repository and branch, using the same Dockerfile. Set its `DATABASE_URL` to the same demo PostgreSQL service and set `ALLOW_DEMO_RESET=true` **only on `demo-reset`**. Set the start command to `npm run demo:reset`, the cron schedule to `0 8 * * *` (08:00 UTC daily, after midnight in the demo clinic’s `America/Chicago` time zone), and the restart policy to **Never**. Do not configure a domain or healthcheck for the job; it does not listen on a port.
+
+### Option B: Apply Railway IaC
+
+For a new demo, create an empty dedicated Railway project in the dashboard. Install or upgrade the [Railway CLI](https://docs.railway.com/cli#installing-the-cli) to version 5.42.1 or newer, then run these commands from the repository root:
+
+```sh
+npm install --no-save --package-lock=false railway@3.26.0
+railway login
+railway link
+railway config plan
+```
+
+Link only the demo project and environment. The definition sets up `Postgres`, `web`, and `demo-reset` without public domains. Review the plan; do not proceed if it would remove or replace an existing database, volume, or service you intend to keep. Run `railway config apply` only after reviewing the plan. If you enable a web domain in the dashboard, use trusted ingress.
+
+For an existing demo, match the service names, the exact PostgreSQL image and tag (or digest), and the database volume mount path to the running deployment before planning. The definition uses Railway's PostgreSQL 17 image for new demos. Do not apply a cutover plan that changes the existing database image or mount path: changing the image does not migrate an existing data directory to a different major version. Handle any [major version upgrade](https://docs.railway.com/databases/postgresql-major-upgrade) separately.
+
+Before deploying the commit that removes the legacy files, copy their settings into the dashboard as shown above and clear any old **Config File** paths in the service settings. See [Railway's cutover instructions](https://docs.railway.com/infrastructure-as-code#migrating-from-config-as-code), then preview and apply as above if adopting IaC.
+
+### Verify the scheduled reset
+
+Check the first scheduled run in Railway's logs. Success logs `Demo database reset complete.` and exits 0. The job drops the application schemas and migration history, then migrates and reloads demo fixtures in one transaction. Requests during the reset can briefly fail; sign in again after it completes. For an intentional manual reset, run `ALLOW_DEMO_RESET=true npm run demo:reset` only with `DATABASE_URL` pointing to the disposable demo database.
 
 ## Deploy behind a reverse proxy
 
