@@ -390,9 +390,9 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
       {draft.dirty && !draft.conflict && <p className="reconnecting" role="status">{draft.saving ? 'Saving draft…' : draft.storageError
         ? 'This browser could not keep these changes. Save before leaving.'
         : 'Unsaved edits are kept in this browser until they can sync.'}</p>}
-      {draft.conflict && <button className="btn" type="button" onClick={openSaved}>Open saved note</button>}
+      {draft.conflict && <button className="btn" type="button" disabled={aiBusy} onClick={openSaved}>Open saved note</button>}
       {draft.otherKeys.length > 0 && <div className="billing-inline">{draft.otherKeys.map((key, index) => <button type="button"
-        className="btn" key={key} disabled={draft.saving} onClick={() => draft.chooseKey(key)}>Open recovered draft {index + 1}</button>)}</div>}
+        className="btn" key={key} disabled={draft.saving || aiBusy} onClick={() => draft.chooseKey(key)}>Open recovered draft {index + 1}</button>)}</div>}
       {pendingAiDraft && canSign && !locked && (
         <p className="reconnecting" role="status">Review and accept or discard the pending AI SOAP draft before signing.</p>
       )}
