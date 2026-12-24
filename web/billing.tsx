@@ -761,9 +761,14 @@ export function ChargeEditor({ appointment, clinic, user, charges, orders, appro
     try { await api(path + (endpoint.startsWith('/orders') ? endpoint : '/charges' + endpoint), method, body); onChange(); done?.(); }
     catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
-  const unrecorded = approved ? estimateLines(approved).filter(row => !estimateLineCharged(row, approved.version, charges) &&
-    !orders.some(order => order.estimate_version === approved.version && order.estimate_line_item_id === row.item_id &&
-      order.status !== 'cancelled')) : [];
+  const activeEstimateOrders = (itemId: string) => orders.filter(order => order.estimate_version === approved?.version
+    && order.estimate_line_item_id === itemId && order.status !== 'cancelled');
+  const unrecorded = approved ? estimateLines(approved).filter(row => {
+    if (estimateLineCharged(row, approved.version, charges)) return false;
+    const existing = activeEstimateOrders(row.item_id);
+    const parts = row.price.components?.length ? row.price.components : [row];
+    return parts.some(part => !existing.some(order => order.catalog_item_id === part.item_id));
+  }) : [];
   return <><ProspectiveOrders appointment={appointment} clinic={clinic} orders={orders} catalog={catalog}
     providers={providers} editable={editable} onChange={onChange} />
     <section className="panel detail-panel">
@@ -793,6 +798,9 @@ export function ChargeEditor({ appointment, clinic, user, charges, orders, appro
         const ordering = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') !== 'complete';
         const selected = unrecorded.filter(row => data.has('include_' + row.item_id));
         if (!selected.length) { setError('Select at least one approved estimate line.'); return; }
+        if (!ordering && selected.some(row => activeEstimateOrders(row.item_id).length)) {
+          setError('Use clinical orders to complete any estimate line that already has orders.'); return;
+        }
         void mutate(ordering ? '/orders/from-estimate' : '/convert', { version: approved!.version,
           lines: selected.map(row => ({ item_id: row.item_id, quantity: Number(data.get(row.item_id)),
             ...(ordering ? { order_type: data.get('type_' + row.item_id) || undefined,

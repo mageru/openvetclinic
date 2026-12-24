@@ -109,12 +109,24 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     assert.deepEqual((await post(orderPath + '/from-estimate', conversion)).filter(row => row.estimate_version === estimate.version), saved);
     assert.deepEqual(await charges(), []);
     const standalone = saved.find(row => row.estimate_bundle_id === null);
-    const components = saved.filter(row => row.estimate_bundle_id === bundle.id);
+    const originalComponents = saved.filter(row => row.estimate_bundle_id === bundle.id);
     assert.equal(standalone.order_type, 'lab');
     assert.equal(standalone.patient_id, visit.patient_id);
     assert.equal(standalone.provider_name, provider.name);
-    assert.equal(components.find(row => row.catalog_item_id === exam.id).quantity, 4);
-    assert.equal(components.find(row => row.catalog_item_id === procedure.id).order_type, 'procedure');
+    assert.equal(originalComponents.find(row => row.catalog_item_id === exam.id).quantity, 4);
+    const cancelledPart = originalComponents.find(row => row.catalog_item_id === procedure.id);
+    assert.equal(cancelledPart.order_type, 'procedure');
+    await move(cancelledPart, 'cancelled', 201, 'Replacement needed');
+    const replaced = await post(orderPath + '/from-estimate', conversion);
+    const components = replaced.filter(row => row.estimate_bundle_id === bundle.id && row.status !== 'cancelled');
+    const replacement = components.find(row => row.catalog_item_id === procedure.id);
+    assert.equal(components.length, 2);
+    assert.notEqual(replacement.id, cancelledPart.id);
+    assert.equal(replacement.status, 'ordered');
+    assert.deepEqual(replacement.price_snapshot, cancelledPart.price_snapshot);
+    assert.equal(components.find(row => row.catalog_item_id === exam.id).id,
+      originalComponents.find(row => row.catalog_item_id === exam.id).id);
+    assert.deepEqual(await post(orderPath + '/from-estimate', conversion), replaced);
     assert.equal((await request(path + '/checkout')).pending_orders.length, 3);
     assert.equal((await post(path + '/checkout', { version: visit.version, acknowledge_unsigned: true }, 409)).message,
       'Complete or cancel pending clinical orders before checkout.');

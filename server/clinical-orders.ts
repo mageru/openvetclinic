@@ -184,10 +184,13 @@ export class ClinicalOrdersController {
       for (const line of input.lines) {
         const estimate = included.find(row => row.item_id === line.item_id);
         if (!estimate) throw new BadRequestException('Order only approved estimate lines.');
-        if (existing.some(row => row.estimate_version === input.version && row.estimate_line_item_id === line.item_id)) continue;
-        await validateLineProvider(db, line.provider_id);
         const parts = estimate.price.components;
-        for (const part of parts?.length ? parts : [{ item_id: line.item_id, quantity: 1, price: estimate.price }]) {
+        const missing = (parts?.length ? parts : [{ item_id: line.item_id, quantity: 1, price: estimate.price }])
+          .filter(part => !existing.some(row => row.estimate_version === input.version && row.estimate_line_item_id === line.item_id
+            && row.catalog_item_id === part.item_id && row.status !== 'cancelled'));
+        if (!missing.length) continue;
+        await validateLineProvider(db, line.provider_id);
+        for (const part of missing) {
           const qty = part.quantity * line.quantity;
           if (qty > 999) throw new BadRequestException('Each expanded bundle line can contain at most 999 units.');
           const orderId = await insertOrder(db, appointmentId, visit.patient_id, user.id, {
