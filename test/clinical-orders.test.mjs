@@ -248,7 +248,7 @@ test('prospective clinical orders preserve approved prices and reconcile perform
       ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
       WHERE a.status IN ('checked_in','with_doctor') ORDER BY a.id LIMIT 1`);
     const otherPath = 'appointments/' + otherVisit.id;
-    const otherEstimate = { version: 0, expires_on: today, level: 'standard', lines: [line(lab.id)] };
+    const otherEstimate = { version: 0, expires_on: today, level: 'standard', lines: [line(lab.id), line(bundle.id)] };
     const approve = version => post(otherPath + '/estimates/decision', {
       version, status: 'approved', signer: 'Test', signature: 'Test', selected_optional: [], authorized: true,
     });
@@ -280,6 +280,34 @@ test('prospective clinical orders preserve approved prices and reconcile perform
       [alternateProvider.id, otherVisit.provider_id]);
     assert.deepEqual(captured.map(row => overlapping.find(charge => charge.id === row.charge_id).source_action),
       separate.map(row => 'order:' + row.id));
+
+    const bundleConversion = { version: revised.version, lines: [{ item_id: bundle.id, quantity: 2 }] };
+    const bundleCharges = (await post(otherPath + '/charges/convert', bundleConversion))
+      .filter(row => row.estimate_bundle_id === bundle.id);
+    assert.equal(bundleCharges.length, 2);
+    const activePart = bundleCharges.find(row => row.item_id === exam.id);
+    const excludedPart = bundleCharges.find(row => row.item_id === procedure.id);
+    await post(otherPath + '/charges/' + excludedPart.id + '/exclude', { reason: 'Reconcile one bundle component' });
+    const plannedParts = (await post(otherPath + '/orders/from-estimate', {
+      ...bundleConversion, lines: [{ ...bundleConversion.lines[0], provider_id: alternateProvider.id }],
+    })).filter(row => row.estimate_bundle_id === bundle.id);
+    assert.equal(plannedParts.length, 2);
+    const activePartOrder = plannedParts.find(row => row.catalog_item_id === activePart.item_id);
+    const linkedPart = await finishStandalone(activePartOrder);
+    assert.equal(linkedPart.status, 'completed');
+    assert.equal(linkedPart.charge_status, 'included');
+    assert.equal(linkedPart.charge_id, activePart.id);
+    assert.deepEqual(await finishStandalone(activePartOrder), linkedPart);
+    const activeBundleCharges = async () => (await request(otherPath + '/charges')).charges
+      .filter(row => row.estimate_bundle_id === bundle.id);
+    assert.deepEqual(await activeBundleCharges(), [{
+      ...activePart, provider_id: alternateProvider.id, provider_name: alternateProvider.name,
+    }]);
+    const replacedPart = await finishStandalone(plannedParts.find(row => row.catalog_item_id === excludedPart.item_id));
+    assert.equal(replacedPart.charge_status, 'included');
+    assert.notEqual(replacedPart.charge_id, excludedPart.id);
+    assert.deepEqual((await activeBundleCharges()).map(row => row.id).sort(), [activePart.id, replacedPart.charge_id].sort());
+    assert.ok((await request(otherPath + '/charge-reconciliation')).excluded_charges.some(row => row.id === excludedPart.id));
   } finally {
     if (server && server.exitCode === null && server.signalCode === null) {
       server.kill();

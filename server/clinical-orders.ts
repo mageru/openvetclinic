@@ -94,6 +94,22 @@ async function capture(db: PoolClient, order: ClinicalOrder, actor: string, visi
       (await currentEstimate(db, order.appointment_id, visit.today))?.version !== order.estimate_version) {
       throw new ConflictException('Cancel this outdated estimate order and reorder from the current approved estimate.');
     }
+    if (order.estimate_version !== null && order.estimate_bundle_id !== null) {
+      const { rows: [component] } = await db.query<{ id: string }>(`
+        SELECT id FROM billing.charge WHERE ${appointmentScope} AND excluded_at IS NULL
+          AND estimate_version=$4 AND estimate_bundle_id=$5 AND item_id=$6`,
+      [...scope, order.appointment_id, order.estimate_version, order.estimate_bundle_id, order.catalog_item_id]);
+      if (component) {
+        chargeId = component.id;
+        const providerId = order.provider_id ?? visit.provider_id;
+        const { rowCount } = await db.query(`UPDATE billing.charge SET provider_id=$5
+          WHERE ${appointmentScope} AND id=$4 AND provider_id IS DISTINCT FROM $5`,
+        [...scope, order.appointment_id, chargeId, providerId]);
+        if (rowCount) await audit(db, actor, 'charge.provider_changed', chargeId, { metadata: { provider_id: providerId } });
+      }
+    }
+  }
+  if (!chargeId) {
     await lockStock(db);
     const price = order.price_snapshot ?? await pricing(db, order.catalog_item_id, 'standard', visit.today);
     const charge = await insertCharge(db, order.appointment_id, order.catalog_item_id, order.quantity, price, order.estimate_version,
