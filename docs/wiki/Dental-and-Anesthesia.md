@@ -24,4 +24,4 @@ Enter observation, drug, and extubation times in your device's local time. Leave
 
 ![Anesthesia timed monitoring log with timestamped vitals and observations](images/anesthesia-log.png)
 
-Charting alone does not post charges. Use the **Missed-charge check** below the visit's **SOAP note** or in [Checkout](Checkout) to review and capture unbilled procedures.
+Charting alone does not post charges. Use **Charge reconciliation** below the visit's **SOAP note** or in [Checkout](Checkout#missed-charge-check) to review and capture unbilled procedures.

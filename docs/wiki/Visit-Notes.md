@@ -6,7 +6,15 @@ The **SOAP note** section is open by default. Use **Consent forms**, **Discharge
 
 Use **Dental chart** to record findings and procedures by tooth and **Anesthesia** to save the anesthesia record and log timed observations. These tabs save separately from the SOAP note. See [Dental and Anesthesia](Dental-and-Anesthesia).
 
-Below the **SOAP note**, staff with charge write access can use **Production provider** under **Completed work** to attribute charges and **Missed-charge check** to review and capture unmatched charted procedures. See [Checkout](Checkout).
+Below the **SOAP note**, staff with charge write access can use **Production provider** under **Completed work** to attribute charges and **Charge reconciliation** to review and capture missed charges. See [Checkout](Checkout#missed-charge-check).
+
+## Prospective clinical orders
+
+After check-in, use **Prospective Clinical Orders** in **Visit notes** to plan a lab, procedure, prescription, or service. With [charge write access](Roles-and-Permissions#dental-anesthesia-and-charge-capture), choose **Add a clinical order** or select lines of the current approved revision under **Completed work** and choose **Create clinical orders**. Estimate bundles expand to separate component orders with frozen prices. Assign the production provider per order or keep the appointment provider. An order tracks planned work; it does not itself issue a prescription, send a lab request, or create a charge.
+
+Choose **Start** to mark an order in progress, **Complete & capture charge** after mapped work is performed, or **Cancel** with a reason if work will not be performed. Start is optional. Cancelled orders create no charge. For an unmapped order, choose **Complete without charge** if the work was performed, then choose a priced item and **Map & capture charge** if it should be billed. Repeating completion does not charge again.
+
+Use **Export orders CSV** or **Export reconciliation CSV** from the orders panel. Only staff with clinical read access can see order notes in the list or order export. Pending orders must be completed or cancelled before posting checkout.
 
 ## Record one-step clinical actions
 

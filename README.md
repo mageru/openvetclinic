@@ -21,6 +21,7 @@ For the reporting dashboard and Reports screens, see the [reporting screenshots]
 - **Prescriptions & Dose Calculator** — Issue prescriptions from the patient chart and print PDF labels. Check weight-based doses against active chart allergies, selected species contraindications, and available reference ranges.
 - **Controlled Drug Log** — Register individual bottles and track exact running balances, independently witnessed dispensing, waste, and physical counts, plus discrepancy alerts and a per-bottle inspection CSV.
 - **Dental, Anesthesia & Charge Capture** — Chart adult canine and feline teeth with Modified Triadan numbering, record anesthesia drugs and timed vitals, attribute production to providers per charge line, and review missed charges before checkout.
+- **Prospective Clinical Orders** — Create standalone orders or expand approved estimate lines into orders with frozen prices. Capture a draft charge when work is completed, then reconcile pending work, missed charges, exclusions, and possible duplicates before checkout.
 - **Labs & Clinical Attachments** — Record in-house and reference lab orders, flag abnormal and critical analytes, and view numeric trends in the patient chart. Use the **Lab results** queue to review results and log client follow-up after sign-off. Upload, preview, or download images and PDFs up to 4 MB from the chart or visit, with camera capture on supported devices.
 - **Price Catalog, Estimates & Checkout** — Use the [price catalog](docs/wiki/Price-Catalog.md) to find services, products, and bundles, set an optional Standard price on a new service or product, and preview and schedule effective-dated fees with discounts and tax. Bundles use component pricing for estimates and completed work and post as separate invoice lines. Versioned estimates support in-clinic approval and variance review; checkout supports split payments, account credit, auditable receipt corrections, and end-of-day reconciliation.
 - **Inventory, Purchasing & Stock Reporting** — Track products by location, lot, and expiry; receive purchase units into dispense units and record reasoned counts, adjustments, and transfers. Catalog entries support barcodes and cost-plus pricing. Manage vendor catalogs and location-specific reorder rules, create draft purchase orders from low-stock suggestions, and receive orders by lot in one or more deliveries. Review stock value, turnover, expiry, and shrinkage in the [inventory guide](docs/wiki/Inventory.md).
@@ -100,9 +101,7 @@ Record completed catalog work with frozen fee snapshots, review any automaticall
 
 ![Checkout receipt showing an itemized invoice and split payments](docs/wiki/images/checkout-ledger.jpg)
 
-Use **Missed-charge check** to capture unmatched charted procedures or acknowledge any that will remain unbilled.
-
-![Checkout missed-charge check with a catalog item selector, Add charge button, and acknowledgement](docs/wiki/images/missed-charges-checkout.png)
+Use [Charge reconciliation](docs/wiki/Checkout.md#missed-charge-check) to complete or cancel pending orders, capture or acknowledge missed charges, and review exclusions and possible duplicates. Download order and reconciliation CSVs from [Prospective Clinical Orders](docs/wiki/Visit-Notes.md#prospective-clinical-orders).
 
 ### Inventory
 Review lot balances, spot upcoming expiry, and see the reason for each manual movement.
@@ -158,7 +157,7 @@ Choose **Alex Rivera** (Admin) under **Demo clinic quick sign-in** to try the co
 3. On the **Status board**, check the patient in and open **Visit notes**. Insert the visit-type template, review the exam checklist, and let the draft autosave or sign it. On the signed note, use **Add addendum** to record a correction.
 4. Open **Estimate** from an appointment to build an itemized range from the price catalog. Save it, then record the client's approval on that version.
 5. In **Clients & pets**, open the client's **Account & Ledger** and record a fictional deposit.
-6. Move the patient through **In care** to **Ready to pay**, then open **Checkout**. Record completed catalog items (including items from the approved estimate), review any variance, and select **Apply credit** to use the deposit. Use **Add payment** to record any other fictional payment already received, or leave a balance due. Open **Receipt** later to review the ledger or record another payment.
+6. In **Visit notes**, select approved estimate lines under **Completed work** and choose **Create clinical orders**. Complete or cancel pending orders, move the patient to **Ready to pay**, and open **Checkout**. Review charge reconciliation and estimate variance, then select **Apply credit** to use the deposit. Use **Add payment** for any other fictional payment already received, or leave a balance due.
 7. Explore **Staff roster** to manage weekly shifts and coverage, **Boarding** to match a pet to a kennel and log daily care, and **Grooming** to book a separate service and track pickup.
 8. In **Inpatient**, open a seeded patient's flowsheet to review hourly care, or admit a checked-in patient before checkout. Open **Wall TV view** from **Status board** or **Inpatient** to see the read-only display.
 

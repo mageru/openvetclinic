@@ -777,6 +777,12 @@ erDiagram
     STAFF o|--o{ DENTAL_TOOTH_ENTRY : provides
     STAFF o|--o{ ANESTHESIA_RECORD : provides
     APPOINTMENT ||--o{ CHARGE : has
+    APPOINTMENT ||--o{ CLINICAL_ORDER : plans
+    PATIENT ||--o{ CLINICAL_ORDER : receives
+    STAFF o|--o{ CLINICAL_ORDER : provides
+    CATALOG_ITEM o|--o{ CLINICAL_ORDER : maps
+    ESTIMATE_REVISION o|--o{ CLINICAL_ORDER : authorizes
+    CHARGE o|--o{ CLINICAL_ORDER : captures
     VISIT ||--o| INVOICE : has
     INVOICE ||--o{ INVOICE_LINE : contains
     CHARGE o|--o{ INVOICE_LINE : sources
@@ -958,8 +964,14 @@ sequenceDiagram
         API->>PG: Save charted care without creating charges
     end
     opt Review charges in Visit notes
-        DVM->>API: GET /appointments/:appointmentId/missed-charges
-        API-->>DVM: Unmatched charted actions
+        DVM->>API: GET /appointments/:appointmentId/charge-reconciliation
+        API-->>DVM: Pending orders, misses, exclusions and possible duplicates
+    end
+    opt Plan work from the approved estimate
+        DVM->>API: POST /appointments/:appointmentId/orders/from-estimate
+        API->>PG: Store pending orders with approved component prices
+        DVM->>API: Complete a mapped order
+        API->>PG: Lock appointment and commit order status, draft charge and any stock use
     end
     DVM->>API: Sign SOAP note with expected version
     API->>PG: Freeze note and signer/time and append signing audit
@@ -969,15 +981,17 @@ sequenceDiagram
         DVM->>API: Open printable PDF label
     end
     CSR->>API: GET /appointments/:appointmentId/checkout
-    API->>PG: Compare structured charted care with included charges
-    API-->>CSR: Checkout state and missed_charges
+    API->>PG: Reconcile orders, charted care and draft charges
+    API-->>CSR: Checkout state, pending orders, misses, exclusions and possible duplicates
     opt Capture a flagged procedure
         CSR->>API: POST /appointments/:appointmentId/charges with source and provider
         API->>PG: Record included draft charge and applicable stock usage
     end
     CSR->>API: POST /appointments/:appointmentId/checkout after variance review
-    API->>PG: Lock appointment and recheck missed charges
-    alt Misses remain and acknowledge_missed_charges is false or absent
+    API->>PG: Lock appointment and recheck pending orders and missed charges
+    alt Orders remain pending
+        API-->>CSR: 409 Complete or cancel pending orders
+    else Misses remain and acknowledge_missed_charges is false or absent
         API-->>CSR: 409 Add or acknowledge missed charges
     else Misses resolved or acknowledged
         API->>PG: Post provider-attributed lines without deducting stock again
@@ -1013,7 +1027,8 @@ sequenceDiagram
 
 - **One deduction per use (IN-2–IN-3, BL-1):** A completed charge consumes eligible stock in the charge transaction, earliest expiry first. Saving a tracked vaccination separately consumes one dispense unit from the selected lot in the vaccination transaction. Record administration before billing: the charge links an eligible vaccination once and deducts only any remaining charge quantity. Excluding a charge reverses only its own stock movement, never vaccination usage. Checkout does not use stock. The broader goal of recording notes, orders and charges through a single clinical action remains a proposal (UX-7, PS-4).
 - **Prescribing and controlled dispensing (RX-1, RX-4):** Issuing a prescription neither bills nor dispenses. A controlled dispense affects the separate bottle ledger only after witnessing.
-- **Missed-charge check (BL-12, shipped scope):** `GET /appointments/:appointmentId/missed-charges` supports charge review in Visit notes; `GET /appointments/:appointmentId/checkout` includes the same check before posting. It compares dental entries with a procedure or catalog item, anesthesia records with drugs or timed observations, and recorded vaccinations against included draft charges and bundle quantities. Staff can capture a miss using the regular charge route. On `POST /checkout` for the appointment, remaining misses require `acknowledge_missed_charges: true`; successful posting audits `invoice.missed_charges_acknowledged` with the unmatched source IDs. This does not create a charge or record a reason for each omission. Free-text SOAP and broader treatment sources are outside the shipped check.
+- **Prospective orders (MR-7, BL-16):** `067_prospective_clinical_orders.sql` creates `clinical.clinical_order` with appointment and patient references, type, status, quantity, catalog and staff references, lifecycle actors and timestamps, estimate revision/line/bundle provenance, price snapshot, and charge link. `068_order_charge_source_uniqueness.sql` keeps legacy direct-charge uniqueness without collapsing distinct orders for the same item. Standalone orders and approved estimate components are charge-free until completion. Completion runs under the appointment lock, reuses an included order charge or compatible estimate bundle component when available, and otherwise creates a draft charge with source `order:<id>` and any stock movement in one transaction. Replaying completion is a no-op; cancellation never charges.
+- **Charge reconciliation (BL-12, BL-16):** `missedCharges()` adds completed orders without an included charge to unmatched dental procedures, anesthesia activity, and vaccinations. A missing mapping is distinguished from a mapped but uncharged record. Fix orders through their mapping endpoint and capture charted misses through the regular charge route. The [reconciliation API](../docs/wiki/API.md#prospective-clinical-orders-and-charge-reconciliation) also reports pending orders, excluded charges, and possible duplicates, and provides CSVs for orders and reconciliation. Checkout blocks pending orders regardless of acknowledgement. Remaining misses require `acknowledge_missed_charges: true`; successful posting audits `invoice.missed_charges_acknowledged` with the unmatched source IDs. Free-text SOAP is outside this check.
 - **Provider production (BL-14, shipped):** Posted invoice lines inherit the draft provider, including each expanded bundle component, or use an explicit provider on a custom line. Unattributed lines fall back to the appointment provider at posting. The financial report groups net revenue by line provider, falls back to the appointment provider for uncoded lines, and allocates invoice credits in proportion to pre-tax line amounts.
 - **External settlement (BL-5–BL-7, BL-13, NF-5):** Keep a durable local attempt before provider calls; never hold a database transaction open across the network. Verify webhook signatures with the provider library, dedupe deliveries and verify amount/currency and payment state before allocating funds. Do not infer settlement from a browser redirect or a terminal timeout. Reconcile uncertain attempts with the processor; record cash/check locally. Refunds and voids are permissioned reversals, not deletions. Hosted fields/terminals handle card data; store only needed provider references and allowed display metadata.
 - **Implemented follow-through (PT-6, CM-1–CM-2):** `clinical.vaccination` stores administration and certificate details; the PDF is rendered at download rather than generated by a worker or stored as an object. `scheduling.recall_rule` references a catalog item, `scheduling.patient_recall` stores patient due dates and status, and `scheduling.recall_delivery` tracks the outcome per stage and channel. The standalone reminder worker or a privileged API action can process due notices, rechecking eligibility and using the current clinic-local stage. Postcard export is a staff-initiated CSV download, not a postal service integration. Tracked vaccinations retain the lot and expiry for traceability; broader lot recall reporting remains planned (IN-3).

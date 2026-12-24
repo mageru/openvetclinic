@@ -209,12 +209,14 @@ A witness must be a different staff member from the recorder. Staff with `contro
 | View dental charts, anesthesia records, and monitoring | `clinical.read` | Admin, Practice Manager, DVM, Veterinary Technician |
 | Save dental and anesthesia records, and add or delete tooth and monitoring entries | `clinical.write` | Admin, DVM, Veterinary Technician |
 | View the missed-charge list | Any of `billing.read`, `billing.write`, `charges.write` | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR, Accounting / Read-Only |
+| Read clinical orders and charge reconciliation or download their CSVs via the API | Any of `billing.read`, `billing.write`, `charges.write`, `estimate.read`; also `clinical.read` to see order notes | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR, Accounting / Read-Only |
+| Create standalone or estimate orders, edit mapping or provider, start, complete, or cancel orders | `charges.write` | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR |
 | Capture missed charges and set or change the production provider on draft charges | `charges.write` | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR |
 | Override a draft charge price or enter custom invoice lines | `billing.override` in addition to `charges.write` for price overrides or `billing.write` for custom lines | Admin, Practice Manager |
 | Acknowledge remaining missed charges and post checkout | `billing.write` | Admin, Practice Manager, Receptionist / CSR |
 | View the financial report, including **Revenue by provider** | `reports.financial`; also `reports.export` to export CSV | Admin, Practice Manager, Accounting / Read-Only |
 
-The missed-charge list permission does not grant clinical chart access or authority to post the invoice. Opening **Checkout** itself requires `billing.read` or `billing.write`. Selecting an alternative catalog item in the capture UI also uses `catalog.read`. See [Dental and Anesthesia](Dental-and-Anesthesia) and [Checkout](Checkout).
+Order and reconciliation access does not grant clinical chart access or authority to post the invoice. Opening **Checkout** itself requires `billing.read` or `billing.write`. The **Visit notes** charge controls also require access to that workspace. The catalog picker uses `catalog.read`, and the approved-estimate controls require access to the approved estimate (`estimate.read`). See [Prospective Clinical Orders](Visit-Notes#prospective-clinical-orders) and [Checkout](Checkout).
 
 ## Inpatient and wall TV view
 
