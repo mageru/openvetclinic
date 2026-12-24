@@ -20,7 +20,7 @@ Open **Client portal** from the staff sign-in page, or go to `/#portal`. The mob
 
 When the clinic enables Stripe, choose **Pay online** on an unpaid invoice. Stripe collects your card details on its own checkout page. Your receipt will appear in the portal after the clinic receives confirmation. Choose **Add card** under **Saved payment methods** to save a card with Stripe, or **Remove** to detach it. The clinic stores a Stripe token and card descriptors, not your full card number or security code.
 
-Staff can choose **Text-to-pay link** on an outstanding invoice, generate a link, and copy it into a text to the client. Anyone with the link can pay that invoice without signing in, but cannot see household details or use its saved cards. The link expires after 24 hours and can be revoked before payment.
+Staff can choose **Text-to-pay link** on an outstanding invoice, generate a link, and manually copy it into a text to the client (automatic SMS dispatch is not included). Anyone with the link can pay that invoice without signing in, but cannot see household details or use its saved cards. The link expires after 24 hours and can be revoked before payment. See [Text-to-pay links](Checkout#text-to-pay-links), [Stripe Checkout deployment](Admin-Deployment#configure-stripe-checkout), and [Stripe Checkout API](API#stripe-checkout-and-text-to-pay).
 
 ### Configure Stripe
 

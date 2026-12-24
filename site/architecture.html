@@ -102,6 +102,19 @@
           </div>
         </section>
 
+        <section class="workflow-row feature-row" aria-labelledby="payments-auth-runtime-title">
+          <div class="workflow-copy">
+            <p class="eyebrow">Payments &amp; identity</p>
+            <h2 id="payments-auth-runtime-title">Optional BYO Stripe Checkout &amp; staff OIDC SSO</h2>
+            <p>When BYO Stripe keys are configured, portal and public text-to-pay routes create hosted Stripe Checkout sessions and store only Stripe tokens and card descriptors. Incoming webhooks at <code>/api/v1/webhooks/stripe</code> verify the raw-body <code>Stripe-Signature</code> HMAC-SHA256 header within a five-minute window and reconcile payments idempotently in PostgreSQL.</p>
+            <p>Optional staff OIDC SSO uses PKCE <code>S256</code>, single-use state and nonce records bound to an HttpOnly cookie, and JWKS signature verification (<code>RS256</code>, <code>PS256</code>, <code>ES256</code>). Local email/password and TOTP remain available, and staff enrolled in local MFA must verify TOTP when the provider ID token does not assert MFA.</p>
+            <div class="feature-guides">
+              <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Architecture#stripe-checkout-and-text-to-pay">See the Stripe Checkout flow <span aria-hidden="true">↗</span></a>
+              <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Architecture#staff-sign-in-mfa-and-oidc-sso">See the OIDC SSO &amp; MFA flow <span aria-hidden="true">↗</span></a>
+            </div>
+          </div>
+        </section>
+
         <section class="workflow-row feature-row" aria-labelledby="compliance-runtime-title">
           <div class="workflow-copy">
             <p class="eyebrow">Data governance</p>

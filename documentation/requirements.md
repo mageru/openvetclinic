@@ -210,7 +210,7 @@ See the [Inventory guide](../docs/wiki/Inventory.md) for the shipped IN-4 workfl
 
 ### 4.8 Billing and payments
 
-**Current implementation (PR #13):** The client account shows balances, deposits, available credit, and payment history (CL-4). Checkout records payments, including split tenders and partial payments, and applies account credit. Authorized staff can record refunds, issue credit notes, void invoices, and reconcile daily totals by method (BL-5–BL-7, BL-13). Estimates and invoices snapshot the client's tax exemption (BL-3). Terminal and hosted card entries record transactions completed externally; they are not processor integrations or a claim of PCI DSS compliance (NF-5). The requirements below describe the intended scope.
+**Current implementation:** The client account shows balances, deposits, available credit, and payment history (CL-4). Checkout records payments, including split tenders and partial payments, and applies account credit. Authorized staff can record refunds, issue credit notes, void invoices, and reconcile daily totals by method (BL-5–BL-7, BL-13). Estimates and invoices snapshot the client's tax exemption (BL-3). Optional BYO Stripe Checkout (`database/071_stripe_checkout.sql`) supports portal invoice payments, tokenized saved cards, and staff-generated text-to-pay links copied manually into SMS, with signed webhook reconciliation and no raw card storage (BL-9, CM-4); external terminal/card entries and refunds still record transactions completed outside the app and do not constitute PCI DSS attestation (NF-5). The requirements below describe the intended scope.
 
 | ID | Requirement | Pri |
 |---|---|---|

@@ -867,9 +867,9 @@ Accounting CSVs are generated on demand by `server/accounting-export.ts` via `GE
 
 ## 5. Key flow: wellness visit and checkout
 
-### Implemented checkout: local payment ledger
+### Implemented checkout: local payment ledger and optional BYO Stripe Checkout
 
-The current app records external payments and refunds; it does not initiate processor calls. Client deposits add available account credit, which can be applied as one tender at checkout. Estimate revisions and posted invoices snapshot client tax exemption. See the [Checkout guide](../docs/wiki/Checkout.md) for staff actions.
+The clinic ledger records external payments and refunds (cash, check, external terminal/card, gift card, and account credit). Client deposits add available account credit, which can be applied as one tender at checkout. Estimate revisions and posted invoices snapshot client tax exemption. When the clinic configures optional BYO Stripe Checkout (`database/071_stripe_checkout.sql`), households can pay open invoices and save tokenized cards in the Client Portal, staff can generate expiring 24-hour text-to-pay links (`/#pay/<token>`) to copy manually into SMS, and signed Stripe webhooks reconcile `card_not_present` payments idempotently into the ledger. Refunds remain external in Stripe and must be recorded in the clinic ledger. See the [Checkout guide](../docs/wiki/Checkout.md) and [Stripe Checkout API](../docs/wiki/API.md#stripe-checkout-and-text-to-pay).
 
 ```mermaid
 sequenceDiagram
@@ -915,6 +915,55 @@ erDiagram
     PAYMENT_PLAN ||--|{ PAYMENT_PLAN_INSTALLMENT : schedules
     CLIENT ||--o{ AR_LATE_FEE : incurs
     INVOICE o|--o{ AR_LATE_FEE : links
+```
+
+### Shipped BYO Stripe Checkout and text-to-pay relationships and flow
+
+[`071_stripe_checkout.sql`](../database/071_stripe_checkout.sql) adds location-scoped Stripe customer, tokenized saved card, payment link, checkout session, and webhook idempotency tables, and permits `recorded_by IS NULL` on webhook-credited `card_not_present` deposits in `billing.deposit`.
+
+```mermaid
+erDiagram
+    LOCATION ||--o{ STRIPE_CUSTOMER : scopes
+    CLIENT ||--o{ STRIPE_CUSTOMER : maps_to
+    CLIENT ||--o{ SAVED_PAYMENT_METHOD : saves
+    INVOICE ||--o{ PAYMENT_LINK : shares
+    CLIENT ||--o{ PAYMENT_LINK : owes
+    STAFF ||--o{ PAYMENT_LINK : creates
+    INVOICE o|--o{ STRIPE_CHECKOUT_SESSION : settles
+    CLIENT ||--o{ STRIPE_CHECKOUT_SESSION : initiates
+    PAYMENT_LINK o|--o{ STRIPE_CHECKOUT_SESSION : opens
+    PAYMENT o|--o| STRIPE_CHECKOUT_SESSION : reconciles
+    STRIPE_WEBHOOK_EVENT {
+        text event_id PK
+        text event_type
+        timestamptz processed_at
+    }
+```
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    actor Client
+    participant API as Clinic API
+    participant PG as PostgreSQL
+    participant Stripe as Stripe
+
+    opt Staff text-to-pay link (manual SMS copy)
+        Staff->>API: POST /api/v1/payments/invoices/:invoiceId/text-to-pay
+        API->>PG: Insert billing.payment_link (SHA-256 token_hash, 24h expiry)
+        API-->>Staff: Return /#pay/<token> URL to copy into SMS
+    end
+    Client->>API: POST /api/v1/portal/invoices/:id/checkout or /api/v1/pay/:token/checkout
+    API->>PG: Lock client settings, verify open invoice and reuse/create session
+    API->>Stripe: POST /v1/checkout/sessions (31m expiry)
+    API->>PG: Insert billing.stripe_checkout_session
+    API-->>Client: Return hosted checkout_url
+    Client->>Stripe: Complete payment or card setup on Stripe Checkout
+    Stripe->>API: POST /api/v1/webhooks/stripe (raw JSON + Stripe-Signature)
+    API->>API: Verify HMAC-SHA256 signature within 300s replay window
+    API->>PG: Insert billing.stripe_webhook_event ON CONFLICT DO NOTHING
+    API->>PG: Record card_not_present payment (or deposit) or saved_payment_method
+    API-->>Stripe: 200 { received: true }
 ```
 
 ### Proposed wellness flow with processor integration
@@ -1161,7 +1210,66 @@ Check-in is the only queued write and has an optimistic status indicator. The wo
 
 **Local performance verification (NF-2, UX-10).** The [benchmark](../docs/wiki/Development.md#performance-and-workflow-benchmarks) uses a disposable PostgreSQL database and a single local browser with caching disabled. It enforces p95 budgets below 300 ms for global search, 1,500 ms for cold workspace load, and 1,000 ms for a calendar grid with 15 doctors and 120 appointments. It also checks the three-click limit for ten staff workflows. It does not establish performance at 50 concurrent users or 99.9% uptime.
 
-**Access (R-ROLE-1, NF-4, UX-31).** The shipped staff sign-in uses local email and password accounts, authenticator-app TOTP with one-time recovery codes, per-account enrollment policy, HTTP-only session cookies (secure over HTTPS), inactivity timeout, and server-side permission checks. OIDC and optional Google/Microsoft SSO remain proposed. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links; guest booking also supports SMS verification. No account creation is required for booking, and household permissions do not follow from possession of a patient URL. Clinical record share links separately grant time-limited access only to a saved summary and selected attachments. See the [staff authentication flow](../docs/wiki/Architecture.md#staff-sign-in-and-mfa) and [record sharing API](../docs/wiki/API.md#direct-clinical-record-sharing).
+**Access (R-ROLE-1, R-ROLE-3, NF-4, UX-31).** The shipped staff sign-in supports local email and password accounts, authenticator-app TOTP with one-time recovery codes, per-account enrollment policy, HTTP-only session cookies (secure over HTTPS), inactivity timeout, server-side permission checks, and optional BYO OIDC Single Sign-On (`database/072_staff_oidc_sso.sql`). Local email/password and TOTP sign-in remain available as a fallback when OIDC is unconfigured or unavailable. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links; guest booking also supports SMS verification. No account creation is required for booking, and household permissions do not follow from possession of a patient URL. Clinical record share links separately grant time-limited access only to a saved summary and selected attachments. See the [staff authentication and OIDC flow](../docs/wiki/Architecture.md#staff-sign-in-mfa-and-oidc-sso) and [record sharing API](../docs/wiki/API.md#direct-clinical-record-sharing).
+
+**Shipped staff OIDC SSO schema and flow (`072_staff_oidc_sso.sql`).** `identity.oidc_provider` stores one location-scoped configuration with an AES-256-GCM encrypted optional client secret (`OIDC_ENCRYPTION_KEY` or `SESSION_SECRET`). `identity.staff_oidc_identity` maps `(issuer_url, subject)` to `identity.staff` (populated manually by `staff.manage` or on first sign-in when `auto_link_by_email` and `email_verified === true` hold). `identity.oidc_auth_state` stores single-use 10-minute PKCE `S256`, `state_hash`, and `nonce_hash` records bound to an HttpOnly `ovc_oidc_state` cookie. On callback, the API verifies the ID token against the provider's JWKS (`RS256`, `PS256`, or `ES256`) and falls back to a local TOTP challenge (`ovc_oidc_mfa` cookie, `/?sso_mfa=1`) when the staff account has local MFA enrolled and the token's `amr` claim does not assert MFA.
+
+```mermaid
+erDiagram
+    LOCATION ||--o| OIDC_PROVIDER : configures
+    LOCATION ||--o{ OIDC_AUTH_STATE : tracks
+    STAFF ||--o{ STAFF_OIDC_IDENTITY : links
+    OIDC_PROVIDER {
+        uuid tenant_id PK
+        uuid location_id PK
+        boolean enabled
+        text issuer_url
+        text client_id
+        text client_secret_encrypted
+    }
+    STAFF_OIDC_IDENTITY {
+        uuid tenant_id PK
+        uuid location_id PK
+        text issuer_url PK
+        text subject PK
+        uuid staff_id
+    }
+    OIDC_AUTH_STATE {
+        text state_hash PK
+        uuid tenant_id
+        uuid location_id
+        text nonce_hash
+        timestamptz expires_at
+        timestamptz used_at
+    }
+```
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    participant API as Clinic API
+    participant PG as PostgreSQL
+    participant IdP as OIDC Provider
+
+    Staff->>API: GET /api/v1/auth/oidc/start
+    API->>IdP: Discover .well-known/openid-configuration (public HTTPS)
+    API->>PG: Insert identity.oidc_auth_state (PKCE S256, state_hash, nonce_hash)
+    API-->>Staff: Set ovc_oidc_state cookie and redirect to authorization_endpoint
+    Staff->>IdP: Authenticate at IdP
+    IdP-->>Staff: Redirect to /api/v1/auth/oidc/callback?code=...&state=...
+    Staff->>API: GET /api/v1/auth/oidc/callback with ovc_oidc_state cookie
+    API->>PG: Verify cookie and consume oidc_auth_state atomically
+    API->>IdP: Exchange code with PKCE verifier and fetch JWKS
+    API->>API: Verify RS256/PS256/ES256 ID token signature and claims
+    API->>PG: Resolve staff_oidc_identity (or auto-link verified email)
+    alt Local MFA enrolled and amr lacks MFA
+        API->>PG: Create local MFA challenge
+        API-->>Staff: Set ovc_oidc_mfa cookie and redirect to /?sso_mfa=1
+    else MFA satisfied or not enrolled
+        API->>PG: Create session and audit auth.oidc_login
+        API-->>Staff: Set ovc_session cookie and redirect to /?sso_login=1
+    end
+```
 
 The shipped SOAP API checks `clinical.read` for reads, `clinical.write` for draft saves, both `clinical.write` and `clinical.sign` for signing and addenda, and `clinical.templates.manage` for template writes. The default Admin role can manage templates; Admins and veterinarians can sign, and technicians can draft.
 
@@ -1250,7 +1358,7 @@ Boarding kennel matching, separate grooming booking and pickup, and configurable
 
 Clinic settings persist location-level locale, currency, time zone, date and time formats, and weight units (migration `062_clinic_locale_and_units.sql`). Branding writes reject checked color pairs below the WCAG AA text contrast threshold; this is not a full accessibility audit.
 
-The demo includes the mobile client portal, direct online booking, staff review of appointment and refill requests, two-way portal messaging, and uploads to clinical attachments (CM-4 partial, RX-3 done). Online payments are not implemented.
+The demo includes the mobile client portal, direct online booking, staff review of appointment and refill requests, two-way portal messaging, uploads to clinical attachments, and optional BYO Stripe Checkout for portal invoice payments, saved cards, and staff-generated text-to-pay links (BL-9, CM-4, RX-3 done). Online payments are disabled by default until Stripe (or local `STRIPE_MOCK_MODE=true`) is configured.
 
 Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and six-dataset CSV cutover import and audited exports are already in the demo (PT-8, BL-10, AD-3).
 

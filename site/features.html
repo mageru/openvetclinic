@@ -135,7 +135,7 @@
           <div class="workflow-copy">
             <p class="eyebrow"><span class="figure-index">07</span> Billing desk</p>
             <h2 id="billing-title">Estimates, billing &amp; checkout</h2>
-            <p>Turn approved estimate lines into clinical orders with frozen prices and capture charges when work is completed. At checkout, resolve pending orders and review missed charges, exclusions, and possible duplicates. Download order and reconciliation CSVs, post itemized invoices, and record payments received outside the app.</p>
+            <p>Turn approved estimate lines into clinical orders with frozen prices and capture charges when work is completed. At checkout, resolve pending orders and review missed charges, exclusions, and possible duplicates. Download order and reconciliation CSVs, post itemized invoices, record payments received outside the app, and generate expiring text-to-pay links for staff to copy into SMS when optional BYO Stripe Checkout is enabled.</p>
             <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Checkout">Read the checkout guide <span aria-hidden="true">↗</span></a>
           </div>
           <a class="snapshot" href="./screenshots/checkout.png" aria-label="View full-size checkout screenshot">
@@ -162,8 +162,8 @@
         <section class="workflow-row feature-row" aria-labelledby="portal-title">
           <div class="workflow-copy">
             <p class="eyebrow">Client access</p>
-            <h2 id="portal-title">Client portal &amp; refill requests</h2>
-            <p>Households sign in with a one-time email link to see pets, upcoming visits, signed vaccine certificates, invoices, and receipts. Clients can request visits or prescription refills from a phone; staff review requests before booking or approving a refill. Households can also message the clinic and upload documents for a pet.</p>
+            <h2 id="portal-title">Client portal, online payments &amp; refill requests</h2>
+            <p>Households sign in with a one-time email link to see pets, upcoming visits, signed vaccine certificates, invoices, and receipts. When the clinic enables optional BYO Stripe Checkout, clients can pay open invoices online and manage tokenized saved cards while Stripe handles card collection. Clients can request visits or prescription refills from a phone, message the clinic, and upload documents for a pet.</p>
             <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Client-Portal">Read the client portal guide <span aria-hidden="true">↗</span></a>
           </div>
         </section>
@@ -192,11 +192,12 @@
             <p class="eyebrow"><span class="figure-index">10</span> Clinic administration</p>
             <h2 id="staff-title">Staff, roles &amp; self-hosting</h2>
             <p>Build multi-week shift rotations, spot weekday role and skill coverage gaps, and hand off primary or backup on-call duties. Staff can check their own shifts and in-app change notices on mobile.</p>
-            <p>Set role-based staff access, require authenticator-app two-factor authentication for individual staff accounts, and customize the clinic name, logo, and theme color on your own deployment.</p>
+            <p>Set role-based staff access, require authenticator-app two-factor authentication for individual staff accounts, optionally connect a bring-your-own OIDC Single Sign-On provider with local password and TOTP fallback, and customize the clinic name, logo, and theme color on your own deployment.</p>
             <div class="feature-guides">
               <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Schedule#staff-roster">Staff roster guide <span aria-hidden="true">↗</span></a>
               <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Team-and-Roles">Team and roles guide <span aria-hidden="true">↗</span></a>
               <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Account#two-factor-authentication">Staff MFA guide <span aria-hidden="true">↗</span></a>
+              <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Team-and-Roles#oidc-single-sign-on">Staff OIDC SSO guide <span aria-hidden="true">↗</span></a>
               <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Admin-Deployment">Deployment guide <span aria-hidden="true">↗</span></a>
             </div>
           </div>

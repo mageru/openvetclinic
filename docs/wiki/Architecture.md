@@ -136,7 +136,7 @@ See [Client portal API](API#client-portal), [staff request APIs](API#staff-porta
 - **Visits and checkout:** Visit state gates note and checkout actions. Configured bundles snapshot component quantities and prices in estimates and completed charges. After any active inpatient admission is discharged, checkout expands the charge snapshots without moving stock, posts an immutable invoice with its price and tax snapshots, appends any initial payments, creates applicable recalls, and marks the appointment checked out in one transaction. A visit can be checked out while its invoice still has a balance due.
 - **Payment ledger:** PostgreSQL retains deposits, payments, refunds, credit notes, and voids as append-only entries, except that an audited client merge can move ledger entries to the surviving account without changing their financial fields. The `billing.invoice_account` view derives invoice balances and status. Account credit is derived from deposits and corrections minus credit already applied. Billing writes lock the client row when allocating credit so concurrent invoices cannot spend it twice. Audits are written with the billing transaction.
 - **Accounts Receivable:** `server/ar.ts` ages positive balances from `billing.invoice_account` by clinic-local invoice date. The API generates statements on demand and sends requested PDFs directly through SMTP. Migration `035_ar_collections_statements.sql` adds `billing.collections_flag`, `billing.collections_log`, and `billing.statement_log`. The logs are immutable except for client relinking during an audited merge, which also carries forward the collections flag.
-- **Settlement and reconciliation:** External payments and refunds happen outside the app. End-of-day reconciliation groups the recorded payments, deposits, and refunds by method and clinic-local date; it does not query a payment processor.
+- **Settlement and reconciliation:** External terminal, cash, check, gift card, and refund entries are recorded after happening outside the app. When optional BYO Stripe Checkout (`071_stripe_checkout.sql`) is configured, signed webhooks reconcile online `card_not_present` payments (and credit excess/voided-invoice payments as deposits) idempotently; refunds remain external in Stripe and must be recorded in the clinic ledger. End-of-day reconciliation groups recorded payments, deposits, and refunds by method and clinic-local date without polling a processor.
 - **Vaccinations and certificates:** The patient chart reads `clinical.vaccination` and open recalls; both appear in the chart timeline. Recording a vaccination saves the administration details, updates an eligible rabies tag, and schedules follow-up when a due date is available. Signing snapshots the certificate details in PostgreSQL; the API renders the PDF from that snapshot on download.
 - **Preventive care recalls:** `scheduling.recall_rule` links to a catalog item. Saving a vaccination or finalizing checkout can create a `scheduling.patient_recall` in the same transaction. The reminder worker and the on-demand API both process the current clinic-local notice stage and recheck consent and patient eligibility. `scheduling.recall_delivery` tracks outcomes per recall, stage, and channel; postcard export uses it to avoid repeat rows.
 - **Dictation and AI SOAP drafts:** Web Speech API dictation is separate from server-side generation. Migration `070_ai_soap_drafts.sql` adds location-scoped provider configuration and visit-scoped `clinical.ai_soap_draft` records. Generation saves a pending draft without changing the SOAP note. Acceptance applies reviewed text to the unsigned note; discard leaves the note untouched. Signing checks for unresolved drafts under the visit lock. See [API and audits](API#ai-soap-scribe-and-drafts).
@@ -144,7 +144,7 @@ See [Client portal API](API#client-portal), [staff request APIs](API#staff-porta
 - **Missed charges and production:** `server/missed-charges.ts` includes completed orders without included charges as well as unmatched dental procedures, anesthesia activity, and vaccinations. [Reconciliation](API#prospective-clinical-orders-and-charge-reconciliation) also lists pending work, excluded charges, and possible duplicates. Checkout rechecks under the appointment lock and audits acknowledged misses. Posting copies draft charge providers to invoice lines, including bundle components, with appointment-provider fallback. `server/report-metrics.ts` groups net revenue by invoice-line provider and allocates invoice credits proportionally to pre-tax line amounts.
 - **Inventory:** `billing.catalog_item` holds product tracking, barcode, unit conversion, and cost fields; `billing.bundle_component` stores kit recipes. Lot metadata and signed quantity changes live in immutable `inventory.lot` and `inventory.movement` rows; balances sum movements at each stock location. Stock writers take a transaction-scoped advisory lock for the active tenant and catalog location. Usage commits with completed charges or vaccination records, and `inventory.vaccination_charge` links an already-used vaccine dose to its matching charge instead of deducting it again. Stock reports read the ledger with current catalog costs.
 - **Wall TV view:** The read-only `#wall` route combines the authorized appointment board and a limited inpatient summary. It refetches on board SSE events and every 15 seconds; inpatient writes publish the same PostgreSQL board notification as appointment changes.
-- **Identity:** Staff sign in with an email and password. PostgreSQL stores sessions and staff roles; the global Nest guard checks the session and route permissions. UI actions are also permission-gated. Public branding loads before sign-in.
+- **Identity:** Staff sign in with an email and password (plus optional TOTP MFA) or through optional clinic-configured [OIDC Single Sign-On](#staff-sign-in-mfa-and-oidc-sso). PostgreSQL stores sessions and staff roles; the global Nest guard checks the session and route permissions. UI actions are also permission-gated. Public branding loads before sign-in.
 - **Storage:** PostgreSQL is the system of record. Unsynced SOAP and addendum drafts use plaintext browser `localStorage`, scoped to the staff account, clinic location, and visit; they are not a shared or encrypted offline chart. Recovery checks the server note version before syncing a draft. Checkout edits remain tab-local.
 
 ## Communications and intake
@@ -295,29 +295,88 @@ flowchart LR
 
 Migration `049_online_booking_multipet_telemedicine.sql` adds `scheduling.appointment_patient` for all pets on a visit and keeps `appointment.patient_id` primary for notes and checkout. It also adds type-level booking rules and telemedicine, the location-specific `appointment_type_provider` allowlist, appointment fields `booked_online`, `deposit_required_cents`, and HTTPS `video_link`, and `portal.booking_verification` for expiring guest codes. The API sends codes directly. It records deposits without taking payment, and the external video provider hosts the call.
 
-## Staff sign-in and MFA
+## Staff sign-in, MFA, and OIDC SSO
 
 Migration `066_staff_totp_mfa_and_record_sharing.sql` adds encrypted enrolled and pending TOTP seeds and the per-account policy to `identity.staff`. `identity.staff_mfa_challenge` holds hashed, short-lived login challenges; `identity.staff_mfa_recovery_code` stores hashes and consumption timestamps for one-time recovery codes. The API rate-limits failed code attempts and prevents authenticator code reuse.
+
+Migration `072_staff_oidc_sso.sql` adds optional BYO OIDC SSO: `identity.oidc_provider` stores location-scoped provider settings with an AES-256-GCM encrypted optional client secret, `identity.staff_oidc_identity` links provider subjects to staff accounts, and `identity.oidc_auth_state` stores 10-minute single-use PKCE `S256`, `state`, and `nonce` challenges.
 
 ```mermaid
 sequenceDiagram
     actor Staff
     participant API as Staff auth API
     participant DB as PostgreSQL
-    Staff->>API: POST /auth/login with email and password
-    alt Authenticator enrolled
-        API->>DB: Store five-minute challenge hash
-        API-->>Staff: Challenge token, no session cookie
-        Staff->>API: POST /auth/mfa/verify with token and code
-        API->>DB: Consume challenge and record accepted code
-        API-->>Staff: Issue session cookie
-    else No authenticator enrolled
-        API-->>Staff: Issue session cookie
-        Note over Staff,API: If enrollment is required, workspace routes stay blocked until setup
+    participant IdP as OIDC Provider
+
+    alt Local password sign-in
+        Staff->>API: POST /auth/login with email and password
+        alt Authenticator enrolled
+            API->>DB: Store five-minute challenge hash
+            API-->>Staff: Challenge token, no session cookie
+            Staff->>API: POST /auth/mfa/verify with token and code
+            API->>DB: Consume challenge and record accepted code
+            API-->>Staff: Issue ovc_session cookie
+        else No authenticator enrolled
+            API-->>Staff: Issue ovc_session cookie
+            Note over Staff,API: If enrollment is required, workspace routes stay blocked until setup
+        end
+    else Optional OIDC SSO
+        Staff->>API: GET /auth/oidc/start
+        API->>IdP: Fetch .well-known/openid-configuration
+        API->>DB: Store single-use state_hash, nonce_hash, PKCE verifier
+        API-->>Staff: Set HttpOnly ovc_oidc_state cookie and redirect to IdP
+        Staff->>IdP: Authenticate at identity provider
+        IdP-->>Staff: Redirect to GET /auth/oidc/callback?code=...&state=...
+        Staff->>API: GET /auth/oidc/callback with ovc_oidc_state cookie
+        API->>DB: Verify cookie against state_hash and consume state atomically
+        API->>IdP: Exchange code with PKCE verifier and fetch JWKS
+        API->>API: Verify RS256/PS256/ES256 ID token signature and claims
+        API->>DB: Match staff_oidc_identity or auto-link verified email
+        alt Local MFA enrolled and ID token amr lacks MFA
+            API->>DB: Create five-minute MFA challenge
+            API-->>Staff: Set ovc_oidc_mfa cookie and redirect to /?sso_mfa=1
+            Staff->>API: POST /auth/mfa/verify with TOTP or recovery code
+            API-->>Staff: Issue ovc_session cookie
+        else MFA satisfied or not enrolled
+            API->>DB: Create staff session and write auth.oidc_login audit
+            API-->>Staff: Set ovc_session cookie and redirect to /?sso_login=1
+        end
     end
 ```
 
-See [staff authentication routes](API#staff-authentication-and-mfa).
+See [staff authentication routes](API#staff-authentication-and-mfa) and [OIDC deployment configuration](Admin-Deployment#configure-staff-oidc-single-sign-on).
+
+## Stripe Checkout and text-to-pay
+
+Migration `071_stripe_checkout.sql` adds optional BYO Stripe Checkout tables (`billing.stripe_customer`, `billing.saved_payment_method`, `billing.payment_link`, `billing.stripe_checkout_session`, and `billing.stripe_webhook_event`) and allows null `recorded_by` on webhook-credited `card_not_present` deposits. Online payments stay disabled until Stripe environment variables (or local `STRIPE_MOCK_MODE=true`) are configured. OpenVetClinic stores only Stripe tokens and card descriptors, never raw card numbers or security codes.
+
+```mermaid
+sequenceDiagram
+    actor Staff
+    actor Client
+    participant API as OpenVetClinic API
+    participant DB as PostgreSQL
+    participant Stripe as Stripe Checkout & Webhooks
+
+    opt Staff text-to-pay link (manual SMS copy)
+        Staff->>API: POST /payments/invoices/:invoiceId/text-to-pay
+        API->>DB: Store SHA-256 token_hash with 24h expiry
+        API-->>Staff: Return /#pay/<token> URL to copy into SMS
+    end
+    Client->>API: POST /portal/invoices/:id/checkout or POST /pay/:token/checkout
+    API->>DB: Verify open invoice (and link/household scope)
+    API->>Stripe: Create Checkout Session (31m expiry)
+    API->>DB: Store billing.stripe_checkout_session
+    API-->>Client: Redirect to hosted Stripe checkout_url
+    Client->>Stripe: Complete payment or card setup on Stripe
+    Stripe->>API: POST /webhooks/stripe (raw JSON + Stripe-Signature)
+    API->>API: Verify HMAC-SHA256 signature within 5-minute tolerance
+    API->>DB: Record event_id in stripe_webhook_event (idempotent)
+    API->>DB: Record card_not_present payment (or deposit) or saved_payment_method
+    API-->>Stripe: 200 { received: true }
+```
+
+See [Stripe Checkout API](API#stripe-checkout-and-text-to-pay) and [Stripe deployment configuration](Admin-Deployment#configure-stripe-checkout).
 
 ## Staff onboarding and recovery
 
