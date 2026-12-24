@@ -98,7 +98,7 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
     }
   }
   async function acceptAiDraft(mode: 'replace' | 'append') {
-    if (!pendingAiDraft || !aiReviewText || aiBusy || editingLocked) return;
+    if (!pendingAiDraft || !aiReviewText || aiBusy || editingLocked || draft.conflict) return;
     if (mode === 'append') {
       for (const [key] of sections) {
         const merged = (note![key] ? note![key] + '\n' : '') + aiReviewText[key];
@@ -111,15 +111,20 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
     setAiBusy(true);
     setAiError('');
     try {
-      const updated = await api<AiSoapDraft>(path + '/ai-drafts/' + pendingAiDraft.id + '/accept', 'POST', aiReviewText);
+      if (draft.dirty) {
+        await draft.save('manual');
+      }
+      const updated = await api<AiSoapDraft>(path + '/ai-drafts/' + pendingAiDraft.id + '/accept', 'POST', {
+        ...aiReviewText,
+        mode,
+      });
       setAiState(prev => prev ? { ...prev, drafts: prev.drafts.map(item => item.id === updated.id ? updated : item) } : prev);
       setAiReviewText(undefined);
-      if (mode === 'replace') {
-        edit({ ...note!, ...aiReviewText });
-      } else {
-        append(aiReviewText);
-      }
-      setToolMessage('Reviewed AI SOAP draft accepted into the note. Review and save or sign when ready.');
+      const fresh = await api<VisitRecord>(path);
+      draft.openSaved(fresh.note ?? blank);
+      setRecord(fresh);
+      onSaved();
+      setToolMessage('Reviewed AI SOAP draft accepted and saved to the note. Review and sign when ready.');
     } catch (e) {
       setAiError(errorText(e));
     } finally {
@@ -152,7 +157,7 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
   const { note } = draft;
   if (!note) return loadError ? <Alert error={loadError} /> : <p role="status">Loading note…</p>;
   const locked = Boolean(note.signed_at) || !canWrite;
-  const editingLocked = locked || draft.busy || draft.signing;
+  const editingLocked = locked || draft.busy || draft.signing || aiBusy;
   const currentExam = note.exam ?? (locked ? null : defaultExam);
   const hasClinicalContent = sections.some(([key]) => note[key].trim()) || hasExamExceptions(currentExam);
   const previousWeight = record?.previous_weight;

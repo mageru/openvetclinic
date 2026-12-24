@@ -238,9 +238,16 @@ test('BYO LLM AI SOAP drafts: config encryption, graceful unconfigured fallback,
     // Accepting the same draft twice is rejected
     await call(`${draftPath}/${generated.id}/accept`, 409, 'POST', editedSoap, vetCookie);
 
+    // Reviewed text is persisted atomically into clinical.note on accept even without a separate PUT
+    const { data: visitAfterAccept } = await call(`appointments/${visitAppt.id}/visit`, 200, 'GET', undefined, vetCookie);
+    assert.equal(visitAfterAccept.note?.subjective, editedSoap.subjective);
+    assert.equal(visitAfterAccept.note?.plan, editedSoap.plan);
+    const versionAfterAccept = visitAfterAccept.note?.version ?? 0;
+    assert.ok(versionAfterAccept > currentVersion);
+
     // Now signing succeeds
     const { data: signed } = await call(`appointments/${visitAppt.id}/visit/note`, 200, 'PUT', {
-      version: currentVersion,
+      version: versionAfterAccept,
       ...editedSoap,
       weight_kg: '12.5',
       sign: true,

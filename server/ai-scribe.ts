@@ -120,6 +120,7 @@ const acceptInput = z.object({
   objective: text(12000),
   assessment: text(12000),
   plan: text(12000),
+  mode: z.enum(['replace', 'append']).optional().default('replace'),
 }).refine(value => [value.subjective, value.objective, value.assessment, value.plan].some(Boolean), {
   message: 'Include at least one SOAP section before accepting the draft.',
 });
@@ -680,8 +681,15 @@ export class AiSoapDraftsController {
 
     return transaction(async db => {
       const visit = await findVisit(db, appointmentId, true);
-      const { rows: [note] } = await db.query<{ signed_at: Date | null }>(
-        `SELECT signed_at FROM clinical.note WHERE (tenant_id, location_id, visit_id) = ($1, $2, $3)`,
+      const { rows: [note] } = await db.query<{
+        signed_at: Date | null;
+        subjective: string;
+        objective: string;
+        assessment: string;
+        plan: string;
+      }>(
+        `SELECT signed_at, subjective, objective, assessment, plan FROM clinical.note
+         WHERE (tenant_id, location_id, visit_id) = ($1, $2, $3) FOR UPDATE`,
         [...scope, visit.id],
       );
       if (note?.signed_at) {
@@ -700,6 +708,39 @@ export class AiSoapDraftsController {
         reviewed.objective !== draft.generated_objective ||
         reviewed.assessment !== draft.generated_assessment ||
         reviewed.plan !== draft.generated_plan;
+
+      const mergeSection = (current: string, incoming: string) => {
+        if (reviewed.mode !== 'append') return incoming;
+        if (!incoming) return current;
+        const combined = current ? `${current}\n${incoming}` : incoming;
+        if (combined.length > 12000) {
+          throw new BadRequestException('Appending this draft would exceed the 12,000-character section limit. Shorten the section or replace instead.');
+        }
+        return combined;
+      };
+      const merged: SoapText = {
+        subjective: mergeSection(note?.subjective ?? '', reviewed.subjective),
+        objective: mergeSection(note?.objective ?? '', reviewed.objective),
+        assessment: mergeSection(note?.assessment ?? '', reviewed.assessment),
+        plan: mergeSection(note?.plan ?? '', reviewed.plan),
+      };
+
+      if (note) {
+        await db.query(
+          `UPDATE clinical.note
+           SET subjective = $4, objective = $5, assessment = $6, plan = $7,
+               author_id = $8, updated_at = now(), version = version + 1
+           WHERE (tenant_id, location_id, visit_id) = ($1, $2, $3) AND signed_at IS NULL`,
+          [...scope, visit.id, merged.subjective, merged.objective, merged.assessment, merged.plan, user.id],
+        );
+      } else {
+        await db.query(
+          `INSERT INTO clinical.note
+             (tenant_id, location_id, visit_id, subjective, objective, assessment, plan, author_id, vitals)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, '{}')`,
+          [...scope, visit.id, merged.subjective, merged.objective, merged.assessment, merged.plan, user.id],
+        );
+      }
 
       await db.query(
         `UPDATE clinical.ai_soap_draft
