@@ -28,6 +28,8 @@ Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_CHECKOUT_ORIGIN` (
 
 With no key, online payments are off by default. Set `STRIPE_MOCK_MODE=true` only on a disposable local demo or test database to exercise local checkout without Stripe, card details or real money. Do not use mock mode on a production clinic database.
 
+Stripe test keys are disabled in production unless `STRIPE_ALLOW_TEST_MODE=true` is explicitly set on a disposable environment. Sandbox customers and cards are separate from live ones. After merging duplicate households that both have Stripe customers, cards saved under the discarded customer may still be removed, but must be added again to appear in Checkout.
+
 ## Book a visit online
 
 Choose **Book a visit online** to confirm an available time directly. While signed in, choose pets from your household without a separate guest code. See [Online booking and video visits](Online-Booking) for slot selection, deposits, and how to join a video visit.

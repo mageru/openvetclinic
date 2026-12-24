@@ -6,7 +6,7 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { loadBranding } from './admin.js';
 import { publicMessageOrigin } from './appointment-message-links.js';
-import { CurrentUser, Public, RequirePermission, type AuthUser } from './auth.js';
+import { CurrentUser, Public, RequireAnyPermission, RequirePermission, type AuthUser } from './auth.js';
 import { audit, pool, scope, transaction } from './db.js';
 import { clientAccountSettings, recordPayments } from './payments.js';
 import { requirePortalSession } from './portal.js';
@@ -18,7 +18,7 @@ const stripeId = (prefix: string) => z.string().regex(new RegExp('^' + prefix + 
 const sessionId = stripeId('cs_');
 const customerId = stripeId('cus_');
 const eventSchema = z.object({
-  id: stripeId('evt_'), type: z.string().max(120),
+  id: stripeId('evt_'), type: z.string().max(120), livemode: z.boolean(),
   data: z.object({ object: z.unknown() }),
 });
 const completionSchema = z.object({
@@ -31,7 +31,6 @@ const cardSchema = z.object({
   card: z.object({ brand: z.string().regex(/^[a-z0-9_]{1,32}$/), last4: z.string().regex(/^\d{4}$/),
     exp_month: z.number().int().min(1).max(12), exp_year: z.number().int().min(2000).max(9999) }),
 });
-const methodFields = 'id,brand,last4,exp_month,exp_year,is_default';
 const linkFields = 'id,amount_minor,currency,channel,expires_at,paid_at,revoked_at,created_at';
 const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 const epoch = () => Math.floor(Date.now() / 1000);
@@ -41,16 +40,23 @@ type Link = { id: string; invoice_id: string; client_id: string; amount_minor: s
   paid_at: Date | null; revoked_at: Date | null };
 type Session = { id: string; invoice_id: string | null; client_id: string; payment_link_id: string | null;
   mode: 'payment' | 'setup'; provider_mode: 'live' | 'mock'; stripe_session_id: string; amount_minor: string | null;
+  livemode: boolean; stripe_customer_id: string | null;
   currency: string | null; status: 'open' | 'complete' | 'expired'; checkout_url: string; expires_at: Date };
+
+function allowTestMode() {
+  return process.env.NODE_ENV !== 'production' || process.env.STRIPE_ALLOW_TEST_MODE === 'true';
+}
 
 function config() {
   const key = process.env.STRIPE_SECRET_KEY?.trim();
   if (!key) return process.env.STRIPE_MOCK_MODE === 'true'
-    ? { mode: 'mock' as const, origin: '' } : { mode: 'disabled' as const };
+    ? { mode: 'mock' as const, origin: '', livemode: false } : { mode: 'disabled' as const };
+  const livemode = !/^[sr]k_test_/.test(key);
+  if (!livemode && !allowTestMode()) return { mode: 'disabled' as const };
   const origin = publicMessageOrigin({ APPOINTMENT_MESSAGE_ORIGIN: process.env.STRIPE_CHECKOUT_ORIGIN ??
     process.env.PORTAL_ORIGIN ?? process.env.APPOINTMENT_MESSAGE_ORIGIN });
   return origin && process.env.STRIPE_WEBHOOK_SECRET
-    ? { mode: 'live' as const, origin, key } : { mode: 'disabled' as const };
+    ? { mode: 'live' as const, origin, key, livemode } : { mode: 'disabled' as const };
 }
 
 function onlinePayments() {
@@ -68,12 +74,25 @@ function requireMock() {
   if (config().mode !== 'mock') throw new NotFoundException('Checkout not found.');
 }
 
+function stripeBase() {
+  return new URL(process.env.STRIPE_API_BASE ?? 'https://api.stripe.com');
+}
+
+function loopback(url: URL) {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+}
+
+function checkoutUrl(value: string) {
+  const url = new URL(value);
+  return !url.username && !url.password && (url.protocol === 'https:' ||
+    (url.protocol === 'http:' && loopback(url) && url.origin === stripeBase().origin));
+}
+
 async function stripe<T>(settings: { key: string }, path: string, schema: z.ZodType<T>,
   fields?: Record<string, string>, idempotencyKey?: string): Promise<T> {
   try {
-    const base = new URL(process.env.STRIPE_API_BASE ?? 'https://api.stripe.com');
-    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(base.hostname);
-    if (base.protocol !== 'https:' && !(base.protocol === 'http:' && loopback)) throw new Error();
+    const base = stripeBase();
+    if (base.protocol !== 'https:' && !(base.protocol === 'http:' && loopback(base))) throw new Error();
     const response = await fetch(new URL('/v1/' + path, base), {
       method: fields ? 'POST' : 'GET',
       headers: { Authorization: 'Bearer ' + settings.key, 'Stripe-Version': '2024-06-20',
@@ -115,22 +134,22 @@ function availableLink(link: Link) {
 }
 
 async function stripeCustomer(db: PoolClient, clientId: string, settings: ReturnType<typeof requireConfig>) {
+  if (settings.mode === 'mock') return 'cus_ovc_mock_' + clientId.replaceAll('-', '');
   const { rows: [customer] } = await db.query<{ stripe_customer_id: string }>(
-    'SELECT stripe_customer_id FROM billing.stripe_customer WHERE (tenant_id,location_id,client_id)=($1,$2,$3)', [...scope, clientId]);
-  if (customer) {
-    if (customer.stripe_customer_id.startsWith('cus_ovc_mock_') !== (settings.mode === 'mock')) {
-      throw new ConflictException('The household Stripe customer belongs to another processor mode.');
-    }
-    return customer.stripe_customer_id;
-  }
-  const customerRef = settings.mode === 'mock' ? 'cus_ovc_mock_' + clientId.replaceAll('-', '') :
-    (await stripe(settings, 'customers', z.object({ id: customerId }), {}, 'customer:' + scope.join(':') + ':' + clientId)).id;
-  await db.query('INSERT INTO billing.stripe_customer VALUES ($1,$2,$3,$4)', [...scope, clientId, customerRef]);
+    'SELECT stripe_customer_id FROM billing.stripe_customer WHERE (tenant_id,location_id,client_id,livemode)=($1,$2,$3,$4)',
+    [...scope, clientId, settings.livemode]);
+  if (customer) return customer.stripe_customer_id;
+  const customerRef = (await stripe(settings, 'customers', z.object({ id: customerId }), {},
+    'customer:' + scope.join(':') + ':' + clientId)).id;
+  await db.query('INSERT INTO billing.stripe_customer (tenant_id,location_id,client_id,livemode,stripe_customer_id) VALUES ($1,$2,$3,$4,$5)',
+    [...scope, clientId, settings.livemode, customerRef]);
   return customerRef;
 }
 
 async function expireSession(db: PoolClient, session: Session, settings: ReturnType<typeof requireConfig>) {
-  if (session.provider_mode !== settings.mode) throw new ConflictException('The checkout belongs to another processor mode.');
+  if (session.provider_mode !== settings.mode || session.livemode !== settings.livemode) {
+    throw new ConflictException('The checkout belongs to another processor mode.');
+  }
   if (settings.mode === 'live') {
     const state = z.object({ status: z.enum(['open', 'expired', 'complete']) });
     const path = 'checkout/sessions/' + session.stripe_session_id;
@@ -155,10 +174,11 @@ async function createCheckout(db: PoolClient, clientId: string, invoice?: Invoic
   }
   if (invoice) {
     const { rows: [open] } = await db.query<Session>(`SELECT * FROM billing.stripe_checkout_session
-      WHERE (tenant_id,location_id,invoice_id)=($1,$2,$3) AND status='open' AND mode='payment'`, [...scope, invoice.id]);
+      WHERE (tenant_id,location_id,invoice_id,provider_mode,livemode)=($1,$2,$3,$4,$5) AND status='open' AND mode='payment'`,
+    [...scope, invoice.id, settings.mode, settings.livemode]);
     if (open) {
       if (open.expires_at.getTime() <= Date.now()) await expireSession(db, open, settings);
-      else if (open.provider_mode === settings.mode && open.client_id === clientId && open.payment_link_id === (link?.id ?? null) &&
+      else if (open.client_id === clientId && open.payment_link_id === (link?.id ?? null) &&
         open.amount_minor === invoice.balance_due_minor && open.currency === invoice.currency) {
         return { checkout_url: settings.mode === 'mock' ? mockUrl(open.id) : open.checkout_url };
       } else throw new ConflictException('A checkout is already in progress for this invoice.');
@@ -168,7 +188,7 @@ async function createCheckout(db: PoolClient, clientId: string, invoice?: Invoic
   const session = randomUUID();
   const response = settings.mode === 'mock' ? { id: 'cs_test_mock_' + session.replaceAll('-', ''), url: '' } :
     await stripe(settings, 'checkout/sessions', z.object({ id: sessionId,
-      url: z.url().refine(url => new URL(url).origin === 'https://checkout.stripe.com') }), {
+      url: z.url().refine(checkoutUrl) }), {
       mode, ...(customer ? { customer } : {}), 'payment_method_types[0]': 'card', expires_at: String(expires),
       success_url: settings.origin + returnRoute + (token ? '/returned' : '/' + mode + '-returned'),
       cancel_url: settings.origin + returnRoute + (token ? '/cancelled' : '/' + mode + '-cancelled'),
@@ -183,18 +203,17 @@ async function createCheckout(db: PoolClient, clientId: string, invoice?: Invoic
         'SELECT currency FROM identity.location WHERE (tenant_id,id)=($1,$2)', scope)).rows[0].currency.toLowerCase() }),
     }, session);
   await db.query(`INSERT INTO billing.stripe_checkout_session
-    (tenant_id,location_id,id,invoice_id,client_id,payment_link_id,mode,provider_mode,stripe_session_id,amount_minor,currency,checkout_url,expires_at)
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,to_timestamp($13))`,
-  [...scope, session, invoice?.id ?? null, clientId, link?.id ?? null, mode, settings.mode, response.id,
+    (tenant_id,location_id,id,invoice_id,client_id,payment_link_id,mode,provider_mode,livemode,stripe_customer_id,
+      stripe_session_id,amount_minor,currency,checkout_url,expires_at)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,to_timestamp($15))`,
+  [...scope, session, invoice?.id ?? null, clientId, link?.id ?? null, mode, settings.mode, settings.livemode, customer, response.id,
     invoice?.balance_due_minor ?? null, invoice?.currency ?? null, response.url, expires]);
   return { checkout_url: settings.mode === 'mock' ? mockUrl(session) : response.url };
 }
 
 async function completeCheckout(db: PoolClient, session: Session, object: z.infer<typeof completionSchema>) {
   if (session.status === 'complete') return;
-  const customer = session.payment_link_id ? null : found((await db.query<{ stripe_customer_id: string }>(
-    'SELECT stripe_customer_id FROM billing.stripe_customer WHERE (tenant_id,location_id,client_id)=($1,$2,$3)',
-  [...scope, session.client_id])).rows[0], 'Stripe customer').stripe_customer_id;
+  const customer = session.stripe_customer_id;
   if (object.mode !== session.mode || object.customer !== customer) {
     throw new ConflictException('Stripe checkout details do not match.');
   }
@@ -206,29 +225,40 @@ async function completeCheckout(db: PoolClient, session: Session, object: z.infe
       throw new ConflictException('Stripe payment amount or currency does not match the checkout.');
     }
     const invoice = await invoiceFor(db, session.invoice_id, session.client_id);
-    const [entry] = await recordPayments(db, null, invoice.id, session.client_id, amount,
-      [{ amount_minor: amount, method: 'card_not_present', processor_ref: object.payment_intent }]);
-    paymentId = entry.id;
-    if (amount > Number(invoice.balance_due_minor)) {
-      await audit(db, null, 'stripe.payment_balance_changed', paymentId, { subjectType: 'payment',
-        metadata: { invoice_id: invoice.id, balance_due_minor: invoice.balance_due_minor, amount_minor: amount } });
+    const remaining = Number(invoice.balance_due_minor);
+    const applied = invoice.status === 'voided' ? 0 : Math.min(amount, Math.max(0, remaining));
+    if (applied) {
+      const [entry] = await recordPayments(db, null, invoice.id, session.client_id, remaining,
+        [{ amount_minor: applied, method: 'card_not_present', processor_ref: object.payment_intent }]);
+      paymentId = entry.id;
+    }
+    const excess = amount - applied;
+    if (excess) {
+      const note = invoice.status === 'voided' ? 'Stripe payment on voided invoice credited to account' : 'Stripe overpayment credited to account';
+      const { rows: [deposit] } = await db.query<{ id: string }>(`INSERT INTO billing.deposit
+        (tenant_id,location_id,client_id,amount_minor,method,processor_ref,note) VALUES ($1,$2,$3,$4,'card_not_present',$5,$6)
+        RETURNING id`, [...scope, session.client_id, excess, object.payment_intent, note]);
+      await audit(db, null, 'deposit.recorded', deposit.id, { subjectType: 'deposit',
+        metadata: { invoice_id: invoice.id, amount_minor: excess } });
     }
     if (session.payment_link_id) await db.query(`UPDATE billing.payment_link SET paid_at=now()
       WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, session.payment_link_id]);
   } else {
-    if (!object.setup_intent) throw new ConflictException('Stripe setup did not return a payment method.');
+    if (!object.setup_intent || !customer) throw new ConflictException('Stripe setup did not return a payment method.');
     const settings = requireConfig();
     const method = session.provider_mode === 'mock' ? cardSchema.parse({
       id: 'pm_mock_' + session.id.replaceAll('-', ''), customer, card: { brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2040 },
-    }) : settings.mode === 'live' ? (await stripe(settings, 'setup_intents/' + object.setup_intent + '?expand[]=payment_method',
+    }) : settings.mode === 'live' && settings.livemode === session.livemode
+      ? (await stripe(settings, 'setup_intents/' + object.setup_intent + '?expand[]=payment_method',
       z.object({ status: z.literal('succeeded'), payment_method: cardSchema }))).payment_method : null;
     if (!method || method.customer !== customer) throw new ConflictException('The payment method does not belong to this household.');
     const { rows: [saved] } = await db.query(`INSERT INTO billing.saved_payment_method
-      (tenant_id,location_id,client_id,stripe_payment_method_id,brand,last4,exp_month,exp_year,is_default)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOT EXISTS (SELECT 1 FROM billing.saved_payment_method
-        WHERE (tenant_id,location_id,client_id)=($1,$2,$3) AND status='active'))
+      (tenant_id,location_id,client_id,livemode,provider_mode,stripe_customer_id,stripe_payment_method_id,brand,last4,exp_month,exp_year,is_default)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,NOT EXISTS (SELECT 1 FROM billing.saved_payment_method
+        WHERE (tenant_id,location_id,client_id,livemode,provider_mode)=($1,$2,$3,$4,$5) AND status='active'))
       ON CONFLICT (stripe_payment_method_id) DO NOTHING RETURNING id`,
-    [...scope, session.client_id, method.id, method.card.brand, method.card.last4, method.card.exp_month, method.card.exp_year]);
+    [...scope, session.client_id, session.livemode, session.provider_mode, customer, method.id,
+      method.card.brand, method.card.last4, method.card.exp_month, method.card.exp_year]);
     if (saved) await audit(db, null, 'stripe.payment_method_saved', saved.id, { subjectType: 'saved_payment_method' });
   }
   await db.query(`UPDATE billing.stripe_checkout_session SET status='complete', completed_at=now(), payment_id=$4,
@@ -246,7 +276,7 @@ async function completeMock(db: PoolClient, sessionId: string, clientId: string,
   if (session.status === 'expired' || session.expires_at.getTime() <= Date.now()) throw new GoneException('Checkout has expired.');
   const suffix = session.id.replaceAll('-', '');
   await completeCheckout(db, session, { id: session.stripe_session_id, mode: session.mode,
-    customer: linkId ? null : 'cus_ovc_mock_' + clientId.replaceAll('-', ''), payment_status: 'paid',
+    customer: session.stripe_customer_id, payment_status: 'paid',
     amount_total: Number(session.amount_minor), currency: session.currency?.toLowerCase(),
     ...(session.mode === 'payment' ? { payment_intent: 'pi_mock_' + suffix } : { setup_intent: 'seti_mock_' + suffix }) });
   return { mode: session.mode };
@@ -273,9 +303,10 @@ export class PortalStripeController {
   settings(@Req() req: Request) {
     return transaction(async db => {
       const { client_id } = await requirePortalSession(db, req);
-      const { rows } = await db.query(`SELECT ${methodFields} FROM billing.saved_payment_method
-        WHERE (tenant_id,location_id,client_id)=($1,$2,$3) AND status='active' ORDER BY is_default DESC,created_at,id`,
-      [...scope, client_id]);
+      const settings = config();
+      const { rows } = settings.mode === 'disabled' ? { rows: [] } : await db.query(`SELECT m.id,m.brand,m.last4,m.exp_month,m.exp_year,m.is_default
+        FROM billing.saved_payment_method m WHERE (m.tenant_id,m.location_id,m.client_id,m.livemode,m.provider_mode)=($1,$2,$3,$4,$5)
+        AND m.status='active' ORDER BY m.is_default DESC,m.created_at,m.id`, [...scope, client_id, settings.livemode, settings.mode]);
       return { online_payments: onlinePayments(), saved_payment_methods: rows };
     });
   }
@@ -309,11 +340,9 @@ export class PortalStripeController {
       const methodId = parse(id, rawId);
       const method = found((await db.query<{ stripe_payment_method_id: string; status: string; is_default: boolean }>(
         `SELECT stripe_payment_method_id,status,is_default FROM billing.saved_payment_method
-         WHERE (tenant_id,location_id,id,client_id)=($1,$2,$3,$4)`, [...scope, methodId, client_id])).rows[0], 'Payment method');
+         WHERE (tenant_id,location_id,id,client_id,livemode,provider_mode)=($1,$2,$3,$4,$5,$6)`,
+      [...scope, methodId, client_id, settings.livemode, settings.mode])).rows[0], 'Payment method');
       if (method.status === 'detached') return { removed: true };
-      if (method.stripe_payment_method_id.startsWith('pm_mock_') !== (settings.mode === 'mock')) {
-        throw new ConflictException('The payment method belongs to another processor mode.');
-      }
       if (settings.mode === 'live') {
         await stripe(settings, 'payment_methods/' + method.stripe_payment_method_id + '/detach',
           z.object({ id: stripeId('pm_'), customer: z.null() }), {}, 'detach:' + methodId);
@@ -322,7 +351,8 @@ export class PortalStripeController {
         WHERE (tenant_id,location_id,id)=($1,$2,$3)`, [...scope, methodId]);
       if (method.is_default) await db.query(`UPDATE billing.saved_payment_method SET is_default=true
         WHERE (tenant_id,location_id,id)=($1,$2,(SELECT id FROM billing.saved_payment_method
-          WHERE (tenant_id,location_id,client_id)=($1,$2,$3) AND status='active' ORDER BY created_at,id LIMIT 1))`, [...scope, client_id]);
+          WHERE (tenant_id,location_id,client_id,livemode,provider_mode)=($1,$2,$3,$4,$5)
+          AND status='active' ORDER BY created_at,id LIMIT 1))`, [...scope, client_id, settings.livemode, settings.mode]);
       await audit(db, null, 'stripe.payment_method_detached', methodId, { subjectType: 'saved_payment_method' });
       return { removed: true };
     });
@@ -358,7 +388,7 @@ export class TextToPayController {
   }
 
   @Get('invoices/:invoiceId/text-to-pay')
-  @RequirePermission('billing.read')
+  @RequireAnyPermission('billing.read', 'billing.write')
   async list(@Param('invoiceId') rawId: string) {
     const invoiceId = parse(id, rawId);
     return transaction(async db => {
@@ -381,9 +411,12 @@ export class TextToPayController {
       const link = await lookup();
       if (link.revoked_at) return { revoked: true };
       if (link.paid_at) throw new ConflictException('This payment link has already been paid.');
-      const { rows: [open] } = await db.query<Session>(`SELECT * FROM billing.stripe_checkout_session
+      const { rows: open } = await db.query<Session>(`SELECT * FROM billing.stripe_checkout_session
         WHERE (tenant_id,location_id,payment_link_id)=($1,$2,$3) AND status='open'`, [...scope, linkId]);
-      if (open) await expireSession(db, open, requireConfig());
+      if (open.length) {
+        const settings = requireConfig();
+        for (const session of open) await expireSession(db, session, settings);
+      }
       await db.query('UPDATE billing.payment_link SET revoked_at=now() WHERE (tenant_id,location_id,id)=($1,$2,$3)', [...scope, linkId]);
       await audit(db, user.id, 'stripe.payment_link_revoked', linkId, { subjectType: 'payment_link' });
       return { revoked: true };
@@ -440,6 +473,7 @@ export class StripePublicController {
     requireSignature(req);
     const event = parse(eventSchema, req.body);
     if (!['checkout.session.completed', 'checkout.session.expired'].includes(event.type)) return { received: true };
+    if (!event.livemode && !allowTestMode()) return { received: true };
     const ref = parse(z.object({ id: sessionId }), event.data.object).id;
     return transaction(async db => {
       const { rowCount } = await db.query(`INSERT INTO billing.stripe_webhook_event (event_id,event_type)
@@ -451,6 +485,9 @@ export class StripePublicController {
       if (existing) {
         await clientAccountSettings(db, existing.client_id, true);
         const session = await lookup();
+        if (session.provider_mode !== 'live' || session.livemode !== event.livemode) {
+          throw new ConflictException('Stripe webhook mode does not match the checkout.');
+        }
         if (event.type === 'checkout.session.completed') {
           await completeCheckout(db, session, parse(completionSchema, event.data.object));
         } else if (session.status === 'open') {

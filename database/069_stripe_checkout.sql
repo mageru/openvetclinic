@@ -1,9 +1,13 @@
+ALTER TABLE billing.deposit ALTER COLUMN recorded_by DROP NOT NULL,
+  ADD CHECK (recorded_by IS NOT NULL OR (method='card_not_present' AND processor_ref IS NOT NULL));
+
 CREATE TABLE billing.stripe_customer (
   tenant_id uuid,
   location_id uuid,
   client_id uuid,
+  livemode boolean NOT NULL DEFAULT false,
   stripe_customer_id text NOT NULL UNIQUE,
-  PRIMARY KEY (tenant_id, location_id, client_id),
+  PRIMARY KEY (tenant_id, location_id, client_id, livemode),
   FOREIGN KEY (tenant_id, location_id) REFERENCES identity.location,
   FOREIGN KEY (tenant_id, client_id) REFERENCES registry.client
 );
@@ -13,6 +17,9 @@ CREATE TABLE billing.saved_payment_method (
   location_id uuid,
   id uuid DEFAULT gen_random_uuid(),
   client_id uuid NOT NULL,
+  livemode boolean NOT NULL DEFAULT false,
+  provider_mode text NOT NULL CHECK (provider_mode IN ('live', 'mock')),
+  stripe_customer_id text NOT NULL,
   stripe_payment_method_id text NOT NULL UNIQUE,
   brand text NOT NULL,
   last4 char(4) NOT NULL CHECK (last4 ~ '^[0-9]{4}$'),
@@ -23,7 +30,8 @@ CREATE TABLE billing.saved_payment_method (
   created_at timestamptz NOT NULL DEFAULT now(),
   detached_at timestamptz,
   PRIMARY KEY (tenant_id, location_id, id),
-  FOREIGN KEY (tenant_id, location_id, client_id) REFERENCES billing.stripe_customer
+  FOREIGN KEY (tenant_id, location_id) REFERENCES identity.location,
+  FOREIGN KEY (tenant_id, client_id) REFERENCES registry.client
 );
 
 CREATE TABLE billing.payment_link (
@@ -59,6 +67,8 @@ CREATE TABLE billing.stripe_checkout_session (
   payment_link_id uuid,
   mode text NOT NULL CHECK (mode IN ('payment', 'setup')),
   provider_mode text NOT NULL CHECK (provider_mode IN ('live', 'mock')),
+  livemode boolean NOT NULL DEFAULT false,
+  stripe_customer_id text,
   stripe_session_id text NOT NULL UNIQUE,
   stripe_payment_intent_id text UNIQUE,
   stripe_setup_intent_id text UNIQUE,
@@ -78,7 +88,7 @@ CREATE TABLE billing.stripe_checkout_session (
   FOREIGN KEY (tenant_id, location_id, invoice_id, payment_id) REFERENCES billing.payment (tenant_id, location_id, invoice_id, id)
 );
 
-CREATE UNIQUE INDEX stripe_checkout_open_invoice ON billing.stripe_checkout_session (tenant_id, location_id, invoice_id)
+CREATE UNIQUE INDEX stripe_checkout_open_invoice ON billing.stripe_checkout_session (tenant_id, location_id, invoice_id, provider_mode, livemode)
   WHERE status = 'open' AND mode = 'payment';
 
 CREATE TABLE billing.stripe_webhook_event (
