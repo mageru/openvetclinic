@@ -231,6 +231,7 @@ function workload(origin, data) {
         fetching = true;
         void actions.today(user).finally(() => { fetching = false; });
       }
+      if (!signal.aborted) fail('Board event stream -> closed early');
     } catch (error) {
       if (!signal.aborted) fail('Board event stream -> ' + error.message);
     }
