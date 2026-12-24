@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, errorText, type Client, type Patient } from './api.js';
+import { api, errorText, formatDateTime, type Client, type Patient } from './api.js';
 import { Alert, Dialog, formValues } from './ui.js';
 
 export type RegistryAction = { kind: 'client-merge'; owner: Client }
@@ -70,12 +70,12 @@ export function RegistryActionDialog({ action, close, saved }: {
         <section><h3>Ownership history</h3>
           {!history.ownership.length && <p className="muted">No ownership changes recorded.</p>}
           {history.ownership.map(item => <p key={item.id}><strong>{item.from_client_name} → {item.to_client_name}</strong><br />
-            {new Date(item.occurred_at).toLocaleString()} · {item.reason}</p>)}
+            {formatDateTime(item.occurred_at)} · {item.reason}</p>)}
         </section>
         {action.patient.deceased && <section><h3>Sympathy cards</h3>
           {!history.sympathy_cards.length && <p className="muted">No sympathy cards recorded.</p>}
           {history.sympathy_cards.map(item => <p key={item.id}><strong>{item.method === 'email' ? 'Emailed' : 'Logged'}</strong>
-            {' · '}{new Date(item.occurred_at).toLocaleString()}<br />{item.message}</p>)}
+            {' · '}{formatDateTime(item.occurred_at)}<br />{item.message}</p>)}
           {notice && <p className="reconnecting" role="status">{notice}</p>}
           <form onSubmit={submit}>
             <label>Delivery method<select name="method"><option value="logged">Log a card sent outside the app</option>

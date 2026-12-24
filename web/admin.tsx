@@ -25,7 +25,9 @@ import {
   applyBranding,
   can,
   errorText,
+  formatDateTime,
   formatDay,
+  formatRelativeTime,
   formatTime,
   money,
   type AuthUser,
@@ -401,7 +403,7 @@ export function SessionsDialog({ offline, onClose }: { offline: boolean; onClose
       {offline ? <p role="status">Reconnect to manage sessions.</p> : !sessions && !error && <p role="status">Loading sessions…</p>}
       {sessions?.map((session, i) => <div key={i}>
         <strong>{session.current ? 'This session' : 'Other session'}</strong>
-        <p className="muted">Last active {new Date(session.last_activity_at).toLocaleString()}</p>
+        <p className="muted">Last active {formatDateTime(session.last_activity_at)} · {formatRelativeTime(session.last_activity_at)}</p>
       </div>)}
       {sessions?.length === 0 && <p>No active sessions.</p>}
       <div className="dialog-actions">

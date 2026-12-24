@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { depositMethods } from '../shared/billing.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
-import { api, can, errorText, ledgerLabels, methods, money, positiveMinor } from './api.js';
+import { api, can, errorText, ledgerLabels, methods, money, positiveMinor, formatDate, formatDateTime } from './api.js';
 import type { AuthUser, Client, ClientAccount, Clinic, Patient, PatientStatus } from './api.js';
 import { ClientProfileDetails, ClientProfileFields, MarketingConsentFields, profileValues } from './client-profile.js';
 import { InsurancePoliciesDialog } from './insurance.js';
@@ -81,7 +81,7 @@ export function Registry({ book, clinic, user, clientId }: { book: (patient: Pat
         {client.patients.map(p => <div className="pet-row" key={p.id}><PetIcon species={p.species} />
           <div><strong>{p.name}</strong><small>{p.species}{p.breed && ' · ' + p.breed}</small>
             {p.status !== 'active' && <small className={p.deceased ? 'patient-alert' : 'muted'}>{patientStatuses[p.status]}
-              {p.deceased_on && ' · ' + p.deceased_on}</small>}
+              {p.deceased_on && ' · ' + formatDate(p.deceased_on)}</small>}
             {p.alerts && <small className="patient-alert">{p.alerts}</small>}</div>
           <div className="actions">
             {can(user, 'clinical.read') && <a className="btn compact" href={'#chart/' + p.id}>Chart<span className="sr-only"> for {p.name}</span></a>}
@@ -215,7 +215,7 @@ function AccountLedger({ client, user, onClose }: { client: Client; user?: AuthU
         {!account.ledger.length ? <p className="muted">No ledger entries yet.</p> :
           <div className="table-scroll"><table><thead><tr><th>When</th><th>Entry</th><th>Amount</th><th>Details</th></tr></thead>
             <tbody>{account.ledger.map(entry => <tr key={entry.kind + entry.id}>
-              <td><time dateTime={entry.recorded_at}>{new Date(entry.recorded_at).toLocaleString()}</time></td>
+              <td><time dateTime={entry.recorded_at}>{formatDateTime(entry.recorded_at)}</time></td>
               <td>{ledgerLabels[entry.kind]}{entry.invoice_number && <small className="price-source">Invoice #{entry.invoice_number}</small>}</td>
               <td>{money(entry.amount_minor, account.currency)}</td>
               <td>{[entry.method && methods[entry.method], entry.payer_name, entry.processor_ref, entry.reason].filter(Boolean).join(' · ') || '—'}</td>

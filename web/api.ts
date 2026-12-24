@@ -741,9 +741,9 @@ export interface PortalAppointmentRequest {
 export interface StaffPortalAppointment extends PortalAppointmentRequest {
   client: string; bookings: { id: string; starts_at: string; reason: string }[];
 }
-export interface PortalSummary {
+export interface PortalSummary extends DateTimePreferences {
   session: { display_name: string }; client: { id: string; name: string }; branding: ClinicBranding;
-  today: string; time_zone: string; currency: string; balance_due_minor: string;
+  today: string; currency: string; balance_due_minor: string;
   pets: Pick<Patient, 'id' | 'name' | 'species' | 'breed' | 'sex' | 'birth_date' | 'status' | 'deceased'>[];
   appointment_types: { id: string; name: string }[];
   discharge_instructions: { id: string; patient_id: string; patient_name: string; title: string; body: string;
@@ -846,26 +846,82 @@ let staffLocale: ClinicLocale | undefined;
 export function setStaffLocale(settings?: ClinicLocale) { staffLocale = settings; }
 export function getStaffLocale() { return staffLocale; }
 
-export function formatDay(date: string, settings: string | ClinicLocale = staffLocale ?? 'UTC') {
-  const calendarDate = /^\d{4}-\d{2}-\d{2}$/.test(date);
-  const clinic = typeof settings === 'string' ? staffLocale : settings;
-  const timeZone = calendarDate ? 'UTC' : typeof settings === 'string' ? settings : settings.time_zone;
-  const value = new Date(date);
-  const locale = clinic?.locale ?? 'en-US';
-  if (!clinic?.date_format) return new Intl.DateTimeFormat(locale, {
-    weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone,
-  }).format(value);
-  const parts = new Intl.DateTimeFormat(locale, {
-    weekday: 'long', month: '2-digit', day: '2-digit', year: 'numeric', timeZone, calendar: 'gregory',
-  }).formatToParts(value);
-  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value;
-  const order = { M: 'month', D: 'day', Y: 'year' } as const;
-  return part('weekday') + ', ' + [...clinic.date_format].map(key => part(order[key as keyof typeof order])).join('/');
+export type DateTimePreferences = Pick<ClinicLocale, 'locale' | 'time_zone' | 'date_format' | 'time_format'>;
+type DateTimeValue = string | number | Date;
+type DateTimeSettings = Partial<DateTimePreferences> | string;
+const calendarDate = /^\d{4}-\d{2}-\d{2}$/;
+const wallTime = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+
+function dateTimePreferences(prefs?: DateTimeSettings): DateTimePreferences {
+  return { locale: 'en-US', time_zone: 'UTC', date_format: 'MDY', time_format: '12h', ...staffLocale,
+    ...(typeof prefs === 'string' ? { time_zone: prefs } : prefs) };
 }
 
-export const formatTime = (instant: string, clinic: Pick<ClinicLocale, 'locale' | 'time_format' | 'time_zone'>) =>
-  new Intl.DateTimeFormat(clinic.locale ?? 'en-US', {
-    hour: 'numeric', minute: '2-digit', hourCycle: clinic.time_format === '24h' ? 'h23' : 'h12', timeZone: clinic.time_zone,
-}).format(new Date(instant));
+function dateParts(value: DateTimeValue, prefs: DateTimePreferences, weekday?: 'short' | 'long') {
+  const date = new Date(value);
+  if (!Number.isFinite(+date)) return;
+  const timeZone = typeof value === 'string' && calendarDate.test(value) ? 'UTC' : prefs.time_zone;
+  const parts = new Intl.DateTimeFormat(prefs.locale, {
+    weekday, month: 'short', day: 'numeric', year: 'numeric', timeZone, calendar: 'gregory',
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)?.value;
+  const day = part('day'), year = part('year');
+  const monthPart = part('month') ?? '';
+  const month = /^\p{Decimal_Number}+$/u.test(monthPart)
+    ? new Intl.DateTimeFormat(prefs.locale, { month: 'short', timeZone, calendar: 'gregory' }).format(date)
+    : monthPart;
+  const label = prefs.date_format === 'DMY' ? `${day} ${month} ${year}`
+    : prefs.date_format === 'YMD' ? `${year} ${month} ${day}` : `${month} ${day}, ${year}`;
+  return { weekday: part('weekday'), label };
+}
+
+export function formatDate(value: DateTimeValue, prefs?: DateTimeSettings) {
+  return dateParts(value, dateTimePreferences(prefs))?.label ?? '—';
+}
+
+export function formatDay(value: DateTimeValue, prefs?: DateTimeSettings, weekday: 'short' | 'long' = 'long') {
+  const parts = dateParts(value, dateTimePreferences(prefs), weekday);
+  return parts ? `${parts.weekday}, ${parts.label}` : '—';
+}
+
+export function formatWeekday(value: DateTimeValue, prefs?: DateTimeSettings) {
+  return dateParts(value, dateTimePreferences(prefs), 'short')?.weekday ?? '—';
+}
+
+export function formatTime(value: DateTimeValue, prefs?: DateTimeSettings, seconds = false) {
+  const clinic = dateTimePreferences(prefs);
+  const isWallTime = typeof value === 'string' && wallTime.test(value);
+  const date = new Date(isWallTime ? '1970-01-01T' + value + 'Z' : value);
+  if (!Number.isFinite(+date)) return '—';
+  return new Intl.DateTimeFormat(clinic.locale, {
+    hour: clinic.time_format === '24h' ? '2-digit' : 'numeric', minute: '2-digit',
+    second: seconds ? '2-digit' : undefined, hourCycle: clinic.time_format === '24h' ? 'h23' : 'h12',
+    timeZone: isWallTime ? 'UTC' : clinic.time_zone,
+  }).format(date);
+}
+
+export function formatDateTime(value: DateTimeValue, prefs?: DateTimeSettings) {
+  const local = typeof value === 'string' && /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2})?)$/.exec(value);
+  if (local) {
+    const date = formatDate(local[1], prefs), time = formatTime(local[2], prefs);
+    return date === '—' || time === '—' ? '—' : date + ' ' + time;
+  }
+  const date = formatDate(value, prefs);
+  return date === '—' || (typeof value === 'string' && calendarDate.test(value)) ? date : date + ' ' + formatTime(value, prefs);
+}
+
+export function formatRelativeTime(value: DateTimeValue, now: DateTimeValue = Date.now(), prefs?: DateTimeSettings) {
+  const seconds = (+new Date(value) - +new Date(now)) / 1000;
+  if (!Number.isFinite(seconds)) return '—';
+  const { locale } = dateTimePreferences(prefs);
+  const english = /^en(?:-|$)/i.test(locale);
+  const magnitude = Math.abs(seconds);
+  if (magnitude < 60) return english ? 'just now' : new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(0, 'second');
+  const [unit, divisor, label] = magnitude >= 86400 ? ['day', 86400, 'd'] as const
+    : magnitude >= 3600 ? ['hour', 3600, 'h'] as const : ['minute', 60, 'min'] as const;
+  const amount = Math.floor(magnitude / divisor);
+  return english ? seconds < 0 ? `${amount} ${label} ago` : `in ${amount} ${label}`
+    : new Intl.RelativeTimeFormat(locale, { style: 'short' }).format(seconds < 0 ? -amount : amount, unit);
+}
 export const money = (minor: string | number, currency: string, locale = staffLocale?.locale ?? 'en-US') =>
   new Intl.NumberFormat(locale, { style: 'currency', currency }).format(Number(minor) / 100);

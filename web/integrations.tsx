@@ -5,7 +5,7 @@ import {
   type AiScribeConfigSummary,
   type AiScribeProvider,
 } from '../shared/ai-scribe.js';
-import { api, errorText } from './api.js';
+import { api, errorText, formatDateTime } from './api.js';
 import { Alert, Dialog, Empty, Icon } from './ui.js';
 
 type Metadata = { scopes: string[]; events: string[] };
@@ -19,7 +19,7 @@ type Secret = { label: string; value: string };
 type Action = { label: string; hint: string; run: () => Promise<Secret | void> };
 
 const root = 'integrations/';
-const dateTime = (value: string | null) => value ? new Date(value).toLocaleString() : '—';
+const dateTime = (value: string | null) => value ? formatDateTime(value) : '—';
 const deliveryBadge = { pending: 'booked', retrying: 'checked_in', delivered: 'confirmed', failed: 'cancelled' };
 
 function Choices({ label, values, selected = [] }: { label: string; values: string[]; selected?: string[] }) {

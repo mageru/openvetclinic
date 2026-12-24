@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { attendanceApi, can, errorText, money } from './api.js';
+import { attendanceApi, can, errorText, money, formatDateTime } from './api.js';
 import type { AttendanceEvent, AttendancePolicy, AttendanceSummary, AuthUser, Clinic } from './api.js';
 import { Alert, Empty, formValues } from './ui.js';
 
@@ -12,7 +12,6 @@ function AttendanceEvents({ rows, clinic, user, onWaived, showClient = true }: {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const canWaive = can(user, 'appointments.status') && can(user, 'billing.override');
-  const date = new Intl.DateTimeFormat('en-US', { timeZone: clinic.time_zone, dateStyle: 'medium', timeStyle: 'short' });
   async function waive(event: FormEvent<HTMLFormElement>, id: string) {
     const { reason } = formValues(event);
     setError(''); setBusy(true); setNotice('');
@@ -29,8 +28,8 @@ function AttendanceEvents({ rows, clinic, user, onWaived, showClient = true }: {
         {canWaive && <th>Actions</th>}</tr></thead>
       <tbody>{rows.map(row => <tr key={row.id}>
         <td>{showClient && <strong>{row.client}</strong>}{showClient ? <small>{row.patient}</small> : <strong>{row.patient}</strong>}</td>
-        <td><strong>{row.kind === 'no_show' ? 'No-show' : 'Late cancellation'}</strong><small>{date.format(new Date(row.occurred_at))}</small></td>
-        <td>{row.hours_before_start.toLocaleString('en-US', { maximumFractionDigits: 2 })}</td>
+        <td><strong>{row.kind === 'no_show' ? 'No-show' : 'Late cancellation'}</strong><small>{formatDateTime(row.occurred_at, clinic)}</small></td>
+        <td>{new Intl.NumberFormat(clinic.locale, { maximumFractionDigits: 2 }).format(row.hours_before_start)}</td>
         <td>{money(row.fee_cents, clinic.currency)}</td>
         <td><span className={'badge badge-' + (row.fee_status === 'assessed' ? 'checked_in' : row.fee_status === 'waived' ? 'confirmed' : 'booked')}>
           {{ none: 'No fee', assessed: 'Assessed', waived: 'Waived', invoiced: 'Invoiced' }[row.fee_status]}</span>

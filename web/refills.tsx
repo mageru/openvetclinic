@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, can, errorText, formatDay, type AuthUser, type Clinic, type RefillStatus,
+import { api, can, errorText, formatDay, formatDateTime, type AuthUser, type Clinic, type RefillStatus,
   type StaffPortalAppointment, type StaffRefillRequest } from './api.js';
 import { Alert, formValues } from './ui.js';
 
@@ -85,9 +85,7 @@ export function RefillQueueScreen({ user, clinic, revision }: { user: AuthUser; 
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
 
-  const instant = (value: string) => new Intl.DateTimeFormat('en-US', {
-    dateStyle: 'medium', timeStyle: 'short', timeZone: clinic.time_zone,
-  }).format(new Date(value));
+  const instant = (value: string) => formatDateTime(value, clinic);
   return <section className="portal-section">
     <h1>{page === 'refills' ? 'DVM refill approval queue' : 'Portal appointment requests'}</h1>
     {canReadRefills && canReadAppointments && <nav className="portal-tabs" aria-label="Client request queues">
@@ -133,7 +131,7 @@ export function RefillQueueScreen({ user, clinic, revision }: { user: AuthUser; 
     {page === 'appointments' && canReadAppointments && <div className="portal-grid">
       {appointments?.map(row => <article className="panel portal-card" key={row.id}>
         <h2>{row.patient} · {row.appointment_type}</h2>
-        <p>{row.client} household · {formatDay(row.preferred_date)} · {row.preferred_window === 'any' ? 'Any time' : title(row.preferred_window)}</p>
+        <p>{row.client} household · {formatDay(row.preferred_date, clinic)} · {row.preferred_window === 'any' ? 'Any time' : title(row.preferred_window)}</p>
         <p>{row.reason}</p>{row.notes && <p>Client note: {row.notes}</p>}
         {can(user, 'appointments.book') && <form className="portal-card-form" onSubmit={event => void decide(event, row.id)}>
           {row.bookings.length ? <label>Upcoming booking<select name="appointment_id" required disabled={busy}

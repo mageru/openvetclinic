@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, can, errorText, money } from './api.js';
+import { api, can, errorText, money, formatDate, formatDateTime, formatWeekday } from './api.js';
 import type {
   AuthUser,
   BlockType,
@@ -60,11 +60,7 @@ function addDays(isoDate: string, days: number): string {
 }
 
 function shortDay(isoDate: string): { weekday: string; label: string } {
-  const d = new Date(isoDate + 'T00:00:00Z');
-  return {
-    weekday: new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' }).format(d),
-    label: new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(d),
-  };
+  return { weekday: formatWeekday(isoDate), label: formatDate(isoDate) };
 }
 
 export function BoardingScreen({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
@@ -258,7 +254,7 @@ export function BoardingScreen({ clinic, user }: { clinic: Clinic; user: AuthUse
                       </div>
                     </td>
                     <td><strong>{r.kennel_code}</strong><small>{r.kennel_name}</small></td>
-                    <td className="time">{r.check_in_date} → {r.check_out_date}</td>
+                    <td className="time">{formatDate(r.check_in_date, clinic)} → {formatDate(r.check_out_date, clinic)}</td>
                     <td>
                       <span className={'badge ' + (r.vaccines_verified ? 'badge-confirmed' : 'badge-checked_in')}>
                         <i />{r.vaccines_verified ? 'Vaccines verified' : 'Verify vaccines'}
@@ -293,6 +289,7 @@ export function BoardingScreen({ clinic, user }: { clinic: Clinic; user: AuthUse
     {selectedReservation && data && (
       <ReservationDetailDialog
         reservation={selectedReservation}
+        clinic={clinic}
         staff={staffOptions}
         canManage={canManageBoarding}
         onClose={() => setSelectedReservation(undefined)}
@@ -473,8 +470,9 @@ function BookBoardingDialog({ staff, defaultKennelId, defaultCheckIn, onClose, o
   );
 }
 
-function ReservationDetailDialog({ reservation: r, staff, canManage, onClose, onChanged }: {
+function ReservationDetailDialog({ reservation: r, clinic, staff, canManage, onClose, onChanged }: {
   reservation: BoardingReservation;
+  clinic: Clinic;
   staff: { id: string; name: string }[];
   canManage: boolean;
   onClose: () => void;
@@ -559,7 +557,7 @@ function ReservationDetailDialog({ reservation: r, staff, canManage, onClose, on
 
   return (
     <Dialog title={`${r.patient} · ${r.kennel_code}`}
-      hint={`${r.client} · ${r.check_in_date} to ${r.check_out_date} · ${BOARDING_STATUS_LABELS[r.status]}`}
+      hint={`${r.client} · ${formatDate(r.check_in_date, clinic)} to ${formatDate(r.check_out_date, clinic)} · ${BOARDING_STATUS_LABELS[r.status]}`}
       onClose={() => { if (!busy) onClose(); }}>
       <PatientBanner id={r.patient_id} name={r.patient} species={r.species} />
       <Alert error={error} />
@@ -665,7 +663,7 @@ function ReservationDetailDialog({ reservation: r, staff, canManage, onClose, on
                     <strong>{CARE_LABELS[l.category]}</strong> · <span className={l.status === 'skipped' ? 'patient-alert' : ''}>{l.status}</span>
                     {l.notes && <p>{l.notes}</p>}
                   </div>
-                  <small>{l.recorded_by} · {new Date(l.recorded_at).toLocaleString()}</small>
+                  <small>{l.recorded_by} · {formatDateTime(l.recorded_at, clinic)}</small>
                 </li>
               ))}
             </ul>
@@ -758,7 +756,7 @@ function BlockDetailDialog({ block, canManage, onClose, onDeleted }: {
 
   return (
     <Dialog title={`${block.kennel_code} · ${BLOCK_LABELS[block.block_type]}`}
-      hint={`${block.starts_on} to ${block.ends_on}`}
+      hint={`${formatDate(block.starts_on)} to ${formatDate(block.ends_on)}`}
       onClose={() => { if (!busy) onClose(); }}>
       <p>{block.reason || 'No reason recorded.'}</p>
       <p className="muted" style={{ marginTop: 6 }}>Created by {block.created_by_name}</p>

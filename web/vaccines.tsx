@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, can, download, errorText, recallStages, type AuthUser, type Recall, type RecallCatalogItem, type Vaccination } from './api.js';
+import { api, can, download, errorText, recallStages, formatDate, type AuthUser, type Recall, type RecallCatalogItem, type Vaccination } from './api.js';
 import { Alert, Dialog, formValues } from './ui.js';
 
 type Editor = 'vaccine' | 'recall';
@@ -29,7 +29,7 @@ export function VaccinesAndRecalls({ id, user, today, vaccinations, recalls, onC
         <table><thead><tr><th>Vaccine</th><th>Antigen</th><th>Lot / expiration</th><th>Administered</th><th>Due</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{vaccinations.map(row => <tr key={row.id}>
             <th scope="row">{row.vaccine_name}</th><td>{row.antigen || '—'}</td>
-            <td>{row.lot_number || '—'} / {row.expiration_date || '—'}</td><td>{row.administered_on}</td><td>{row.due_on || '—'}</td>
+            <td>{row.lot_number || '—'} / {row.expiration_date ? formatDate(row.expiration_date) : '—'}</td><td>{formatDate(row.administered_on)}</td><td>{row.due_on ? formatDate(row.due_on) : '—'}</td>
             <td><span className="note-state">{row.signed_at ? 'Signed' : 'Unsigned'}</span>
               {row.signed_by_name && <div className="muted">{row.signed_by_name}</div>}</td>
             <td>{row.signed_at ? <button className="btn compact" disabled={busy} onClick={() =>
@@ -43,7 +43,7 @@ export function VaccinesAndRecalls({ id, user, today, vaccinations, recalls, onC
       <header><h2>Open preventive care recalls</h2>{canManageRecalls && <button className="btn" onClick={() => setEditor('recall')}>Add recall</button>}</header>
       {!recalls.length ? <p className="muted">No open preventive care recalls.</p> : <div className="table-scroll">
         <table><thead><tr><th>Recall</th><th>Due</th><th>Stage</th>{canManageRecalls && <th>Actions</th>}</tr></thead>
-          <tbody>{recalls.map(row => <tr key={row.id}><th scope="row">{row.title}</th><td>{row.due_on}</td>
+          <tbody>{recalls.map(row => <tr key={row.id}><th scope="row">{row.title}</th><td>{formatDate(row.due_on)}</td>
             <td><span className="note-state">{recallStages[row.stage]}</span></td>
             {canManageRecalls && <td><div className="chart-entry-actions">{(['completed', 'dismissed'] as const).map(status =>
               <button key={status} className="btn compact" disabled={busy} onClick={() =>

@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { depositMethods, type CatalogItem } from '../shared/billing.js';
 import { vitalsFields, type Vitals } from '../shared/clinical.js';
-import { api, can, errorText, formatDay, money, positiveMinor } from './api.js';
+import { api, can, errorText, formatDay, money, positiveMinor, formatDate, formatTime } from './api.js';
 import type { Admission, AuthUser, Clinic, InpatientFlowsheet, Kennel, TreatmentCategory, TreatmentOrder, TreatmentSlot } from './api.js';
 import { OwnerUpdateAction } from './communications.js';
-import { Alert, Dialog, Empty, formValues, Icon } from './ui.js';
+import { Alert, Dialog, Empty, formValues, Icon, PatientBanner } from './ui.js';
 
 const admissionsPath = 'inpatient/admissions';
 const optionsPath = 'inpatient/admission-options';
@@ -13,7 +13,7 @@ const categories: Record<TreatmentCategory, string> = {
   medication: 'Medication', fluids: 'Fluids', feeding: 'Feeding', walk: 'Walk', vitals: 'Vitals', procedure: 'Procedure',
 };
 const hours = Array.from({ length: 24 }, (_, hour) => hour);
-const hourLabel = (hour: number) => String(hour).padStart(2, '0') + ':00';
+const hourLabel = (hour: number) => formatTime(String(hour).padStart(2, '0') + ':00');
 const methods = { cash: 'Cash', check: 'Check', external_card: 'Card', card_not_present: 'Card not present', gift_card: 'Gift card' };
 
 function useInpatientData<T>(path: string | undefined, revision = 0) {
@@ -28,7 +28,7 @@ function useInpatientData<T>(path: string | undefined, revision = 0) {
       .catch(e => { if (!request.signal.aborted) setError(errorText(e)); });
     return () => request.abort();
   }, [path, revision]);
-  return { data: data?.path === path ? data?.value : undefined, error };
+  return { data: data?.path === path ? data?.value : undefined, latest: data?.value, error };
 }
 
 function SaveActions({ busy, onClose, label, disabled = false }: {
@@ -85,7 +85,7 @@ function AdmitDialog({ clinic, user, onClose, onSave }: {
       }}>
         <option value="">Select a checked-in patient</option>
         {options?.appointments.map(row => <option key={row.id} value={row.id}>
-          {row.patient} · {row.client} · {formatDay(row.starts_at, clinic.time_zone)}
+          {row.patient} · {row.client} · {formatDay(row.starts_at, clinic)}
         </option>)}
       </select></label>
       {options && !options.appointments.length && <p className="muted">Check a patient in before admitting them.</p>}
@@ -105,7 +105,7 @@ function AdmitDialog({ clinic, user, onClose, onSave }: {
           {clinic.technicians.map(staff => <option key={staff.id} value={staff.id}>{staff.name}</option>)}</select></label>
         <label>Estimate revision<select key={appointmentId} name="estimate_version" disabled={!links}><option value="">None</option>
           {links?.estimates.map(estimate => <option key={estimate.version} value={estimate.version}>
-            v{estimate.version} · expires {estimate.expires_on}</option>)}</select></label>
+            v{estimate.version} · expires {formatDate(estimate.expires_on, clinic)}</option>)}</select></label>
       </div>
       <label>Admission reason<textarea name="reason" maxLength={500} required rows={2} /></label>
       <label>Deposit<select value={depositMode} disabled={!appt} onChange={e => setDepositMode(e.target.value)}>
@@ -115,7 +115,7 @@ function AdmitDialog({ clinic, user, onClose, onSave }: {
       </select></label>
       {depositMode === 'link' && <label>Existing deposit<select name="deposit_id" required><option value="">Select a deposit</option>
         {links?.deposits.map(d => <option key={d.id} value={d.id}>{money(d.amount_minor, clinic.currency)} · {methods[d.method]} · {
-          formatDay(d.recorded_at, clinic.time_zone)}</option>)}</select></label>}
+          formatDay(d.recorded_at, clinic)}</option>)}</select></label>}
       {depositMode === 'new' && <><div className="form-grid">
         <label>Amount ({clinic.currency})<input name="deposit_amount" required inputMode="decimal" placeholder="0.00" /></label>
         <label>Method<select name="deposit_method">{depositMethods.map(method => <option key={method} value={method}>{methods[method]}</option>)}</select></label>
@@ -254,7 +254,7 @@ function Flowsheet({ clinic, user, id, revision, onChange }: {
   const [stop, setStop] = useState<TreatmentOrder>();
   const [slot, setSlot] = useState<{ order: TreatmentOrder; entry: TreatmentSlot }>();
   const [discharge, setDischarge] = useState(false);
-  const { data: sheet, error } = useInpatientData<InpatientFlowsheet>(day ? admissionsPath + '/' + id + '/flowsheet?date=' + day : undefined, revision);
+  const { data: sheet, latest, error } = useInpatientData<InpatientFlowsheet>(day ? admissionsPath + '/' + id + '/flowsheet?date=' + day : undefined, revision);
   const editable = sheet?.admission.status === 'admitted' && can(user, 'clinical.write');
   const entries = new Map(sheet?.entries.map(entry => [entry.order_id + ':' + entry.hour, entry]));
   const saved = () => { setAdd(false); setStop(undefined); setSlot(undefined); setDischarge(false); onChange(); };
@@ -267,6 +267,7 @@ function Flowsheet({ clinic, user, id, revision, onChange }: {
         <button type="button" className="btn" onClick={() => setDischarge(true)}>Discharge</button>
         <button type="button" className="btn primary" onClick={() => setAdd(true)}><Icon name="plus" size={16} /> Add treatment order</button></div>}
     </header>
+    {latest && <PatientBanner id={latest.admission.patient_id} name={latest.admission.patient} revision={revision} chartLink passive />}
     <Alert error={error} />
     <section className="panel inpatient-flow"><div className="panel-head inpatient-flow-head">
       <div><h2>Hourly treatment grid</h2><p>Clinic-local time · {clinic.time_zone}</p></div>

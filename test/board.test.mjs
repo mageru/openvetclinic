@@ -23,9 +23,9 @@ test('board distinguishes two visits for the same patient at the same clinic-loc
     const cards = [...markup.matchAll(/<article\b[^>]*>(.*?)<\/article>/gs)].map(match => match[1]);
     assert.equal(cards.length, 2);
     assert.ok(cards.every(card => card.includes('Maple') && card.includes('7:00 PM')));
-    assert.match(cards[0], /Monday, December 21, 2026/);
+    assert.match(cards[0], /<strong>Monday, Dec 21, 2026<\/strong>/);
     assert.match(cards[0], /href="#visit\/older-visit"/);
-    assert.doesNotMatch(cards[1], /December (21|22), 2026/);
+    assert.doesNotMatch(cards[1], /<strong>\w+, Dec (21|22), 2026<\/strong>/);
     assert.match(cards[1], /href="#visit\/todays-visit"/);
   } finally {
     await vite.close();

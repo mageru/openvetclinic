@@ -1,10 +1,11 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { FormEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { isReversibleAppointmentMove } from '../shared/appointment-undo.js';
-import { api, ApiError, can, errorText, formatDay, formatTime, labels, money, seriesApi } from './api.js';
+import { api, ApiError, can, errorText, formatDateTime, formatDay, formatRelativeTime, formatTime, labels, money, seriesApi } from './api.js';
 import type { Appointment, AppointmentResourceInput, AppointmentTypeOption, AuthUser, BoardArea, BookingInput, Client, Clinic, ClinicSettingsResponse, OnSiteBoard, Patient, ProcedureInput, RescheduleInput, RosterResponse, SeriesFrequency, StaffShift, Status } from './api.js';
 import { AttendanceWorkspace } from './attendance.js';
 import { boardLanes, canDragStatus, dropTargetForLane, flow, invalidDropReason, laneForStatus, moveOptionLabel } from './board-dnd.js';
+import { useBookingPreflight } from './booking-preflight.js';
 import { categoryName } from './clinic-settings.js';
 import { IntakeAction, OwnerUpdateAction } from './communications.js';
 import { OfflineWorkspace } from './offline.js';
@@ -31,16 +32,17 @@ const locationLabel: Partial<Record<Status, string>> = {
   checked_in: 'Lobby', in_room: 'Exam room', with_doctor: 'Exam room', ready_for_checkout: 'Front desk',
 };
 
-function shiftSummaryFor(shifts: StaffShift[], staffId: string): string {
+function shiftSummaryFor(shifts: StaffShift[], staffId: string, clinic: Clinic): string {
   const items = shifts.filter(s => s.staff_id === staffId);
   if (!items.length) return 'No shift set';
   const timeOff = items.filter(s => s.kind === 'time_off');
   const working = items.filter(s => s.kind === 'shift' || s.kind === 'on_call');
   const breaks = items.filter(s => s.kind === 'break');
   const parts: string[] = [];
-  if (working.length) parts.push(working.map(s => `${s.start_time}–${s.end_time}`).join(', '));
-  if (breaks.length) parts.push('Break ' + breaks.map(s => `${s.start_time}–${s.end_time}`).join(', '));
-  if (timeOff.length) parts.push('Off ' + timeOff.map(s => `${s.start_time}–${s.end_time}`).join(', '));
+  const range = (shift: StaffShift) => `${formatTime(shift.start_time, clinic)}–${formatTime(shift.end_time, clinic)}`;
+  if (working.length) parts.push(working.map(range).join(', '));
+  if (breaks.length) parts.push('Break ' + breaks.map(range).join(', '));
+  if (timeOff.length) parts.push('Off ' + timeOff.map(range).join(', '));
   return parts.join(' · ');
 }
 
@@ -96,6 +98,62 @@ function visitPayload(form: FormData): Pick<BookingInput, 'additional_patient_id
     ...(form.has('visit_pets_loaded') ? { additional_patient_ids: form.getAll('additional_patient_ids').map(String) } : {}),
     ...(form.has('video_link') ? { video_link: String(form.get('video_link')) } : {}),
   };
+}
+
+type BookingConflict = { message: string; overridable: boolean };
+
+function useStaffBookingPreflight(enabled: boolean, patientId: string, settings?: ClinicSettingsResponse, appointment?: Appointment) {
+  const form = useRef<HTMLFormElement>(null);
+  const [revision, setRevision] = useState(0);
+  const [request, setRequest] = useState<string>();
+  const [writeConflict, setWriteConflict] = useState<{ request: string | undefined }>();
+  const [draft, setDraft] = useState<{ signature: string; value: string }>();
+  useEffect(() => {
+    if (!enabled || !patientId || !form.current) { setRequest(undefined); return; }
+    const data = new FormData(form.current);
+    const date = data.get('date'), time = data.get('time'), provider_id = data.get('provider_id');
+    const type_id = data.get('type_id');
+    const technician_id = data.get('technician_id') || null;
+    const resources = resourcePayload(data);
+    if (!date || !time || !provider_id || (!appointment && !type_id) ||
+        (!technician_id && form.current.querySelector('[name="technician_id"]:required')) ||
+        (resources.duration_minutes !== undefined && (resources.duration_minutes < 5 || resources.duration_minutes > 480 ||
+          !Number.isInteger(resources.duration_minutes)))) {
+      setRequest(undefined); return;
+    }
+    setRequest(JSON.stringify({
+      date, time, provider_id, technician_id, ...resources,
+      additional_patient_ids: visitPayload(data).additional_patient_ids,
+      ...(appointment ? { exclude_appointment_id: appointment.id, version: appointment.version } : { patient_id: patientId, type_id }),
+    }));
+  }, [enabled, patientId, settings, appointment, revision]);
+  const check = useBookingPreflight<{ conflicts: BookingConflict[] }>('appointments/check-conflicts', enabled ? request : undefined);
+  const conflicts = check.data?.conflicts ?? [];
+  const signature = !enabled || check.pending ? undefined
+    : conflicts.length > 0 && conflicts.every(conflict => conflict.overridable)
+      ? JSON.stringify(['preflight', ...conflicts.map(conflict => conflict.message).sort()])
+      : writeConflict && writeConflict.request === request ? JSON.stringify(['write', request]) : undefined;
+  useEffect(() => {
+    if (!check.pending) setDraft(current => current?.signature === signature ? current : undefined);
+  }, [check.pending, signature]);
+  useEffect(() => {
+    setWriteConflict(current => enabled && current?.request === request ? current : undefined);
+  }, [enabled, request]);
+  return { form, changed: () => setRevision(value => value + 1), conflicts, error: check.error, pending: check.pending,
+    canOverride: signature !== undefined,
+    overrideReason: draft?.signature === signature ? draft?.value ?? '' : '',
+    setOverrideReason: (value: string) => { if (signature !== undefined) setDraft({ signature, value }); },
+    requireOverride: () => setWriteConflict({ request }),
+  };
+}
+
+function BookingWarnings({ conflicts, error, pending }: { conflicts: BookingConflict[]; error?: string; pending: boolean }) {
+  return <>
+    {pending && <p role="status">Checking scheduling conflicts…</p>}
+    {error && <Alert error={'Could not check scheduling conflicts before saving: ' + error} />}
+    {!!conflicts.length && <div className="error" role="alert"><strong>Scheduling conflict</strong>
+      <ul>{conflicts.map(conflict => <li key={conflict.message}>{conflict.message}</li>)}</ul></div>}
+  </>;
 }
 
 function VisitPets({ clientId, patientId, appointment }: { clientId: string; patientId: string; appointment?: Appointment }) {
@@ -167,9 +225,12 @@ function AppointmentResourceFields({ type, settings, settingsError, appointment 
   </fieldset>;
 }
 
-function OverrideReason({ canOverrideClinicHours }: { canOverrideClinicHours: boolean }) {
+function OverrideReason({ canOverrideClinicHours, value, onChange }: {
+  canOverrideClinicHours: boolean; value: string; onChange: (value: string) => void;
+}) {
   return <label>Scheduling override reason (audited)
-    <input name="override_reason" maxLength={300} placeholder="Explain why this time is needed" />
+    <input name="override_reason" maxLength={300} placeholder="Explain why this time is needed" value={value}
+      onChange={event => onChange(event.target.value)} />
     {!canOverrideClinicHours && <small>Overrides for clinic hours or closures require schedule management permission.</small>}
   </label>;
 }
@@ -209,7 +270,7 @@ export function AppointmentTable({ rows, clinic, user, onChange, onRescheduled, 
         settings={settings} settingsError={settingsError} /></td>
     </tr>)}</tbody>
   </table></div>{!offline && reminder && <ReminderHistory id={reminder.id} patient={reminder.patient}
-    timeZone={clinic.time_zone} onClose={() => setReminder(undefined)} />}</>;
+    clinic={clinic} onClose={() => setReminder(undefined)} />}</>;
 }
 
 const scheduleSections = [
@@ -220,13 +281,13 @@ const scheduleViews = [
   ['list', 'Day (List)'], ['providers', 'Day (Providers)'], ['rooms', 'Day (Rooms)'], ['week', 'Week'],
 ] as const;
 
-function ClinicDayBanner({ settings, day }: { settings?: ClinicSettingsResponse; day: string }) {
-  const { hours, closures } = clinicDay(settings, day);
+function ClinicDayBanner({ settings, day, clinic }: { settings?: ClinicSettingsResponse; day: string; clinic: Clinic }) {
+  const { hours, closures } = clinicDay(settings, day, clinic);
   if (!hours?.is_closed && !closures.length) return null;
   return <aside className="panel workflow-banner clinic-day-banner" aria-label="Clinic hours and closures">
     <div><strong>{hours?.is_closed || closures.some(row => row.all_day) ? 'Clinic closed' : 'Partial-day clinic closure'}</strong>
-      {hours?.is_closed && <p>Closed regular hours on {formatDay(day)}.</p>}
-      {closures.map(row => <p key={row.id}>{row.all_day ? 'All day' : `${row.start_time}–${row.end_time}`} · {row.reason}</p>)}
+      {hours?.is_closed && <p>Closed regular hours on {formatDay(day, clinic)}.</p>}
+      {closures.map(row => <p key={row.id}>{row.all_day ? 'All day' : `${formatTime(row.start_time ?? '', clinic)}–${formatTime(row.end_time ?? '', clinic)}`} · {row.reason}</p>)}
     </div>
   </aside>;
 }
@@ -284,7 +345,7 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
     {activeSection === 'attendance' && <AttendanceWorkspace clinic={clinic} user={user} />}
     {activeSection === 'appointments' && <>
     {!offline && <Alert error={settingsError && 'Could not load clinic settings: ' + settingsError} />}
-    <ClinicDayBanner settings={settings} day={day} />
+    <ClinicDayBanner settings={settings} day={day} clinic={clinic} />
     {flaggedCount > 0 && (
       <p className="reconnecting" role="status">
         {flaggedCount} appointment{flaggedCount === 1 ? '' : 's'} {flaggedCount === 1 ? 'needs' : 'need'} scheduling review {isWeek ? 'this week' : 'on this day'}.
@@ -330,7 +391,7 @@ export function Schedule({ rows, clinic, user, day, setDay, book, onChange, sect
                 <div className="provider-col-head">
                   <div>
                     <h3>{member.name}</h3>
-                    {!offline && <small>{shiftSummaryFor(dayShifts, member.id)}</small>}
+                    {!offline && <small>{shiftSummaryFor(dayShifts, member.id, clinic)}</small>}
                   </div>
                   <RoleBadge role={member.role} />
                 </div>
@@ -404,23 +465,21 @@ function RoomCalendar({ rows, dayRows, ...actions }: CalendarActions & { rows: A
   </>;
 }
 
-const shortDay = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-
 function WeekCalendar({ rows, week, day, jumpToDay, ...actions }: CalendarActions & {
   rows: Appointment[]; week: string[]; day: string; jumpToDay: (date: string) => void;
 }) {
   return <div className="week-scroll" role="region" aria-label="Week calendar" tabIndex={0}>
     <div className="week-calendar">
       {week.map(date => {
-        const availability = clinicDay(actions.settings, date);
+        const availability = clinicDay(actions.settings, date, actions.clinic);
         const bookings = rows.filter(row => row.local_date === date).sort((a, b) => Date.parse(a.starts_at) - Date.parse(b.starts_at));
         return <section key={date} className={'provider-col week-day' + (date === day ? ' selected-day' : '')}>
           <div className="week-day-head">
             <button type="button" className="btn compact week-day-link" onClick={() => jumpToDay(date)}
-              aria-label={'Open day schedule for ' + formatDay(date)}>{shortDay.format(new Date(date))}</button>
+              aria-label={'Open day schedule for ' + formatDay(date, actions.clinic)}>{formatDay(date, actions.clinic, 'short')}</button>
             <span className="badge">{availability.label}</span>
             {availability.closures.filter(row => !row.all_day).map(row =>
-              <small key={row.id} className="review-flag" title={row.reason}>Closure {row.start_time}–{row.end_time}</small>)}
+              <small key={row.id} className="review-flag" title={row.reason}>Closure {formatTime(row.start_time ?? '', actions.clinic)}–{formatTime(row.end_time ?? '', actions.clinic)}</small>)}
           </div>
           {bookings.length ? bookings.map(appointment => <CalendarCard key={appointment.id} appointment={appointment} week {...actions} />)
             : <p className="lane-empty">No bookings</p>}
@@ -457,7 +516,7 @@ const physicalAreas: Record<'all' | BoardArea, string> = {
   all: 'All', lobby: 'Lobby / Front desk', exam: 'Exam rooms', treatment: 'Treatment / Surgery', boarding: 'Boarding / Inpatient',
 };
 
-function OnSitePatients({ revision, canMove, onChange }: { revision: number; canMove: boolean; onChange: () => void }) {
+function OnSitePatients({ clinic, revision, canMove, onChange }: { clinic: Clinic; revision: number; canMove: boolean; onChange: () => void }) {
   const [data, setData] = useState<OnSiteBoard>();
   const [area, setArea] = useState<keyof typeof physicalAreas>('all');
   const [loadError, setLoadError] = useState('');
@@ -498,8 +557,6 @@ function OnSitePatients({ revision, canMove, onChange }: { revision: number; can
     {!!visible?.length && <div className="table-scroll"><table>
       <thead><tr><th>Patient</th><th>Physical location</th><th>Status</th><th>DVM / assigned staff</th><th>Time in status</th></tr></thead>
       <tbody>{visible.map(row => {
-        const minutes = Math.max(0, Math.floor((now - Date.parse(row.status_at)) / 60000));
-        const elapsed = minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + 'h ' + minutes % 60 + 'm';
         return <tr key={row.patient_id}>
           <td>{row.patient}</td>
           <td>{row.physical_location}
@@ -514,7 +571,7 @@ function OnSitePatients({ revision, canMove, onChange }: { revision: number; can
           </td>
           <td>{row.kind === 'inpatient' ? 'Admitted' : row.kind === 'boarding' ? 'Boarding · Checked in' : labels[row.status as Status]}</td>
           <td>{[row.provider, row.technician].filter(Boolean).join(' · ') || 'Unassigned'}</td>
-          <td>{elapsed}</td>
+          <td><time dateTime={row.status_at} title={formatDateTime(row.status_at, clinic)}>{formatRelativeTime(row.status_at, now, clinic)}</time></td>
         </tr>;
       })}</tbody>
     </table></div>}
@@ -542,7 +599,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
 }) {
   const workspace = useContext(OfflineWorkspace);
   const offline = workspace?.offline;
-  const today = formatDay(clinic.today);
+  const today = formatDay(clinic.today, clinic);
   const canStatus = !offline && can(user, 'appointments.status');
   const [moveError, setMoveError] = useState('');
   const [announcement, setAnnouncement] = useState('');
@@ -742,7 +799,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
       {!offline && <div className="inpatient-actions"><span className={'live ' + (connection === 'live' ? '' : 'live-degraded')} role="status"><i /> {boardConnection[connection]}</span>
         <a className="btn" href="#wall">Wall TV view</a></div>}</header>
     {!offline && <TriageBoardSummary />}
-    {!offline && <OnSitePatients revision={revision} canMove={canStatus} onChange={onChange} />}
+    {!offline && <OnSitePatients clinic={clinic} revision={revision} canMove={canStatus} onChange={onChange} />}
     <p className="sr-only" aria-live="polite">{announcement}</p>
     <Alert error={moveError} />
     {pending && <LoadingSkeleton label="Loading status board…" />}
@@ -763,7 +820,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
         {activeDrag && !dropTarget && lane.id === 'checked_out' && activeDrag.appointment.status === 'ready_for_checkout' &&
           <p className="lane-drop-hint">Complete via Checkout</p>}
         {entries.map(a => {
-          const appointmentDay = formatDay(a.starts_at, clinic.time_zone);
+          const appointmentDay = formatDay(a.starts_at, clinic);
           const change = workspace?.state(a);
           const draggable = (!change || change.phase === 'confirmed') && canDragStatus(a.status, canStatus);
           const isBeingDragged = activeDrag?.appointment.id === a.id;
@@ -786,7 +843,7 @@ export function Board({ rows, clinic, user, onChange, connection = 'live', pendi
             <p className="board-status"><AppointmentStatus appointment={a} /></p>
             <AppointmentDetails appointment={a} clinic={clinic} />
             {change?.phase !== 'queued' && (a.physical_location ?? locationLabel[a.status]) &&
-              <small>{a.physical_location ?? locationLabel[a.status]} · Since {formatTime(a.status_at, clinic)}</small>}
+              <small>{a.physical_location ?? locationLabel[a.status]} · <time dateTime={a.status_at} title={formatDateTime(a.status_at, clinic)}>{formatRelativeTime(a.status_at, undefined, clinic)}</time></small>}
             {moving && <small role="status">Moving…</small>}
             <AppointmentActions appointment={a} clinic={clinic} user={user} disabled={moving}
               onChange={() => { setMoveError(''); onChange(); }}
@@ -840,7 +897,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   const [seriesNotice, setSeriesNotice] = useState('');
   const [early, setEarly] = useState(false);
   const [reschedule, setReschedule] = useState<Appointment>();
-  const [needsOverride, setNeedsOverride] = useState(false);
+  const preflight = useStaffBookingPreflight(Boolean(reschedule) && !disabled, reschedule?.patient_id ?? '', settings, reschedule);
   const offerUndo = useOfferUndo();
   const canBook = can(user, 'appointments.book');
   const canOverrideClinicHours = can(user, 'schedules.manage');
@@ -876,7 +933,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
     const form = new FormData(event.currentTarget);
     const resources = resourcePayload(form);
     const data = formValues(event);
-    if (!reschedule) return;
+    if (!reschedule || preflight.pending) return;
     setBusy(true); setError('');
     try {
       const input: RescheduleInput = {
@@ -884,7 +941,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         time: data.time,
         provider_id: data.provider_id || reschedule.provider_id,
         technician_id: data.technician_id || null,
-        override_reason: data.override_reason || undefined,
+        override_reason: preflight.overrideReason || undefined,
         version: reschedule.version,
         ...(isRescheduleProcedure ? procedurePayload(data) : {}),
         ...resources,
@@ -906,10 +963,10 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
         try { await api('appointments/' + a.id, 'PATCH', original); onRescheduled?.(original.date); }
         finally { onChange(); }
       } });
-      setReschedule(undefined); setNeedsOverride(false); onRescheduled?.(data.date); onChange();
+      setReschedule(undefined); onRescheduled?.(data.date); onChange();
     } catch (e) {
       const msg = errorText(e);
-      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
+      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) preflight.requireOverride();
       setError(msg);
     } finally { setBusy(false); }
   }
@@ -935,7 +992,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
   }
 
   function closeDialog(close: () => void) {
-    if (!busy) { close(); setError(''); setNeedsOverride(false); }
+    if (!busy) { close(); setError(''); }
   }
   const phase = workspace?.state(a)?.phase;
   const chartLink = user && canVisit && a.patient_id
@@ -983,7 +1040,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       {(a.status === 'ready_for_checkout' || a.status === 'checked_out') && canBilling &&
         <a className="btn compact soft" href={'#checkout/' + a.id}>{a.status === 'checked_out' ? 'Receipt' : 'Checkout'}<span className="sr-only"> for {a.patient}</span></a>}
       {!primaryAction && canBook && (a.status === 'booked' || a.status === 'confirmed') &&
-        <button className="btn compact" onClick={() => { setError(''); setNeedsOverride(false); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
+        <button className="btn compact" onClick={() => { setError(''); setReschedule(a); }}>Reschedule<span className="sr-only"> {a.patient}</span></button>}
       {!primaryAction && canBook && a.needs_scheduling_review &&
         <button className="btn compact soft" disabled={busy} onClick={() => void resolveReview()}>Dismiss review</button>}
       {canCancelSeries && <button className="btn compact" disabled={isDisabled} onClick={() => {
@@ -1018,7 +1075,7 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
     {earlyDialog}
     {reschedule && <Dialog title={'Reschedule ' + a.patient} hint={a.type + ' · ' + a.provider}
       onClose={() => closeDialog(() => setReschedule(undefined))}>
-      <form onSubmit={move}><div className="form-grid">
+      <form ref={preflight.form} onChange={preflight.changed} onSubmit={move}><div className="form-grid">
         <label>Date<input name="date" type="date" defaultValue={reschedule.local_date} required /></label>
         <label>Start time<input name="time" type="time" defaultValue={reschedule.local_time} required /></label>
         <label>{rescheduleRole === 'technician' ? 'Technician' : 'Provider'}
@@ -1045,10 +1102,12 @@ function AppointmentActions({ appointment: a, clinic, user, onChange, onReschedu
       {reschedule.is_telemedicine && <VideoLinkField link={reschedule.video_link} />}
       <AppointmentResourceFields type={rescheduleType} settings={settings} settingsError={settingsError} appointment={reschedule} />
       {isRescheduleProcedure && <ProcedureFields appointment={reschedule} />}
-      {needsOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
+      <BookingWarnings {...preflight} />
+      {preflight.canOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours}
+        value={preflight.overrideReason} onChange={preflight.setOverrideReason} />}
       <Alert error={error} />
       <div className="dialog-actions"><button className="btn" type="button" disabled={busy} onClick={() => closeDialog(() => setReschedule(undefined))}>Cancel</button>
-        <button className="btn primary" disabled={busy}>Save changes</button></div></form>
+        <button className="btn primary" disabled={busy || preflight.pending}>Save changes</button></div></form>
     </Dialog>}
     {cancel && <Dialog title={'Cancel ' + a.patient + '’s appointment?'} onClose={() => { if (!busy) setCancel(false); }}>
       <form onSubmit={e => { const values = formValues(e); void update('cancelled', values.reason); }}>
@@ -1072,13 +1131,13 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
   const [technicianId, setTechnicianId] = useState('');
   const [selectedDate, setSelectedDate] = useState(day);
   const [dayShifts, setDayShifts] = useState<StaffShift[]>([]);
-  const [needsOverride, setNeedsOverride] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState(patient?.name ?? '');
   const [recurring, setRecurring] = useState(false);
   const [frequency, setFrequency] = useState<SeriesFrequency>('weekly');
   const [occurrences, setOccurrences] = useState('4');
+  const preflight = useStaffBookingPreflight(!offline, patientId, settings);
 
   const types = settings?.appointment_types.filter(t => t.active) ?? clinic.types;
   const selectedType = types.find(t => t.id === typeId);
@@ -1108,7 +1167,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (offline) return;
+    if (offline || preflight.pending) return;
     const form = new FormData(e.currentTarget);
     const resources = resourcePayload(form);
     const data = formValues(e);
@@ -1122,7 +1181,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
         date: data.date,
         time: data.time,
         reason: data.reason,
-        override_reason: data.override_reason || undefined,
+        override_reason: preflight.overrideReason || undefined,
         ...(selectedType?.is_procedure ? procedurePayload(data) : {}),
         ...resources,
         ...visitPayload(form),
@@ -1132,14 +1191,14 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
       onSaved(data.date);
     } catch (e) {
       const msg = errorText(e);
-      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) setNeedsOverride(true);
+      if (e instanceof ApiError && e.status === 409 && msg.includes('override reason')) preflight.requireOverride();
       setError(msg);
     } finally { setBusy(false); }
   }
 
   return <Dialog title="Book appointment" hint={patient ? 'Patient: ' + patient.name : 'Choose a patient, visit type, staff, and time.'}
     onClose={() => { if (!busy) onClose(); }}>
-    <form onSubmit={submit}>
+    <form ref={preflight.form} onChange={preflight.changed} onSubmit={submit}>
       {!patient && <>
         <label>Find a client or pet<input value={search} onChange={e => { setSearch(e.target.value); setClientId(''); setPatientId(''); }} placeholder="Name, phone or microchip" /></label>
         <div className="form-grid"><label>Client<select required value={clientId}
@@ -1154,7 +1213,6 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
           setTypeId(e.target.value);
           setProviderId('');
           setTechnicianId('');
-          setNeedsOverride(false);
         }}><option value="">Select a type</option>
           {types.map(t => (
             <option key={t.id} value={t.id}>
@@ -1168,7 +1226,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
           }}>
             <option value="">Select {isTechLead ? 'a technician' : 'a doctor'}</option>
             {primaryOptions.map(p => (
-              <option key={p.id} value={p.id}>{p.name} ({shiftSummaryFor(dayShifts, p.id)})</option>
+              <option key={p.id} value={p.id}>{p.name} ({shiftSummaryFor(dayShifts, p.id, clinic)})</option>
             ))}
           </select>
         </label>
@@ -1177,7 +1235,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
             <select name="technician_id" required={Boolean(selectedType?.requires_technician)} value={technicianId} onChange={e => setTechnicianId(e.target.value)}>
               <option value="">{selectedType?.requires_technician ? 'Select a technician' : 'None'}</option>
               {technicianOptions.filter(t => t.id !== providerId).map(t => (
-                <option key={t.id} value={t.id}>{t.name} ({shiftSummaryFor(dayShifts, t.id)})</option>
+                <option key={t.id} value={t.id}>{t.name} ({shiftSummaryFor(dayShifts, t.id, clinic)})</option>
               ))}
             </select>
           </label>
@@ -1185,7 +1243,7 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
         <label>Date<input name="date" type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)} required /></label>
         <label>Start time ({clinic.time_zone.split('/').at(-1)?.replaceAll('_', ' ')})<input name="time" type="time" required /></label>
       </div>
-      <ClinicDayBanner settings={settings} day={selectedDate} />
+      <ClinicDayBanner settings={settings} day={selectedDate} clinic={clinic} />
       <AppointmentResourceFields key={`resources-${typeId}`} type={selectedType} settings={settings} settingsError={settingsError} />
       {selectedType?.is_telemedicine && <VideoLinkField key={`video-${typeId}`} />}
       <fieldset className="workflow-fields">
@@ -1201,9 +1259,11 @@ export function Booking({ clinic, day, patient, user, settings, settingsError, o
       </fieldset>
       {selectedType?.is_procedure && <ProcedureFields key={`procedure-${selectedType.id}`} />}
       <label>Reason for visit<textarea name="reason" rows={3} required maxLength={500} /></label>
-      {needsOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours} />}
+      <BookingWarnings {...preflight} />
+      {preflight.canOverride && <OverrideReason canOverrideClinicHours={canOverrideClinicHours}
+        value={preflight.overrideReason} onChange={preflight.setOverrideReason} />}
       <Alert error={error} /><div className="dialog-actions"><button type="button" className="btn" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="btn primary" disabled={offline || busy || !patientId}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
+        <button className="btn primary" disabled={offline || busy || !patientId || preflight.pending}>{busy ? 'Booking…' : recurring ? 'Book series' : 'Book appointment'}</button></div>
       {offline && <p role="status">Reconnect to book this appointment.</p>}
     </form>
   </Dialog>;

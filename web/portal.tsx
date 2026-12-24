@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, ApiError, errorText, formatDay, labels, money, type ClinicBranding, type PortalSummary } from './api.js';
+import { api, ApiError, errorText, formatDay, money, formatDateTime, type ClinicBranding, type PortalSummary } from './api.js';
 import { PortalDocuments } from './attachments.js';
 import { PortalMessages } from './portal-messages.js';
-import { Alert, formValues } from './ui.js';
+import { Alert, Badge, SkipLink, formValues } from './ui.js';
 
 const tabs = ['Pets', 'Appointments', 'Vaccines', 'Discharge Instructions', 'Prescriptions & Refills', 'Invoices & Receipts',
   'Messages', 'Documents'] as const;
@@ -79,7 +79,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
   const brand = data?.branding ?? branding;
   const title = brand?.clinic_name ?? 'OpenVetClinic';
   const logo = brand?.logo_data_url ?? '/clinic.svg';
-  if (!data) return <main className="login-shell">
+  if (!data) return <><SkipLink /><main id="main-content" tabIndex={-1} className="login-shell">
     <section className="panel login-card portal-sign-in">
       <div className="login-brand"><img className="login-logo" src={logo} alt="" /><div><h1>{title}</h1><small>CLIENT PORTAL</small></div></div>
       <Alert error={error} />
@@ -97,13 +97,11 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       <a className="btn link-btn" href="#overview">Staff workspace</a>
       <a className="btn link-btn" href="#book">Book a visit online</a>
     </section>
-  </main>;
+  </main></>;
 
   const alive = data.pets.filter(pet => !pet.deceased);
-  const instant = (value: string) => new Intl.DateTimeFormat('en-US', {
-    dateStyle: 'medium', timeStyle: 'short', timeZone: data.time_zone,
-  }).format(new Date(value));
-  return <main className="portal-workspace">
+  const instant = (value: string) => formatDateTime(value, data);
+  return <><SkipLink /><div className="portal-workspace">
     <header className="panel portal-header">
       <div className="login-brand"><img className="login-logo" src={logo} alt="" /><div><h1>{title}</h1><small>CLIENT PORTAL</small></div></div>
       <div className="actions"><a className="btn primary" href="#book">Book a visit online</a>
@@ -114,6 +112,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       {tabs.map(label => <button key={label} className={tab === label ? 'btn primary' : 'btn'}
         aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>)}
     </nav>
+    <main id="main-content" tabIndex={-1} className="portal-content">
     <Alert error={error} />
     {notice && <p className="portal-notice" role="status">{notice}</p>}
 
@@ -125,7 +124,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       {!data.pets.length && <p className="muted">No pets are listed on this account.</p>}
       <div className="portal-grid">{data.pets.map(pet => <article className="panel portal-card" key={pet.id}>
         <h3>{pet.name}</h3><p>{[pet.species, pet.breed, pet.sex].filter(Boolean).join(' · ')}</p>
-        {pet.birth_date && <p>Born {formatDay(pet.birth_date)}</p>}
+        {pet.birth_date && <p>Born {formatDay(pet.birth_date, data)}</p>}
         {pet.deceased && <p className="muted">In memory</p>}
       </article>)}</div>
     </section>}
@@ -135,7 +134,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       {!data.appointments.length && <p className="muted">No upcoming appointments.</p>}
       <div className="portal-grid">{data.appointments.map(row => <article className="panel portal-card" key={row.id}>
         <h3>{row.patients?.map(pet => pet.name).join(', ') || row.patient} · {row.appointment_type}</h3>
-        <p>{instant(row.starts_at)} · {labels[row.status]}</p><p>{row.reason}</p>
+        <p>{instant(row.starts_at)} · <Badge status={row.status} /></p><p>{row.reason}</p>
         {(row.is_telemedicine || row.video_link) && <p><span className="badge">Video visit</span></p>}
         {row.video_link && <a className="btn" href={row.video_link} target="_blank" rel="noreferrer">Join video visit</a>}
       </article>)}</div>
@@ -159,7 +158,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       {!data.appointment_requests.length && <p className="muted">No appointment requests yet.</p>}
       <div className="portal-grid">{data.appointment_requests.map(row => <article className="panel portal-card" key={row.id}>
         <h3>{row.patient} · {row.appointment_type}</h3><p>{row.reason}</p>
-        <p>{formatDay(row.preferred_date)} · {displayStatus(row.preferred_window)} · <strong>{displayStatus(row.status)}</strong></p>
+        <p>{formatDay(row.preferred_date, data)} · {displayStatus(row.preferred_window)} · <strong>{displayStatus(row.status)}</strong></p>
         {row.review_notes && <p>Clinic note: {row.review_notes}</p>}
         {row.status === 'pending' && <button className="btn" disabled={busy}
           onClick={() => void change('appointment-requests/' + row.id + '/cancel', 'Appointment request cancelled.')}>Cancel request</button>}
@@ -170,7 +169,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       <h2>Discharge instructions</h2>
       {!data.discharge_instructions.length && <p className="muted">No discharge instructions on file.</p>}
       <div className="portal-grid">{data.discharge_instructions.map(row => <article className="panel portal-card" key={row.id}>
-        <h3>{row.title}</h3><p>{row.patient_name} · Visit on {formatDay(row.visit_date)}</p>
+        <h3>{row.title}</h3><p>{row.patient_name} · Visit on {formatDay(row.visit_date, data)}</p>
         <p className="clinical-body">{row.body}</p>
       </article>)}</div>
     </section>}
@@ -179,8 +178,8 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       <h2>Vaccines</h2>
       {!data.vaccinations.length && <p className="muted">No vaccinations on file.</p>}
       <div className="portal-grid">{data.vaccinations.map(row => <article className="panel portal-card" key={row.id}>
-        <h3>{row.vaccine_name}</h3><p>{row.patient} · Given {formatDay(row.administered_on)}</p>
-        {row.due_on && <p>Next due {formatDay(row.due_on)}</p>}
+        <h3>{row.vaccine_name}</h3><p>{row.patient} · Given {formatDay(row.administered_on, data)}</p>
+        {row.due_on && <p>Next due {formatDay(row.due_on, data)}</p>}
         {row.signed_at ? <a className="btn" href={`/api/v1/portal/patients/${row.patient_id}/vaccines/${row.id}/certificate.pdf`}
           download>Download certificate PDF</a> : <p className="muted">Certificate not available online.</p>}
       </article>)}</div>
@@ -231,5 +230,6 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
         <p>{money(row.amount_minor, row.currency)} · {displayStatus(row.method)}</p>
       </article>)}</div>
     </section>}
-  </main>;
+    </main>
+  </div></>;
 }

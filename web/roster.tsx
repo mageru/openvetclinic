@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, can, errorText } from './api.js';
+import { api, can, errorText, formatDate, formatTime, formatWeekday } from './api.js';
 import type { AuthUser, Clinic, RosterResponse, ShiftKind, StaffShift } from './api.js';
 import { Alert, Dialog, Empty, Icon, RoleBadge, formValues } from './ui.js';
 import { CredentialAlerts } from './staff-credentials.js';
@@ -10,10 +10,7 @@ import { CoverageRules, ShiftRotations } from './roster-rotations.js';
 import { OnCallRota } from './on-call-rota.js';
 
 function shortDay(isoDate: string): { weekday: string; label: string } {
-  const d = new Date(isoDate + 'T00:00:00Z');
-  const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' }).format(d);
-  const label = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(d);
-  return { weekday, label };
+  return { weekday: formatWeekday(isoDate), label: formatDate(isoDate) };
 }
 
 export function RosterScreen({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
@@ -86,7 +83,7 @@ function WeeklyRoster({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
     if (flagged?.length) {
       setNotice(
         `${flagged.length} booked appointment${flagged.length === 1 ? '' : 's'} flagged for scheduling review: `
-        + flagged.map(f => `${f.patient} (${f.local_time})`).join(', ')
+        + flagged.map(f => `${f.patient} (${formatTime(f.local_time)})`).join(', ')
         + '. Open the Schedule tab to resolve.',
       );
     }
@@ -186,7 +183,7 @@ function WeeklyRoster({ clinic, user }: { clinic: Clinic; user: AuthUser }) {
                             onClick={() => canManage && setEditing({ shift: sh })}
                             title={sh.notes || KIND_LABELS[sh.kind]}
                           >
-                            <strong>{sh.start_time}–{sh.end_time}</strong>
+                            <strong>{formatTime(sh.start_time, clinic)}–{formatTime(sh.end_time, clinic)}</strong>
                             <span>{KIND_LABELS[sh.kind]}</span>
                           </button>
                         ))}
