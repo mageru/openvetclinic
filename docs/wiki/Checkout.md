@@ -2,14 +2,14 @@
 
 ## Post the invoice
 
-When the visit is in **Ready to pay**, select **Checkout**. You need billing write access to post the invoice or record payments. Discharge any active inpatient admission before posting its final invoice.
+When the visit is in **Ready to pay**, select **Checkout**. You need billing write access to post the invoice or record payments. Complete or cancel all pending clinical orders and discharge any active inpatient admission before posting the final invoice.
 
 Staff with billing read access can also find an invoice in [workspace search](Getting-Started#search-the-workspace). Enter the exact invoice number with or without `#`, then select the invoice to open that visit's checkout. Finding an invoice does not grant permission to record a payment.
 
 For an [inpatient admission](Inpatient), review the draft visit charges from completed catalog-linked treatments; do not add the same work again. Draft charges do not count toward the 50 custom-line limit. A linked deposit is a reference on the admission, not an automatic payment or credit application. Discharge the patient in **Inpatient** before posting the final invoice; moving the appointment to **Ready to pay** does not discharge the patient or release the cage.
 
 1. Under **Completed work**, record catalog items directly or from the current approved estimate. Bundles show their components under the charge; the invoice itemizes them at their frozen prices. Eligible completed inpatient treatments already add draft charges, so review them instead of adding them again. Custom charges require billing override access and a reason. Review any estimate variance and confirm overages before posting. Staff without estimate access need someone with that access to complete checkout when there is an overage. The total reflects applicable taxes and the client's tax exemption.
-2. Review the [Missed-charge check](#missed-charge-check). Add missing charges or acknowledge any items you intend to leave off the invoice.
+2. Review [Charge reconciliation](#missed-charge-check). Resolve pending orders, capture missing charges or acknowledge intentional omissions, and review exclusions and possible duplicates.
 3. For a single full payment, select its method. To record less than the total or split it by method or payer, select **Split or partial payment**, enter the amount and method for each payment, and use **Add payment** for more entries. Payer names and processor-issued references are optional.
 4. To use an available [client deposit or other account credit](Clients-and-Pets#account--ledger), select **Apply credit**. Credit applied cannot exceed the available credit, and total payments cannot exceed the invoice total. To post without collecting anything, remove all rows in split-payment mode and select **Post invoice**. A zero-total invoice can be closed with **Close without payment**.
 5. If prompted about an unsigned SOAP note, return to **Visit notes** or confirm that you want to continue. Posting the invoice moves the visit to **Checked out**, even if a balance remains.
@@ -24,7 +24,7 @@ Record cash, check, external terminal or hosted card payments, and gift cards on
 
 ## Share an estimate for approval
 
-In the visit estimate, choose **Share remote approval link** for the current draft and send it privately to the authorized client. The link lets the client approve or decline that exact revision without a portal account. It expires after at most seven days and no later than the estimate's expiry day in clinic time. Review the recorded decision before converting the estimate to charges. See [deployment configuration](Admin-Deployment#configuration-reference) for the public origin and signing key.
+In the visit estimate, choose **Share remote approval link** for the current draft and send it privately to the authorized client. The link lets the client approve or decline that exact revision without a portal account. It expires after at most seven days and no later than the estimate's expiry day in clinic time. Review the recorded decision before [creating orders from the estimate](Visit-Notes#prospective-clinical-orders). See [deployment configuration](Admin-Deployment#configuration-reference) for the public origin and signing key.
 
 ## Apply wellness benefits
 
@@ -62,13 +62,13 @@ With reconciliation permission, open **End-of-day reconciliation** from **Price 
 
 ## Missed-charge check
 
-The check appears in **Checkout** and below the visit's **SOAP note** for staff with charge write access. It compares active draft charges with dental entries that have a procedure or catalog item, anesthesia records with at least one drug or monitoring entry, and recorded vaccinations. Findings-only dental entries, an ASA-only anesthesia record, and free-text SOAP notes do not trigger the check. Matching considers linked source records, catalog items, and available quantities in charges and bundle components.
+The **Charge reconciliation** panel in **Checkout** and **Visit notes** shows pending clinical orders, missed charges (including missing catalog mappings), excluded charges with reasons, and possible duplicate charges. A duplicate flag means more than one included charge shares an item or source action; verify whether the lines are separate work and exclude only mistakes. Use **Export reconciliation CSV** in [Prospective Clinical Orders](Visit-Notes#prospective-clinical-orders) or on the posted receipt to download the review. Keep order and reconciliation files private.
 
-When a linked item is already selected and has a standard price, choose **Add charge** to capture it. Otherwise, select a priced catalog item first. This records one unit as completed work at the standard fee level, using the charted provider if present and the visit provider otherwise. See [Dental and Anesthesia](Dental-and-Anesthesia) for how to link an item while charting.
+The missed-charge check includes completed clinical orders without an included charge and compares included draft charges with dental procedures, anesthesia activity, and vaccinations. Findings-only dental entries, an ASA-only anesthesia record, and free-text SOAP notes do not trigger it. Charted care matching considers source records, catalog items, and available quantities in charge lines and bundles.
 
-If any items remain, staff posting checkout must select **Acknowledge missed charges** before posting the invoice. The server rechecks at posting and records `invoice.missed_charges_acknowledged` with the unmatched source IDs if checkout proceeds with misses. Acknowledgement does not add any invoice lines.
+For a completed order, use **Map & capture charge** or **Add charge** as shown. This captures the order's quantity and provider; approved estimate orders retain their price snapshot. For other charted care, choose **Add charge** with a priced catalog item to record one standard-price unit using the charted provider or the appointment provider. See [Dental and Anesthesia](Dental-and-Anesthesia) for linking items while charting.
 
-![Checkout missed-charge check with a catalog item selector, Add charge button, and acknowledgement](images/missed-charges-checkout.png)
+If misses remain, staff posting checkout must select **Acknowledge missed charges** before posting the invoice. The server rechecks at posting and records `invoice.missed_charges_acknowledged` with the unmatched source IDs if checkout proceeds with misses. Acknowledgement does not add invoice lines or bypass the pending-order guard.
 
 ## Production provider
 

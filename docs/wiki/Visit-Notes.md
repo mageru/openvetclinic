@@ -6,7 +6,15 @@ The **SOAP note** section is open by default. Use **Consent forms**, **Discharge
 
 Use **Dental chart** to record findings and procedures by tooth and **Anesthesia** to save the anesthesia record and log timed observations. These tabs save separately from the SOAP note. See [Dental and Anesthesia](Dental-and-Anesthesia).
 
-Below the **SOAP note**, staff with charge write access can use **Production provider** under **Completed work** to attribute charges and **Missed-charge check** to review and capture unmatched charted procedures. See [Checkout](Checkout).
+Below the **SOAP note**, staff with charge write access can use **Production provider** under **Completed work** to attribute charges and **Charge reconciliation** to review and capture missed charges. See [Checkout](Checkout#missed-charge-check).
+
+## Prospective clinical orders
+
+After check-in, use **Prospective Clinical Orders** in **Visit notes** to plan a lab, procedure, prescription, or service. With [charge write access](Roles-and-Permissions#dental-anesthesia-and-charge-capture), choose **Add a clinical order** or select lines of the current approved revision under **Completed work** and choose **Create clinical orders**. Estimate bundles expand to separate component orders with frozen prices. Assign the production provider per order or keep the appointment provider. An order tracks planned work; it does not itself issue a prescription, send a lab request, or create a charge.
+
+Choose **Start** to mark an order in progress, **Complete & capture charge** after mapped work is performed, or **Cancel** with a reason if work will not be performed. Start is optional. Cancelled orders create no charge. For an unmapped order, choose **Complete without charge** if the work was performed, then choose a priced item and **Map & capture charge** if it should be billed. Repeating completion does not charge again.
+
+Use **Export orders CSV** or **Export reconciliation CSV** from the orders panel. Only staff with clinical read access can see order notes in the list or order export. Pending orders must be completed or cancelled before posting checkout.
 
 ## Record one-step clinical actions
 
@@ -33,6 +41,16 @@ Intake requests are attached to the visit at check-in. Answers remain separate f
 Under **Vitals**, the temperature field shows the normal rectal reference range for dogs (37.5–39.2 °C), cats (38.1–39.2 °C), and rabbits (38.6–40.1 °C). A recorded value above or below the range shows an advisory; it does not prevent signing. Other species do not get a reference range.
 
 To issue a prescription or calculate a dose, open the patient chart rather than the SOAP note. See [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs).
+
+## Dictation and AI SOAP drafts
+
+In a browser that supports the Web Speech API, focus a visible editable text field and choose **Dictate** in the top bar. Use the inline dictation buttons to speak directly into a SOAP section, an addendum, or the **Visit dictation / transcript** field. Grant microphone access when prompted and stop dictation when finished. Check the inserted text. If browser support or microphone access is unavailable, type or paste instead.
+
+Dictation does not need an AI key. OpenVetClinic uses the browser's speech recognition service, which may send audio to the browser vendor. Use dictation only if the clinic permits that processing.
+
+If your clinic has enabled the [AI SOAP Scribe](Integrations#configure-ai-soap-scribe), dictate or paste encounter notes into **Visit dictation / transcript**, then choose **Generate AI SOAP draft**. Only generate for an unsigned visit. This sends the transcript and limited visit context to the configured model provider; it does not send microphone audio to that provider. If AI generation is unavailable or fails, continue charting manually.
+
+The review panel is marked **AI-GENERATED DRAFT · UNREVIEWED**. Review and correct each section marked **AI draft**, then choose **Accept & replace SOAP**, **Accept & append to SOAP**, or **Discard draft**. Acceptance saves reviewed text as an unsigned note, not a signature. Resolve every pending AI draft before signing; saving manual edits does not clear pending review.
 
 ## Autosave and recovery
 

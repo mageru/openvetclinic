@@ -2,6 +2,14 @@
 
 Use **Administration → Integrations** to grant external systems limited API access and send them event notifications. The screen and its staff API require [`integrations.manage`](Roles-and-Permissions#integration-management), granted to Admin by default. API keys and webhook subscriptions are independent: an API key is not a webhook signing secret.
 
+## Configure AI SOAP Scribe
+
+In **Administration → Integrations → AI SOAP Scribe (BYO LLM)**, choose OpenAI (`openai`), Anthropic (`anthropic`), or an OpenAI-compatible endpoint (`openai_compatible`). Set the model and enter your clinic-supplied API key. OpenAI and Anthropic use their canonical URLs in the UI; for an OpenAI-compatible provider, enter an HTTPS base URL that supports `/chat/completions`. Enable generation, select **Save AI settings**, then **Test connection**. The test sends a synthetic prompt, not visit data.
+
+The setting is per clinic location and requires `integrations.manage`. The saved key is encrypted at rest with AES-256-GCM; staff see only a masked hint after saving. Leave the key blank to keep it when the provider and URL are unchanged. Re-enter or remove the key when changing provider or URL. Disabling generation retains a saved key; **Remove saved key** disables generation and clears it.
+
+Before enabling generation, approve the provider's handling of clinical data. The server sends the clinician's transcript, visit type, species/breed, and weight or vitals when available. The database retains generated drafts and transcripts even if the drafts are discarded. See the [deployment rules](Admin-Deployment#configure-ai-soap-scribe) and [clinician review workflow](Visit-Notes#dictation-and-ai-soap-drafts).
+
 ## Create and maintain API keys
 
 1. In **API keys**, choose **Create API key**, enter a name and optional description, and select only the [scopes](API#public-integrations) the system needs. Set an expiry when access is time-limited.
@@ -21,4 +29,4 @@ Use **Administration → Integrations** to grant external systems limited API ac
 
 After fixing a receiver problem, use **Retry** on a failed or retrying row. A failed delivery starts a new attempt budget; a scheduled retry is made due immediately without resetting its attempt count. Resume a paused subscription before retrying an operational event. The receiver should handle duplicate event IDs safely: a receiver can process an event even if the response never reaches OpenVetClinic.
 
-Bulk client and pet CSV imports do not send per-record webhook notifications. Use the [API reference](API#webhook-receivers) for the event list and protocol details.
+Clinic cutover CSV imports do not send per-record webhook notifications. Use the [API reference](API#webhook-receivers) for the event list and protocol details.

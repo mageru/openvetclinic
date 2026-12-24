@@ -6,6 +6,8 @@ Open **Reports → Accounts Receivable** to review current open balances, genera
 
 The summary shows open invoice balances in **0–30**, **31–60**, **61–90**, and **91+ days** as of today in the clinic's time zone. Age starts on the original invoice posting date, not a payment due date. Available account credit is shown separately and does not reduce the aging totals until applied.
 
+Opening balances brought in through [clinic cutover CSVs](Clients-and-Pets#csv-clinic-import) are not posted invoices or available credits and do not appear in A/R aging or statements. Reconcile them separately.
+
 In **Client balances**, use **Age bucket** to find clients with an open invoice in that bucket, or **Collections flagged only** to find flagged clients. The filters change which clients appear, not the clinic-wide totals or the balances shown for each matching client. A flagged client can appear with no open invoices when no age bucket is selected. Select **Account details** to see all of that client's open invoices.
 
 ## Download or email a statement

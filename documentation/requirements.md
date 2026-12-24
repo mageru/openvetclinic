@@ -160,14 +160,14 @@ The roster supports [multi-week rotation templates](../docs/wiki/Schedule.md#app
 | MR-4 | Problem list and diagnoses with standard coding (VeNom codes; SNOMED-CT veterinary extension optional) | P1 |
 | MR-5 | Signing locks the clinical record and records the signer and time. Corrections are separate, append-only addenda with their own author and signing time; neither a signed note nor a signed addendum can be edited or deleted (legal medical record requirement) | P0 |
 | MR-6 | Upload, preview and download patient chart and visit attachments: photos, PDFs, lab reports, radiographs in supported formats, consent forms and other records. Accept JPEG, PNG, WebP and PDF up to 4 MB decoded; validate the declared MIME type against the file signature. Offer camera capture on supported tablets. Direct radiograph integration is separate (LB-3). | P0 |
-| MR-7 | Draft an itemized treatment estimate from catalog services, products and bundles. Display quantities, low/high lines and totals, applicable tax and discounts, optional items and expiry. Share in clinic or remotely; record approved, declined or expired status. Capture authorized approver, signature, time and exact approved version; edits create a revision and require fresh approval before treating it as approved. Convert approved lines to orders and actual charges (BL-4) | P0 |
+| MR-7 | Draft an itemized treatment estimate from catalog services, products and bundles. Display quantities, low/high lines and totals, applicable tax and discounts, optional items and expiry. Share in clinic or remotely; record approved, declined or expired status. Capture authorized approver, signature, time and exact approved version; edits create a revision and require fresh approval before treating it as approved. Convert approved lines to [prospective orders](../docs/wiki/Visit-Notes.md#prospective-clinical-orders) with frozen prices and capture charges on completion (BL-4). | P0 |
 | MR-8 | Consent forms (anesthesia, euthanasia, surgery) with templates and e-signature | P1 |
 | MR-9 | Shipped: adult Modified Triadan dental chart for canine (42 teeth) and feline (30 teeth), with per-tooth findings, procedures, notes, and optional catalog item and provider attribution. | P2 |
 | MR-10 | Shipped: structured anesthesia record with ASA status (1–5); pre-medication, induction, and maintenance drug rows (drug, dose, route, time); airway notes and fluid rate; and recovery status, extubation time, and notes. Log timed vitals, vaporizer, oxygen flow, anesthetic plane, and notes as separate observations. | P2 |
 | MR-11 | Discharge instructions from templates, emailed/texted to client and visible in client portal | P1 |
 | MR-12 | Record calls, texts, emails, and in-person contact against a patient and optionally a visit. Show communications in the chart timeline and retain history when merging duplicate clients or patients. | P0 |
 | MR-13 | Internal notes and tasks (e.g. "call owner with lab results") assignable to staff with due dates | P0 |
-| MR-14 | AI-assisted note drafting from dictation or ambient recording, always reviewed and signed by clinician | P2 |
+| MR-14 | Generate an optional AI SOAP draft from clinician-dictated or pasted text. The clinician must review and accept or discard the draft before signing the note separately. The shipped workflow does not record ambient audio. | P2 |
 | MR-15 | Record sharing: send full or partial history to another clinic or the owner (PDF and structured export) | P1 |
 
 The demo implements witnessed, typed in-clinic signatures and immutable consent PDFs (MR-8); it does not support remote consent. It saves templated discharge instructions, emails or texts them with an expiring link when configured, and makes them visible in the visit household's portal (MR-11). Visit tasks have an assignee, due date, completion, and a task-only view for staff without chart access (MR-13). Authorized staff can download shareable history as PDF or JSON, or email an expiring, revocable link to a date-filtered PDF summary and selected attachments (MR-15).
@@ -229,7 +229,7 @@ See the [Inventory guide](../docs/wiki/Inventory.md) for the shipped IN-4 workfl
 | BL-13 | End-of-day reconciliation: payments by method, cash drawer count, deposits | P0 |
 | BL-14 | Shipped: capture a production provider per draft charge and custom invoice line, default to the visit provider, and carry attribution onto posted lines, including bundle components. Report net **Revenue by provider** from invoice lines, with invoice credits allocated in proportion to pre-tax line amounts. This is production reporting, not compensation calculation. | P1 |
 | BL-15 | Shipped as [QuickBooks Online and Xero CSV exports](../docs/wiki/Reports.md#download-an-accounting-csv), not live sync. Date-filtered downloads escape formula-like text, require `reports.financial` and `reports.export`, and record `report.exported`. | P1 |
-| BL-16 | Capture billable completed clinical actions as draft charges once, linked to patient, visit, provider, catalog code and source action. An unperformed or cancelled order must not become a final charge; reconcile missing mappings, excluded charges and duplicates at checkout and audit corrections | P0 |
+| BL-16 | Capture billable completed clinical actions as draft charges once, linked to patient, visit, provider, catalog code and source action. Cancelled orders do not charge, and pending orders block checkout. [Charge reconciliation](../docs/wiki/Checkout.md#missed-charge-check) shows missing mappings, uncharged work, exclusions and possible duplicates, with CSV export and audited corrections. | P0 |
 
 ### 4.9 Reminders and client communication
 
@@ -325,7 +325,7 @@ This section summarizes published research and guidance on clinical software usa
 | UX-6 | Default to "normal" for exam body systems so clinicians record only exceptions. Use templates, macros and smart phrases that pull in vitals, weight and patient data. |
 | UX-7 | Done: [One-step visit actions](../docs/wiki/Visit-Notes.md#record-one-step-clinical-actions) record treatment, vaccination, or prescription, update the note or signed addendum, and save applicable draft charges and stock usage together. |
 | UX-8 | Autosave drafts continuously. No work is ever lost on timeout, network loss or tab close. |
-| UX-9 | Design for speech: dictation into any text field, and an optional AI scribe (MR-14) that produces a draft the clinician must review. AI-generated content is visually marked until accepted. |
+| UX-9 | [Browser dictation](../docs/wiki/Visit-Notes.md#dictation-and-ai-soap-drafts) in supported editable text fields, with inline SOAP, addendum, and transcript controls. The optional clinic-configured scribe (MR-14) produces a visibly marked draft that requires review. |
 | UX-10 | Target 3 clicks or fewer for the top 10 tasks. Measure clicks and time on task for each release (see 5.3). The [local browser benchmark](../docs/wiki/Development.md#performance-and-workflow-benchmarks) enforces the click budget for ten scripted workflows. |
 
 The demo implements UX-8 for SOAP drafts when browser storage is available. Unsynced changes can be recovered in the same browser by the same staff account after reconnecting; this is not the read-only offline mode in NF-3.
@@ -434,7 +434,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 `PatientCommunication` references the patient and client, with optional visit, appointment, and inpatient admission references. `IntakeFormRequest` references the patient, client, and appointment, with a visit reference after check-in and structured responses after submission.
 
-`WellnessPlan` → included catalog services; patient and client → `WellnessEnrollment` → plan transactions and invoice-line redemptions. `InsurancePolicy` → `InsuranceClaim` ← `Invoice`; a claim stores its policy snapshot, not a payment. `CsvImportBatch` → source-ID provenance for created clients and patients.
+`WellnessPlan` → included catalog services; patient and client → `WellnessEnrollment` → plan transactions and invoice-line redemptions. `InsurancePolicy` → `InsuranceClaim` ← `Invoice`; a claim stores its policy snapshot, not a payment. `CsvImportBatch` → `CsvImportRecord` stores source-ID provenance across all six cutover datasets. `OpeningBalance` references a client at a clinic location but does not post to the live A/R ledger.
 
 `InpatientAdmission` (appointment, patient, ward, kennel/block, optional estimate revision and deposit) → `TreatmentOrder` → `TreatmentEntry` (hourly slot, optional draft charge)
 `BoardingReservation` → `RunAssignment` / `CareLog`
@@ -464,7 +464,8 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 14. **Preventive care recall:** admin sets a catalog-linked interval and notice stages → care creates the patient recall → due email/SMS notices check client opt-in and patient eligibility → staff review delivery outcomes or export eligible postcard rows once per recall and stage.
 15. **Wellness plan:** staff enroll an eligible patient with owner consent → record external plan payments in the plan ledger → apply remaining included service units at checkout → verify covered units on invoice lines → a void restores those units.
 16. **Insurance claim:** staff record a policy → create a draft on a posted invoice covered on the visit date → download signed visit records and invoice lines in a claim PDF → submit externally and track the outcome → record any actual payment separately.
-17. **Registry CSV import:** map client and pet headers → dry-run and resolve duplicate and rejected rows → apply all ready rows atomically → rerun with the same source and IDs to skip previously imported records.
+17. **Clinic cutover CSVs:** map headers for clients, pets, pricing catalog, opening balances, appointments, and reminders → dry-run and resolve duplicate or rejected rows → apply all ready rows atomically → rerun with the same source and IDs to skip previously imported records → download a permitted dataset and verify the audit event.
+18. **Prospective orders:** convert approved estimate lines to orders → check that bundle components retain approved prices → complete or cancel pending orders → verify completion retries capture only one charge per order → review missing mappings, exclusions, and possible duplicates before checkout.
 
 ## 9. Suggested release plan
 

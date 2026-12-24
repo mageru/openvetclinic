@@ -148,7 +148,7 @@ flowchart LR
 | Payments | Send the local attempt ID, amount and currency. Map the external ID back to the attempt; permissions, invoices and allocations remain in Billing. |
 | Communications | Send the minimum contact and message content needed. Store provider delivery IDs and inbound events; keep patient linkage and consent in the clinic system. |
 | Labs and imaging | Planned: link imported results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. The demo records orders and results manually. Keep DICOM storage/viewing in PACS (LB-3). |
-| Accounting and import | Send summarized sales, tax and payment mappings to accounting, not medical records. Client and pet CSVs can be previewed and validated before a registry-only apply; broader PIMS migration still needs mapping and reconciliation (AD-3, BL-15). |
+| Accounting and cutover | Send summarized sales, tax and payment mappings to accounting, not medical records. Preview, apply, and export the six clinic cutover datasets as CSVs; broader PIMS migration still needs mapping and reconciliation (AD-3, BL-15). |
 | Pet insurance | Authorized staff download a claim form and share it outside the app. There is no insurer submission or direct-pay adapter. Claim state stays separate from the invoice ledger (BL-10). |
 | Public integrations | Scoped keys authorize selected versioned REST operations. Outbound webhooks send event and record IDs plus event-specific fields, not full patient or payment records. Bulk CSV import does not emit per-row events. |
 
@@ -624,17 +624,22 @@ erDiagram
 
 `billing.insurance_policy` stores patient coverage dates and a version. The migration copies complete legacy insurer/number pairs to a policy at the tenant's first location by ID. `billing.insurance_claim` stores the policy ID and a snapshot of insurer, number, and holder. The schema makes the invoice/policy ID pair unique; the API also serializes claim creation per invoice and blocks equivalent insurer/number snapshots. Submitted claims keep their snapshot after policy edits; eligible drafts refresh only if coverage still applies and the snapshot would remain unique.
 
-### Implemented CSV registry import
+### Implemented clinic cutover CSV import and export
 
-`040_csv_registry_import.sql` adds batch and provenance tables. Each provenance row holds a client or patient ID selected by record kind rather than a foreign key to both tables.
+`040_csv_registry_import.sql` adds batch and provenance tables. `068_clinic_cutover_import_export.sql` extends them to clients, pets, pricing catalog, opening balances, appointments, and reminders, and adds `billing.opening_balance`. Each batch stores the staff actor and created count for each dataset. Each provenance row holds a record ID interpreted by kind, not a foreign key to the target table.
 
 ```mermaid
 erDiagram
     STAFF ||--o{ CSV_IMPORT_BATCH : applies
     CSV_IMPORT_BATCH ||--|{ CSV_IMPORT_RECORD : records
+    STAFF ||--o{ OPENING_BALANCE : records
+    LOCATION ||--o{ OPENING_BALANCE : scopes
+    CLIENT ||--o{ OPENING_BALANCE : holds
 ```
 
-`registry.csv_import_record` keys reruns by tenant, normalized source name, record kind, and source ID. `registry.csv_import_batch` stores the staff actor and client and pet counts. Preview is a repeatable-read, read-only transaction; apply takes registry locks, revalidates, then commits only new registry rows with provenance and an audit event in one transaction. A duplicate or rejected row blocks the whole apply. Registry merges relink existing source-ID references to the retained record. See the [CSV import runbook](clinic-csv-import.md) for cutover and recovery.
+`registry.csv_import_record` keys reruns by normalized source name, record kind, and source ID within the tenant for clients and pets and within the location for the other datasets. Registry merges relink client or pet provenance to the retained record; client merges also move opening balances. Opening balances are not part of the live A/R ledger.
+
+Preview is a repeatable-read, read-only transaction. Apply locks the cutover tables, revalidates, and atomically commits new rows, provenance, and `registry.csv_import_applied`. A duplicate or rejected row blocks the whole apply. The [cutover API](../docs/wiki/API.md#clinic-cutover-csv-import-and-export) requires staff management and dataset-specific access. Export reads the selected dataset, escapes formula-like text, and appends `registry.csv_export_downloaded` before returning the CSV attachment. See the [CSV cutover runbook](clinic-csv-import.md) for snapshot limits and recovery.
 
 ### Shipped inpatient relationships
 
@@ -772,6 +777,12 @@ erDiagram
     STAFF o|--o{ DENTAL_TOOTH_ENTRY : provides
     STAFF o|--o{ ANESTHESIA_RECORD : provides
     APPOINTMENT ||--o{ CHARGE : has
+    APPOINTMENT ||--o{ CLINICAL_ORDER : plans
+    PATIENT ||--o{ CLINICAL_ORDER : receives
+    STAFF o|--o{ CLINICAL_ORDER : provides
+    CATALOG_ITEM o|--o{ CLINICAL_ORDER : maps
+    ESTIMATE_REVISION o|--o{ CLINICAL_ORDER : authorizes
+    CHARGE o|--o{ CLINICAL_ORDER : captures
     VISIT ||--o| INVOICE : has
     INVOICE ||--o{ INVOICE_LINE : contains
     CHARGE o|--o{ INVOICE_LINE : sources
@@ -953,8 +964,14 @@ sequenceDiagram
         API->>PG: Save charted care without creating charges
     end
     opt Review charges in Visit notes
-        DVM->>API: GET /appointments/:appointmentId/missed-charges
-        API-->>DVM: Unmatched charted actions
+        DVM->>API: GET /appointments/:appointmentId/charge-reconciliation
+        API-->>DVM: Pending orders, misses, exclusions and possible duplicates
+    end
+    opt Plan work from the approved estimate
+        DVM->>API: POST /appointments/:appointmentId/orders/from-estimate
+        API->>PG: Store pending orders with approved component prices
+        DVM->>API: Complete a mapped order
+        API->>PG: Lock appointment and commit order status, draft charge and any stock use
     end
     DVM->>API: Sign SOAP note with expected version
     API->>PG: Freeze note and signer/time and append signing audit
@@ -964,15 +981,17 @@ sequenceDiagram
         DVM->>API: Open printable PDF label
     end
     CSR->>API: GET /appointments/:appointmentId/checkout
-    API->>PG: Compare structured charted care with included charges
-    API-->>CSR: Checkout state and missed_charges
+    API->>PG: Reconcile orders, charted care and draft charges
+    API-->>CSR: Checkout state, pending orders, misses, exclusions and possible duplicates
     opt Capture a flagged procedure
         CSR->>API: POST /appointments/:appointmentId/charges with source and provider
         API->>PG: Record included draft charge and applicable stock usage
     end
     CSR->>API: POST /appointments/:appointmentId/checkout after variance review
-    API->>PG: Lock appointment and recheck missed charges
-    alt Misses remain and acknowledge_missed_charges is false or absent
+    API->>PG: Lock appointment and recheck pending orders and missed charges
+    alt Orders remain pending
+        API-->>CSR: 409 Complete or cancel pending orders
+    else Misses remain and acknowledge_missed_charges is false or absent
         API-->>CSR: 409 Add or acknowledge missed charges
     else Misses resolved or acknowledged
         API->>PG: Post provider-attributed lines without deducting stock again
@@ -1008,7 +1027,8 @@ sequenceDiagram
 
 - **One deduction per use (IN-2–IN-3, BL-1):** A completed charge consumes eligible stock in the charge transaction, earliest expiry first. Saving a tracked vaccination separately consumes one dispense unit from the selected lot in the vaccination transaction. Record administration before billing: the charge links an eligible vaccination once and deducts only any remaining charge quantity. Excluding a charge reverses only its own stock movement, never vaccination usage. Checkout does not use stock. The broader goal of recording notes, orders and charges through a single clinical action remains a proposal (UX-7, PS-4).
 - **Prescribing and controlled dispensing (RX-1, RX-4):** Issuing a prescription neither bills nor dispenses. A controlled dispense affects the separate bottle ledger only after witnessing.
-- **Missed-charge check (BL-12, shipped scope):** `GET /appointments/:appointmentId/missed-charges` supports charge review in Visit notes; `GET /appointments/:appointmentId/checkout` includes the same check before posting. It compares dental entries with a procedure or catalog item, anesthesia records with drugs or timed observations, and recorded vaccinations against included draft charges and bundle quantities. Staff can capture a miss using the regular charge route. On `POST /checkout` for the appointment, remaining misses require `acknowledge_missed_charges: true`; successful posting audits `invoice.missed_charges_acknowledged` with the unmatched source IDs. This does not create a charge or record a reason for each omission. Free-text SOAP and broader treatment sources are outside the shipped check.
+- **Prospective orders (MR-7, BL-16):** `067_prospective_clinical_orders.sql` creates `clinical.clinical_order` with appointment and patient references, type, status, quantity, catalog and staff references, lifecycle actors and timestamps, estimate revision/line/bundle provenance, price snapshot, and charge link. `068_order_charge_source_uniqueness.sql` keeps legacy direct-charge uniqueness without collapsing distinct orders for the same item. Standalone orders and approved estimate components are charge-free until completion. Completion runs under the appointment lock, reuses an included order charge or compatible estimate bundle component when available, and otherwise creates a draft charge with source `order:<id>` and any stock movement in one transaction. Replaying completion is a no-op; cancellation never charges.
+- **Charge reconciliation (BL-12, BL-16):** `missedCharges()` adds completed orders without an included charge to unmatched dental procedures, anesthesia activity, and vaccinations. A missing mapping is distinguished from a mapped but uncharged record. Fix orders through their mapping endpoint and capture charted misses through the regular charge route. The [reconciliation API](../docs/wiki/API.md#prospective-clinical-orders-and-charge-reconciliation) also reports pending orders, excluded charges, and possible duplicates, and provides CSVs for orders and reconciliation. Checkout blocks pending orders regardless of acknowledgement. Remaining misses require `acknowledge_missed_charges: true`; successful posting audits `invoice.missed_charges_acknowledged` with the unmatched source IDs. Free-text SOAP is outside this check.
 - **Provider production (BL-14, shipped):** Posted invoice lines inherit the draft provider, including each expanded bundle component, or use an explicit provider on a custom line. Unattributed lines fall back to the appointment provider at posting. The financial report groups net revenue by line provider, falls back to the appointment provider for uncoded lines, and allocates invoice credits in proportion to pre-tax line amounts.
 - **External settlement (BL-5–BL-7, BL-13, NF-5):** Keep a durable local attempt before provider calls; never hold a database transaction open across the network. Verify webhook signatures with the provider library, dedupe deliveries and verify amount/currency and payment state before allocating funds. Do not infer settlement from a browser redirect or a terminal timeout. Reconcile uncertain attempts with the processor; record cash/check locally. Refunds and voids are permissioned reversals, not deletions. Hosted fields/terminals handle card data; store only needed provider references and allowed display metadata.
 - **Implemented follow-through (PT-6, CM-1–CM-2):** `clinical.vaccination` stores administration and certificate details; the PDF is rendered at download rather than generated by a worker or stored as an object. `scheduling.recall_rule` references a catalog item, `scheduling.patient_recall` stores patient due dates and status, and `scheduling.recall_delivery` tracks the outcome per stage and channel. The standalone reminder worker or a privileged API action can process due notices, rechecking eligibility and using the current clinic-local stage. Postcard export is a staff-initiated CSV download, not a postal service integration. Tracked vaccinations retain the lot and expiry for traceability; broader lot recall reporting remains planned (IN-3).
@@ -1082,6 +1102,28 @@ flowchart LR
 ```
 
 **Shipped SOAP draft recovery (UX-8).** The editor keeps unsynced SOAP and addendum drafts in plaintext browser `localStorage`, keyed by staff account, tenant, location and visit. With browser storage available, edits survive network loss, idle timeout or tab close. The open SOAP editor retries after reconnect; otherwise the same staff account must reopen the visit in the same browser once the server is reachable. A note version mismatch or server-side signature stops autosave and leaves the local text available to copy. Deliberate sign-out clears unsynced drafts for that account. Recovery does not provide offline chart access or offline signing.
+
+**Shipped dictation and AI SOAP drafts (UX-9, MR-14).** The browser Web Speech API inserts text into an editable field without calling the clinic AI integration; the browser's service may process audio remotely. Generation is a separate, explicit request. The API sends transcript text and limited visit context to the configured provider, then saves its structured output separately from the unsigned note.
+
+`070_ai_soap_drafts.sql` adds location-scoped `integrations.ai_scribe_config` (provider, model, base URL, encrypted key, and masked hint) and `clinical.ai_soap_draft` (visit, transcript, generated sections, provider/model, author, status, and review metadata). The provider key is encrypted with AES-256-GCM. See [deployment rules](admin-deployment.md#configure-ai-soap-scribe) for endpoint restrictions and [API and audits](../docs/wiki/API.md#ai-soap-scribe-and-drafts) for permissions and events.
+
+```mermaid
+erDiagram
+    LOCATION ||--o| AI_SCRIBE_CONFIG : configures
+    STAFF o|--o{ AI_SCRIBE_CONFIG : updates
+    VISIT ||--o{ AI_SOAP_DRAFT : has
+    STAFF ||--o{ AI_SOAP_DRAFT : authors
+    STAFF o|--o{ AI_SOAP_DRAFT : reviews
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending_review: Generate
+    pending_review --> accepted: Review and append or replace unsigned text
+    pending_review --> discarded: Review and discard
+```
+
+Accept updates the unsigned note and marks the draft reviewed in one transaction. Discard changes the draft status without changing the note. The note-signing endpoint checks for any pending draft under the visit lock and returns 409 until all are resolved. Without an enabled key, manual charting and supported browser dictation still work.
 
 **Shipped staff offline mode (NF-3).** The built app registers `public/sw.js` to cache the shell and built assets. It does not cache authenticated API responses, which use `Cache-Control: no-store`. The app explicitly copies previously loaded schedule and board data and limited patient summaries into `sessionStorage`, scoped to staff account, tenant, and location. Reads are limited by the cached session's absolute and idle expiry; patient summaries require `clinical.read`. This is not full chart, lab, or attachment access. On deliberate sign-out the app clears local snapshots and the staff account's persistent `localStorage` check-in queue.
 
@@ -1210,7 +1252,7 @@ Clinic settings persist location-level locale, currency, time zone, date and tim
 
 The demo includes the mobile client portal, direct online booking, staff review of appointment and refill requests, two-way portal messaging, and uploads to clinical attachments (CM-4 partial, RX-3 done). Online payments are not implemented.
 
-Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and registry-only CSV import are already in the demo (PT-8, BL-10, AD-3).
+Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and six-dataset CSV cutover import and audited exports are already in the demo (PT-8, BL-10, AD-3).
 
 Adult canine/feline dental charts, anesthesia records and monitoring, structured missed-charge flags, and provider production reporting are already in the demo (MR-9, MR-10, BL-12, BL-14).
 

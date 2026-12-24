@@ -8,7 +8,7 @@ Open **Schedule** and use the arrows, the date field, or **Today** to select a c
 
 To move or resize a **booked** or **confirmed** visit, select **Reschedule**, edit the date, time, duration, or resource assignments, and save. Appointments cannot be dragged or resized with a pointer. The **Change status** menu offers available actions such as confirming, marking a no-show, or canceling with a reason. Checking in a future appointment asks you to confirm the patient is already there.
 
-The app checks the whole slot against clinic hours, closures, staff shifts and bookings, and room and equipment availability. For an hours or closure conflict, choose another slot or, with `schedules.manage`, retry with a **Scheduling override reason (audited)**. Staff shift overrides also require a reason but do not require `schedules.manage`. Staff, room and equipment double-bookings cannot be overridden.
+As you fill in a booking or reschedule form, the app checks the proposed slot for conflicts with clinic hours, closures, patient appointments, staff shifts and bookings, and room or equipment availability. For an hours or closure warning, choose another slot or, with `schedules.manage`, enter a **Scheduling override reason (audited)**. Staff shift overrides also require a reason but do not require `schedules.manage`. Patient, staff, room and equipment double-bookings cannot be overridden. The check does not reserve the slot; saving rechecks availability. For a recurring series, the preview checks the first slot only and saving checks every occurrence.
 
 An active [inpatient admission](Inpatient) blocks cancellation. Discharge the patient first, then cancel from **Change status** if needed.
 

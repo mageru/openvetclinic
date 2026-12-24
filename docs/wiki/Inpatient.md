@@ -11,6 +11,8 @@ Open **Inpatient** (`#inpatient`) for the current census. Each admission shows t
 
 ## Chart hourly care
 
+The patient banner stays visible as you scroll the flowsheet. Confirm the patient's identity before documenting treatment.
+
 - Choose **Open flowsheet** and select a **Treatment date**. The 24-hour grid uses clinic-local time and labels entries **Scheduled**, **Overdue**, **Done**, or **Skipped**. Due slots that have not been documented are highlighted once their scheduled hour starts. The census overdue count includes open slots from earlier days of the admission.
 - Select **Add treatment order**, choose a category (medication, fluids, feeding, walk, vitals, or procedure), and enter a title, any instructions, and one or more hours to repeat each day. To bill the treatment, select a catalog item and quantity. The order is labeled **Auto-charge**.
 - Open a slot once its hour starts, choose **Done** or **Skipped**, and add notes or, on a vitals order, readings. Select **Save treatment**. A catalog-linked **Done** slot with the required permissions creates one draft visit charge and shows **Charged**. Saving the same slot again does not add another charge. **Skipped** does not charge; you cannot mark an already charged slot **Skipped**.

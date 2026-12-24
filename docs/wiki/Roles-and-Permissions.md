@@ -94,6 +94,8 @@ Any signed-in staff member can change their own [appearance preference](Account#
 
 For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and its signed addenda, and `clinical.write` permits saving drafts. Signing a note or appending a signed addendum requires both `clinical.write` and `clinical.sign`. Managing location- and visit-type templates requires `clinical.templates.manage` (Admin only by default). No permission allows editing a signed note or addendum.
 
+For [AI SOAP drafts](Visit-Notes#dictation-and-ai-soap-drafts), `clinical.read` permits listing saved drafts and transcripts, and `clinical.write` permits generating, accepting, or discarding drafts. Acceptance does not sign the note. Even a staff member with signing access must resolve every pending draft before signing. Browser dictation does not grant additional record access or require an AI configuration permission.
+
 For [vaccines and recalls](Vaccines-and-Recalls), clinical read access includes vaccination history and signed PDF downloads. Clinical write access allows recording vaccinations and adding or resolving patient recalls. Veterinarians and Admins can sign vaccinations. Admins can also configure recall rules, process due notices, and export postcards from **Reminders & Recalls**.
 
 ### Clinical workflows
@@ -140,7 +142,7 @@ Owners submit feedback or unsubscribe from marketing email using a signed link w
 
 ## Integration management
 
-The [Integrations](Integrations) screen and `/api/v1/integrations/*` require `integrations.manage` (**Manage API keys & webhooks**). Admin has it by default; the default Practice Manager role does not. This permission allows staff to issue, rotate, and revoke API keys and to manage webhook subscriptions, signing secrets, and delivery retries. It does not substitute for a scoped API key on [public integration routes](API#public-integrations).
+The [Integrations](Integrations) screen and `/api/v1/integrations/*` require `integrations.manage` (**Manage API keys & webhooks**). Admin has it by default; the default Practice Manager role does not. This permission allows staff to issue, rotate, and revoke API keys, manage webhook subscriptions, signing secrets, and delivery retries, and configure and test the [AI SOAP Scribe](Integrations#configure-ai-soap-scribe). It does not substitute for a scoped API key on [public integration routes](API#public-integrations).
 
 ## Compliance and privacy
 
@@ -162,7 +164,7 @@ Opening the workspace still requires `compliance.read`; the API separately gates
 
 Admin and Practice Manager can browse other role tours when they have access to the required pages. Running a backup or drill does not grant access to restore or release the recovery hold; those are operator procedures outside the UI.
 
-## Wellness plans, insurance, and CSV import
+## Wellness plans and insurance
 
 | Action | Permission | Default roles |
 | --- | --- | --- |
@@ -173,9 +175,20 @@ Admin and Practice Manager can browse other role tours when they have access to 
 | Record a plan refund | Both `billing.write` and `billing.refund` | Admin, Practice Manager |
 | View insurer and policy number in chart demographics | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
 | Download the claim PDF with signed records | All of `billing.read`, `clinical.read`, `clinical.export` | Admin, Practice Manager, Veterinarian |
-| Preview and apply CSV clinic imports | Both `staff.manage` and `clients.write` | Admin, Practice Manager |
 
 The patient actions live under **More…** in **Clients & pets** and require access to the patient registry in the workspace. Accounting sees billing contacts rather than patient cards; view invoice claims from a receipt.
+
+## Clinic cutover CSV import and export
+
+Opening **CSV clinic import** requires `staff.manage`. Preview and apply require all write permissions shown for every nonblank CSV supplied. Downloads require the read permission for the selected dataset. By default, Admin can import and export all six datasets. Practice Manager can export all six and import all except reminders, which requires a separate `reminders.manage` grant.
+
+| Dataset | Preview and apply (in addition to `staff.manage`) | Download (in addition to `staff.manage`) |
+| --- | --- | --- |
+| Clients and pets | `clients.write` | `clients.read` |
+| Pricing catalog | `catalog.manage` | `catalog.read` |
+| Opening balances | `billing.write` | `billing.read` |
+| Appointments | Both `appointments.book` and `appointments.status` | `appointments.read` |
+| Reminders | `reminders.manage` | `appointments.read` |
 
 ## Prescriptions and controlled drugs
 
@@ -198,12 +211,14 @@ A witness must be a different staff member from the recorder. Staff with `contro
 | View dental charts, anesthesia records, and monitoring | `clinical.read` | Admin, Practice Manager, DVM, Veterinary Technician |
 | Save dental and anesthesia records, and add or delete tooth and monitoring entries | `clinical.write` | Admin, DVM, Veterinary Technician |
 | View the missed-charge list | Any of `billing.read`, `billing.write`, `charges.write` | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR, Accounting / Read-Only |
+| Read clinical orders and charge reconciliation or download their CSVs via the API | Any of `billing.read`, `billing.write`, `charges.write`, `estimate.read`; also `clinical.read` to see order notes | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR, Accounting / Read-Only |
+| Create standalone or estimate orders, edit mapping or provider, start, complete, or cancel orders | `charges.write` | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR |
 | Capture missed charges and set or change the production provider on draft charges | `charges.write` | Admin, Practice Manager, DVM, Veterinary Technician, Receptionist / CSR |
 | Override a draft charge price or enter custom invoice lines | `billing.override` in addition to `charges.write` for price overrides or `billing.write` for custom lines | Admin, Practice Manager |
 | Acknowledge remaining missed charges and post checkout | `billing.write` | Admin, Practice Manager, Receptionist / CSR |
 | View the financial report, including **Revenue by provider** | `reports.financial`; also `reports.export` to export CSV | Admin, Practice Manager, Accounting / Read-Only |
 
-The missed-charge list permission does not grant clinical chart access or authority to post the invoice. Opening **Checkout** itself requires `billing.read` or `billing.write`. Selecting an alternative catalog item in the capture UI also uses `catalog.read`. See [Dental and Anesthesia](Dental-and-Anesthesia) and [Checkout](Checkout).
+Order and reconciliation access does not grant clinical chart access or authority to post the invoice. Opening **Checkout** itself requires `billing.read` or `billing.write`. The **Visit notes** charge controls also require access to that workspace. The catalog picker uses `catalog.read`, and the approved-estimate controls require access to the approved estimate (`estimate.read`). See [Prospective Clinical Orders](Visit-Notes#prospective-clinical-orders) and [Checkout](Checkout).
 
 ## Inpatient and wall TV view
 

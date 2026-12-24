@@ -4,12 +4,14 @@ Choose **Book an appointment online** on the sign-in page, **Book a visit online
 
 ## Book a visit
 
-1. Choose a visit type, date, provider (or **First available**), and time. Times are in the clinic’s time zone. If no time is available, try another date or provider, or call the clinic.
+1. Choose a visit type, date, provider (or **First available**), and time. Times use the clinic’s time zone and [display preferences](Branding#localization-and-units). If no time is available, try another date or provider, or call the clinic.
 2. Enter the reason for the visit and choose up to ten pets from the same household. Signed-in portal clients select their pets from their account. Guests enter their name and each pet’s name and species, with breed optional. The first selected or entered pet is the primary patient for notes and checkout.
 3. If booking as a guest, request a six-digit code by email or SMS and confirm with that code within 15 minutes. Only the verified contact is saved for a newly created client. If the clinic cannot match the verified contact or pet unambiguously, sign in or call instead.
 4. Confirm the visit. Save the booking ID and any **Join video visit** link. A required deposit is shown and recorded, not charged. Ask the clinic how to pay it.
 
-Booking confirms an available time immediately. A [portal appointment request](Client-Portal#request-an-appointment-or-refill) instead asks staff to arrange a visit and does not hold a slot. If the time is taken before confirmation, choose another time.
+For signed-in clients, the form warns if a selected pet already has an overlapping appointment on the account. Choose another time or change the pet selection. Guest bookings do not run this preview. The check does not reserve the slot, and availability is checked again when you confirm. On success, keyboard focus moves to **Your visit is booked**, and a status message says **Booking confirmed**.
+
+A [portal appointment request](Client-Portal#request-an-appointment-or-refill) instead asks staff to arrange a visit and does not hold a slot. If the time is taken before confirmation, choose another time.
 
 ## Configure online availability
 

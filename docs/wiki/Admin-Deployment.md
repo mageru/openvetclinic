@@ -86,6 +86,8 @@ Configure the proxy to:
 - Allow 6 MB JSON request bodies for uploads. The app accepts attachments up to 4 MB before base64 encoding.
 - Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, `/api/v1/intake/:token`, and `/api/v1/shared-records/:token` (including its download subpaths). Do not cache shared record responses.
 | `MFA_ENCRYPTION_KEY` | API | Local-development key when neither this nor `SESSION_SECRET` is set outside production | Set a dedicated, private stable random value before staff enroll. Use the same key across API instances and restores. If lost or changed, affected staff need an unused recovery code or a staff manager reset and re-enrollment. |
+| `AI_ENCRYPTION_KEY` | API | `SESSION_SECRET` if set; development-only fallback outside production | Set a dedicated stable secret for saved AI provider keys. Keep it consistent across API instances and restores; if it changes, re-enter the provider key. |
+| `OVC_AI_ALLOW_LOOPBACK` | API | Unset | Local testing only: `1` permits literal `127.0.0.1` and `[::1]` provider endpoints, including HTTP. |
 
 ## Verify offline operation
 
@@ -191,7 +193,7 @@ Clinic admins can see outcomes under **Backups & Recovery**; staff with `complia
 
 Also block outbound webhook traffic before starting an API on a restored copy: its database can contain signing secrets and pending deliveries.
 
-For a registry-only cutover from CSV, use the [client and pet CSV import runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md). Rehearse a dry run on a restored copy, verify a pre-import backup, and pause registry writes before applying the import.
+For a clinic cutover, use the [CSV import and export runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md). Rehearse a dry run on an isolated restored copy, verify a pre-import database backup, and pause clinic writes before applying the import. The six CSV exports are cutover snapshots, not backups.
 
 ## Configure email (SMTP)
 
@@ -248,6 +250,12 @@ Apply migration `database/049_online_booking_multipet_telemedicine.sql` with `np
 - Set the same private, randomly generated `ONLINE_BOOKING_CODE_SECRET` on every API instance. Without it, an instance uses an in-memory secret that changes at restart; a pending code may fail on another instance.
 - Set `TELEMEDICINE_VIDEO_BASE_URL` to the clinic-approved HTTPS room URL base without credentials, query, or fragment. It defaults to public Jitsi Meet for demos. Review the video provider’s access and privacy settings before live calls. OpenVetClinic links to the provider; it does not host call media.
 - Verify the booking path at `/#book` with fictional data. Confirm that the schedule receives the appointment and shows all pets, and that a video visit shows its link. The confirmation records and displays a required deposit without collecting payment.
+
+## Configure AI SOAP Scribe
+
+Apply `070_ai_soap_drafts.sql` with `npm run db:migrate`. Set a stable `AI_ENCRYPTION_KEY` on the API before saving a provider key. Keep the secret separate from database backups. The feature is optional; leave generation disabled unless the clinic has approved provider processing of transcripts and visit context.
+
+Use [Integrations → AI SOAP Scribe](Integrations#configure-ai-soap-scribe) to choose a provider and test the saved connection. Endpoint URLs must use HTTPS and omit embedded credentials, queries, and fragments. Outbound requests reject private and reserved addresses and do not follow redirects. For local tests only, `OVC_AI_ALLOW_LOOPBACK=1` allows the literal loopback addresses listed above, not `localhost` or other private hosts. Block outbound provider traffic on isolated restore drills.
 
 ## Configure public API and webhooks
 
