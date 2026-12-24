@@ -33,7 +33,7 @@ async function mockProvider(t) {
       case '/.well-known/openid-configuration':
         return json({
           issuer, authorization_endpoint: issuer + '/authorize', token_endpoint: issuer + '/token',
-          jwks_uri: issuer + '/jwks.json', token_endpoint_auth_methods_supported: ['client_secret_basic', 'none'],
+          jwks_uri: issuer + '/jwks.json', token_endpoint_auth_methods_supported: ['client_secret_basic', 'client_secret_post', 'none'],
           code_challenge_methods_supported: ['S256'],
         });
       case '/jwks.json':
@@ -56,15 +56,17 @@ async function mockProvider(t) {
         for await (const chunk of req) chunks.push(chunk);
         const form = new URLSearchParams(Buffer.concat(chunks).toString());
         const authorization = authorizations.get(form.get('code'));
-        authorizations.delete(form.get('code'));
         if (!authorization) return json({ error: 'invalid_grant' }, 400);
         const { params, next } = authorization;
+        if (next.postOnly && req.headers.authorization) return json({ error: 'invalid_client' }, next.postOnly);
+        const validClient = next.postOnly ? !req.headers.authorization && form.get('client_id') === clientId &&
+          form.get('client_secret') === clientSecret : next.publicClient ? form.get('client_id') === clientId :
+          req.headers.authorization === 'Basic ' + Buffer.from(clientId + ':' + clientSecret).toString('base64');
         if (form.get('grant_type') !== 'authorization_code' || form.get('redirect_uri') !== params.redirect_uri ||
-          sha256(form.get('code_verifier') ?? '').digest('base64url') !== params.code_challenge ||
-          (next.publicClient ? form.get('client_id') !== clientId :
-            req.headers.authorization !== 'Basic ' + Buffer.from(clientId + ':' + clientSecret).toString('base64'))) {
+          sha256(form.get('code_verifier') ?? '').digest('base64url') !== params.code_challenge || !validClient) {
           return json({ error: 'invalid_client_or_verifier' }, 400);
         }
+        authorizations.delete(form.get('code'));
         const now = Math.floor(Date.now() / 1000);
         const payload = {
           iss: issuer, aud: clientId, exp: now + 300, iat: now, nonce: params.nonce,
@@ -253,6 +255,18 @@ test('optional staff OIDC sign-on', { timeout: 45_000 }, async t => {
     const direct = await complete(await authorize({ claims: { amr: ['pwd', 'mfa'] } }));
     assert.equal((await request('auth/me', { cookie: direct })).data.user.id, staffId);
     await request('admin/staff/' + staffId + '/mfa/reset', { method: 'POST', cookie: admin, body: {} });
+  });
+
+  await t.test('a confidential client registered for POST retries once after Basic is rejected', async () => {
+    for (const postOnly of [400, 401]) {
+      const calls = provider.tokenCalls();
+      const cookie = await complete(await authorize({ postOnly }));
+      assert.equal(provider.tokenCalls(), calls + 2);
+      assert.equal((await request('auth/me', { cookie })).data.user.id, staffId);
+    }
+    const calls = provider.tokenCalls();
+    await complete(await authorize({ postOnly: 500 }), '/?sso_error=signin');
+    assert.equal(provider.tokenCalls(), calls + 1);
   });
 
   await t.test('missing or invalid state; nonce, signature and claim failures', async () => {

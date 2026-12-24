@@ -110,6 +110,12 @@ function decryptSecret(secret: string) {
   return Buffer.concat([decipher.update(ciphertext!), decipher.final()]).toString('utf8');
 }
 
+class OidcResponseError extends Error {
+  constructor(readonly status: number | undefined) {
+    super('OIDC endpoint returned an unsuccessful status.');
+  }
+}
+
 async function requestJson(url: URL, post?: { body: URLSearchParams; authorization?: string }): Promise<unknown> {
   const signal = AbortSignal.timeout(8_000);
   const destinations = await resolvePublicDestination(url, signal, allowLoopback(url));
@@ -128,7 +134,7 @@ async function requestJson(url: URL, post?: { body: URLSearchParams; authorizati
       }, response => {
         if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
           response.destroy();
-          reject(new Error('OIDC endpoint returned an unsuccessful status.'));
+          reject(new OidcResponseError(response.statusCode));
           return;
         }
         let length = 0;
@@ -169,24 +175,29 @@ async function discover(issuer: string) {
 }
 
 async function exchange(provider: Provider, metadata: Discovery, state: AuthState, code: string) {
+  const endpoint = oidcUrl(metadata.token_endpoint);
   const body = new URLSearchParams({
     grant_type: 'authorization_code', code, redirect_uri: state.redirect_uri, code_verifier: state.code_verifier,
   });
-  let authorization: string | undefined;
+  const readIdToken = async (authorization?: string) => z.object({ id_token: z.string().max(32_768) })
+    .parse(await requestJson(endpoint, { body, authorization })).id_token;
   if (provider.client_secret_encrypted) {
     const secret = decryptSecret(provider.client_secret_encrypted);
     const methods = metadata.token_endpoint_auth_methods_supported ?? ['client_secret_basic'];
+    const supportsPost = methods.includes('client_secret_post');
     if (methods.includes('client_secret_basic')) {
       const encode = (value: string) => new URLSearchParams([['', value]]).toString().slice(1);
-      authorization = 'Basic ' + Buffer.from(encode(provider.client_id) + ':' + encode(secret)).toString('base64');
-    } else if (methods.includes('client_secret_post')) {
-      body.set('client_id', provider.client_id);
-      body.set('client_secret', secret);
-    } else throw new Error('No supported OIDC client authentication method.');
-  } else body.set('client_id', provider.client_id);
-  return z.object({ id_token: z.string().max(32_768) }).parse(
-    await requestJson(oidcUrl(metadata.token_endpoint), { body, authorization }),
-  ).id_token;
+      const authorization = 'Basic ' + Buffer.from(encode(provider.client_id) + ':' + encode(secret)).toString('base64');
+      try { return await readIdToken(authorization); }
+      catch (error) {
+        if (!supportsPost || !(error instanceof OidcResponseError) || (error.status !== 400 && error.status !== 401)) throw error;
+      }
+    }
+    if (!supportsPost) throw new Error('No supported OIDC client authentication method.');
+    body.set('client_secret', secret);
+  }
+  body.set('client_id', provider.client_id);
+  return readIdToken();
 }
 
 async function verifyIdToken(provider: Provider, metadata: Discovery, token: string, nonceHash: string) {
