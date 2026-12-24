@@ -68,7 +68,7 @@ Subscriptions send JSON POSTs to HTTPS destinations that resolve to public IP ad
 
 `X-OVC-Signature` has the format `t=<Unix seconds>,v1=<hex digest>`. Verify the HMAC-SHA256 over the timestamp, a literal period, and the exact request body bytes (not re-serialized JSON), using the issued signing secret as the key. Compare signatures in constant time and reject stale timestamps. Deduplicate by event ID: retries keep the same ID and body, with a fresh timestamp and signature for each attempt.
 
-A 2xx response completes delivery. Other responses and network failures retry with exponential backoff (30 seconds, 60 seconds, 120 seconds, and so on), up to the retry count captured when the event was queued. Staff can inspect and retry deliveries in **Delivery logs**. Paused subscriptions do not queue new operational events and do not attempt already queued operational deliveries until resumed. Bulk client and pet CSV imports do not emit per-record webhooks.
+A 2xx response completes delivery. Other responses and network failures retry with exponential backoff (30 seconds, 60 seconds, 120 seconds, and so on), up to the retry count captured when the event was queued. Staff can inspect and retry deliveries in **Delivery logs**. Paused subscriptions do not queue new operational events and do not attempt already queued operational deliveries until resumed. Clinic cutover CSV imports do not emit per-record webhooks.
 
 See [Integrations](Integrations) for setup and recovery in the staff workspace.
 
@@ -830,16 +830,19 @@ The enrollment starts on the current clinic-local date and ends at the exclusive
 
 Allowed transitions are draft → submitted, submitted → approved or denied, approved → paid, and denied → submitted. Updating a claim never posts an invoice payment. Stale versions, duplicate claims for the invoice and policy (including matching insurer and policy-number snapshots), and invalid transitions return 409. Policy corrections can refresh a draft snapshot only if it still covers the visit and the update would not duplicate another claim snapshot on the invoice.
 
-## Client and pet CSV import
+## Clinic cutover CSV import and export
 
 | Method and path | Permission | Behavior |
 | --- | --- | --- |
-| `POST /clinic-import/preview` | Both `staff.manage` and `clients.write` | Read-only dry run. |
-| `POST /clinic-import/apply` | Both `staff.manage` and `clients.write` | Revalidates the upload and creates ready rows in one transaction; duplicates or rejections return 409 without writing any records. |
+| `POST /clinic-import/preview` | `staff.manage` plus write access for every nonblank CSV supplied | Read-only dry run. |
+| `POST /clinic-import/apply` | `staff.manage` plus write access for every nonblank CSV supplied | Revalidates the upload and creates ready rows in one transaction; duplicates or rejections return 409 without writing any records. |
+| `GET /clinic-import/export/:kind` | `staff.manage` plus read access for the selected dataset | Downloads a UTF-8 `text/csv` attachment named `clinic-<kind>-export.csv` with `Cache-Control: no-store`. Headers match the import fields, formula-like text is escaped, and each download appends `registry.csv_export_downloaded` with the kind and row count. |
 
-Both accept JSON with `source`, CSV text in `clients` and/or `patients`, and optional `mapping`. The mapping has optional `clients` and `patients` objects, each mapping a canonical field name (such as `source_id`) to an uploaded CSV header. Each file accepts up to 1,000 data rows and 500,000 characters; see the [runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md) for default headers.
+Dataset keys for JSON fields and `:kind` are `clients`, `patients` (pets), `catalog`, `opening_balances`, `appointments`, and `reminders`. See [dataset permissions](Roles-and-Permissions#clinic-cutover-csv-import-and-export). Clients and pets are tenant-wide; other exports are location-scoped.
 
-Both return `{ clients, patients, can_apply, batch_id, created }`. Each row has `line`, `source_id`, `name`, `status` (`ready`, `duplicate`, `rejected`, or `already imported`), and `messages`. Only an apply that creates records returns a `batch_id`; `created` gives the new client and patient counts. Reruns key on tenant, normalized source name, record kind, and source ID. They do not update existing records.
+Both POST routes accept JSON with a stable `source`, CSV text in any subset of the dataset keys (at least one data row in total), and an optional `mapping` keyed by dataset. Each mapping maps canonical fields such as `source_id` to uploaded headers. Each file accepts up to 1,000 data rows and 500,000 characters; see the [runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md) for default headers.
+
+The response includes one row array per dataset plus `can_apply`, `batch_id`, and `created` (counts keyed by dataset). Each row has `line`, `source_id`, `name`, `status` (`ready`, `duplicate`, `rejected`, or `already imported`), and `messages`. Only an apply that creates records returns a non-null `batch_id` and appends `registry.csv_import_applied`. Reruns key on normalized source name, record kind, and source ID within the tenant for clients and pets and within the location for other datasets. They do not update existing records.
 
 ## Missed charges and checkout
 

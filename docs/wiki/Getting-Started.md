@@ -52,6 +52,6 @@ With a separate fictional patient, choose [Send intake form](Schedule#pre-visit-
 
 To try [wellness plans](Clients-and-Pets#wellness-plans), create a tier with one catalog service, enroll a fictional active patient with consent, and add that service as completed work. Select **Apply wellness benefits** in checkout and verify the savings on the receipt. Add a fictional policy from the patient's **More…** menu, then create a [draft insurance claim](Checkout#pet-insurance-claims) on the posted invoice and download its form. Nothing is sent to an insurer.
 
-As the demo Admin, open [CSV clinic import](Clients-and-Pets#csv-clinic-import). Preview small fictional client and pet files, apply the clean preview, then preview the same source and IDs again to see them marked **Already imported**.
+As the demo Admin, open [CSV clinic import](Clients-and-Pets#csv-clinic-import). For a quick rehearsal, preview small fictional client and pet files, apply the clean preview, then preview the same source and IDs again to see them marked **Already imported**. Use **Clinic CSV export** on the same page to download an audited snapshot. The tool also supports pricing catalog, opening balances, appointments, and reminders.
 
 Press Ctrl+C in the terminal to stop the app and run `docker compose stop` to stop PostgreSQL without deleting the demo data. See [Development](Development) for separate setup and test commands.

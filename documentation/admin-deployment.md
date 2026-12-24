@@ -153,6 +153,8 @@ Apply `database/056_onboarding_and_recovery_drills.sql` before upgrading the API
 
 See the [operator runbook](../docs/wiki/Admin-Deployment.md#backups-and-upgrades) for exact commands, configuration, and reopening checks, and [Backups & Recovery](../docs/wiki/Backups-and-Recovery.md) for the staff workspace.
 
+For a clinic cutover, run `npm run db:migrate` to apply `database/068_clinic_cutover_import_export.sql` and follow the [CSV cutover checklist](clinic-csv-import.md#cutover-checklist). Take a verified database backup before applying; cutover CSV exports do not replace it.
+
 ## Configure email (SMTP)
 
 Set `REMINDER_SMTP_URL` and `REMINDER_EMAIL_FROM` together. Use `smtps://smtp.example.com:465` for implicit TLS or `smtp://smtp.example.com:587` for STARTTLS. Ports 465 and 587 are the respective defaults. With `smtp://`, STARTTLS is required except for `localhost` and `127.0.0.1`. If authentication is required, percent-encode the username and password in the SMTP URI and store the URI as a secret.

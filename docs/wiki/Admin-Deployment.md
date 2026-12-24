@@ -191,7 +191,7 @@ Clinic admins can see outcomes under **Backups & Recovery**; staff with `complia
 
 Also block outbound webhook traffic before starting an API on a restored copy: its database can contain signing secrets and pending deliveries.
 
-For a registry-only cutover from CSV, use the [client and pet CSV import runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md). Rehearse a dry run on a restored copy, verify a pre-import backup, and pause registry writes before applying the import.
+For a clinic cutover, use the [CSV import and export runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md). Rehearse a dry run on an isolated restored copy, verify a pre-import database backup, and pause clinic writes before applying the import. The six CSV exports are cutover snapshots, not backups.
 
 ## Configure email (SMTP)
 

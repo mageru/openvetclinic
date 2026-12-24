@@ -66,9 +66,9 @@ On the patient's row, choose **More… → Pet insurance policies**. With billin
 
 ## CSV clinic import
 
-Admins and practice managers can open **CSV clinic import** from the sidebar. Enter a stable **Source name**, choose the UTF-8 client or pet CSVs, and map any different headers. Select **Preview import** to see **Ready**, **Duplicate**, **Rejected**, and **Already imported** rows without changing the registry. Fix duplicates and rejected rows before choosing **Apply import**. Previously imported IDs are skipped; no existing record is updated.
+Open **CSV clinic import** from the sidebar with [the required permissions](Roles-and-Permissions#clinic-cutover-csv-import-and-export). Enter a stable **Source name**, choose the UTF-8 files you want to import (clients, pets, pricing catalog, opening balances, appointments, or reminders), and map any different headers. Select **Preview import** to see **Ready**, **Duplicate**, **Rejected**, and **Already imported** rows without writing records. Fix duplicates and rejected rows before choosing **Apply import**. Previously imported IDs are skipped; no existing record is updated.
 
-See the [client and pet CSV import runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md) for headers, how pet rows identify their owners, and cutover and recovery steps.
+Use **Clinic CSV export** on the same page to download an audited snapshot of any of the six datasets. Keep the files private; they are not complete backups. See the [clinic cutover CSV runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md) for headers, cross-file references, and cutover and recovery steps.
 
 Bulk import does not emit `client.created` or `patient.created` [webhooks](Integrations#set-up-webhooks) for imported rows.
 
@@ -78,7 +78,7 @@ Start from the duplicate you want to remove: choose **Merge client** on its clie
 
 Client merges move linked legal holds and privacy requests to the surviving client. Patient merges preserve holds on the surviving patient. See [Compliance & Privacy](Compliance-and-Privacy#legal-holds).
 
-- **Client merge:** moves patients, household members, bookings, and linked billing records to the retained client. It combines notes, alerts, tags, addresses, and additional contacts without changing the retained client's primary contact details or consent. If the combined profile exceeds a field limit, edit the records before retrying.
+- **Client merge:** moves patients, household members, bookings, and linked billing records, including imported opening balances, to the retained client. It combines notes, alerts, tags, addresses, and additional contacts without changing the retained client's primary contact details or consent. If the combined profile exceeds a field limit, edit the records before retrying.
 - **Patient merge:** both records must belong to the same client and agree on deceased status. If both have a microchip, the numbers must match. The retained record can inherit a missing microchip, and gets the linked clinical and booking history, including one-step visit actions and clinical alert events. The merge relinks those events without changing their outcomes or override reasons. Resolve any conflicting active stays or booking overlaps before retrying.
 
 Both kinds of merge preserve communication history and intake records on the retained record. A client merge revokes outstanding intake links issued to the source client and record-share links for patients moved from that client. A patient merge revokes links for both charts.

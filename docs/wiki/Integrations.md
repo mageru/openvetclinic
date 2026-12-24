@@ -21,4 +21,4 @@ Use **Administration → Integrations** to grant external systems limited API ac
 
 After fixing a receiver problem, use **Retry** on a failed or retrying row. A failed delivery starts a new attempt budget; a scheduled retry is made due immediately without resetting its attempt count. Resume a paused subscription before retrying an operational event. The receiver should handle duplicate event IDs safely: a receiver can process an event even if the response never reaches OpenVetClinic.
 
-Bulk client and pet CSV imports do not send per-record webhook notifications. Use the [API reference](API#webhook-receivers) for the event list and protocol details.
+Clinic cutover CSV imports do not send per-record webhook notifications. Use the [API reference](API#webhook-receivers) for the event list and protocol details.

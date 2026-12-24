@@ -434,7 +434,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 
 `PatientCommunication` references the patient and client, with optional visit, appointment, and inpatient admission references. `IntakeFormRequest` references the patient, client, and appointment, with a visit reference after check-in and structured responses after submission.
 
-`WellnessPlan` → included catalog services; patient and client → `WellnessEnrollment` → plan transactions and invoice-line redemptions. `InsurancePolicy` → `InsuranceClaim` ← `Invoice`; a claim stores its policy snapshot, not a payment. `CsvImportBatch` → source-ID provenance for created clients and patients.
+`WellnessPlan` → included catalog services; patient and client → `WellnessEnrollment` → plan transactions and invoice-line redemptions. `InsurancePolicy` → `InsuranceClaim` ← `Invoice`; a claim stores its policy snapshot, not a payment. `CsvImportBatch` → `CsvImportRecord` stores source-ID provenance across all six cutover datasets. `OpeningBalance` references a client at a clinic location but does not post to the live A/R ledger.
 
 `InpatientAdmission` (appointment, patient, ward, kennel/block, optional estimate revision and deposit) → `TreatmentOrder` → `TreatmentEntry` (hourly slot, optional draft charge)
 `BoardingReservation` → `RunAssignment` / `CareLog`
@@ -464,7 +464,7 @@ The demo implements UX-8 for SOAP drafts when browser storage is available. Unsy
 14. **Preventive care recall:** admin sets a catalog-linked interval and notice stages → care creates the patient recall → due email/SMS notices check client opt-in and patient eligibility → staff review delivery outcomes or export eligible postcard rows once per recall and stage.
 15. **Wellness plan:** staff enroll an eligible patient with owner consent → record external plan payments in the plan ledger → apply remaining included service units at checkout → verify covered units on invoice lines → a void restores those units.
 16. **Insurance claim:** staff record a policy → create a draft on a posted invoice covered on the visit date → download signed visit records and invoice lines in a claim PDF → submit externally and track the outcome → record any actual payment separately.
-17. **Registry CSV import:** map client and pet headers → dry-run and resolve duplicate and rejected rows → apply all ready rows atomically → rerun with the same source and IDs to skip previously imported records.
+17. **Clinic cutover CSVs:** map headers for clients, pets, pricing catalog, opening balances, appointments, and reminders → dry-run and resolve duplicate or rejected rows → apply all ready rows atomically → rerun with the same source and IDs to skip previously imported records → download a permitted dataset and verify the audit event.
 
 ## 9. Suggested release plan
 

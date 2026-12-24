@@ -139,11 +139,11 @@ After building, run `node --test test/communications-intake.test.mjs` against th
 
 Apply `database/043_sms_inbox_surveys_marketing.sql` with `npm run db:migrate`. Staff routes are in `server/sms-inbox.ts`, `server/surveys.ts`, and `server/marketing.ts`; the inbound Twilio route is in `server/appointment-messages.ts`. After building, run `node --test test/sms-surveys-marketing.test.mjs` against the disposable PostgreSQL setup above.
 
-## Wellness plans, insurance, and CSV import
+## Wellness plans, insurance, and clinic cutover CSVs
 
-Run `npm run db:migrate` to apply `038_wellness_plans.sql`, `039_pet_insurance.sql`, and `040_csv_registry_import.sql`. The controllers are `server/wellness.ts`, `server/insurance.ts`, and `server/clinic-import.ts`; the corresponding workspace screens are in `web/`. Checkout's benefit calculation is shared in `shared/wellness.ts`, and invoice posting and redemption are in `server/visits.ts`. The import parser is `server/import-csv.ts`.
+Run `npm run db:migrate` to apply `038_wellness_plans.sql`, `039_pet_insurance.sql`, `040_csv_registry_import.sql`, and `068_clinic_cutover_import_export.sql`. The controllers are `server/wellness.ts`, `server/insurance.ts`, and `server/clinic-import.ts`; the corresponding workspace screens are in `web/`. Checkout's benefit calculation is shared in `shared/wellness.ts`, and invoice posting and redemption are in `server/visits.ts`. CSV parsing is in `server/import-csv.ts`, export serialization and auditing are in `server/clinic-export.ts`, and both use the dataset definitions in `shared/clinic-import.ts`.
 
-After building, run `node --test test/wellness-insurance-import.test.mjs` against disposable PostgreSQL for benefit redemption and voids, reconciliation, claim status and PDFs, and import validation and reruns. When running it alongside other suites, use a separate `TEST_PORT` base if ports collide; this suite uses `TEST_PORT + 43` (3044 by default). See the [CSV import runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md) for input and cutover examples.
+After building, run `node --test test/wellness-insurance-import.test.mjs` against disposable PostgreSQL for benefit redemption and voids, reconciliation, claim status and PDFs, and cutover coverage across all six datasets: validation, permissions, rollback, reruns, and audited exports. When running it alongside other suites, use a separate `TEST_PORT` base if ports collide; this suite uses `TEST_PORT + 43` (3044 by default). See the [CSV cutover runbook](https://github.com/openvetclinic/openvetclinic/blob/main/documentation/clinic-csv-import.md) for file format and recovery.
 
 ## Editing the wiki
 

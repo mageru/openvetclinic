@@ -2,6 +2,8 @@
 
 Open **Price catalog** (`#catalog`) to find services, products, and bundles. Staff with `catalog.read` can view pricing; `catalog.manage` is required to create items, edit details, and schedule fees.
 
+For migration, use [clinic cutover CSVs](Clients-and-Pets#csv-clinic-import). The catalog snapshot includes tax categories and bundle components, including retired components, but exports at most one fee per item, not fee history.
+
 ## Find an item
 
 **Search catalog** matches code, description, category, or barcode. Narrow the results with **Item kind** and **Status**. The list starts on **Active**; choose **Retired** or **All statuses** to find retired items.

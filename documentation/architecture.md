@@ -148,7 +148,7 @@ flowchart LR
 | Payments | Send the local attempt ID, amount and currency. Map the external ID back to the attempt; permissions, invoices and allocations remain in Billing. |
 | Communications | Send the minimum contact and message content needed. Store provider delivery IDs and inbound events; keep patient linkage and consent in the clinic system. |
 | Labs and imaging | Planned: link imported results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. The demo records orders and results manually. Keep DICOM storage/viewing in PACS (LB-3). |
-| Accounting and import | Send summarized sales, tax and payment mappings to accounting, not medical records. Client and pet CSVs can be previewed and validated before a registry-only apply; broader PIMS migration still needs mapping and reconciliation (AD-3, BL-15). |
+| Accounting and cutover | Send summarized sales, tax and payment mappings to accounting, not medical records. Preview, apply, and export the six clinic cutover datasets as CSVs; broader PIMS migration still needs mapping and reconciliation (AD-3, BL-15). |
 | Pet insurance | Authorized staff download a claim form and share it outside the app. There is no insurer submission or direct-pay adapter. Claim state stays separate from the invoice ledger (BL-10). |
 | Public integrations | Scoped keys authorize selected versioned REST operations. Outbound webhooks send event and record IDs plus event-specific fields, not full patient or payment records. Bulk CSV import does not emit per-row events. |
 
@@ -624,17 +624,22 @@ erDiagram
 
 `billing.insurance_policy` stores patient coverage dates and a version. The migration copies complete legacy insurer/number pairs to a policy at the tenant's first location by ID. `billing.insurance_claim` stores the policy ID and a snapshot of insurer, number, and holder. The schema makes the invoice/policy ID pair unique; the API also serializes claim creation per invoice and blocks equivalent insurer/number snapshots. Submitted claims keep their snapshot after policy edits; eligible drafts refresh only if coverage still applies and the snapshot would remain unique.
 
-### Implemented CSV registry import
+### Implemented clinic cutover CSV import and export
 
-`040_csv_registry_import.sql` adds batch and provenance tables. Each provenance row holds a client or patient ID selected by record kind rather than a foreign key to both tables.
+`040_csv_registry_import.sql` adds batch and provenance tables. `068_clinic_cutover_import_export.sql` extends them to clients, pets, pricing catalog, opening balances, appointments, and reminders, and adds `billing.opening_balance`. Each batch stores the staff actor and created count for each dataset. Each provenance row holds a record ID interpreted by kind, not a foreign key to the target table.
 
 ```mermaid
 erDiagram
     STAFF ||--o{ CSV_IMPORT_BATCH : applies
     CSV_IMPORT_BATCH ||--|{ CSV_IMPORT_RECORD : records
+    STAFF ||--o{ OPENING_BALANCE : records
+    LOCATION ||--o{ OPENING_BALANCE : scopes
+    CLIENT ||--o{ OPENING_BALANCE : holds
 ```
 
-`registry.csv_import_record` keys reruns by tenant, normalized source name, record kind, and source ID. `registry.csv_import_batch` stores the staff actor and client and pet counts. Preview is a repeatable-read, read-only transaction; apply takes registry locks, revalidates, then commits only new registry rows with provenance and an audit event in one transaction. A duplicate or rejected row blocks the whole apply. Registry merges relink existing source-ID references to the retained record. See the [CSV import runbook](clinic-csv-import.md) for cutover and recovery.
+`registry.csv_import_record` keys reruns by normalized source name, record kind, and source ID within the tenant for clients and pets and within the location for the other datasets. Registry merges relink client or pet provenance to the retained record; client merges also move opening balances. Opening balances are not part of the live A/R ledger.
+
+Preview is a repeatable-read, read-only transaction. Apply locks the cutover tables, revalidates, and atomically commits new rows, provenance, and `registry.csv_import_applied`. A duplicate or rejected row blocks the whole apply. The [cutover API](../docs/wiki/API.md#clinic-cutover-csv-import-and-export) requires staff management and dataset-specific access. Export reads the selected dataset, escapes formula-like text, and appends `registry.csv_export_downloaded` before returning the CSV attachment. See the [CSV cutover runbook](clinic-csv-import.md) for snapshot limits and recovery.
 
 ### Shipped inpatient relationships
 
@@ -1210,7 +1215,7 @@ Clinic settings persist location-level locale, currency, time zone, date and tim
 
 The demo includes the mobile client portal, direct online booking, staff review of appointment and refill requests, two-way portal messaging, and uploads to clinical attachments (CM-4 partial, RX-3 done). Online payments are not implemented.
 
-Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and registry-only CSV import are already in the demo (PT-8, BL-10, AD-3).
+Wellness enrollment and redemption, manual insurance claim tracking and PDFs, and six-dataset CSV cutover import and audited exports are already in the demo (PT-8, BL-10, AD-3).
 
 Adult canine/feline dental charts, anesthesia records and monitoring, structured missed-charge flags, and provider production reporting are already in the demo (MR-9, MR-10, BL-12, BL-14).
 

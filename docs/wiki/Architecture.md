@@ -219,13 +219,13 @@ sequenceDiagram
 
 Marketing email unsubscribe does not affect appointment email.
 
-## Wellness, insurance, and registry import
+## Wellness, insurance, and clinic cutover CSVs
 
 - **Wellness (`038_wellness_plans.sql`):** Location-scoped tiers define catalog service quantities. Enrollments tie the patient, consenting client, and date range to a tier. Plan payments and refunds are a separate ledger included in tender reconciliation. Checkout locks the eligible enrollment and writes redemptions per invoice line in the invoice transaction. Remaining quantities exclude redemptions from voided invoices.
 - **Insurance (`039_pet_insurance.sql`):** Policies belong to patients; a claim links a policy to an invoice and snapshots insurer, policy number, and holder. The API serializes claim creation per invoice and rejects duplicate policy IDs or matching insurer/policy-number snapshots. A policy edit refreshes eligible drafts only if it does not create a duplicate. The PDF reads invoice lines and signed visit content; claim status writes do not update payment or invoice balance.
-- **CSV import (`040_csv_registry_import.sql`):** Preview classifies rows in a read-only, repeatable-read transaction. Apply locks the registry tables, revalidates, and commits new clients, pets, provenance records, and audit together. Source IDs are scoped by tenant, normalized source name, and record kind. Registry merges relink provenance to retained records.
+- **Clinic cutover (`040_csv_registry_import.sql`, `068_clinic_cutover_import_export.sql`):** Preview classifies rows in a read-only, repeatable-read transaction. Apply locks cutover tables, revalidates, and commits new clients, pets, catalog items, opening balances, appointments, reminders, provenance, and audit together. Source IDs are scoped by normalized source and record kind within the tenant for clients and pets and within the location otherwise. Registry merges relink provenance to retained records; client merges preserve `billing.opening_balance` rows. Exports escape formula-like text and append an audit event for each download.
 
-See the API reference for [wellness tiers and enrollments](API#wellness-plan-tiers-and-enrollments), [insurance claims](API#pet-insurance-policies-and-claims), and [CSV import](API#client-and-pet-csv-import).
+See the API reference for [wellness tiers and enrollments](API#wellness-plan-tiers-and-enrollments), [insurance claims](API#pet-insurance-policies-and-claims), and [clinic cutover CSVs](API#clinic-cutover-csv-import-and-export).
 
 ## Inventory purchasing
 

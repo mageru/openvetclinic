@@ -162,7 +162,7 @@ Opening the workspace still requires `compliance.read`; the API separately gates
 
 Admin and Practice Manager can browse other role tours when they have access to the required pages. Running a backup or drill does not grant access to restore or release the recovery hold; those are operator procedures outside the UI.
 
-## Wellness plans, insurance, and CSV import
+## Wellness plans and insurance
 
 | Action | Permission | Default roles |
 | --- | --- | --- |
@@ -173,9 +173,20 @@ Admin and Practice Manager can browse other role tours when they have access to 
 | Record a plan refund | Both `billing.write` and `billing.refund` | Admin, Practice Manager |
 | View insurer and policy number in chart demographics | `clinical.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician |
 | Download the claim PDF with signed records | All of `billing.read`, `clinical.read`, `clinical.export` | Admin, Practice Manager, Veterinarian |
-| Preview and apply CSV clinic imports | Both `staff.manage` and `clients.write` | Admin, Practice Manager |
 
 The patient actions live under **More…** in **Clients & pets** and require access to the patient registry in the workspace. Accounting sees billing contacts rather than patient cards; view invoice claims from a receipt.
+
+## Clinic cutover CSV import and export
+
+Opening **CSV clinic import** requires `staff.manage`. Preview and apply require all write permissions shown for every nonblank CSV supplied. Downloads require the read permission for the selected dataset. By default, Admin can import and export all six datasets. Practice Manager can export all six and import all except reminders, which requires a separate `reminders.manage` grant.
+
+| Dataset | Preview and apply (in addition to `staff.manage`) | Download (in addition to `staff.manage`) |
+| --- | --- | --- |
+| Clients and pets | `clients.write` | `clients.read` |
+| Pricing catalog | `catalog.manage` | `catalog.read` |
+| Opening balances | `billing.write` | `billing.read` |
+| Appointments | Both `appointments.book` and `appointments.status` | `appointments.read` |
+| Reminders | `reminders.manage` | `appointments.read` |
 
 ## Prescriptions and controlled drugs
 
