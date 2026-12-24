@@ -88,20 +88,30 @@ async function capture(db: PoolClient, order: ClinicalOrder, actor: string, visi
     (await currentEstimate(db, order.appointment_id, visit.today))?.version !== order.estimate_version) {
     throw new ConflictException('Cancel this outdated estimate order and reorder from the current approved estimate.');
   }
-  if ((await db.query(`
-    SELECT 1 FROM billing.charge WHERE ${appointmentScope} AND excluded_at IS NULL AND item_id=$4
-      AND (estimate_bundle_id IS NOT DISTINCT FROM $5::uuid
-        OR (estimate_bundle_id IS NULL AND estimate_version IS NULL AND COALESCE(source_action,'') NOT LIKE 'order:%'))`,
-  [...scope, order.appointment_id, order.catalog_item_id, order.estimate_bundle_id])).rowCount) {
+  const { rows: existing } = await db.query<{ id: string; matches: boolean }>(`
+    SELECT c.id, c.quantity=$6 AND c.estimate_version IS NOT DISTINCT FROM $7::int
+      AND c.estimate_bundle_id IS NOT DISTINCT FROM $5::uuid AS matches
+    FROM billing.charge c
+    WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3) AND c.excluded_at IS NULL AND c.item_id=$4
+      AND (c.estimate_bundle_id IS NOT DISTINCT FROM $5::uuid OR (c.estimate_bundle_id IS NULL AND c.estimate_version IS NULL))
+      AND (c.source_action IS NULL OR c.source_action NOT LIKE 'order:%')
+      AND NOT EXISTS (SELECT FROM clinical.clinical_order o
+        WHERE (o.tenant_id,o.location_id,o.appointment_id,o.charge_id)=(c.tenant_id,c.location_id,c.appointment_id,c.id))`,
+  [...scope, order.appointment_id, order.catalog_item_id, order.estimate_bundle_id, order.quantity, order.estimate_version]);
+  if (existing.length && (existing.length !== 1 || !existing[0].matches)) {
     throw new ConflictException('This item already has an active charge. Review it before capturing another clinical order charge.');
   }
-  await lockStock(db);
-  const price = order.price_snapshot ?? await pricing(db, order.catalog_item_id, 'standard', visit.today);
-  const charge = await insertCharge(db, order.appointment_id, order.catalog_item_id, order.quantity, price, order.estimate_version,
-    'order:' + order.id, actor, visit.today, order.provider_id ?? visit.provider_id, undefined, order.estimate_bundle_id ?? undefined);
+  let chargeId = existing[0]?.id;
+  if (!chargeId) {
+    await lockStock(db);
+    const price = order.price_snapshot ?? await pricing(db, order.catalog_item_id, 'standard', visit.today);
+    const charge = await insertCharge(db, order.appointment_id, order.catalog_item_id, order.quantity, price, order.estimate_version,
+      'order:' + order.id, actor, visit.today, order.provider_id ?? visit.provider_id, undefined, order.estimate_bundle_id ?? undefined);
+    chargeId = charge.id;
+  }
   await db.query(`UPDATE clinical.clinical_order SET charge_id=$5 WHERE ${appointmentScope} AND id=$4`,
-    [...scope, order.appointment_id, order.id, charge.id]);
-  await audit(db, actor, 'charge.completed', charge.id, { metadata: { clinical_order_id: order.id } });
+    [...scope, order.appointment_id, order.id, chargeId]);
+  await audit(db, actor, existing.length ? 'charge.linked' : 'charge.completed', chargeId, { metadata: { clinical_order_id: order.id } });
 }
 
 @Controller('appointments/:appointmentId')

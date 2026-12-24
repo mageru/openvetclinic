@@ -180,9 +180,11 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     const finished = await move(missing, 'completed');
     assert.equal(finished.charge_id, null);
     assert.deepEqual((await reconcile()).missed_charges.map(row => [row.order_id, row.issue]), [[missing.id, 'missing_mapping']]);
+    const wrongQuantity = await post(path + '/charges', { item_id: exam.id, quantity: 1, level: 'standard' });
     assert.match((await patch(orderPath + '/' + missing.id, { catalog_item_id: exam.id }, 409)).message,
       /already has an active charge/);
     assert.equal((await reconcile()).missed_charges[0].issue, 'missing_mapping');
+    await post(path + '/charges/' + wrongQuantity.id + '/exclude', { reason: 'Different quantity' });
     const mapped = await patch(orderPath + '/' + missing.id, { catalog_item_id: lab.id, provider_id: provider.id });
     assert.equal(mapped.charge_status, 'included');
     assert.equal((await charges()).find(row => row.id === mapped.charge_id).price.unit_price_minor,
@@ -200,7 +202,7 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     assert.deepEqual(summary.missed_charges.map(row => [row.order_id, row.issue]), [[missing.id, 'uncharged']]);
     assert.equal(summary.missed_charges[0].estimate_version, null);
     assert.equal(summary.missed_charges[0].catalog_item_id, lab.id);
-    assert.deepEqual(summary.excluded_charges.map(row => row.id).sort(), [oneStep.id, mapped.charge_id].sort());
+    assert.deepEqual(summary.excluded_charges.map(row => row.id).sort(), [oneStep.id, wrongQuantity.id, mapped.charge_id].sort());
     assert.deepEqual(summary.duplicate_charges.map(row => row.id).sort(), examCharges.map(row => row.id).sort());
     const checkoutSummary = await request(path + '/checkout');
     for (const [key, value] of Object.entries(summary)) assert.deepEqual(checkoutSummary[key], value);
@@ -248,6 +250,20 @@ test('prospective clinical orders preserve approved prices and reconcile perform
       /Cancel this outdated estimate order/);
     assert.deepEqual((await request(otherPath + '/charges')).charges, []);
     assert.equal((await request(otherPath + '/orders'))[0].status, 'ordered');
+
+    const treatment = await post(otherPath + '/clinical-actions', { kind: 'treatment', catalog_item_id: lab.id });
+    const finishStandalone = order => post(otherPath + '/orders/' + order.id + '/status', { status: 'completed' });
+    const newStandalone = () => post(otherPath + '/orders', { catalog_item_id: lab.id });
+    const billed = await newStandalone();
+    const linked = await finishStandalone(billed);
+    assert.equal(linked.charge_id, treatment.charge_id);
+    assert.deepEqual(await finishStandalone(billed), linked);
+    assert.deepEqual((await request(otherPath + '/charges')).charges.map(row => row.id), [treatment.charge_id]);
+    const separate = await Promise.all([newStandalone(), newStandalone()]);
+    const captured = await Promise.all(separate.map(finishStandalone));
+    assert.equal(new Set([linked, ...captured].map(row => row.charge_id)).size, 3);
+    assert.ok(captured.every(row => row.charge_status === 'included'));
+    assert.equal((await request(otherPath + '/charges')).charges.length, 3);
   } finally {
     if (server && server.exitCode === null && server.signalCode === null) {
       server.kill();
