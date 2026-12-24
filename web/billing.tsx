@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from 'react';
 import { amount, catalogKinds, clinicalOrderTypes, defaultDispenseUnit, dispenseUnitsByKind, estimateLineCharged, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type ChargeReconciliation, type ClinicalOrder, type Estimate, type FeeLevel, type MissedCharge, type Price } from '../shared/billing.js';
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
-import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic, type Reconciliation } from './api.js';
+import { api, can, errorText, money, methods, formatDate, formatDateTime, type Appointment, type AuthUser, type Clinic, type Reconciliation } from './api.js';
 import { estimateDraftKey, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 import { useConfirmPatient } from './patient-context.js';
 import { Alert, Dialog, PatientBanner } from './ui.js';
@@ -22,7 +22,7 @@ function LevelSelect({ value, onChange }: { value: FeeLevel; onChange: (next: Fe
 }
 
 function PriceSource({ price }: { price: Price }) {
-  return <small className="price-source">{price.code} · {levelLabel(price.level)} · {price.effective_on}
+  return <small className="price-source">{price.code} · {levelLabel(price.level)} · {formatDate(price.effective_on)}
     {price.override_reason && ' · Override: ' + price.override_reason}</small>;
 }
 
@@ -357,7 +357,7 @@ function CatalogPricing({ item, items, clinic, manage, busy, onSchedule }: {
       {!item.fees.length ? <p className="muted">No fixed prices have been scheduled yet.</p>
         : <div className="table-scroll"><table className="catalog-history"><thead><tr><th>Fee level</th><th>Effective date</th><th>Status</th>
           <th>Unit price</th><th>Minimum</th><th>Dispensing</th><th>Discount</th><th>Tax</th></tr></thead>
-          <tbody>{item.fees.map(fee => <tr key={fee.id}><td>{levelLabel(fee.level)}</td><td>{fee.effective_on}</td>
+          <tbody>{item.fees.map(fee => <tr key={fee.id}><td>{levelLabel(fee.level)}</td><td>{formatDate(fee.effective_on, clinic)}</td>
             <td>{fee.effective_on > clinic.today ? 'Scheduled' : effective(item, fee.level, clinic.today)?.id === fee.id ? 'Current' : 'Historical'}</td>
             <td>{money(fee.unit_price_minor, clinic.currency)}</td><td>{money(fee.minimum_minor, clinic.currency)}</td>
             <td>{money(fee.dispensing_minor, clinic.currency)}</td><td>{fee.discount_bps / 100}%</td><td>{fee.tax_bps / 100}%</td></tr>)}</tbody>
@@ -543,7 +543,7 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
     </section>}
     {show && !editable && <section className="panel detail-panel">
       <div className="panel-head"><div><h2>Version {show.version} · {show.status}</h2>
-        <p>Expires {show.expires_on}{show.signer && ' · ' + show.signer + ' · ' + new Date(show.decided_at!).toLocaleString()}
+        <p>Expires {formatDate(show.expires_on, clinic)}{show.signer && ' · ' + show.signer + ' · ' + formatDateTime(show.decided_at!, clinic)}
           {show.decision_source === 'remote' && ' · Decided remotely'}</p>
         {show.superseded_by_transfer && <p>The owner or primary pet changed. Create a new estimate for this appointment.</p>}</div>
         {history.length > 1 && <label>Revision<select value={show.version} onChange={e => setSelected(Number(e.target.value))}>
@@ -554,7 +554,7 @@ export function EstimateScreen({ id, clinic, user, initialVersion }: { id: strin
           <button className="btn" disabled={busy} onClick={() => void share(show.version)}>Share remote approval link</button>
           {shared?.version === show.version && <>
             <label>Remote approval link<input value={shared.url} readOnly onFocus={e => e.currentTarget.select()} /></label>
-            <p className="muted">Share only with the authorized client. Expires {new Date(shared.expires_at).toLocaleString()}.</p>
+            <p className="muted">Share only with the authorized client. Expires {formatDateTime(shared.expires_at, clinic)}.</p>
             <button className="btn" onClick={() => void navigator.clipboard.writeText(shared.url).then(() => setCopied(true))
               .catch(() => setError('Select and copy the link manually.'))}>{copied ? 'Copied' : 'Copy link'}</button>
           </>}

@@ -3,7 +3,7 @@ import { amount, paymentMethods, variance, type Charge, type ChargeReconciliatio
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { wellnessRedemptions, type WellnessContext } from '../shared/wellness.js';
-import { api, can, errorText, formatDay, formatTime, methods, money, positiveMinor } from './api.js';
+import { api, can, errorText, methods, money, positiveMinor, formatDate, formatDateTime } from './api.js';
 import type { Appointment, AuthUser, Clinic, ClinicBranding, Receipt } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
 import { ChargeEditor, MissedChargeCheck, OrderExportLinks, ProviderOptions } from './billing.js';
@@ -309,7 +309,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
           <div className="eyebrow" style={{ marginBottom: 4 }}>{branding?.clinic_name ?? clinic.name}</div>
           <h2>Invoice #{receipt.invoice_number}</h2>
           {receipt.tax_exempt && <p>Client tax exemption applied</p>}
-          <p><time dateTime={recordedAt}>{formatDay(recordedAt, clinic.time_zone)} at {formatTime(recordedAt, clinic)}</time></p>
+          <p><time dateTime={recordedAt}>{formatDateTime(recordedAt, clinic)}</time></p>
         </div>
       </div>
       <span className="note-state">{receipt.voided_at ? 'Voided' : Number(receipt.balance_due_minor) ? 'Balance due' : 'Paid'}</span></div>
@@ -318,7 +318,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
         {line.provider_name && <small className="price-source">Provider: {line.provider_name}</small>}
-        {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {line.price_snapshot.effective_on}</small>}
+        {line.price_snapshot && <small className="price-source">{line.price_snapshot.code} · {line.price_snapshot.level.replaceAll('_', ' ')} · {formatDate(line.price_snapshot.effective_on, clinic)}</small>}
         {!!line.wellness_quantity && <small className="price-source">Wellness benefit: {line.wellness_quantity} included · {money(line.wellness_savings_minor ?? 0, receipt.currency)} saved</small>}
         {line.override_reason && <small className="price-source">Override: {line.override_reason}</small>}</td><td>{line.quantity}</td>
         <td>{money(line.unit_price_minor, receipt.currency)}</td><td>{money(line.total_minor, receipt.currency)}

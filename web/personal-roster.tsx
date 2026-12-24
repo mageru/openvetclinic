@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, errorText, type AuthUser, type MyRosterResponse, type OnCallAssignment, type ShiftKind } from './api.js';
+import { api, errorText, formatDay, formatTime, type AuthUser, type MyRosterResponse, type OnCallAssignment, type ShiftKind } from './api.js';
 import { Alert, Empty } from './ui.js';
 
 export const KIND_LABELS: Record<ShiftKind, string> = {
@@ -7,8 +7,7 @@ export const KIND_LABELS: Record<ShiftKind, string> = {
 };
 
 export function rosterDate(day: string) {
-  return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' })
-    .format(new Date(day + 'T00:00:00Z'));
+  return formatDay(day, undefined, 'short');
 }
 
 export function useMyRoster(user: AuthUser, section: string) {
@@ -72,7 +71,7 @@ export function PersonalRoster({ user, roster }: { user: AuthUser; roster: Retur
             return <article className="roster-detail-card" key={shift.id}>
               <div>
                 <h3>{rosterDate(shift.shift_date)}</h3>
-                <p className="muted">{shift.start_time}–{shift.end_time}</p>
+                <p className="muted">{formatTime(shift.start_time)}–{formatTime(shift.end_time)}</p>
               </div>
               <span className={`roster-kind shift-${shift.kind}`}>{duty ? (duty.tier === 'primary' ? 'Primary on call' : 'Backup on call') : KIND_LABELS[shift.kind]}</span>
               {(duty?.escalation_notes || shift.notes) && <p>{duty?.escalation_notes || shift.notes}</p>}

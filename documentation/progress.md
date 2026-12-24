@@ -202,7 +202,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| UX-1 | Persistent and comprehensive patient banner | Partial | `web/ui.tsx`: sticky identity and safety banner with photo, age, dated weight, sex/reproductive status and owner; `test/workflow.test.mjs` covers the identity payload. Continuous visibility on every clinical screen is not verified. |
+| UX-1 | Persistent and comprehensive patient banner | Partial | `web/ui.tsx`: sticky identity and safety banner with photo, age, dated weight, sex/reproductive status and owner. Verified on the inpatient flowsheet; patient-specific lab dialogs also show identity. `test/workflow.test.mjs` covers the identity payload. The permission-restricted chart shows a reduced banner; full coverage across every clinical screen is unverified. |
 | UX-2 | Confirm recent patient switches | Done | `web/patient-context.tsx`, `web/soap-note.tsx`, `web/prescriptions.tsx`, `web/visit.tsx` and `web/billing.tsx`: named, color-coded open charts and a 60-second switch confirmation for signing, issuing prescriptions and charging. |
 | UX-3 | Species-aware dose and normal-range warnings | Done | Prescribing safety checks for selected drug/species combinations and SOAP rectal temperature reference ranges for dogs, cats and rabbits. |
 | UX-4 | ISMP medication notation and units | Done | Prescriptions and controlled movements use leading zeros, no trailing zeros, explicit units, spelled-out directions and Tall Man lettering for recognized look-alike names. |
@@ -232,8 +232,8 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | UX-14 | Patient summary with one-click drill-down | Done | `web/chart.tsx`: summary opens by default with active lists, last visit, due reminders, recent labs and weight trend; one-click details; `test/workflow.test.mjs` covers the summary payload. |
 | UX-15 | Lab reference ranges, flags and trends | Done | `shared/labs.ts`, `web/labs.tsx`, `test/labs-attachments.test.mjs`: reported reference ranges, abnormal icons with text, and numeric trend charts for repeated compatible-unit results. |
-| UX-16 | Consistent unambiguous dates and relative times | Partial | `web/api.ts` formats clinic times and `web/schedule.tsx` shows elapsed status; other screens use separate formats. |
-| UX-17 | Consistent accessible statuses and non-color cues | Partial | `web/ui.tsx`, `web/style.css` pair badges and labels; no app-wide semantic/contrast audit shown. |
+| UX-16 | Consistent unambiguous dates and relative times | Partial | Staff, the client portal and online booking share clinic-locale date/time helpers, with relative times in the schedule, recent activity and parked tasks. `test/ux-locale-contrast.test.mjs` covers the helpers and both client-facing payloads. Server-generated shift conflict text still shows raw dates and times. |
+| UX-17 | Consistent accessible statuses and non-color cues | Partial | Appointment badges combine semantic color, a symbol and a text label. `test/ux-locale-contrast.test.mjs` verifies badge contrast in both themes and the light-mode sidebar focus ring and input border. App-wide status color and contrast coverage beyond appointment badges is unverified. |
 
 ### Speed and efficiency
 
@@ -247,7 +247,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| UX-21 | Tablet-first touch targets and orientation | Partial | `web/style.css` is responsive and `web/schedule.tsx` supports touch moves; no verified 44 px targets or glove/orientation testing. |
+| UX-21 | Tablet-first touch targets and orientation | Partial | `web/style.css` sets 44 px minimum touch targets for tablet and coarse pointers, including compact actions, navigation, board handles and flowsheet cells. Sampled screens were checked in portrait and landscape in Chrome; glove and one-handed usability are unverified. |
 | UX-22 | Wall-readable live board | Done | Wall mode uses large, high-contrast type, a live clinic clock, rotating overflow pages and SSE with a 15-second refresh fallback. |
 | UX-23 | Park and resume front-desk tasks | Done | `web/task-tray.tsx`, `web/app.tsx` and `web/drafts.ts`: explicit park, resume and dismiss with a durable per-user tray, saved view and optional note; existing drafts remain available. |
 | UX-24 | Optional overnight dark mode | Done | `web/style.css` adapts clinic branding to dark workspace surfaces; `web/app.tsx` offers the toggle and `server/auth.ts` persists it per staff user. Covered in `test/command-palette-dark-mode.test.mjs`. |
@@ -256,7 +256,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 
 | ID | Requirement | Status | Evidence / remaining gap |
 |---|---|---|---|
-| UX-25 | Inputs and constraints that prevent mistakes | Partial | `web/schedule.tsx`, `shared/weight.ts`, `server/validation.ts` supply pickers/ranges; overlap and other issues can still surface only after submission. |
+| UX-25 | Inputs and constraints that prevent mistakes | Partial | Staff booking and rescheduling warn about slot conflicts before submission. Signed-in online booking checks only the account’s own pets for overlap. Both paths still enforce conflicts when saving. Covered by `test/scheduling-workflows.test.mjs` and `test/online-booking-multipet-telemedicine.test.mjs`; input constraints across other workflows were not audited. |
 | UX-26 | Undo and patient-named destructive confirmation | Done | `web/undo.tsx`, `web/schedule.tsx`, `server/scheduling.ts`, `web/visit.tsx`, `web/soap-note.tsx` and `web/registry.tsx`: timed undo for reversible board moves, reschedules and draft invoice-line removal; patient-named invoice void, signed-note addendum and deceased confirmations. `test/ux-locale-contrast.test.mjs` covers versioned appointment reversal. |
 | UX-27 | Actionable errors that preserve input | Partial | `server/validation.ts`, `web/visit.tsx` preserve drafts and explain validation/conflicts on some flows; not verified across screens. |
 
@@ -287,7 +287,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | NF-6 | Configurable medical and controlled-drug retention | Done | `database/050_compliance_retention_privacy.sql` stores location policies with a two-year controlled-drug minimum. `server/compliance-subject.ts` applies the recorded policy during privacy deletion review, using the last visit for medical records. `web/compliance.tsx` edits policy; `test/compliance-retention-privacy.test.mjs` verifies validation and record preservation. Expiration does not trigger automatic purges. |
 | NF-7 | Privacy requests, exports/deletion and legal exceptions | Done | `server/compliance.ts`, `server/compliance-subject.ts`, and `web/compliance.tsx` support audited, clinic-scoped subject-data exports and client contact anonymization with portal access removal, legal-hold blocks, and clinical, controlled-drug, and billing retention exceptions. Covered by `test/compliance-retention-privacy.test.mjs`. |
 | NF-8 | Backups, PITR and measured recovery drills | Done | `scripts/backup.mjs`, `scripts/restore.mjs`, `scripts/recovery-drill.mjs`: daily backup automation, isolated restore with a delivery/billing hold, and measured RPO/RTO and integrity results in Backups & Recovery. `docs/wiki/Admin-Deployment.md` documents WAL/PITR configuration and sign-off; `test/onboarding-and-backups.test.mjs` exercises real logical restore and drill behavior. |
-| NF-9 | WCAG 2.1 AA staff and client UI | Partial | `web/ui.tsx`, `web/style.css`, `test/board.test.mjs` cover selected keyboard/focus behavior; no full WCAG AA audit of the staff workspace, client portal, or online booking. |
+| NF-9 | WCAG 2.1 AA staff and client UI | Partial | Staff, client portal, online booking and sign-in/reset have keyboard skip links and main landmarks. Shared dialogs link unique titles and hints; booking confirmation moves focus and updates a live region. Screen-reader announcements and full WCAG 2.1 AA conformance remain unverified. |
 | NF-10 | At most three screens and full front-desk shortcuts | Partial | `web/schedule.tsx`, `web/visit.tsx`: compact flows and board keyboard moves; no task measurement or comprehensive shortcuts. |
 | NF-11 | Location-aware model and measured clinic capacity | Partial | `database/001_foundation.sql`: location-scoped keys; 15 vets/50 users not validated. |
 | NF-12 | Immutable clinical, billing and controlled-drug audit | Partial | `database/001_foundation.sql`, `database/018_payment_ledger.sql`, `database/019_soap_legal_notes.sql` and `database/026_prescriptions_controlled_drugs.sql` protect signed notes/addenda, billing records and controlled-drug movements. Coverage of all changes and read actions is not verified. |

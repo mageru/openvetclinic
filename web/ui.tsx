@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import type { Patient, Role, Status } from './api.js';
 import { api, errorText, formatDay, getStaffLocale, labels } from './api.js';
@@ -36,8 +36,13 @@ export function Icon({ name, size = 19 }: { name: keyof typeof icons; size?: num
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
     strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={icons[name]} /></svg>;
 }
+const statusCue: Record<Status, string> = {
+  booked: '•', confirmed: '✓', checked_in: '!', in_room: '›', with_doctor: '›',
+  ready_for_checkout: '!', checked_out: '✓', no_show: '×', cancelled: '×',
+};
+
 export function Badge({ status }: { status: Status }) {
-  return <span className={`badge badge-${status}`}><i />{labels[status]}</span>;
+  return <span className={`badge badge-${status}`}><span aria-hidden="true" className="badge-cue">{statusCue[status]}</span>{labels[status]}</span>;
 }
 export function RoleBadge({ role }: { role: Role }) {
   return <span className={`badge role-${role}`}><i />{ROLE_META[role].label}</span>;
@@ -81,12 +86,22 @@ export function LoadingSkeleton({ label }: { label: string }) {
 }
 export function Dialog({ title, hint, onClose, children }: { title: string; hint?: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const hintId = useId();
   useEffect(() => { ref.current?.showModal(); }, []);
-  return <dialog ref={ref} aria-labelledby="dialog-title" onCancel={e => { e.preventDefault(); onClose(); }}>
-    <div className="dialog-head"><div><h2 id="dialog-title">{title}</h2>{hint && <p>{hint}</p>}</div>
+  return <dialog ref={ref} aria-labelledby={titleId} aria-describedby={hint ? hintId : undefined} onCancel={e => { e.preventDefault(); onClose(); }}>
+    <div className="dialog-head"><div><h2 id={titleId}>{title}</h2>{hint && <p id={hintId}>{hint}</p>}</div>
       <button className="btn icon-btn" type="button" aria-label="Close dialog" onClick={onClose}><Icon name="cross" /></button></div>
     {children}
   </dialog>;
+}
+export function SkipLink() {
+  return <a className="skip-link" href="#main-content" onClick={event => {
+    event.preventDefault();
+    const main = document.getElementById('main-content');
+    main?.focus({ preventScroll: true });
+    main?.scrollIntoView();
+  }}>Skip to main content</a>;
 }
 export function formValues(event: FormEvent<HTMLFormElement>) {
   event.preventDefault();
@@ -116,14 +131,14 @@ function patientAge(patient: PatientIdentity) {
   return (patient.birth_date ? '' : 'Est. ') + (years ? `${years} yr ${months % 12} mo` : `${months} mo`);
 }
 
-export function PatientBanner({ id, name, species, status, revision = 0, onChart = false, chartLink = false, showDetails = true }: {
-  id: string; name: string; species: string; status?: Status; revision?: number; onChart?: boolean; chartLink?: boolean; showDetails?: boolean;
+export function PatientBanner({ id, name, species, status, revision = 0, onChart = false, chartLink = false, showDetails = true, inDialog = false }: {
+  id: string; name: string; species?: string; status?: Status; revision?: number; onChart?: boolean; chartLink?: boolean; showDetails?: boolean; inDialog?: boolean;
 }) {
   const [identity, setIdentity] = useState<PatientIdentity>();
   const [error, setError] = useState('');
   const { charts, select } = usePatientWorkspace();
   const color = charts.length > 1 ? charts.find(chart => chart.id === id)?.color : undefined;
-  useLayoutEffect(() => { select(id, name, onChart); }, [id, name, onChart, select]);
+  useLayoutEffect(() => { if (!inDialog) select(id, name, onChart); }, [id, name, onChart, select, inDialog]);
   useEffect(() => {
     if (!showDetails) return;
     let current = true;
@@ -134,10 +149,11 @@ export function PatientBanner({ id, name, species, status, revision = 0, onChart
   }, [id, revision, showDetails]);
   const p = showDetails && identity?.id === id ? identity : undefined;
   const clinic = getStaffLocale();
-  return <section aria-label="Patient identity and safety" className="identity panel sticky-identity" style={{ borderTopColor: color, borderTopWidth: color ? 5 : undefined }}>
-    {p?.photo_data_url ? <img className="patient-photo" src={p.photo_data_url} alt={name} /> : <PetIcon species={species} />}
+  const patientSpecies = p?.species ?? species;
+  return <section aria-label="Patient identity and safety" className={inDialog ? 'identity panel' : 'identity panel sticky-identity'} style={{ borderTopColor: color, borderTopWidth: color ? 5 : undefined }}>
+    {p?.photo_data_url ? <img className="patient-photo" src={p.photo_data_url} alt={name} /> : patientSpecies && <PetIcon species={patientSpecies} />}
     <div className="patient-identity-details">
-      <strong>{name}</strong> <span>{species}{p?.breed && ' · ' + p.breed}</span>
+      <strong>{name}</strong> <span>{patientSpecies}{p?.breed && ' · ' + p.breed}</span>
       {p && <>
         <p>{patientAge(p)} · {p.sex} / {p.reproductive_status} · Owner: {p.client}</p>
         <p className="identity-weight">{p.latest_weight ? formatWeight(Number(p.latest_weight.weight_kg), clinic?.weight_unit ?? 'kg', clinic?.locale)

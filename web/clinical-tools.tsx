@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, can, download, errorText, formatDay, formatTime, type AuthUser, type Clinic } from './api.js';
+import { api, can, download, errorText, formatDay, formatDateTime, type AuthUser, type Clinic } from './api.js';
 import { Alert, Dialog, Empty, formValues } from './ui.js';
 
 type Template = { kind: string; title: string; body: string };
@@ -92,7 +92,7 @@ export function VisitDocuments({ appointmentId, patient, kind, clinic, user }: {
     catch (e) { (inDialog ? setDialogError : setError)(errorText(e)); }
     finally { setBusy(false); }
   }
-  const instant = (value: string) => formatDay(value, clinic.time_zone) + ' at ' + formatTime(value, clinic);
+  const instant = (value: string) => formatDateTime(value, clinic);
   return <div className="billing-stack">
     <section className="panel chart-card">
       <div className="panel-head"><div>
@@ -384,7 +384,7 @@ export function ExportRecord({ patientId, patient, ownerId, canReadOwner, onClos
         return <li key={share.id}>
           <strong>{share.recipient_name || share.recipient_email}</strong>
           {share.recipient_name && <p>{share.recipient_email}</p>}
-          <p>{share.revoked_at ? 'Revoked' : expired ? 'Expired' : shareStatuses[share.status]} · Expires {new Date(share.expires_at).toLocaleString()} · {share.access_count} views</p>
+          <p>{share.revoked_at ? 'Revoked' : expired ? 'Expired' : shareStatuses[share.status]} · Expires {formatDateTime(share.expires_at)} · {share.access_count} views</p>
           {!share.revoked_at && !expired && <button type="button" className="btn compact" disabled={busy}
             onClick={() => void run(async () => {
               const updated = await api<RecordShare>(root + 'shares/' + share.id + '/revoke', 'POST');

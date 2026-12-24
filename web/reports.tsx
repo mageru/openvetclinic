@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AlertCode, AlertStatus, AlertTier } from '../shared/clinical-alerts.js';
 import { canViewReport, reportKinds, reportTitles } from '../shared/reporting.js';
 import type { Report, ReportColumn, ReportKind, ReportSchedule, ReportValue } from '../shared/reporting.js';
-import { api, can, errorText, formatDay, formatTime, money } from './api.js';
+import { api, can, errorText, formatDay, money, formatDateTime } from './api.js';
 import type { AuthUser, Clinic } from './api.js';
 import { Alert, alertTierLabels, Dialog, Empty, formValues, Icon } from './ui.js';
 
@@ -177,7 +177,7 @@ function ClinicalAlertReport({ user, clinic }: { user: AuthUser; clinic: Clinic 
       {data.recent_overrides.length ? <div className="table-scroll"><table aria-label="Recent clinical alert overrides">
         <thead><tr><th>When</th><th>Alert</th><th>Staff</th><th>Patient</th><th>Reason</th></tr></thead>
         <tbody>{data.recent_overrides.map(row => <tr key={row.id}>
-          <td>{formatDay(row.created_at, clinic.time_zone)} · {formatTime(row.created_at, clinic)}</td>
+          <td>{formatDateTime(row.created_at, clinic)}</td>
           <td>{data.metrics.find(rule => rule.alert_code === row.alert_code)?.title ?? row.alert_code}</td>
           <td>{row.actor_name}</td><td>{row.patient_name}</td><td>{row.override_reason}</td>
         </tr>)}</tbody>

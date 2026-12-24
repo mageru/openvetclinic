@@ -178,7 +178,8 @@ export class PortalController {
       const args = [...scope, session.client_id];
       const { rows: [client] } = await db.query(`SELECT id,name FROM registry.client WHERE (tenant_id,id)=($1,$2)`,
         [tenant, session.client_id]);
-      const { rows: [clinic] } = await db.query(`SELECT currency,time_zone,(now() AT TIME ZONE time_zone)::date::text AS today
+      const { rows: [clinic] } = await db.query(`SELECT currency,time_zone,locale,date_format,time_format,
+        (now() AT TIME ZONE time_zone)::date::text AS today
         FROM identity.location WHERE (tenant_id,id)=($1,$2)`, scope);
       const { rows: pets } = await db.query(`SELECT p.id,p.name,p.species,p.breed,p.sex,p.birth_date::text,p.status,p.deceased
         FROM registry.patient p WHERE (p.tenant_id,p.client_id)=($1,$2) AND NOT EXISTS (

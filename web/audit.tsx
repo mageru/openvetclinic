@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, can, errorText, type AuditEvent, type AuthUser, type StaffMember } from './api.js';
+import { api, can, errorText, formatDateTime, type AuditEvent, type AuthUser, type StaffMember } from './api.js';
 import { Alert, Empty, formValues, RoleBadge } from './ui.js';
 
 const pageSize = 25;
@@ -89,7 +89,7 @@ export function AuditScreen({ user }: { user: AuthUser }) {
       {page && (page.items.length ? <div className="table-scroll"><table>
         <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Outcome</th><th>Subject</th><th>Reason / details</th></tr></thead>
         <tbody>{page.items.map(event => <tr key={event.id}>
-          <td><time dateTime={event.occurred_at}>{new Date(event.occurred_at).toLocaleString()}</time></td>
+          <td><time dateTime={event.occurred_at}>{formatDateTime(event.occurred_at)}</time></td>
           <td><strong>{event.actor_name ?? 'Unauthenticated'}</strong>{event.actor_email && <small>{event.actor_email}</small>}
             {event.actor_role && <RoleBadge role={event.actor_role} />}</td>
           <td><code>{event.action}</code></td>

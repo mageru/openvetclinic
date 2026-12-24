@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { api, errorText } from './api.js';
+import { api, errorText, formatDate } from './api.js';
 import type { SurveyEncounter, SurveySettings, SurveySummary, VisitSurvey } from './api.js';
 import { Alert, Empty, formValues } from './ui.js';
 
@@ -58,7 +58,7 @@ export function Surveys({ canManage }: { canManage: boolean }) {
         <section className="panel outreach-panel"><h2>Recent comments</h2>
           {!summary.recent_comments.length && <Empty>No feedback comments yet.</Empty>}
           {summary.recent_comments.map(row => <article className="survey-comment" key={row.id}>
-            <small className="muted">{row.rating} / 5 · {new Date(row.submitted_at).toLocaleDateString()}</small><p>{row.comment}</p>
+            <small className="muted">{row.rating} / 5 · {formatDate(row.submitted_at)}</small><p>{row.comment}</p>
           </article>)}
         </section>
       </div>
@@ -78,7 +78,7 @@ export function Surveys({ canManage }: { canManage: boolean }) {
             onChange={e => setQuery(e.target.value)} /></label>
           <label>Appointment<select name="appointment_id" key={query} defaultValue="" required>
             <option value="" disabled>{encounters.length ? 'Select an appointment' : 'No completed appointments found'}</option>
-            {encounters.map(row => <option key={row.id} value={row.id}>{row.patient_name} · {row.client_name} · {new Date(row.starts_at).toLocaleDateString()}</option>)}
+            {encounters.map(row => <option key={row.id} value={row.id}>{row.patient_name} · {row.client_name} · {formatDate(row.starts_at)}</option>)}
           </select></label>
           <div className="form-grid"><label>Delivery channel<select name="channel"><option value="link">Copy link</option>
             <option value="email">Email</option><option value="sms">SMS</option></select></label>
@@ -111,7 +111,7 @@ export function Surveys({ canManage }: { canManage: boolean }) {
       {!!rows?.length && <div className="table-scroll"><table><thead><tr>
         <th>Pet &amp; client</th><th>Delivery</th><th>Status</th><th>Rating</th><th>Actions</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}><td><strong>{row.patient_name}</strong> · {row.client_name}</td>
-          <td>{row.sent_channel} · {new Date(row.sent_at).toLocaleDateString()}</td><td>{row.status}</td><td>{row.rating ?? '—'}</td>
+          <td>{row.sent_channel} · {formatDate(row.sent_at)}</td><td>{row.status}</td><td>{row.rating ?? '—'}</td>
           <td>{row.link && <div className="actions">
             <a className="btn compact" href={row.link} target="_blank" rel="noreferrer">Open link</a>
             <button className="btn compact" onClick={() => {

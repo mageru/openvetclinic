@@ -1,14 +1,15 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { api, ApiError, errorText, formatDay } from './api.js';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { api, ApiError, errorText, formatDateTime, formatTime, type DateTimePreferences } from './api.js';
+import { useBookingPreflight } from './booking-preflight.js';
 import type { Appointment, ClinicBranding, PortalSummary } from './api.js';
-import { Alert } from './ui.js';
+import { Alert, SkipLink } from './ui.js';
 
 type Provider = { id: string; name: string };
 type VisitType = {
   id: string; name: string; duration_minutes: number; is_telemedicine: boolean; online_allow_new_clients: boolean;
   online_lead_time_hours: number; online_max_days_ahead: number; online_deposit_cents: number; providers: Provider[];
 };
-type BookingConfig = { branding: ClinicBranding; today: string; time_zone: string; currency: string; types: VisitType[]; species: string[] };
+type BookingConfig = DateTimePreferences & { branding: ClinicBranding; today: string; currency: string; types: VisitType[]; species: string[] };
 type Slot = { time: string; providers: Provider[] };
 type Pet = { key: number; name: string; species: string; breed: string };
 type Verification = { verification_id: string; dev_code?: string };
@@ -18,10 +19,6 @@ type Confirmation = {
 
 const emptyPet = (key: number): Pet => ({ key, name: '', species: '', breed: '' });
 const addDays = (day: string, days: number) => new Date(Date.parse(day) + days * 86400000).toISOString().slice(0, 10);
-const timeLabel = (time: string) => {
-  const hour = Number(time.slice(0, 2));
-  return `${hour % 12 || 12}:${time.slice(3)} ${hour < 12 ? 'AM' : 'PM'}`;
-};
 
 export function OnlineBooking() {
   const [config, setConfig] = useState<BookingConfig>();
@@ -40,7 +37,7 @@ export function OnlineBooking() {
     return () => controller.abort();
   }, []);
 
-  return <main className="online-booking">
+  return <><SkipLink /><main id="main-content" tabIndex={-1} className="online-booking">
     <header className="panel booking-header">
       <div className="login-brand"><img className="login-logo" alt="" src={config?.branding.logo_data_url ?? '/clinic.svg'} />
         <div><strong>{config?.branding.clinic_name ?? 'OpenVetClinic'}</strong>
@@ -53,7 +50,7 @@ export function OnlineBooking() {
     {!loadError && (config && account !== undefined
       ? <BookingForm config={config} account={account} />
       : <p role="status">Loading online booking…</p>)}
-  </main>;
+  </main></>;
 }
 
 function BookingForm({ config, account }: { config: BookingConfig; account: Pick<PortalSummary, 'pets' | 'session'> | null }) {
@@ -75,10 +72,15 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState<Confirmation>();
+  const confirmationHeading = useRef<HTMLHeadingElement>(null);
   const type = config.types.find(item => item.id === typeId);
   const maxDay = type ? addDays(config.today, type.online_max_days_ahead) : config.today;
   const money = (cents: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: config.currency }).format(cents / 100);
   const availablePets = account?.pets.filter(pet => !pet.deceased) ?? [];
+  const petCheck = useBookingPreflight<{ overlap: boolean }>('online-booking/check-pet-overlap',
+    account && type && time && patientIds.length
+      ? JSON.stringify({ type_id: type.id, date: day, time, provider_id: provider || undefined, patient_ids: patientIds })
+      : undefined);
   const depositDetails = (amount: number) => <p><strong>{money(amount)} deposit required.</strong> The clinic will tell you how to pay.</p>;
 
   useEffect(() => {
@@ -92,6 +94,10 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
     return () => controller.abort();
   }, [typeId, day, provider, maxDay, config.today, slotRevision]);
 
+  useEffect(() => {
+    if (confirmation) confirmationHeading.current?.focus();
+  }, [confirmation]);
+
   function clearSlot() { setSlots(undefined); setSlotsError(''); setTime(''); }
   function clearCode() { setVerification(undefined); setCode(''); setError(''); }
   function updatePet(key: number, field: 'name' | 'species' | 'breed', value: string) {
@@ -100,6 +106,7 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!type || !time) return;
+    if (petCheck.pending || petCheck.data?.overlap) return;
     if (account && !patientIds.length) { setError('Pick at least one pet.'); return; }
     setBusy(true); setError('');
     try {
@@ -115,7 +122,6 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
         }),
       });
       setConfirmation(result);
-      window.scrollTo(0, 0);
     } catch (error) {
       setError(errorText(error));
       if (error instanceof ApiError && error.status === 409 && /time is no longer open|already booked|room is available/.test(error.message)) {
@@ -124,11 +130,11 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
     } finally { setBusy(false); }
   }
 
-  if (confirmation) return <section className="panel booking-step" aria-live="polite">
-    <div className="eyebrow">VISIT CONFIRMED</div><h2>Your visit is booked</h2>
+  if (confirmation) return <><p className="sr-only" role="status">Booking confirmed.</p><section className="panel booking-step">
+    <div className="eyebrow">VISIT CONFIRMED</div><h2 ref={confirmationHeading} tabIndex={-1}>Your visit is booked</h2>
     <p>{confirmation.type} for {confirmation.patients?.map(pet => pet.name).join(', ')}</p>
     <dl className="booking-summary">
-      <div><dt>When</dt><dd>{formatDay(confirmation.date)} at {timeLabel(confirmation.time)}</dd></div>
+      <div><dt>When</dt><dd>{formatDateTime(confirmation.date + 'T' + confirmation.time, config)}</dd></div>
       <div><dt>Provider</dt><dd>{confirmation.provider.name}</dd></div>
       {confirmation.room && <div><dt>Room</dt><dd>{confirmation.room}</dd></div>}
       <div><dt>Booking ID</dt><dd>{confirmation.id}</dd></div>
@@ -136,11 +142,11 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
     {confirmation.deposit_required_cents > 0 && depositDetails(confirmation.deposit_required_cents)}
     {confirmation.video_link && <><p>Save this link and open it at your visit time.</p>
       <a className="btn primary" href={confirmation.video_link} target="_blank" rel="noreferrer">Join video visit</a></>}
-  </section>;
+  </section></>;
   if (!config.types.length) return <section className="panel booking-step"><h2>No visits are open for online booking</h2>
     <p>Please call the clinic to book a visit.</p></section>;
 
-  return <form className="booking-form" onSubmit={submit}>
+  return <><p className="sr-only" role="status" /><form className="booking-form" onSubmit={submit}>
     <fieldset className="panel booking-step" disabled={busy}>
       <legend>1. Pick a visit</legend>
       <label>Visit type<select required value={typeId} onChange={event => {
@@ -167,7 +173,7 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
       {slots?.length ? <div className="booking-slots" role="group" aria-label="Available times">
         {slots.map(slot => <button type="button" className={slot.time === time ? 'btn primary' : 'btn'}
           aria-pressed={slot.time === time} key={slot.time} onClick={() => { setTime(slot.time); setError(''); }}>
-          {timeLabel(slot.time)}</button>)}
+          {formatTime(slot.time, config)}</button>)}
       </div> : !slotsError && day && day >= config.today && day <= maxDay &&
         <p role="status">{slots ? 'No times are open on this day. Try another date or provider.' : 'Finding open times…'}</p>}
     </fieldset>}
@@ -201,7 +207,10 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
     </fieldset>}
     {type && time && <fieldset className="panel booking-step" disabled={busy}>
       <legend>{account ? '4. Confirm your visit' : '4. Get a code and confirm'}</legend>
-      <p><strong>{type.name}</strong> · {formatDay(day)} at {timeLabel(time)}</p>
+      <p><strong>{type.name}</strong> · {formatDateTime(day + 'T' + time, config)}</p>
+      {petCheck.pending && <p role="status">Checking your pets’ appointments…</p>}
+      {petCheck.data?.overlap && <Alert error="One of the selected pets already has an appointment at this time. Choose another time or update your pet selection." />}
+      {petCheck.error && <Alert error="Could not check your pets’ appointments in advance. We’ll check again when you confirm." />}
       {!account && <>
         <div className="booking-fields">
           <label>Send my code by<select value={channel} onChange={event => {
@@ -222,8 +231,8 @@ function BookingForm({ config, account }: { config: BookingConfig; account: Pick
         </>}
       </>}
       <Alert error={error} />
-      <button className="btn primary" disabled={Boolean(account && !availablePets.length)}>
+      <button className="btn primary" disabled={Boolean(account && (!availablePets.length || petCheck.pending || petCheck.data?.overlap))}>
         {busy ? 'Please wait…' : account || verification ? 'Confirm booking' : 'Send my code'}</button>
     </fieldset>}
-  </form>;
+  </form></>;
 }

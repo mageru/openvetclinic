@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { followupChannels, labFlags, labMeasurement, labPanels, labProviders, labStatuses, type LabFlag, type PanelAnalyte } from '../shared/labs.js';
-import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic } from './api.js';
+import { api, can, errorText, formatDay, formatDateTime, type AuthUser, type Clinic } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
-import { Alert, Dialog, Empty, formValues } from './ui.js';
+import { Alert, Dialog, Empty, formValues, PatientBanner } from './ui.js';
 
 type Result = {
   id: string; order_id: string; analyte_name: string; value_numeric: number | null; value_text: string; unit: string;
@@ -28,7 +28,7 @@ type Series = {
 type ChartAction = { order: LabOrder; kind: 'results' | 'review' | 'followup' | 'cancel' };
 type Action = ChartAction | { order: LabOrder; kind: 'send_followup'; channel: 'email' | 'sms' };
 type QueuedLabOrder = LabOrder & { email_configured: boolean; sms_configured: boolean };
-const stamp = (date: string, clinic: Clinic) => formatDay(date, clinic.time_zone) + ', ' + formatTime(date, clinic);
+const stamp = (date: string, clinic: Clinic) => formatDateTime(date, clinic);
 const canReview = (user: AuthUser) => can(user, 'clinical.sign') && (user.role === 'veterinarian' || user.role === 'admin');
 const needsFollowup = (order: LabOrder) => order.status === 'reviewed' && !order.client_notified_at;
 
@@ -123,7 +123,7 @@ export function PatientLabs({ id, patient, user, clinic, onChange }: {
       <h2>Lab trends</h2><div className="lab-trends">{data.trends.filter(series => series.points.length > 1).map(series =>
         <Trend key={JSON.stringify([series.analyte_code, series.unit])} series={series} clinic={clinic} />)}</div>
     </section>}
-    {action === 'order' ? <OrderDialog path={path} patient={patient} user={user} close={() => setAction(undefined)} saved={refresh} />
+    {action === 'order' ? <OrderDialog path={path} patientId={id} patient={patient} user={user} close={() => setAction(undefined)} saved={refresh} />
       : action && <LabAction action={action} clinic={clinic} close={() => setAction(undefined)} saved={refresh} />}
   </div>;
 }
@@ -173,8 +173,8 @@ function Trend({ series, clinic }: { series: Series; clinic: Clinic }) {
           : <path key={i} d={`M${px} ${py - 7} l7 13 h-14 z`} fill={p.flag.startsWith('critical') ? '#a03327' : '#8e5108'}>
             <title>{label}</title></path>;
       })}
-      <text x="54" y="163">{formatDay(points[0].observed_at, clinic.time_zone)}</text>
-      {start !== end && <text x="474" y="163" textAnchor="end">{formatDay(points.at(-1)!.observed_at, clinic.time_zone)}</text>}
+      <text x="54" y="163">{formatDay(points[0].observed_at, clinic)}</text>
+      {start !== end && <text x="474" y="163" textAnchor="end">{formatDay(points.at(-1)!.observed_at, clinic)}</text>}
     </svg>
     <details><summary>Trend values</summary><ul className="chart-items">{points.map((p, i) => <li key={i}>
       {stamp(p.observed_at, clinic)} · {labMeasurement(p.value_numeric, p.value_text, series.unit)} · <Flag flag={p.flag} />
@@ -183,8 +183,8 @@ function Trend({ series, clinic }: { series: Series; clinic: Clinic }) {
   </figure>;
 }
 
-function OrderDialog({ path, patient, user, close, saved }: {
-  path: string; patient: string; user: AuthUser; close: () => void; saved: () => void;
+function OrderDialog({ path, patientId, patient, user, close, saved }: {
+  path: string; patientId: string; patient: string; user: AuthUser; close: () => void; saved: () => void;
 }) {
   const [destination, setDestination] = useState<keyof typeof labProviders>('in_house');
   const [panel, setPanel] = useState('CBC');
@@ -196,7 +196,7 @@ function OrderDialog({ path, patient, user, close, saved }: {
       .catch(e => { if (active) setDoctorError(errorText(e)); });
     return () => { active = false; };
   }, []);
-  return <SaveDialog title="New lab order" hint={`Ordering for ${patient}. Record the destination here and send the order through your lab's usual system.`}
+  return <SaveDialog identity={{ id: patientId, name: patient }} title="New lab order" hint={`Ordering for ${patient}. Record the destination here and send the order through your lab's usual system.`}
     label="Create order" close={close} saved={saved} disabled={!doctors?.length} submit={event => {
       const fields = formValues(event);
       return api(path + '/orders', 'POST', { ...fields, destination_type: destination,
@@ -244,15 +244,16 @@ function LabAction({ action, clinic, close, saved }: { action: Action; clinic: C
   const orderPath = `patients/${order.patient_id}/labs/orders/${order.id}`;
   const queuePath = 'labs/orders/' + order.id;
   const hint = order.patient_name + ' · ' + order.panel_name + ' · ' + order.provider_name;
+  const identity = { id: order.patient_id, name: order.patient_name, species: order.species };
   const [rows, setRows] = useState<{ id: number; preset?: PanelAnalyte }[]>(() => {
     const presets = labPanels[order.panel_code]?.analytes;
     return presets && !order.results.length ? presets.map((preset, id) => ({ id, preset })) : [{ id: 0 }];
   });
-  if (kind === 'review') return <SaveDialog title="Review and sign off" hint={hint} label="Sign off" close={close} saved={saved}
+  if (kind === 'review') return <SaveDialog identity={identity} title="Review and sign off" hint={hint} label="Sign off" close={close} saved={saved}
     submit={event => api(queuePath + '/review', 'POST', { ...formValues(event), expected_result_ids: order.results.map(r => r.id) })}>
     <Results results={order.results} clinic={clinic} /><label>Review notes<textarea name="notes" maxLength={4000} /></label>
   </SaveDialog>;
-  if (kind === 'followup') return <SaveDialog title="Log client follow-up" hint={hint} label="Log follow-up" close={close} saved={saved}
+  if (kind === 'followup') return <SaveDialog identity={identity} title="Log client follow-up" hint={hint} label="Log follow-up" close={close} saved={saved}
     submit={event => api(queuePath + '/client-followup', 'POST', formValues(event))}>
     <p>{order.client_name}{order.client_phone && ' · ' + order.client_phone}{order.client_email && ' · ' + order.client_email}</p>
     <label>Channel<select name="channel">{Object.entries(followupChannels).map(([value, name]) =>
@@ -263,7 +264,7 @@ function LabAction({ action, clinic, close, saved }: { action: Action; clinic: C
     const { channel } = action;
     const destination = channel === 'email' ? order.client_email : order.client_phone;
     const subject = 'Lab result follow-up: ' + order.panel_name;
-    return <SaveDialog title={`Send ${followupChannels[channel]} follow-up`} hint={hint} label={`Send ${followupChannels[channel]}`}
+    return <SaveDialog identity={identity} title={`Send ${followupChannels[channel]} follow-up`} hint={hint} label={`Send ${followupChannels[channel]}`}
       close={close} saved={saved} submit={async event => {
         const delivered = await api<{ delivery_status: string; delivery_error?: string }>(queuePath + '/send-followup', 'POST', {
           body: formValues(event).body, channel, expected_client_id: order.client_id,
@@ -275,9 +276,9 @@ function LabAction({ action, clinic, close, saved }: { action: Action; clinic: C
       <label>Message<textarea name="body" maxLength={600} required /></label>
     </SaveDialog>;
   }
-  if (kind === 'cancel') return <SaveDialog title="Cancel lab order?" hint={hint} label="Cancel order" cancelLabel="Keep order" close={close} saved={saved}
+  if (kind === 'cancel') return <SaveDialog identity={identity} title="Cancel lab order?" hint={hint} label="Cancel order" cancelLabel="Keep order" close={close} saved={saved}
     submit={event => { formValues(event); return api(orderPath + '/status', 'PATCH', { status: 'cancelled' }); }} />;
-  return <SaveDialog title="Enter lab results" hint={hint} label="Save results" close={close} saved={saved}
+  return <SaveDialog identity={identity} title="Enter lab results" hint={hint} label="Save results" close={close} saved={saved}
     submit={event => {
       const values = formValues(event);
       const observed_at = values.observed_at ? new Date(values.observed_at).toISOString() : undefined;
@@ -315,7 +316,8 @@ function LabAction({ action, clinic, close, saved }: { action: Action; clinic: C
   </SaveDialog>;
 }
 
-function SaveDialog({ title, hint, label, cancelLabel = 'Cancel', disabled = false, close, saved, submit, children }: {
+function SaveDialog({ identity, title, hint, label, cancelLabel = 'Cancel', disabled = false, close, saved, submit, children }: {
+  identity: { id: string; name: string; species?: string };
   title: string; hint: string; label: string; cancelLabel?: string; disabled?: boolean;
   close: () => void; saved: () => void; submit: (event: FormEvent<HTMLFormElement>) => Promise<unknown>; children?: ReactNode;
 }) {
@@ -330,6 +332,7 @@ function SaveDialog({ title, hint, label, cancelLabel = 'Cancel', disabled = fal
     finally { setBusy(false); }
   }
   return <Dialog title={title} hint={hint} onClose={dismiss}>
+    <PatientBanner {...identity} inDialog />
     <form onSubmit={save}>{children}<Alert error={error} /><div className="dialog-actions">
       <button type="button" className="btn" onClick={dismiss} disabled={busy}>{cancelLabel}</button>
       <button className="btn primary" disabled={busy || disabled}>{busy ? 'Saving…' : label}</button>

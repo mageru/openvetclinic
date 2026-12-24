@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { BackupStatus, RecoveryDrill } from '../shared/backups.js';
-import { backupsApi, can, errorText, type AuthUser } from './api.js';
+import { backupsApi, can, errorText, formatDateTime, type AuthUser } from './api.js';
 import { Alert, Empty, Icon } from './ui.js';
 
 const checks = [
@@ -9,7 +9,7 @@ const checks = [
 ] as const;
 const integer = new Intl.NumberFormat(undefined);
 const decimal = new Intl.NumberFormat(undefined, { maximumFractionDigits: 3 });
-const timestamp = (value: string) => new Date(value).toLocaleString();
+const timestamp = (value: string) => formatDateTime(value);
 const seconds = (ms: number | null) => ms === null ? 'Not measured' : decimal.format(ms / 1000) + ' s';
 
 function Badge({ label, tone }: { label: string; tone?: boolean }) {

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, errorText } from './api.js';
+import { api, errorText, formatDateTime, formatRelativeTime } from './api.js';
 import type { Client, SmsConversation, SmsMessage, SmsTemplate, SmsThread } from './api.js';
 import { Alert, Dialog, Empty, formValues } from './ui.js';
 
@@ -133,7 +133,7 @@ function Conversation({ id, name, staff, templates, refresh }: {
       <div className="sms-conversation" aria-label="Thread messages">
         {data.messages.length === 0 && <Empty>No messages have been recorded.</Empty>}
         {data.messages.map(message => <article key={message.id} className={'sms-bubble ' + message.direction}>
-          <small>{message.direction === 'inbound' ? name ?? thread.phone : message.staff_name ?? 'Clinic'} · {new Date(message.created_at).toLocaleString()}</small>
+          <small>{message.direction === 'inbound' ? name ?? thread.phone : message.staff_name ?? 'Clinic'} · {formatDateTime(message.created_at)} · {formatRelativeTime(message.created_at)}</small>
           <p>{message.body || 'No text content'}</p>
           {message.delivery_status === 'failed' && <span className="badge">Delivery failed</span>}
         </article>)}

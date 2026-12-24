@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, can, errorText, formatDay, formatTime } from './api.js';
+import { api, can, errorText, formatDay, formatTime, formatDateTime } from './api.js';
 import type { AuthUser, Clinic, Communication, CommunicationChannel, IntakeForm, IntakeInvitation, OwnerUpdates } from './api.js';
 import { Alert, Dialog, formValues } from './ui.js';
 
@@ -31,7 +31,7 @@ function useData<T>(path: string) {
 }
 
 function Timestamp({ value, clinic }: { value: string; clinic: Clinic }) {
-  return <time dateTime={value}>{formatDay(value, clinic.time_zone)} · {formatTime(value, clinic)}</time>;
+  return <time dateTime={value}>{formatDateTime(value, clinic)}</time>;
 }
 
 function MessageList({ rows, clinic }: { rows: Communication[]; clinic: Clinic }) {
@@ -92,7 +92,7 @@ export function CommunicationLog({ patientId, appointmentId, visits = [], clinic
         </div>
         {!appointmentId && visits.length > 0 && <label>Visit (optional)<select name="appointment_id">
           <option value="">Patient only</option>{visits.map(visit => <option key={visit.appointment_id} value={visit.appointment_id}>
-            {formatDay(visit.starts_at, clinic.time_zone)} · {visit.reason}</option>)}</select></label>}
+            {formatDay(visit.starts_at, clinic)} · {visit.reason}</option>)}</select></label>}
         <label>Subject (optional)<input name="subject" maxLength={160} /></label>
         <label>Communication details<textarea name="body" rows={4} maxLength={6000} required /></label>
         <Alert error={saveError} /><SaveActions close={close} busy={busy} label="Save communication" />

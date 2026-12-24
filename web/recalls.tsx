@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, download, errorText, recallStages, type Recall, type RecallCatalogItem, type RecallRule } from './api.js';
+import { api, download, errorText, recallStages, formatDate, type Recall, type RecallCatalogItem, type RecallRule } from './api.js';
 import { Alert, Dialog, formValues } from './ui.js';
 
 export function RecallRules() {
@@ -138,7 +138,7 @@ export function RecallQueue() {
     {!!rows?.length && <div className="table-scroll">
       <table><thead><tr><th>Recall</th><th>Patient / client</th><th>Due</th><th>Stage</th><th>Delivery history</th></tr></thead>
         <tbody>{rows.map(row => <tr key={row.id}><th scope="row">{row.title}</th>
-          <td><strong>{row.patient}</strong><br />{row.client}</td><td>{row.due_on}</td>
+          <td><strong>{row.patient}</strong><br />{row.client}</td><td>{formatDate(row.due_on)}</td>
           <td><span className="note-state">{row.status === 'open' ? recallStages[row.stage] : row.status}</span>
             {row.status_reason && <div className="muted">{row.status_reason}</div>}</td>
           <td>{row.deliveries.length ? <ul className="chart-items">{row.deliveries.map(d => <li key={d.id}>
