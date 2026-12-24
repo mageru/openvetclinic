@@ -121,6 +121,7 @@ const acceptInput = z.object({
   assessment: text(12000),
   plan: text(12000),
   mode: z.enum(['replace', 'append']).optional().default('replace'),
+  expected_note_version: z.number().int().min(0).optional(),
 }).refine(value => [value.subjective, value.objective, value.assessment, value.plan].some(Boolean), {
   message: 'Include at least one SOAP section before accepting the draft.',
 });
@@ -682,18 +683,23 @@ export class AiSoapDraftsController {
     return transaction(async db => {
       const visit = await findVisit(db, appointmentId, true);
       const { rows: [note] } = await db.query<{
+        version: number;
         signed_at: Date | null;
         subjective: string;
         objective: string;
         assessment: string;
         plan: string;
       }>(
-        `SELECT signed_at, subjective, objective, assessment, plan FROM clinical.note
+        `SELECT version, signed_at, subjective, objective, assessment, plan FROM clinical.note
          WHERE (tenant_id, location_id, visit_id) = ($1, $2, $3) FOR UPDATE`,
         [...scope, visit.id],
       );
       if (note?.signed_at) {
         throw new ConflictException('This note is signed and locked. An AI draft cannot be accepted into a signed note.');
+      }
+      const currentVersion = note?.version ?? 0;
+      if (reviewed.expected_note_version !== undefined && currentVersion !== reviewed.expected_note_version) {
+        throw new ConflictException('This note changed in another session. Reopen the latest note before accepting this AI draft.');
       }
       const { rows: [existing] } = await db.query<DraftRow>(
         `${draftSelect} WHERE (d.tenant_id, d.location_id, d.visit_id, d.id) = ($1, $2, $3, $4) FOR UPDATE OF d`,

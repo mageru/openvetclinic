@@ -230,7 +230,16 @@ test('BYO LLM AI SOAP drafts: config encryption, graceful unconfigured fallback,
       assessment: generated.generated.assessment,
       plan: generated.generated.plan,
     };
-    const { data: accepted } = await call(`${draftPath}/${generated.id}/accept`, 201, 'POST', editedSoap, vetCookie);
+    // Stale expected_note_version is rejected with 409 so concurrent chart edits are never overwritten
+    await call(`${draftPath}/${generated.id}/accept`, 409, 'POST', {
+      ...editedSoap,
+      expected_note_version: currentVersion + 99,
+    }, vetCookie);
+
+    const { data: accepted } = await call(`${draftPath}/${generated.id}/accept`, 201, 'POST', {
+      ...editedSoap,
+      expected_note_version: currentVersion,
+    }, vetCookie);
     assert.equal(accepted.status, 'accepted');
     assert.equal(accepted.edited_before_accept, true);
     assert.ok(accepted.reviewed_at);
