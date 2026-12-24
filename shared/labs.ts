@@ -48,3 +48,6 @@ export const attachmentCategories = {
 } as const;
 export const attachmentMimeTypes = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const;
 export const attachmentMaxBytes = 4 * 1024 * 1024;
+export const dicomMimeType = 'application/dicom';
+export const dicomMaxBytes = 32 * 1024 * 1024;
+export const clinicalMimeTypes = [...attachmentMimeTypes, dicomMimeType] as const;

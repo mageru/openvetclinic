@@ -427,6 +427,21 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .chart-image { display: block; width: 100%; max-height: 70vh; object-fit: contain; }
 .attachment-image { display: block; width: 100%; max-height: 65vh; object-fit: contain; margin-bottom: 10px; }
 .attachment-pdf { display: block; width: 100%; height: 62vh; border: 1px solid var(--line); margin-bottom: 10px; }
+dialog:has(.dicom-viewer) { width: min(100% - 24px, 1040px); }
+.dicom-viewer { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 14px; margin-bottom: 10px; }
+.imaging-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; align-items: end; margin-block: 10px; }
+.dicom-toolbar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.dicom-toolbar [aria-pressed="true"] { border-color: var(--green); color: var(--green); background: var(--soft); }
+.dicom-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; height: 52vh; overflow: hidden; background: #000; border-radius: 8px; touch-action: none; cursor: crosshair; }
+.dicom-stage[data-tool="pan"] { cursor: grab; }
+.dicom-stage canvas { max-width: 100%; max-height: 100%; }
+.dicom-status { margin: 6px 0; font-size: 13px; }
+.dicom-sliders { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dicom-metadata { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.dicom-metadata div { margin-bottom: 8px; }
+.dicom-metadata dt { color: var(--muted); }
+.dicom-metadata dd { margin: 0; }
+@media (max-width: 760px) { .dicom-viewer, .dicom-sliders { grid-template-columns: 1fr; } }
 .lab-results { margin: 10px 0; }
 .lab-flag { display: inline-block; padding: 1px 6px; border-radius: 4px; font-weight: 700; color: #754207; background: #fff0d6; }
 .lab-critical { color: #912f21; background: #ffebe7; }

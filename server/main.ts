@@ -3,7 +3,7 @@ import { Module } from '@nestjs/common';
 import { APP_GUARD, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
-import type { Request, Response, NextFunction } from 'express';
+import { json, type Request, type Response, type NextFunction } from 'express';
 import { fileURLToPath } from 'node:url';
 import { AdminController } from './admin.js';
 import { AiScribeSettingsController, AiSoapDraftsController } from './ai-scribe.js';
@@ -12,7 +12,7 @@ import { AttachmentsController } from './attachments.js';
 import { estimateLinkPath, messagePath } from './appointment-message-links.js';
 import { AppointmentMessagesController } from './appointment-messages.js';
 import { AuditController } from './audit.js';
-import { AuthController, AuthGuard } from './auth.js';
+import { AuthController, AuthGuard, checkSession, hashToken, readSessionToken } from './auth.js';
 import { OidcController } from './oidc.js';
 import { BackupsController, recoveryHoldActive } from './backups.js';
 import { BoardingController } from './boarding.js';
@@ -25,6 +25,7 @@ import { ClinicalExportController, SharedRecordController } from './clinical-exp
 import { ClinicalOrdersController } from './clinical-orders.js';
 import { ClinicalTasksController } from './clinical-tasks.js';
 import { ClinicImportController } from './clinic-import.js';
+import { ImagingController, PacsSettingsController, PatientImagingController } from './imaging.js';
 import { CommunicationsController } from './communications.js';
 import { ControlledDrugsController } from './controlled-drugs.js';
 import { DentalAnesthesiaController } from './dental-anesthesia.js';
@@ -84,12 +85,21 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     PortalController, PortalAppointmentsController, StaffPortalMessagesController, RefillsController, OnlineBookingController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
     IntegrationsController, AiScribeSettingsController, AiSoapDraftsController, PublicApiController, VisitActionsController, ClinicalAlertsController,
-    PortalStripeController, StripePublicController, TextToPayController],
+    PortalStripeController, StripePublicController, TextToPayController,
+    PacsSettingsController, ImagingController, PatientImagingController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}
 
 const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+// Staff with clinical.write may post larger bodies for DICOM uploads; everyone else keeps the global limit.
+const dicomUpload = json({ limit: '44mb' });
+app.use('/api/v1/patients/:patientId/attachments', (req: Request, res: Response, next: NextFunction) => {
+  const token = req.method === 'POST' ? readSessionToken(req) : null;
+  if (!token) { next(); return; }
+  void checkSession(hashToken(token), false).then(
+    ({ user }) => user.permissions.includes('clinical.write') ? dicomUpload(req, res, next) : next(), () => next());
+});
 app.useBodyParser('json', { limit: '6mb' });
 app.useBodyParser('urlencoded', { limit: '128kb', extended: false });
 const prefix = 'api/v1';
