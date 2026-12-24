@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { amount, catalogKinds, defaultDispenseUnit, dispenseUnitsByKind, estimateLineCharged, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type Estimate, type FeeLevel, type MissedCharge, type Price } from '../shared/billing.js';
+import { amount, catalogKinds, clinicalOrderTypes, defaultDispenseUnit, dispenseUnitsByKind, estimateLineCharged, estimateLines, feeLevels, isDispenseUnitForKind, paymentMethods, range, taxCategories, type CatalogItem, type Charge, type ChargeReconciliation, type ClinicalOrder, type Estimate, type FeeLevel, type MissedCharge, type Price } from '../shared/billing.js';
 import type { ClinicalBillingOptions } from '../shared/dental-anesthesia.js';
 import { patientRegistryPermissions } from '../shared/rbac.js';
 import { api, can, errorText, money, methods, type Appointment, type AuthUser, type Clinic, type Reconciliation } from './api.js';
@@ -600,8 +600,142 @@ export function ProviderOptions({ providers, appointment, current }: {
     {providers.map(provider => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</>;
 }
 
-export function ChargeEditor({ appointment, clinic, user, charges, approved, tax_exempt, providers, onChange }: {
-  appointment: Appointment; clinic: Clinic; user: AuthUser; charges: Charge[]; approved: Estimate | null; tax_exempt: boolean;
+function OrderTypeOptions({ infer = false }: { infer?: boolean }) {
+  return <>{infer && <option value="">Infer from catalog</option>}
+    {clinicalOrderTypes.map(type => <option key={type} value={type}>{{ lab: 'Lab', procedure: 'Procedure',
+      prescription: 'Prescription', service: 'Service' }[type]}</option>)}</>;
+}
+
+const orderStatusLabels = { ordered: 'Ordered', in_progress: 'In progress', completed: 'Completed', cancelled: 'Cancelled' };
+const appointmentPath = (appointment: Appointment) => 'appointments/' + appointment.id;
+
+export function OrderExportLinks({ appointment }: { appointment: Appointment }) {
+  const path = '/api/v1/' + appointmentPath(appointment);
+  return <div className="billing-inline">
+    <a className="btn compact" href={path + '/orders.csv'}>Export orders CSV</a>
+    <a className="btn compact" href={path + '/charge-reconciliation.csv'}>Export reconciliation CSV</a>
+  </div>;
+}
+
+function ClinicalOrderActions({ order, appointment, onChange, showStart = true }: {
+  order: ClinicalOrder; appointment: Appointment; onChange: () => void; showStart?: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [error, setError] = useState('');
+  const confirmPatient = useConfirmPatient(appointment.patient_id, appointment.patient);
+  async function change(status: 'in_progress' | 'completed' | 'cancelled', reason?: FormDataEntryValue | null) {
+    if (busy || !confirmPatient('update this clinical order')) return;
+    setBusy(true); setError('');
+    try {
+      await api(appointmentPath(appointment) + '/orders/' + order.id + '/status', 'POST',
+        { status, ...(reason ? { reason } : {}) });
+      setCancelling(false); onChange();
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  return <><div className="billing-inline">
+    {showStart && order.status === 'ordered' && <button type="button" className="btn compact" disabled={busy}
+      onClick={() => void change('in_progress')}>Start</button>}
+    <button type="button" className="btn compact" disabled={busy}
+      onClick={() => void change('completed')}>{order.catalog_item_id ? 'Complete & capture charge' : 'Complete without charge'}</button>
+    <button type="button" className="btn compact" disabled={busy} onClick={() => setCancelling(true)}>Cancel</button>
+  </div>
+    {!cancelling && <Alert error={error} />}
+    {cancelling && <Dialog title="Cancel clinical order?" hint={order.description} onClose={() => { if (!busy) setCancelling(false); }}>
+      <form className="billing-stack" onSubmit={e => { const data = formData(e); void change('cancelled', data.get('reason')); }}>
+        <Alert error={error} />
+        <label>Cancellation reason<input name="reason" maxLength={160} required autoFocus /></label>
+        <div className="dialog-actions"><button type="button" className="btn" disabled={busy}
+          onClick={() => setCancelling(false)}>Keep order</button>
+        <button className="btn" disabled={busy}>Cancel order</button></div>
+      </form>
+    </Dialog>}
+  </>;
+}
+
+function ProspectiveOrders({ appointment, clinic, orders, catalog, providers, editable, onChange }: {
+  appointment: Appointment; clinic: Clinic; orders: ClinicalOrder[]; catalog: CatalogItem[];
+  providers: ClinicalBillingOptions['providers']; editable: boolean; onChange: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const path = appointmentPath(appointment) + '/orders';
+  const confirmPatient = useConfirmPatient(appointment.patient_id, appointment.patient);
+  async function save(method: 'POST' | 'PATCH', suffix: string, body: unknown, done?: () => void) {
+    if (busy || !confirmPatient('save this clinical order')) return;
+    setBusy(true); setError('');
+    try { await api(path + suffix, method, body); done?.(); onChange(); }
+    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+  return <section className="panel detail-panel">
+    <div className="panel-head"><div><h2>Prospective Clinical Orders</h2>
+      <p>Plan work for this visit. Charges are captured only after work is completed.</p></div>
+      <OrderExportLinks appointment={appointment} /></div>
+    {!!orders.length && <div className="table-scroll"><table>
+      <thead><tr><th>Order</th><th>Quantity</th><th>Provider</th><th>Status</th>{editable && <th>Actions</th>}</tr></thead>
+      <tbody>{orders.map(order => {
+        const pending = order.status === 'ordered' || order.status === 'in_progress';
+        return <tr key={order.id}>
+          <td><strong>{order.description}</strong><small className="price-source">
+            <span className="note-state">{order.order_type}</span>
+            {order.estimate_version !== null && <> · Estimate v{order.estimate_version}</>}
+            {order.catalog_code && <> · {order.catalog_code}</>}</small>
+            {order.notes && <small className="price-source">{order.notes}</small>}</td>
+          <td>{order.quantity}</td>
+          <td>{editable && order.status !== 'cancelled' ? <select aria-label={'Provider for order ' + order.description}
+            value={order.provider_id ?? ''} disabled={busy}
+            onChange={e => void save('PATCH', '/' + order.id, { provider_id: e.target.value || null })}>
+            <ProviderOptions providers={providers} appointment={appointment} current={order} />
+          </select> : order.provider_name ?? appointment.provider}</td>
+          <td><span className="note-state">{orderStatusLabels[order.status]}</span>
+            {order.cancelled_reason && <small className="price-source">{order.cancelled_reason}</small>}
+            {order.status === 'completed' && <small className="price-source">
+              {order.charge_status === 'included' ? 'Charge captured' : order.charge_status === 'excluded' ? 'Charge excluded' : 'No charge captured'}
+            </small>}</td>
+          {editable && <td>
+            {pending && <ClinicalOrderActions order={order} appointment={appointment} onChange={onChange} />}
+            {order.status !== 'cancelled' && !order.catalog_item_id && catalog.length > 0 &&
+              <form className="billing-inline" onSubmit={e => {
+                const data = formData(e); void save('PATCH', '/' + order.id, { catalog_item_id: data.get('catalog') });
+              }}>
+                <select name="catalog" aria-label={'Map catalog item for ' + order.description} defaultValue="" required>
+                  <Options items={catalog} level="standard" clinic={clinic} /></select>
+                <button className="btn compact" disabled={busy}>{pending ? 'Map catalog item' : 'Map & capture charge'}</button>
+              </form>}
+          </td>}
+        </tr>;
+      })}</tbody>
+    </table></div>}
+    <div className="detail-form billing-stack">
+      <Alert error={error} />
+      {!orders.length && <p>No clinical orders for this visit.</p>}
+      {editable && <details><summary>Add a clinical order</summary>
+        <form className="billing-stack" onSubmit={e => {
+          const form = e.currentTarget;
+          const data = formData(e);
+          void save('POST', '', { description: String(data.get('description')).trim() || undefined,
+            catalog_item_id: data.get('catalog') || null, order_type: data.get('type') || undefined,
+            quantity: Number(data.get('quantity')), provider_id: data.get('provider') || null, notes: data.get('notes') },
+          () => form.reset());
+        }}>
+          <div className="billing-fields">
+            <label>Description<input name="description" maxLength={160} required={!catalog.length} /></label>
+            {!!catalog.length && <label>Catalog item (optional)<select name="catalog" defaultValue="">
+              <Options items={catalog} level="standard" clinic={clinic} /></select></label>}
+            <label>Order type<select name="type"><OrderTypeOptions infer /></select></label>
+            <label>Quantity<input name="quantity" type="number" min="1" max="999" defaultValue="1" required /></label>
+            <label>Provider<select name="provider"><ProviderOptions providers={providers} appointment={appointment} /></select></label>
+            <label>Notes<input name="notes" maxLength={2000} /></label>
+          </div>
+          <div><button className="btn" disabled={busy}>Add clinical order</button></div>
+        </form></details>}
+    </div>
+  </section>;
+}
+
+export function ChargeEditor({ appointment, clinic, user, charges, orders, approved, tax_exempt, providers, onChange }: {
+  appointment: Appointment; clinic: Clinic; user: AuthUser; charges: Charge[]; orders: ClinicalOrder[];
+  approved: Estimate | null; tax_exempt: boolean;
   providers: ClinicalBillingOptions['providers']; onChange: () => void;
 }) {
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
@@ -611,7 +745,7 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, tax
   const [adjustments, setAdjustments] = useState(false);
   const [duplicate, setDuplicate] = useState<{ description: string; add: () => void }>();
   const confirmPatient = useConfirmPatient(appointment.patient_id, appointment.patient);
-  const path = 'appointments/' + appointment.id + '/charges';
+  const path = appointmentPath(appointment);
   const editable = can(user, 'charges.write') && appointment.has_visit && !['checked_out', 'cancelled', 'no_show'].includes(appointment.status);
   const readCatalog = editable && can(user, 'catalog.read');
   useEffect(() => {
@@ -621,13 +755,18 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, tax
     return () => { current = false; };
   }, [readCatalog]);
   async function mutate(endpoint: string, body: unknown, done?: () => void, method = 'POST') {
-    if (busy || ((endpoint === '' || endpoint === '/convert') && !confirmPatient('record charges'))) return;
+    if (busy || ((endpoint === '' || endpoint === '/convert' || endpoint === '/orders/from-estimate') &&
+      !confirmPatient(endpoint.startsWith('/orders') ? 'create clinical orders' : 'record charges'))) return;
     setError(''); setBusy(true);
-    try { await api(path + endpoint, method, body); onChange(); done?.(); }
+    try { await api(path + (endpoint.startsWith('/orders') ? endpoint : '/charges' + endpoint), method, body); onChange(); done?.(); }
     catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
-  const unrecorded = approved ? estimateLines(approved).filter(row => !estimateLineCharged(row, approved.version, charges)) : [];
-  return <section className="panel detail-panel">
+  const unrecorded = approved ? estimateLines(approved).filter(row => !estimateLineCharged(row, approved.version, charges) &&
+    !orders.some(order => order.estimate_version === approved.version && order.estimate_line_item_id === row.item_id &&
+      order.status !== 'cancelled')) : [];
+  return <><ProspectiveOrders appointment={appointment} clinic={clinic} orders={orders} catalog={catalog}
+    providers={providers} editable={editable} onChange={onChange} />
+    <section className="panel detail-panel">
     <div className="panel-head"><div><h2>Completed work</h2><p>Catalog fees are saved as a snapshot when a charge is recorded.</p></div>
       {can(user, 'estimate.read') && <a className="btn" href={'#estimate/' + appointment.id}>Treatment estimate</a>}</div>
     <Alert error={error} />
@@ -651,14 +790,25 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, tax
     {editable && <div className="detail-form billing-stack">
       {!!unrecorded.length && <form key={approved?.version} className="billing-stack" onSubmit={e => {
         const data = formData(e);
-        void mutate('/convert', { version: approved!.version, lines: unrecorded.filter(row => data.has('include_' + row.item_id))
-          .map(row => ({ item_id: row.item_id, quantity: Number(data.get(row.item_id)) })) });
+        const ordering = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('value') !== 'complete';
+        const selected = unrecorded.filter(row => data.has('include_' + row.item_id));
+        if (!selected.length) { setError('Select at least one approved estimate line.'); return; }
+        void mutate(ordering ? '/orders/from-estimate' : '/convert', { version: approved!.version,
+          lines: selected.map(row => ({ item_id: row.item_id, quantity: Number(data.get(row.item_id)),
+            ...(ordering ? { order_type: data.get('type_' + row.item_id) || undefined,
+              provider_id: data.get('provider_' + row.item_id) || null } : {}),
+          })) });
       }}>
-        <h3>Record completed items from approved estimate v{approved?.version}</h3>
+        <h3>Approved estimate v{approved?.version}</h3>
+        <p>Create orders for work still to do, or record charges for work already completed.</p>
         {unrecorded.map(row => <div className="billing-inline" key={row.item_id}>
           <label className="billing-check"><input type="checkbox" name={'include_' + row.item_id} /> {row.price.description}</label>
-          <label>Actual quantity<input type="number" name={row.item_id} min="1" max="999" defaultValue={row.low_quantity} required /></label></div>)}
-        <div><button className="btn" disabled={busy}>Record selected items</button></div>
+          <label>Quantity<input type="number" name={row.item_id} min="1" max="999" defaultValue={row.low_quantity} required /></label>
+          <label>Order type<select name={'type_' + row.item_id}><OrderTypeOptions infer /></select></label>
+          <label>Order provider<select name={'provider_' + row.item_id}>
+            <ProviderOptions providers={providers} appointment={appointment} /></select></label></div>)}
+        <div className="billing-inline"><button className="btn primary" value="order" disabled={busy}>Create clinical orders</button>
+          <button className="btn" value="complete" disabled={busy}>Record selected items</button></div>
       </form>}
       <form className="billing-stack" onSubmit={e => {
         const data = formData(e);
@@ -691,13 +841,14 @@ export function ChargeEditor({ appointment, clinic, user, charges, approved, tax
         <button type="button" className="btn primary" onClick={() => { setDuplicate(undefined); duplicate.add(); }}>Add another charge</button>
       </div>
     </Dialog>}
-  </section>;
+  </section></>;
 }
 
-export function MissedChargeCheck({ appointment, clinic, user, rows, onChange, acknowledged, onAcknowledge }: {
-  appointment: Appointment; clinic: Clinic; user: AuthUser; rows: MissedCharge[]; onChange: () => void;
+export function MissedChargeCheck({ appointment, clinic, user, reconciliation, onChange, acknowledged, onAcknowledge }: {
+  appointment: Appointment; clinic: Clinic; user: AuthUser; reconciliation: ChargeReconciliation; onChange: () => void;
   acknowledged?: boolean; onAcknowledge?: (value: boolean) => void;
 }) {
+  const { missed_charges: rows, pending_orders, excluded_charges, duplicate_charges } = reconciliation;
   const [catalog, setCatalog] = useState<CatalogItem[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -715,32 +866,51 @@ export function MissedChargeCheck({ appointment, clinic, user, rows, onChange, a
     if (!item_id || busy || !confirmPatient('record charges')) return;
     setBusy(true); setError('');
     try {
-      await api('appointments/' + appointment.id + '/charges', 'POST',
+      const path = appointmentPath(appointment);
+      if (row.order_id) await api(path + '/orders/' + row.order_id, 'PATCH', { catalog_item_id: item_id });
+      else await api(path + '/charges', 'POST',
         { item_id, source_action: row.source_action, provider_id: row.provider_id, quantity: 1, level: 'standard' });
       onChange();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
   return <section className="panel detail-panel">
-    <div className="panel-head"><div><h2>Missed-charge check</h2><p>Compares charted procedures with active visit charges.</p></div>
-      <span className="note-state">{rows.length ? rows.length + ' to review' : 'Clear'}</span></div>
+    <div className="panel-head"><div><h2>Charge reconciliation</h2><p>Review pending work, missed charges, exclusions, and possible duplicates.</p></div>
+      <span className="note-state">{rows.length + pending_orders.length + duplicate_charges.length
+        ? 'Review needed' : 'No open warnings'}</span></div>
     <div className="detail-form billing-stack">
       <Alert error={error} />
-      {!rows.length && <p>No unmatched charted procedures.</p>}
-      {rows.map(row => <div className="missed-charge-row" key={row.source_action}>
-        <div><strong>{row.description}</strong><small className="price-source">{row.kind}</small></div>
+      {!!pending_orders.length && <div className="billing-stack"><h3>Pending clinical orders</h3>
+        <p>Complete or cancel pending clinical orders before checkout.</p>
+        {pending_orders.map(order => <div className="missed-charge-row" key={order.id}>
+          <div><strong>{order.description}</strong><small className="price-source">
+            {order.quantity} × {order.order_type} · {orderStatusLabels[order.status]}</small></div>
+          {editable && <ClinicalOrderActions order={order} appointment={appointment} onChange={onChange} showStart={false} />}
+        </div>)}</div>}
+      <h3>Missed-charge check</h3>
+      {!rows.length && <p>No uncharged completed work.</p>}
+      {rows.map(row => <div className="missed-charge-row" key={row.kind + ':' + row.source_action}>
+        <div><strong>{row.description}</strong><small className="price-source">{row.kind.replaceAll('_', ' ')} · {
+          row.issue === 'missing_mapping' ? 'Missing catalog mapping' : 'Uncharged'}</small></div>
         {editable && (catalog || row.catalog_item_id) && <form className="billing-inline" onSubmit={e => {
           const data = formData(e); void add(row, data.get('item') || row.catalog_item_id);
         }}>
-          {catalog && <select key={row.catalog_item_id ?? 'unlinked'} name="item" aria-label={'Catalog item for ' + row.description}
+          {catalog && (!row.order_id || !row.catalog_item_id) && <select key={row.catalog_item_id ?? 'unlinked'} name="item" aria-label={'Catalog item for ' + row.description}
             defaultValue={catalog.some(item => item.id === row.catalog_item_id && catalogPrice(item, catalog, 'standard', clinic.today))
               ? row.catalog_item_id! : ''} required>
             <Options items={catalog} level="standard" clinic={clinic} /></select>}
-          <button className="btn compact" disabled={busy}>Add charge</button>
+          <button className="btn compact" disabled={busy}>{row.issue === 'missing_mapping' ? 'Map & capture charge' : 'Add charge'}</button>
         </form>}
       </div>)}
       {!!rows.length && onAcknowledge && <label className="billing-check">
         <input type="checkbox" checked={acknowledged} onChange={e => onAcknowledge(e.target.checked)} /> Acknowledge missed charges
       </label>}
+      {!!duplicate_charges.length && <div><h3>Possible duplicate charges</h3>
+        <p>Verify these charges represent separate work before checkout.</p>
+        <ul>{duplicate_charges.map(row => <li key={row.id}>{row.quantity} × {row.price.description}
+          {row.provider_name && ' · ' + row.provider_name}</li>)}</ul></div>}
+      {!!excluded_charges.length && <div><h3>Excluded charges ({excluded_charges.length})</h3>
+        <ul>{excluded_charges.map(row => <li key={row.id}>{row.quantity} × {row.price.description}
+          {row.exclusion_reason && ' · ' + row.exclusion_reason}</li>)}</ul></div>}
     </div>
   </section>;
 }

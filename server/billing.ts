@@ -11,6 +11,7 @@ import { billingProviders, validateLineProvider } from './dental-anesthesia.js';
 import { consumeChargeStock, lockStock, reverseChargeStock } from './inventory.js';
 import { missedCharges } from './missed-charges.js';
 import { escapeHtml } from './message-presentation.js';
+import { listClinicalOrders } from './order-records.js';
 import { date, found, id, noRawCardData, parse, required, version } from './validation.js';
 
 const level = z.enum(feeLevels);
@@ -58,10 +59,10 @@ const conversion = z.object({
 }).refine(n => new Set(n.lines.map(line => line.item_id)).size === n.lines.length,
   { message: 'Use each converted line only once.' });
 
-async function appointment(db: PoolClient, appointmentId: string, lock = false, allowClosed = false) {
+export async function appointment(db: PoolClient, appointmentId: string, lock = false, allowClosed = false) {
   const row = found((await db.query<{ status: string; today: string; currency: string; has_visit: boolean; tax_exempt: boolean;
-    provider_id: string | null; patient: string; clinic: string }>(`
-    SELECT a.status,a.provider_id, (now() AT TIME ZONE l.time_zone)::date::text AS today, l.currency,c.tax_exempt,p.name AS patient,t.name AS clinic,
+    provider_id: string | null; patient_id: string; patient: string; clinic: string }>(`
+    SELECT a.status,a.provider_id,a.patient_id, (now() AT TIME ZONE l.time_zone)::date::text AS today, l.currency,c.tax_exempt,p.name AS patient,t.name AS clinic,
       EXISTS (SELECT FROM clinical.visit v WHERE (v.tenant_id,v.location_id,v.appointment_id)=(a.tenant_id,a.location_id,a.id)) AS has_visit
     FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
     JOIN registry.client c ON (c.tenant_id,c.id)=(a.tenant_id,a.client_id)
@@ -460,7 +461,7 @@ export class EstimateController {
     const appointmentId = parse(id, rawId);
     return transaction(async db => {
       const { today, tax_exempt } = await appointment(db, appointmentId);
-      return { charges: await charges(db, appointmentId), providers: await billingProviders(db),
+      return { charges: await charges(db, appointmentId), orders: await listClinicalOrders(db, appointmentId), providers: await billingProviders(db),
         approved: user.permissions.includes('estimate.read') ? await currentEstimate(db, appointmentId, today) : null, tax_exempt };
     });
   }
@@ -531,6 +532,10 @@ export class EstimateController {
         RETURNING id,item_id,quantity,price,estimate_version,provider_id`,
       [...scope, appointmentId, chargeId, input.provider_id ?? provider_id])).rows[0];
       if (!row) throw new ConflictException('This charge is no longer included.');
+      const { rows: linked } = await db.query<{ id: string }>(`
+        UPDATE clinical.clinical_order SET provider_id=$5 WHERE (tenant_id,location_id,appointment_id,charge_id)=($1,$2,$3,$4)
+        RETURNING id`, [...scope, appointmentId, chargeId, input.provider_id]);
+      for (const order of linked) await audit(db, user.id, 'clinical_order.updated', order.id);
       await audit(db, user.id, 'charge.provider_changed', chargeId, { metadata: { provider_id: row.provider_id } });
       return row;
     });

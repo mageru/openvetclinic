@@ -10,7 +10,8 @@ import { charges, currentEstimate } from './billing.js';
 import { audit, scope, transaction } from './db.js';
 import { validateLineProvider } from './dental-anesthesia.js';
 import { listIntakeForms } from './intake-forms.js';
-import { missedCharges } from './missed-charges.js';
+import { chargeReconciliation, missedCharges } from './missed-charges.js';
+import { listClinicalOrders } from './order-records.js';
 import { availableCredit, clientAccountSettings, paymentList, recordPayments } from './payments.js';
 import { createInvoiceRecalls } from './recalls.js';
 import { recordTransition } from './scheduling.js';
@@ -252,8 +253,9 @@ export class VisitsController {
       const currentReceipt = await receipt(db, visit.id);
       const needsEstimateVersion = !currentReceipt && user.permissions.includes('billing.write') &&
         !user.permissions.includes('estimate.read');
+      const reconciliation = await chargeReconciliation(db, appointmentId);
       const result = { receipt: currentReceipt, note_signed: await signedNote(db, visit.id),
-        missed_charges: currentReceipt ? [] : await missedCharges(db, appointmentId),
+        ...reconciliation, missed_charges: currentReceipt ? [] : reconciliation.missed_charges,
         ...(needsEstimateVersion ? { estimate_version: (await currentEstimate(db, appointmentId, visit.today))?.version ?? null } : {}) };
       if (include !== 'account') return result;
       const settings = await clientAccountSettings(db, visit.client_id);
@@ -277,6 +279,9 @@ export class VisitsController {
       const visit = await findVisit(db, appointmentId, true);
       if (visit.status !== 'ready_for_checkout' || visit.version !== input.version) {
         throw new ConflictException('The appointment changed or is not ready for checkout. Open its current status before recording payment.');
+      }
+      if ((await listClinicalOrders(db, appointmentId, { pending: true })).length) {
+        throw new ConflictException('Complete or cancel pending clinical orders before checkout.');
       }
       const inpatient = await db.query(`SELECT 1 FROM inpatient.admission WHERE (tenant_id,location_id,appointment_id)=($1,$2,$3)
         AND status='admitted'`, [...scope, appointmentId]);

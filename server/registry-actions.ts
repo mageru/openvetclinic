@@ -23,7 +23,7 @@ const patientLinks = [
   'scheduling.appointment', 'boarding.reservation', 'grooming.appointment', 'clinical.visit', 'clinical.chart_entry', 'clinical.vaccination',
   'inpatient.admission', 'clinical.lab_order', 'clinical.lab_result', 'clinical.attachment',
   'scheduling.patient_recall', 'clinical.prescription', 'clinical.controlled_entry',
-  'clinical.visit_action', 'clinical.alert_event',
+  'clinical.visit_action', 'clinical.alert_event', 'clinical.clinical_order',
   'registry.ownership_event', 'registry.sympathy_card',
   'billing.insurance_policy', 'billing.wellness_enrollment',
   'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.sms_threads',

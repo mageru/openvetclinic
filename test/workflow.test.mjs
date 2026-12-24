@@ -691,7 +691,8 @@ test('a patient goes from registry to paid visit; conflicts preserve recorded st
     } finally { await legalDb.end(); }
     const doctor = await status(arrived.version, 'with_doctor');
     const ready = await status(doctor.version, 'ready_for_checkout');
-    assert.deepEqual(await request(path + '/checkout'), { receipt: null, note_signed: true, missed_charges: [] });
+    assert.deepEqual(await request(path + '/checkout'), { receipt: null, note_signed: true, missed_charges: [],
+      pending_orders: [], excluded_charges: [], duplicate_charges: [] });
     const charge = { version: ready.version, method: 'cash', lines: [
       { description: 'Wellness exam', quantity: 1, unit_price_minor: 6500, override_reason: 'Legacy exam rate' },
       { description: 'Nail trim', quantity: 2, unit_price_minor: 1050, override_reason: 'Unlisted nail trim' },

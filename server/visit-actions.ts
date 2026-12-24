@@ -25,7 +25,8 @@ const action = z.discriminatedUnion('kind', [
 async function claimEstimateCharge(db: PoolClient, appointmentId: string, item: string, source: string) {
   const { rows: [existing] } = await db.query<{ id: string; price: Price }>(`SELECT id,price
     FROM billing.charge WHERE (tenant_id,location_id,appointment_id,item_id)=($1,$2,$3,$4)
-      AND excluded_at IS NULL AND estimate_version IS NOT NULL AND source_action IS NULL FOR UPDATE`,
+      AND excluded_at IS NULL AND estimate_version IS NOT NULL AND source_action IS NULL
+    ORDER BY (estimate_bundle_id IS NOT NULL),id LIMIT 1 FOR UPDATE`,
   [...scope, appointmentId, item]);
   if (!existing) return;
   await db.query('UPDATE billing.charge SET source_action=$4 WHERE (tenant_id,location_id,id)=($1,$2,$3)',

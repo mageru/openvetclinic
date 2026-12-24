@@ -1,5 +1,9 @@
 export const feeLevels = ['standard', 'after_hours', 'staff', 'shelter'] as const;
 export const catalogKinds = ['service', 'product', 'bundle'] as const;
+export const clinicalOrderTypes = ['lab', 'procedure', 'prescription', 'service'] as const;
+export const clinicalOrderStatuses = ['ordered', 'in_progress', 'completed', 'cancelled'] as const;
+export type ClinicalOrderType = typeof clinicalOrderTypes[number];
+export type ClinicalOrderStatus = typeof clinicalOrderStatuses[number];
 export const dispenseUnitsByKind = {
   service: ['visit', 'exam', 'procedure', 'treatment', 'test', 'panel', 'session', 'hour', 'day'],
   product: ['each', 'dose', 'tablet', 'capsule', 'mL', 'bottle', 'vial', 'syringe', 'tube', 'pack', 'bag'],
@@ -81,9 +85,40 @@ export interface Charge {
   estimate_bundle_id?: string | null;
 }
 
+export interface ClinicalOrder {
+  id: string; tenant_id: string; location_id: string; appointment_id: string; patient_id: string;
+  order_type: ClinicalOrderType; status: ClinicalOrderStatus;
+  description: string; catalog_item_id: string | null; catalog_code: string | null; catalog_description: string | null; quantity: number;
+  price_snapshot: Price | null; estimate_version: number | null; estimate_line_item_id: string | null; estimate_bundle_id: string | null;
+  provider_id: string | null; provider_name: string | null; notes: string; cancelled_reason: string | null;
+  created_by: string; created_at: string; started_at: string | null; completed_at: string | null; completed_by: string | null;
+  cancelled_at: string | null; cancelled_by: string | null; charge_id: string | null; charge_status: 'included' | 'excluded' | null;
+}
+
+export function inferClinicalOrderType(category: string, kind: string): ClinicalOrderType {
+  const label = (category + ' ' + kind).toLowerCase();
+  if (/\b(labs?|laboratory|diagnostics?)\b/.test(label)) return 'lab';
+  if (/\b(pharmacy|medications?|prescriptions?)\b/.test(label)) return 'prescription';
+  if (/\b(surgery|surgical|dent(al|istry)|procedures?|anesthesia)\b/.test(label)) return 'procedure';
+  return 'service';
+}
+
 export interface MissedCharge {
-  source_action: string; kind: 'dental' | 'anesthesia' | 'vaccination'; description: string;
+  source_action: string; kind: 'dental' | 'anesthesia' | 'vaccination' | 'clinical_order'; description: string;
+  issue: 'missing_mapping' | 'uncharged';
   catalog_item_id: string | null; provider_id: string | null;
+  order_id?: string;
+}
+
+export interface ReconciliationCharge extends Charge {
+  source_action: string | null; excluded_at: string | null; exclusion_reason: string | null;
+}
+
+export interface ChargeReconciliation {
+  missed_charges: MissedCharge[];
+  pending_orders: ClinicalOrder[];
+  excluded_charges: ReconciliationCharge[];
+  duplicate_charges: ReconciliationCharge[];
 }
 
 export function estimateLines(estimate: Estimate) {

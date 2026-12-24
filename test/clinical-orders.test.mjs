@@ -1,0 +1,183 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+import { test } from 'node:test';
+import pg from 'pg';
+
+test('prospective clinical orders preserve approved prices and reconcile performed work at checkout', { timeout: 60000 }, async () => {
+  const url = new URL(process.env.DATABASE_URL ?? 'postgres://ovc_demo:ovc_demo@127.0.0.1:55432/openvetclinic');
+  const admin = new pg.Client({ connectionString: url.href });
+  const database = 'ovc_clinical_orders_' + randomBytes(8).toString('hex');
+  await admin.connect();
+  let server, db;
+  try {
+    await admin.query('CREATE DATABASE ' + database);
+    url.pathname = '/' + database;
+    const port = Number(process.env.TEST_PORT ?? 3001) + 65;
+    const env = { ...process.env, DATABASE_URL: url.href, PORT: String(port), HOST: '127.0.0.1' };
+    execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
+    db = new pg.Client({ connectionString: url.href });
+    await db.connect();
+    server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let logs = '';
+    server.stdout.on('data', chunk => { logs += chunk; });
+    server.stderr.on('data', chunk => { logs += chunk; });
+    for (let i = 0; !logs.includes('Nest application successfully started') && i < 240 && server.exitCode === null; i++) await delay(50);
+    assert.match(logs, /Nest application successfully started/);
+    let cookie;
+    async function request(path, expected = 200, method = 'GET', body, session = cookie) {
+      const response = await fetch('http://127.0.0.1:' + port + '/api/v1/' + path, {
+        method, headers: { ...(session ? { cookie: session } : {}), ...(body ? { 'content-type': 'application/json' } : {}) },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const result = response.headers.get('content-type')?.includes('text/csv') ? await response.text() : await response.json();
+      assert.equal(response.status, expected, method + ' ' + path + ': ' + JSON.stringify(result) +
+        (response.status === 500 ? '\n' + logs : ''));
+      if (path === 'auth/login') cookie = response.headers.get('set-cookie').split(';')[0];
+      if (path.endsWith('.csv') && expected === 200) assert.match(response.headers.get('content-disposition'), /attachment; filename=".+\.csv"/);
+      return result;
+    }
+    const post = (path, body, expected = 201) => request(path, expected, 'POST', body);
+    const patch = (path, body, expected = 200) => request(path, expected, 'PATCH', body);
+    await post('auth/login', { email: 'admin@willowcreek.vet', password: 'demo1234' }, 200);
+    const { rows: [visit] } = await db.query(`SELECT id,patient_id,provider_id,version FROM scheduling.appointment
+      WHERE status='ready_for_checkout' ORDER BY starts_at LIMIT 1`);
+    assert.ok(visit);
+    const path = 'appointments/' + visit.id;
+    const orderPath = path + '/orders';
+    const { today, doctors } = await request('clinic');
+    const provider = doctors.find(row => row.id !== visit.provider_id);
+    assert.ok(provider);
+    const reconcile = () => request(path + '/charge-reconciliation');
+    const charges = async () => (await request(path + '/charges')).charges;
+    const move = (order, status, expected = 201, reason) => post(orderPath + '/' + order.id + '/status', { status, reason }, expected);
+    const empty = { missed_charges: [], pending_orders: [], excluded_charges: [], duplicate_charges: [] };
+    assert.deepEqual(await request(orderPath), []);
+    assert.deepEqual(await reconcile(), empty);
+    const emptyExport = await request(orderPath + '.csv');
+    assert.match(emptyExport, /^"id","appointment_id","patient_id"/);
+    assert.equal(emptyExport.trimEnd().split('\r\n').length, 1);
+    await request(orderPath + '.csv', 401, 'GET', undefined, null);
+    await post(orderPath, {}, 400);
+    await post(orderPath, { description: 'Wrong provider', provider_id: randomUUID() }, 400);
+
+    const catalog = await request('catalog');
+    const exam = catalog.find(row => row.code === 'EXAM');
+    const procedure = catalog.find(row => row.code === 'DENTAL-CLEAN');
+    const bundle = await post('catalog', { code: 'ORD-KIT', description: 'Order test kit', kind: 'bundle', category: 'Kits',
+      unit: 'kit', components: [{ item_id: exam.id, quantity: 2 }, { item_id: procedure.id, quantity: 1 }] });
+    const line = (item_id, optional = false) => ({ item_id, low_quantity: 1, high_quantity: 3, optional });
+    const estimate = await post(path + '/estimates', {
+      version: 0, expires_on: today, level: 'standard', lines: [line(exam.id), line(bundle.id), line(procedure.id, true)],
+    });
+    const conversion = { version: estimate.version, lines: [
+      { item_id: exam.id, quantity: 1, order_type: 'lab', provider_id: provider.id }, { item_id: bundle.id, quantity: 2 },
+    ] };
+    await post(orderPath + '/from-estimate', conversion, 409);
+    await post(path + '/estimates/decision', {
+      version: estimate.version, status: 'approved', signer: 'Test', signature: 'Test', selected_optional: [], authorized: true,
+    });
+    await post(orderPath + '/from-estimate', { ...conversion, lines: [...conversion.lines, { item_id: procedure.id, quantity: 1 }] }, 400);
+    assert.deepEqual(await request(orderPath), []);
+    await post(orderPath + '/from-estimate', { ...conversion, lines: [{ item_id: bundle.id, quantity: 500 }] }, 400);
+    const saved = await post(orderPath + '/from-estimate', conversion);
+    assert.equal(saved.length, 3);
+    assert.deepEqual(await post(orderPath + '/from-estimate', conversion), saved);
+    assert.deepEqual(await charges(), []);
+    const standalone = saved.find(row => row.estimate_bundle_id === null);
+    const components = saved.filter(row => row.estimate_bundle_id === bundle.id);
+    assert.equal(standalone.order_type, 'lab');
+    assert.equal(standalone.patient_id, visit.patient_id);
+    assert.equal(standalone.provider_name, provider.name);
+    assert.equal(components.find(row => row.catalog_item_id === exam.id).quantity, 4);
+    assert.equal(components.find(row => row.catalog_item_id === procedure.id).order_type, 'procedure');
+    assert.equal((await request(path + '/checkout')).pending_orders.length, 3);
+    assert.equal((await post(path + '/checkout', { version: visit.version, acknowledge_unsigned: true }, 409)).message,
+      'Complete or cancel pending clinical orders before checkout.');
+
+    const fees = { level: 'standard', effective_on: today, minimum_minor: 0, dispensing_minor: 0, discount_bps: 0, tax_bps: 0 };
+    await post('catalog/' + exam.id + '/fees', { ...fees, unit_price_minor: 12345 });
+    const started = await move(standalone, 'in_progress');
+    assert.ok(started.started_at);
+    assert.deepEqual(await move(standalone, 'in_progress'), started);
+    const [completed, replay] = await Promise.all([move(standalone, 'completed'), move(standalone, 'completed')]);
+    assert.deepEqual(replay, completed);
+    assert.ok(completed.completed_by && completed.completed_at && completed.charge_id);
+    await move(standalone, 'cancelled', 409, 'Already completed');
+    const attributed = (await charges()).find(row => row.id === completed.charge_id);
+    assert.equal(attributed.provider_id, provider.id);
+    assert.deepEqual(attributed.price, standalone.price_snapshot);
+    assert.notEqual(attributed.price.unit_price_minor, 12345);
+    for (const order of components) {
+      const captured = await move(order, 'completed');
+      const charge = (await charges()).find(row => row.id === captured.charge_id);
+      assert.equal(charge.estimate_bundle_id, bundle.id);
+      assert.equal(charge.estimate_version, estimate.version);
+      assert.equal(charge.quantity, order.quantity);
+      assert.equal(charge.provider_id, visit.provider_id);
+      assert.deepEqual(charge.price, order.price_snapshot);
+    }
+    await request(path + '/dental', 200, 'PUT', { species: 'canine' });
+    await post(path + '/dental/teeth', {
+      tooth_number: 109, procedure_code: 'extraction_simple', catalog_item_id: procedure.id,
+    });
+    assert.deepEqual((await reconcile()).missed_charges, []);
+
+    const cancelled = await post(orderPath, { description: 'Abandoned service', catalog_item_id: exam.id });
+    await move(cancelled, 'cancelled', 400, ' ');
+    const closed = await move(cancelled, 'cancelled', 201, 'No longer needed');
+    assert.ok(closed.cancelled_at && closed.cancelled_by);
+    assert.equal(closed.cancelled_reason, 'No longer needed');
+    assert.equal(closed.charge_id, null);
+    await patch(orderPath + '/' + closed.id, { notes: 'Not allowed' }, 409);
+    await move(closed, 'completed', 409);
+    const missing = await post(orderPath, { description: '=Unmapped Follow-up', quantity: 2, order_type: 'service' });
+    const finished = await move(missing, 'completed');
+    assert.equal(finished.charge_id, null);
+    assert.deepEqual((await reconcile()).missed_charges.map(row => [row.order_id, row.issue]), [[missing.id, 'missing_mapping']]);
+    const mapped = await patch(orderPath + '/' + missing.id, { catalog_item_id: exam.id, provider_id: provider.id });
+    assert.equal(mapped.charge_status, 'included');
+    assert.equal((await charges()).find(row => row.id === mapped.charge_id).price.unit_price_minor, 12345);
+    assert.deepEqual((await reconcile()).missed_charges, []);
+    assert.equal((await patch(orderPath + '/' + missing.id, { catalog_item_id: exam.id })).charge_id, mapped.charge_id);
+    assert.equal((await charges()).filter(row => row.id === mapped.charge_id)[0].quantity, 2);
+    assert.deepEqual((await reconcile()).duplicate_charges.map(row => row.id).sort(), [completed.charge_id, mapped.charge_id].sort());
+    await post(path + '/charges/' + mapped.charge_id + '/exclude', { reason: 'Incorrect mapping' });
+    const summary = await reconcile();
+    assert.deepEqual(summary.missed_charges.map(row => [row.order_id, row.issue]), [[missing.id, 'uncharged']]);
+    assert.deepEqual(summary.excluded_charges.map(row => row.id), [mapped.charge_id]);
+    assert.deepEqual(summary.duplicate_charges, []);
+    const checkoutSummary = await request(path + '/checkout');
+    for (const [key, value] of Object.entries(summary)) assert.deepEqual(checkoutSummary[key], value);
+    const exportOrders = await request(orderPath + '.csv');
+    assert.ok(exportOrders.includes('"\'=Unmapped Follow-up"'));
+    assert.match(exportOrders, /"cancelled"/);
+    assert.match(exportOrders, /"excluded"/);
+    const exportReconciliation = await request(path + '/charge-reconciliation.csv');
+    assert.match(exportReconciliation, /"clinical_order".*"uncharged"/);
+    assert.match(exportReconciliation, /"excluded_charge".*"Incorrect mapping"/);
+    const recaptured = await patch(orderPath + '/' + missing.id, { catalog_item_id: exam.id });
+    assert.notEqual(recaptured.charge_id, mapped.charge_id);
+    assert.deepEqual((await reconcile()).missed_charges, []);
+    const { rows: [audit] } = await db.query(`SELECT count(*)::int AS count FROM audit.event
+      WHERE subject_id=$1 AND action='clinical_order.completed'`, [completed.id]);
+    assert.equal(audit.count, 1);
+    const invoice = await post(path + '/checkout', {
+      version: visit.version, acknowledge_unsigned: true, acknowledge_variance: true, payments: [],
+      charge_ids: (await charges()).map(row => row.id), estimate_version: estimate.version,
+    });
+    assert.equal(invoice.lines.length, 4);
+    assert.equal(invoice.lines.find(row => row.unit_price_minor === String(standalone.price_snapshot.unit_price_minor)
+      && row.quantity === 1).provider_id, provider.id);
+  } finally {
+    if (server && server.exitCode === null && server.signalCode === null) {
+      server.kill();
+      await once(server, 'exit');
+    }
+    await db?.end();
+    await admin.query('DROP DATABASE IF EXISTS ' + database + ' WITH (FORCE)');
+    await admin.end();
+  }
+});

@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `820adab`.
 
-**Summary:** 165 requirements — **121 Done**, **35 Partial**, **9 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **123 Done**, **33 Partial**, **9 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -86,7 +86,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-4 | Diagnoses and coded problem list | Done | `server/chart.ts`, `web/chart.tsx`: coded active problems and visit-linked diagnoses; staff enter the VeNom code from their reference list (no local terminology catalog); `test/workflow.test.mjs`. |
 | MR-5 | Signed locked notes and addenda | Done | `database/019_soap_legal_notes.sql`, `server/visits.ts`, `web/soap-note.tsx`: shows the signer/time and allows append-only signed corrections with their own author/time and audit event; `test/workflow.test.mjs`. |
 | MR-6 | Clinical attachments and tablet camera capture | Partial | `server/attachments.ts`, `web/attachments.tsx`, `web/visit.tsx`, `web/chart.tsx`, `test/labs-attachments.test.mjs`: chart/visit file upload, tablet camera input, preview, download, and audited access. Radiographs can be attached as images or PDFs; DICOM/PACS integration remains separate (LB-3). |
-| MR-7 | Itemized estimate, approvals and order conversion | Partial | `server/billing.ts`, `web/billing.tsx`: expiring signed links record remote decisions against an exact revision; approved bundles convert to individual charges at snapshot prices. Covered in `test/workflow.test.mjs` and `test/inventory.test.mjs`. Conversion records completed charges, not prospective clinical orders. |
+| MR-7 | Itemized estimate, approvals and order conversion | Done | `server/billing.ts`, `server/clinical-orders.ts`, `web/billing.tsx`: approved lines and expanded bundles become prospective lab, procedure, prescription, or service orders with approved price snapshots, per-line providers, status tracking, and CSV export. Covered in `test/clinical-orders.test.mjs`. |
 | MR-8 | Consent form templates and e-signatures | Done | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: editable anesthesia, surgery and euthanasia templates; witnessed in-clinic e-signature on an exact form snapshot; immutable signed PDF archive. |
 | MR-9 | Species-specific dental chart | Done | Canine and feline Modified Triadan charts with tooth-level findings and procedures. |
 | MR-10 | Anesthesia and timed monitoring record | Done | Visit anesthesia record with phased drug dosing, recovery, and a chronological vitals log. |
@@ -145,7 +145,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | BL-13 | Reconcile payment methods, cash and bank deposits | Done | `server/billing.ts`, `web/billing.tsx`, `database/005_catalog_estimates.sql`: dated method totals, cash/bank counts and immutable reconciliation. |
 | BL-14 | Per-line provider production attribution | Done | Draft charges and posted invoice lines carry provider attribution used in financial reports. |
 | BL-15 | QuickBooks and Xero export/sync | Partial | `server/accounting-export.ts`, `web/reports.tsx`, `test/ar-accounting-compliance.test.mjs`: permissioned QuickBooks Online and Xero CSV exports. Vendor-specific mapping/import remains manual; no direct sync. |
-| BL-16 | Idempotent clinical-action charge capture and review | Partial | `server/billing.ts`: optional source IDs, deduplication and audited exclusions; no clinical orders/actions to validate, line provider attribution or missing-mapping reconciliation. |
+| BL-16 | Idempotent clinical-action charge capture and review | Done | `server/clinical-orders.ts`, `server/missed-charges.ts`, `server/visits.ts`: completed orders capture provider-attributed charges once; checkout blocks pending work and reconciles missing mappings, uncharged work, exclusions, and possible duplicates with CSV export. Covered in `test/clinical-orders.test.mjs`. |
 
 ### 4.9 Reminders and client communication
 
