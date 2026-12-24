@@ -14,17 +14,18 @@ const DEMO_ACCOUNTS: { email: string; name: string; role: Role }[] = [
   { email: 'sam@willowcreek.vet', name: 'Sam Patel', role: 'kennel' },
 ];
 
-export function LoginScreen({ branding, notice, ssoError, onLogin }: {
+export function LoginScreen({ branding, notice, ssoError, ssoMfa, onLogin }: {
   branding?: ClinicBranding;
   notice?: string;
   ssoError?: string | null;
+  ssoMfa?: string;
   onLogin: (session: StaffSession) => void;
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [challenge, setChallenge] = useState<string>();
+  const [challenge, setChallenge] = useState(ssoMfa);
   const [code, setCode] = useState('');
   const [providerName, setProviderName] = useState<string>();
   const [ssoNotice, setSsoNotice] = useState(ssoError === 'account'
@@ -40,11 +41,12 @@ export function LoginScreen({ branding, notice, ssoError, onLogin }: {
   }, []);
 
   useEffect(() => {
-    if (ssoError === undefined || ssoError === null) return;
+    if (ssoError == null && ssoMfa === undefined) return;
     const url = new URL(location.href);
     url.searchParams.delete('sso_error');
+    url.searchParams.delete('sso_mfa');
     history.replaceState(history.state, '', url);
-  }, [ssoError]);
+  }, [ssoError, ssoMfa]);
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();

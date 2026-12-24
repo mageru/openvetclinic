@@ -93,6 +93,10 @@ const prefix = 'api/v1';
 app.setGlobalPrefix(prefix);
 app.use(async (req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  if (req.path === '/' && req.query.sso_mfa !== undefined) {
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cache-Control', 'no-store');
+  }
   if (req.path.toLowerCase().startsWith('/api/')) {
     res.setHeader('Cache-Control', 'no-store');
     const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);

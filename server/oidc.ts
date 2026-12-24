@@ -13,7 +13,7 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { canManageStaffRole } from '../shared/rbac.js';
 import {
-  createSession, CurrentUser, hashToken, loadPermissionGrants, Public, RequirePermission, setSessionCookie, type AuthUser,
+  createSession, createStaffMfaChallenge, CurrentUser, hashToken, loadPermissionGrants, Public, RequirePermission, setSessionCookie, type AuthUser,
 } from './auth.js';
 import { audit, location, pool, scope, transaction } from './db.js';
 import { id, parse, required, text } from './validation.js';
@@ -22,6 +22,7 @@ import { resolvePublicDestination } from './webhooks.js';
 const stateCookie = 'ovc_oidc_state';
 const callbackPath = '/api/v1/auth/oidc/callback';
 const stateTtlMs = 600_000;
+const mfaMethods = new Set(['mfa', 'otp', 'hwk', 'swk', 'fido', 'webauthn']);
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const shortToken = () => randomBytes(32).toString('base64url');
 const allowLoopback = (url: URL) => process.env.NODE_ENV !== 'production' &&
@@ -57,6 +58,7 @@ const jwtClaims = z.object({
   aud: z.union([z.string(), z.array(z.string()).nonempty()]), azp: z.string().optional(),
   exp: z.number(), iat: z.number(), nbf: z.number().optional(), nonce: z.string(),
   email: z.string().max(320).optional(), email_verified: z.boolean().optional(),
+  amr: z.array(z.string()).optional(),
 });
 
 function oidcUrl(value: string, issuer = false) {
@@ -244,15 +246,15 @@ async function staffForLink(db: PoolClient, actor: AuthUser, staffId: string) {
   return staff;
 }
 
-function oidcRedirect(req: Request, res: Response, error?: string, sessionToken?: string) {
+function oidcRedirect(req: Request, res: Response, path: string, sessionToken?: string) {
   if (sessionToken) setSessionCookie(req, res, sessionToken);
   res.clearCookie(stateCookie, cookieOptions(req));
-  res.redirect(error ? '/?sso_error=' + error : '/');
+  res.redirect(path);
 }
 
 async function loginFailure(req: Request, res: Response, reason: string) {
   await audit(pool, null, 'auth.oidc_login_failed', location, { subjectType: 'location', outcome: 'failure', reason });
-  oidcRedirect(req, res, reason === 'not_linked_or_inactive' ? 'account' : 'signin');
+  oidcRedirect(req, res, '/?sso_error=' + (reason === 'not_linked_or_inactive' ? 'account' : 'signin'));
 }
 
 @Controller()
@@ -343,14 +345,19 @@ export class OidcController {
         await audit(db, staff!.id, 'auth.oidc_identity_linked', staff!.id, { subjectType: 'staff' });
       }
       if (!staff?.active) return 'not_linked_or_inactive';
+      if (staff.mfa_enabled && !claims.amr?.some(method => mfaMethods.has(method))) {
+        await createStaffMfaChallenge(db, staff.id, sessionToken, 'auth.oidc_mfa_challenge');
+        return 'mfa';
+      }
       await db.query(`UPDATE identity.staff_oidc_identity SET last_login_at=now()
         WHERE (tenant_id,location_id,issuer_url,subject)=($1,$2,$3,$4)`, identity);
       await createSession(db, staff, hashToken(sessionToken));
       await audit(db, staff.id, 'auth.oidc_login', staff.id, { subjectType: 'staff' });
       return null;
     });
+    if (outcome === 'mfa') return oidcRedirect(req, res, '/?sso_mfa=' + sessionToken);
     if (outcome) return loginFailure(req, res, outcome);
-    oidcRedirect(req, res, undefined, sessionToken);
+    oidcRedirect(req, res, '/', sessionToken);
   }
 
   @RequirePermission('staff.manage')

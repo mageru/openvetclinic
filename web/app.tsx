@@ -123,6 +123,7 @@ function App() {
   const sync = useOfflineWorkspace(needsMfa ? null : user, offline || publicPage || page === 'token', refresh);
   const scope = user && staffScope(user);
   const localSignOut = useRef(signedOutLocally());
+  const ssoMfa = useRef(new URLSearchParams(location.search).get('sso_mfa') ?? undefined);
   const staffId = user?.id;
   const appointmentDetail = ['visit', 'checkout', 'estimate'].includes(page);
   const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page === 'chart' ? 'clients' : page;
@@ -289,7 +290,7 @@ function App() {
   useEffect(() => {
     if (publicPage) return;
     if (page === 'token') { clearOfflineReads(); setUser(null); return; }
-    if (localSignOut.current || pendingStaffLogout()) { setUser(null); return; }
+    if (ssoMfa.current || localSignOut.current || pendingStaffLogout()) { setUser(null); return; }
     let current = true;
     const restore = () => {
       const cached = offlineSession();
@@ -473,8 +474,9 @@ function App() {
         void completePendingStaffLogout().then(() => setLogoutPending(pendingStaffLogout())).catch(() => {});
       }}>Retry server sign-out</button>
     </div>;
-    return <LoginScreen branding={branding} notice={signInMessage} ssoError={new URLSearchParams(location.search).get('sso_error')}
+    return <LoginScreen branding={branding} notice={signInMessage} ssoMfa={ssoMfa.current} ssoError={new URLSearchParams(location.search).get('sso_error')}
       onLogin={session => {
+        ssoMfa.current = undefined;
         localSignOut.current = false;
         resumeStaffSession();
         rememberStaffSession(session);

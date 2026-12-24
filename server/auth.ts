@@ -294,6 +294,16 @@ function unusedTotpStep(staff: MfaStaff, code: string) {
   return step !== null && (staff.mfa_last_step === null || step > Number(staff.mfa_last_step)) ? step : null;
 }
 
+export async function createStaffMfaChallenge(db: PoolClient, staffId: string, token: string, action: 'auth.mfa_challenge' | 'auth.oidc_mfa_challenge') {
+  await db.query(`DELETE FROM identity.staff_mfa_challenge WHERE (tenant_id,location_id,staff_id)=($1,$2,$3)
+    AND (expires_at <= now() OR used_at IS NOT NULL)`, [...scope, staffId]);
+  const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
+    INSERT INTO identity.staff_mfa_challenge (tenant_id,location_id,staff_id,token_hash,expires_at)
+    VALUES ($1,$2,$3,$4,now()+interval '5 minutes') RETURNING expires_at`, [...scope, staffId, hashToken(token)]);
+  await audit(db, staffId, action, staffId, { subjectType: 'staff' });
+  return { mfa_required: true, challenge_token: token, expires_at };
+}
+
 export async function createSession(db: PoolClient, staff: Omit<AuthUser, 'permissions'>, tokenHash: string) {
   const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
     INSERT INTO identity.session (token_hash, tenant_id, location_id, staff_id, expires_at)
@@ -364,13 +374,7 @@ export class AuthController {
         return null;
       }
       if (current.mfa_enabled) {
-        await db.query(`DELETE FROM identity.staff_mfa_challenge WHERE (tenant_id,location_id,staff_id)=($1,$2,$3)
-          AND (expires_at <= now() OR used_at IS NOT NULL)`, [...scope, staff.id]);
-        const { rows: [{ expires_at }] } = await db.query<{ expires_at: Date }>(`
-          INSERT INTO identity.staff_mfa_challenge (tenant_id,location_id,staff_id,token_hash,expires_at)
-          VALUES ($1,$2,$3,$4,now()+interval '5 minutes') RETURNING expires_at`, [...scope, staff.id, tokenHash]);
-        await audit(db, staff.id, 'auth.mfa_challenge', staff.id, { subjectType: 'staff' });
-        return { mfa_required: true, challenge_token: token, expires_at };
+        return createStaffMfaChallenge(db, staff.id, token, 'auth.mfa_challenge');
       }
       return createSession(db, current, tokenHash);
     });

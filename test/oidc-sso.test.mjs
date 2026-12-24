@@ -228,6 +228,33 @@ test('optional staff OIDC sign-on', { timeout: 45_000 }, async t => {
     assert.equal(provider.tokenCalls(), calls);
   });
 
+  await t.test('enrolled staff complete local MFA unless a signed ID token asserts MFA', async () => {
+    const cookie = await complete(await authorize());
+    const { data: { secret } } = await request('auth/mfa/enroll/start', { method: 'POST', cookie, body: {} });
+    await request('auth/mfa/enroll/confirm', { method: 'POST', cookie, body: { code: generateTotpCode(secret) } });
+    await db.query('UPDATE identity.staff SET mfa_last_step=NULL WHERE id=$1', [staffId]);
+
+    const attempt = await authorize();
+    const challenged = await request(attempt.callbackUrl, { cookie: attempt.stateCookie, status: 302 });
+    assert.equal(challenged.cookie, undefined);
+    assert(challenged.headers.getSetCookie().some(value => value.startsWith('ovc_oidc_state=;')));
+    const redirect = challenged.headers.get('location');
+    assert.match(redirect, /^\/\?sso_mfa=[A-Za-z0-9_-]{43}$/);
+    assert.equal((await request(redirect)).headers.get('referrer-policy'), 'no-referrer');
+    const challenge_token = new URL(redirect, origin).searchParams.get('sso_mfa');
+    const verifyMfa = (code, status) => request('auth/mfa/verify', { method: 'POST', body: { challenge_token, code }, status });
+    assert.equal((await verifyMfa('not-a-code', 401)).cookie, undefined);
+    const verified = await verifyMfa(generateTotpCode(secret), 200);
+    assert.equal(verified.data.user.id, staffId);
+    assert(verified.cookie);
+    await verifyMfa(generateTotpCode(secret), 401);
+    assert.equal((await db.query("SELECT 1 FROM audit.event WHERE action='auth.oidc_mfa_challenge' AND subject_id=$1", [staffId])).rowCount, 1);
+
+    const direct = await complete(await authorize({ claims: { amr: ['pwd', 'mfa'] } }));
+    assert.equal((await request('auth/me', { cookie: direct })).data.user.id, staffId);
+    await request('admin/staff/' + staffId + '/mfa/reset', { method: 'POST', cookie: admin, body: {} });
+  });
+
   await t.test('missing or invalid state; nonce, signature and claim failures', async () => {
     const attempt = await authorize();
     const calls = provider.tokenCalls();
