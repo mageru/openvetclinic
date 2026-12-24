@@ -500,17 +500,17 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
     await t.test('cutover catalog round-trips bundle pricing components by catalog code', async () => {
       const header = [...importFields.catalog.required, ...importFields.catalog.optional];
       const csv = rows => [header, ...rows].map(row => row.map(value => '"' + String(value).replaceAll('"', '""') + '"').join(',')).join('\n');
-      const row = (source_id, code, kind, unit, unit_price_minor, components) => header.map(key => ({
-        source_id, code, kind, unit, unit_price_minor, description: code, category: 'Cutover',
+      const row = (source_id, code, kind, unit, unit_price_minor, components, active = 'true') => header.map(key => ({
+        source_id, code, kind, unit, unit_price_minor, active, description: code, category: 'Cutover',
         bundle_components: components ? JSON.stringify(components) : '',
       })[key] ?? '');
       const source = 'Bundle cutover';
       const parts = [{ code: 'EXAM', quantity: 2 }, { code: 'CUTOVER-PART', quantity: 3 }];
       const bundle = row('bundle', 'CUTOVER-BUNDLE', 'bundle', 'bundle', '', parts);
-      const part = row('part', 'CUTOVER-PART', 'product', 'dose', 200);
+      const part = row('part', 'CUTOVER-PART', 'product', 'dose', 200, undefined, 'false');
       const { data: invalid } = await request('clinic-import/preview', 'POST', { source, catalog: csv([bundle]) }, 201);
       assert.equal(invalid.can_apply, false);
-      assert.match(invalid.catalog[0].messages.join(' '), /active service or product: CUTOVER-PART/);
+      assert.match(invalid.catalog[0].messages.join(' '), /service or product: CUTOVER-PART/);
       const { data: applied } = await request('clinic-import/apply', 'POST', { source, catalog: csv([bundle, part]) }, 201);
       assert.equal(applied.created.catalog, 2);
       const download = await request('clinic-import/export/catalog');
@@ -521,12 +521,12 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       assert.equal(exported[header.indexOf('unit_price_minor')], '');
       exported[header.indexOf('code')] = 'CUTOVER-BUNDLE-COPY';
       await request('clinic-import/apply', 'POST', { source: 'Bundle cutover copy', catalog: csv([exported]) }, 201);
-      const { rows: links } = await db.query(`SELECT bundle.code AS bundle,item.code AS component,b.quantity
+      const { rows: links } = await db.query(`SELECT bundle.code AS bundle,item.code AS component,b.quantity,item.active
         FROM billing.bundle_component b JOIN billing.catalog_item bundle ON (bundle.tenant_id,bundle.location_id,bundle.id)=(b.tenant_id,b.location_id,b.bundle_id)
         JOIN billing.catalog_item item ON (item.tenant_id,item.location_id,item.id)=(b.tenant_id,b.location_id,b.item_id)
         WHERE bundle.code IN ('CUTOVER-BUNDLE','CUTOVER-BUNDLE-COPY') ORDER BY bundle.code,item.code`);
       assert.deepEqual(links, ['CUTOVER-BUNDLE', 'CUTOVER-BUNDLE-COPY'].flatMap(bundle =>
-        parts.toReversed().map(({ code: component, quantity }) => ({ bundle, component, quantity }))));
+        parts.toReversed().map(({ code: component, quantity }) => ({ bundle, component, quantity, active: component !== 'CUTOVER-PART' }))));
     });
   } finally {
     if (server?.exitCode === null) { server.kill(); await once(server, 'exit'); }

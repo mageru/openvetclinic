@@ -230,11 +230,11 @@ async function inspectCatalogAndBalances(db: PoolClient, rows: Cutover, owners: 
   if (catalog.length) {
     const codes = counts(catalog.map(row => fold(row.data.code)));
     const lookupCodes = new Set([...codes.keys(), ...catalog.flatMap(row => (row.data.bundle_components ?? []).map(part => fold(part.code)))]);
-    const { rows: existing } = await db.query<{ id: string; code: string; kind: string; active: boolean }>(
-      `SELECT id,lower(btrim(code)) AS code,kind,active FROM billing.catalog_item
+    const { rows: existing } = await db.query<{ id: string; code: string; kind: string }>(
+      `SELECT id,lower(btrim(code)) AS code,kind FROM billing.catalog_item
        WHERE (tenant_id,location_id)=($1,$2) AND lower(btrim(code))=ANY($3::text[])`, [...scope, [...lookupCodes]]);
     const existingCodes = counts(existing.map(row => row.code));
-    const components = new Map(existing.filter(row => row.active && row.kind !== 'bundle' && existingCodes.get(row.code) === 1)
+    const components = new Map(existing.filter(row => row.kind !== 'bundle' && existingCodes.get(row.code) === 1)
       .map(row => [row.code, row.id]));
     for (const row of catalog) {
       const code = fold(row.data.code);
@@ -242,7 +242,7 @@ async function inspectCatalogAndBalances(db: PoolClient, rows: Cutover, owners: 
       else if ((codes.get(code) ?? 0) > 1) flag(row, 'duplicate', 'Catalog code occurs more than once in this CSV.');
       else if (row.data.kind !== 'bundle') {
         if (row.data.bundle_components?.length) flag(row, 'rejected', 'Only bundles may contain components.');
-        else if (row.data.active !== 'false') components.set(code, row.id);
+        else components.set(code, row.id);
       }
     }
     for (const row of ready(rows.catalog)) {
@@ -253,7 +253,7 @@ async function inspectCatalogAndBalances(db: PoolClient, rows: Cutover, owners: 
       const links = parts.flatMap((part, index) => {
         const item = components.get(keys[index]);
         if (item) return [{ item_id: item, quantity: part.quantity }];
-        flag(row, 'rejected', 'Component must be an active service or product: ' + part.code + '.');
+        flag(row, 'rejected', 'Component must resolve to a service or product: ' + part.code + '.');
         return [];
       });
       if (row.status === 'ready') row.link = links;
