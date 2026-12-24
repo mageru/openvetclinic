@@ -81,6 +81,16 @@ The Markdown report describes a single local user with browser caching disabled,
 
 `test/performance-ux-benchmarks.test.mjs` enforces the budgets as part of `npm test`. After a build, run `node --test test/offline.test.mjs test/service-worker.test.mjs` to exercise session scope, queue replay, and service-worker caching separately. See [offline architecture](Architecture#offline-staff-workspace) for the storage boundaries.
 
+### 50-user load test
+
+With PostgreSQL running as above:
+
+```sh
+npm run build && npm run benchmark:load
+```
+
+`scripts/load-benchmark.mjs` seeds a temporary database with two years of history for 15 doctors (about 180,000 appointments, 22,500 clients and 30,000 patients), starts the API, and drives it with 50 signed-in staff running a role-weighted mix of reads, writes and live board feeds. It reports p50/p95/p99 latency and throughput per action, exits non-zero if any request fails, and drops the database. Seeding takes about a minute. Options: `--duration` and `--warmup` in seconds (60 and 10), `--think` mean pause between a user's actions in milliseconds (1000; 0 saturates the server), and `--app-dir` to measure the built server and migrations of another checkout against the same data.
+
 ## Where to work
 
 | Path | Responsibility |
