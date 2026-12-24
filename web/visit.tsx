@@ -14,6 +14,7 @@ import { InvoiceInsurance } from './insurance.js';
 import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
 import { TextToPayLinkDialog } from './text-to-pay.js';
+import { ThermalPrint } from './thermal-print.js';
 import { VisitActions } from './visit-actions.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { invoiceDraftKey, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
@@ -314,7 +315,9 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
         </div>
       </div>
       <span className="note-state">{receipt.voided_at ? 'Voided' : Number(receipt.balance_due_minor) ? 'Balance due' : 'Paid'}</span></div>
-    <div className="detail-form"><OrderExportLinks appointment={appointment} /></div>
+    <div className="detail-form"><OrderExportLinks appointment={appointment} />
+      <ThermalReceipt {...{ receipt, recordedAt, appointment, clinic, branding }} />
+    </div>
     {receipt.voided_at && <div className="detail-form"><Alert error={'Invoice voided: ' + receipt.void_reason} /></div>}
     <div className="table-scroll"><table><thead><tr><th>Description</th><th>Quantity</th><th>Unit price</th><th>Amount</th></tr></thead>
       <tbody>{receipt.lines.map(line => <tr key={line.position}><td>{line.description}
@@ -438,6 +441,42 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
 
 const receiptActions = { payments: 'Record additional payment', refunds: 'Issue refund', 'credit-notes': 'Issue credit note', void: 'Void invoice' };
 type ReceiptAction = keyof typeof receiptActions;
+
+function ThermalReceipt({ receipt, recordedAt, appointment, clinic, branding }: {
+  receipt: Receipt; recordedAt: string; appointment: Appointment; clinic: Clinic; branding?: ClinicBranding;
+}) {
+  const cash = (value: string | number) => money(value, receipt.currency);
+  const totals = receipt.lines.reduce((sum, line) => ({
+    discount: sum.discount + Number(line.discount_minor), tax: sum.tax + Number(line.tax_minor),
+  }), { discount: 0, tax: 0 });
+  const subtotal = Number(receipt.total_minor) + totals.discount - totals.tax;
+  return <ThermalPrint kind="receipt" label="Print 80mm receipt">
+    <header>
+      {branding?.logo_data_url && <img src={branding.logo_data_url} alt="" />}
+      <h1>{branding?.clinic_name ?? clinic.name}</h1>
+      <p>Invoice #{receipt.invoice_number}</p>
+      <p>{formatDateTime(recordedAt, clinic)}</p>
+    </header>
+    {receipt.voided_at && <p className="thermal-void">VOID · {receipt.void_reason}</p>}
+    <p>Patient: {appointment.patient}<br />Client: {appointment.client}</p>
+    <table>
+      <thead><tr><th scope="col">Item</th><th scope="col">Qty</th><th scope="col">Amount</th></tr></thead>
+      <tbody>{receipt.lines.map(line => <tr key={line.position}>
+        <td>{line.description}</td><td>{line.quantity}</td><td>{cash(line.total_minor)}</td>
+      </tr>)}</tbody>
+    </table>
+    <dl>
+      <div><dt>Subtotal</dt><dd>{cash(subtotal)}</dd></div>
+      <div><dt>Discount</dt><dd>{cash(0 - totals.discount)}</dd></div>
+      <div><dt>Tax{receipt.tax_exempt ? ' (exempt)' : ''}</dt><dd>{cash(totals.tax)}</dd></div>
+      <div><dt><strong>Total</strong></dt><dd><strong>{cash(receipt.total_minor)}</strong></dd></div>
+      {receipt.payments.map(row => <div key={row.id}><dt>{methods[row.method]}</dt><dd>{cash(row.amount_minor)}</dd></div>)}
+      {receipt.refunds.map(row => <div key={row.id}><dt>Refund · {methods[row.method]}</dt><dd>{cash(-Number(row.amount_minor))}</dd></div>)}
+      {receipt.credit_notes.map(row => <div key={row.id}><dt>Credit note</dt><dd>{cash(-Number(row.amount_minor))}</dd></div>)}
+      <div><dt><strong>Balance due</strong></dt><dd><strong>{cash(receipt.balance_due_minor)}</strong></dd></div>
+    </dl>
+  </ThermalPrint>;
+}
 
 function ReceiptLedger({ receipt, user, clinic, patient, availableCredit, refresh }: {
   receipt: Receipt; user: AuthUser; clinic: Clinic; patient: string; availableCredit: number; refresh: () => Promise<void>;

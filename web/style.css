@@ -45,6 +45,30 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; }
+.thermal-print-sheet { display: none; }
+@page thermal { size: auto; margin: 0; }
+@media print {
+  body.printing-thermal { background: #fff; }
+  body.printing-thermal > :not(.thermal-print-sheet[data-print-active]) { display: none !important; }
+  body.printing-thermal > .thermal-print-sheet[data-print-active] {
+    display: block; page: thermal; box-sizing: border-box; width: 80mm; max-width: 100%; padding: 4mm;
+    background: #fff; color: #000; color-scheme: light; font: 10pt/1.3 monospace; overflow-wrap: anywhere;
+  }
+  .thermal-print-sheet header { text-align: center; }
+  .thermal-print-sheet img { display: block; max-width: 36mm; max-height: 15mm; margin: 0 auto 2mm; filter: grayscale(1); }
+  .thermal-print-sheet h1, .thermal-print-sheet h2 { font-size: 12pt; margin: 0 0 1mm; }
+  .thermal-print-sheet p { margin: 0 0 2mm; }
+  .thermal-print-sheet table { width: 100%; border-collapse: collapse; font: inherit; }
+  .thermal-print-sheet th, .thermal-print-sheet td { padding: 1mm 0 1mm 1mm; font: inherit; color: #000; background: #fff; border: 0; text-align: left; }
+  .thermal-print-sheet th { font-weight: bold; border-bottom: 1px solid; }
+  .thermal-print-sheet tr { break-inside: avoid; }
+  .thermal-print-sheet th:not(:first-child), .thermal-print-sheet td:not(:first-child) { text-align: right; white-space: nowrap; }
+  .thermal-print-sheet dl { border-top: 1px solid; margin: 1mm 0 0; padding-top: 1mm; }
+  .thermal-print-sheet dl div { display: flex; justify-content: space-between; gap: 2mm; break-inside: avoid; }
+  .thermal-print-sheet dd { margin: 0; white-space: nowrap; }
+  .thermal-void { border: 2px solid; padding: 1mm; font-weight: bold; }
+  .thermal-rx-label { font-family: system-ui, sans-serif; }
+}
 .offline-notice { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-bottom: 1rem; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
 .offline-item { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; width: 100%; overflow-wrap: anywhere; }
 .loading-skeleton { padding: 1rem; }
@@ -479,6 +503,8 @@ dialog form > label, dialog .form-grid { margin-bottom: 11px; }
 .missed-charge-row { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; }
 .missed-charge-row select { max-width: min(100%, 380px); }
 .billing-fields, .estimate-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); align-items: end; }
+.weight-capture { display: grid; gap: 5px; }
+.weight-capture input { width: 100%; }
 .estimate-fields { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .billing-inline, .billing-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .billing-record { display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 9px; }

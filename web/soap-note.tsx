@@ -7,6 +7,7 @@ import { api, ApiError, can, errorText, formatDay, formatDateTime, type Appointm
 import { appendDictatedText, DictateButton } from './dictation.js';
 import { draftKeys, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
 import { usePatientWorkspace } from './patient-context.js';
+import { ScaleCapture } from './scale.js';
 import { useSoapDraft } from './soap-draft.js';
 import { localShortcut } from './shortcuts.js';
 import { Alert, Dialog, Icon, type WeightReading } from './ui.js';
@@ -232,7 +233,7 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
       <Alert error={templateError} />
       <fieldset className="visit-vitals"><legend>Vitals</legend>
         <div className="billing-fields">
-          <label>Weight ({unit})<input type="text" inputMode="decimal" maxLength={12}
+          <div className="weight-capture"><label>Weight ({unit})<input type="text" inputMode="decimal" maxLength={12}
             value={rawWeight} readOnly={editingLocked} className={warn ? 'weight-warning' : undefined}
             aria-describedby={warn ? 'weight-deviation' : undefined}
             onChange={e => {
@@ -241,6 +242,15 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
               edit({ ...note, weight_input: { unit, value }, weight_kg: kg === null ? null : String(kg) });
             }} />
             {weight !== null && <small>{displayWeight(weight)}</small>}</label>
+            <ScaleCapture key={appointment.id} locked={editingLocked} onWeight={readingKg => {
+              const weightKg = parseWeight(readingKg.toFixed(3));
+              if (weightKg === null) return false;
+              const value = String(Number((unit === 'lb' ? kgToLb(readingKg) : weightKg).toFixed(3)));
+              if (parseWeightInUnit(value, unit) === null) return false;
+              edit({ ...note, weight_input: { unit, value }, weight_kg: String(weightKg) });
+              return true;
+            }} />
+          </div>
           {(Object.keys(vitalsFields) as VitalKey[]).map(key => {
             const { label, min, max, step } = vitalsFields[key];
             const measured = note.vitals?.[key];
