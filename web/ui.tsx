@@ -131,8 +131,8 @@ function patientAge(patient: PatientIdentity) {
   return (patient.birth_date ? '' : 'Est. ') + (years ? `${years} yr ${months % 12} mo` : `${months} mo`);
 }
 
-export function PatientBanner({ id, name, species, status, revision = 0, onChart = false, chartLink = false, showDetails = true, inDialog = false }: {
-  id: string; name: string; species?: string; status?: Status; revision?: number; onChart?: boolean; chartLink?: boolean; showDetails?: boolean; inDialog?: boolean;
+export function PatientBanner({ id, name, species, status, revision = 0, onChart = false, chartLink = false, showDetails = true, inDialog = false, passive = false }: {
+  id: string; name: string; species?: string; status?: Status; revision?: number; onChart?: boolean; chartLink?: boolean; showDetails?: boolean; inDialog?: boolean; passive?: boolean;
 }) {
   const [identity, setIdentity] = useState<PatientIdentity>();
   const [error, setError] = useState('');
@@ -142,11 +142,11 @@ export function PatientBanner({ id, name, species, status, revision = 0, onChart
   useEffect(() => {
     if (!showDetails) return;
     let current = true;
-    api<PatientIdentity>('patients/' + id + '/identity').then(row => {
+    api<PatientIdentity>('patients/' + id + '/identity', 'GET', undefined, { passive }).then(row => {
       if (current) { setIdentity(row); setError(''); }
     }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
-  }, [id, revision, showDetails]);
+  }, [id, revision, showDetails, passive]);
   const p = showDetails && identity?.id === id ? identity : undefined;
   const clinic = getStaffLocale();
   const patientSpecies = p?.species ?? species;

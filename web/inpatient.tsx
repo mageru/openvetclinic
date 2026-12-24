@@ -267,7 +267,7 @@ function Flowsheet({ clinic, user, id, revision, onChange }: {
         <button type="button" className="btn" onClick={() => setDischarge(true)}>Discharge</button>
         <button type="button" className="btn primary" onClick={() => setAdd(true)}><Icon name="plus" size={16} /> Add treatment order</button></div>}
     </header>
-    {latest && <PatientBanner id={latest.admission.patient_id} name={latest.admission.patient} revision={revision} chartLink />}
+    {latest && <PatientBanner id={latest.admission.patient_id} name={latest.admission.patient} revision={revision} chartLink passive />}
     <Alert error={error} />
     <section className="panel inpatient-flow"><div className="panel-head inpatient-flow-head">
       <div><h2>Hourly treatment grid</h2><p>Clinic-local time · {clinic.time_zone}</p></div>
