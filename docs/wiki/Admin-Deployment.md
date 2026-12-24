@@ -84,10 +84,8 @@ Configure the proxy to:
 - Overwrite client-supplied `X-Forwarded-Proto` with `https` on HTTPS requests. The application uses it to set the session cookie's `Secure` attribute.
 - Preserve streaming at `/api/v1/board/events`: disable response buffering and use a read timeout longer than the stream's 15-second periodic events.
 - Allow 6 MB JSON request bodies for uploads. The app accepts attachments up to 4 MB before base64 encoding.
-- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, `/api/v1/intake/:token`, and `/api/v1/shared-records/:token` (including its download subpaths). Do not cache shared record responses.
-| `MFA_ENCRYPTION_KEY` | API | Local-development key when neither this nor `SESSION_SECRET` is set outside production | Set a dedicated, private stable random value before staff enroll. Use the same key across API instances and restores. If lost or changed, affected staff need an unused recovery code or a staff manager reset and re-enrollment. |
-| `AI_ENCRYPTION_KEY` | API | `SESSION_SECRET` if set; development-only fallback outside production | Set a dedicated stable secret for saved AI provider keys. Keep it consistent across API instances and restores; if it changes, re-enter the provider key. |
-| `OVC_AI_ALLOW_LOOPBACK` | API | Unset | Local testing only: `1` permits literal `127.0.0.1` and `[::1]` provider endpoints, including HTTP. |
+- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, `/api/v1/intake/:token`, `/api/v1/shared-records/:token` (including its download subpaths), and `/api/v1/pay/:token` (including its subpaths such as `/checkout`). Do not cache shared record or payment-link responses.
+- Forward the unmodified raw JSON body and `Stripe-Signature` header to `POST /api/v1/webhooks/stripe` if BYO Stripe Checkout is enabled.
 
 ## Verify offline operation
 
@@ -105,6 +103,17 @@ See [Offline schedule and check-in](Offline-Check-In) for the staff workflow.
 | `HOST` | API | `127.0.0.1` | HTTP bind address; keep it private. |
 | `PORT` | API | `3000` | HTTP listen port; match it in the proxy upstream. |
 | `SESSION_IDLE_TIMEOUT_SECONDS` | API | `1800` | Integer from 1 to 86400 seconds; invalid values fall back to 1800. The absolute session lifetime is fixed at 24 hours. |
+| `MFA_ENCRYPTION_KEY` | API | Local-development key when neither this nor `SESSION_SECRET` is set outside production | Set a dedicated, private stable random value before staff enroll. Use the same key across API instances and restores. If lost or changed, affected staff need an unused recovery code or a staff manager reset and re-enrollment. |
+| `AI_ENCRYPTION_KEY` | API | `SESSION_SECRET` if set; development-only fallback outside production | Set a dedicated stable secret for saved AI provider keys. Keep it consistent across API instances and restores; if it changes, re-enter the provider key. |
+| `OVC_AI_ALLOW_LOOPBACK` | API | Unset | Local testing only: `1` permits literal `127.0.0.1` and `[::1]` provider endpoints, including HTTP. |
+| `OIDC_CALLBACK_ORIGIN` | API | `APPOINTMENT_MESSAGE_ORIGIN` | Public HTTPS origin (no path, query, or fragment) for `/api/v1/auth/oidc/callback`. Required in production to enable staff OIDC SSO; loopback HTTP is allowed outside production. |
+| `OIDC_ENCRYPTION_KEY` | API | `SESSION_SECRET` if set; development-only fallback outside production | Dedicated stable secret used with AES-256-GCM to encrypt saved OIDC client secrets. Required (or `SESSION_SECRET`) in production before saving a confidential client secret; keep consistent across API instances and restores. |
+| `STRIPE_SECRET_KEY` | API | Unset | Clinic BYO Stripe secret or restricted key (`sk_live_…` / `rk_live_…`; test keys require `STRIPE_ALLOW_TEST_MODE=true` in production). Online payments remain disabled when unset. |
+| `STRIPE_WEBHOOK_SECRET` | API | Unset | Stripe webhook endpoint signing secret (`whsec_…`) for `POST /api/v1/webhooks/stripe`. Required with `STRIPE_SECRET_KEY` and an origin to enable live Stripe Checkout. |
+| `STRIPE_CHECKOUT_ORIGIN` | API | `PORTAL_ORIGIN` then `APPOINTMENT_MESSAGE_ORIGIN` | Public HTTPS origin for Stripe Checkout return/cancel URLs and text-to-pay links (`/#pay/<token>`). |
+| `STRIPE_MOCK_MODE` | API | Unset | Set `true` only on a disposable local demo or test database (with `STRIPE_SECRET_KEY` unset) to exercise local checkout without Stripe or real charges. Never enable on a production clinic database. |
+| `STRIPE_ALLOW_TEST_MODE` | API | Unset | Set `true` only on a disposable production-mode environment to allow Stripe test keys (`sk_test_` / `rk_test_`) and non-livemode webhooks. |
+| `STRIPE_API_BASE` | API | `https://api.stripe.com` | Optional Stripe API base URL override; loopback HTTP is accepted only for local test stubs. |
 | `OVC_ADMIN_EMAIL` | Migration runner | Unset | Required with `OVC_ADMIN_PASSWORD` for provisioning or reset. Valid email up to 254 characters; trimmed and lowercased. |
 | `OVC_ADMIN_PASSWORD` | Migration runner | Unset | Required with `OVC_ADMIN_EMAIL`; 8–200 characters. Inject as a secret. |
 | `OVC_ADMIN_NAME` | Migration runner | `Clinic Admin` | Optional display name; trimmed and capped at 100 characters. |
@@ -256,6 +265,25 @@ Apply migration `database/049_online_booking_multipet_telemedicine.sql` with `np
 Apply `070_ai_soap_drafts.sql` with `npm run db:migrate`. Set a stable `AI_ENCRYPTION_KEY` on the API before saving a provider key. Keep the secret separate from database backups. The feature is optional; leave generation disabled unless the clinic has approved provider processing of transcripts and visit context.
 
 Use [Integrations → AI SOAP Scribe](Integrations#configure-ai-soap-scribe) to choose a provider and test the saved connection. Endpoint URLs must use HTTPS and omit embedded credentials, queries, and fragments. Outbound requests reject private and reserved addresses and do not follow redirects. For local tests only, `OVC_AI_ALLOW_LOOPBACK=1` allows the literal loopback addresses listed above, not `localhost` or other private hosts. Block outbound provider traffic on isolated restore drills.
+
+## Configure Stripe Checkout
+
+Apply `database/071_stripe_checkout.sql` with `npm run db:migrate`. Online payments are disabled by default when `STRIPE_SECRET_KEY` is unset.
+
+- Set `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_CHECKOUT_ORIGIN` (falls back to `PORTAL_ORIGIN`, then `APPOINTMENT_MESSAGE_ORIGIN`) on the API process.
+- In the same Stripe account, register `POST <origin>/api/v1/webhooks/stripe` for `checkout.session.completed` and `checkout.session.expired`. Ensure the reverse proxy forwards the unmodified raw JSON body and `Stripe-Signature` header so HMAC-SHA256 verification (with a 5-minute replay tolerance) succeeds.
+- Staff generate expiring 24-hour text-to-pay links (`/#pay/<token>`) from posted invoices and copy them into SMS manually; automatic SMS dispatch is not included. Refunds must still be issued in Stripe and recorded in the clinic ledger.
+- Stripe test keys (`sk_test_` / `rk_test_`) and test-mode webhooks are ignored or disabled when `NODE_ENV=production` unless `STRIPE_ALLOW_TEST_MODE=true` is explicitly set on a disposable environment. Sandbox and live customers/cards are kept separate.
+- Set `STRIPE_MOCK_MODE=true` only on a disposable local demo or test database (without `STRIPE_SECRET_KEY`) to test interactive flows without Stripe. Never enable mock mode on a production clinic database, and keep live Stripe credentials disconnected on restore drills.
+
+## Configure staff OIDC Single Sign-On
+
+Apply `database/072_staff_oidc_sso.sql` with `npm run db:migrate`. OIDC SSO is optional and disabled until an Admin enables it in [Team & roles → OIDC Single Sign-On](Team-and-Roles#oidc-single-sign-on).
+
+- Set `OIDC_CALLBACK_ORIGIN` (or `APPOINTMENT_MESSAGE_ORIGIN`) on the API to the clinic's public HTTPS origin, and register `<origin>/api/v1/auth/oidc/callback` with your identity provider.
+- Set a stable `OIDC_ENCRYPTION_KEY` (or `SESSION_SECRET`) on every API instance before saving an OIDC client secret in production. Keep the secret separate from database backups.
+- The OIDC issuer, discovery document, token endpoint, and JWKS URI must use HTTPS at public addresses (private/reserved addresses are blocked; loopback HTTP is permitted only when `NODE_ENV !== 'production'`). Run **Test Discovery** before enabling SSO.
+- Require MFA in your identity provider for SSO users. If a staff member has local TOTP enrolled and the ID token's `amr` claim does not assert MFA, OpenVetClinic requires local TOTP or a recovery code before issuing a session. Enable **Auto-link by verified email** only if the provider verifies and controls staff email addresses; otherwise link staff manually by `sub`. Local email/password and TOTP sign-in remain available as a fallback.
 
 ## Configure public API and webhooks
 

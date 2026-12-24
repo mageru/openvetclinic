@@ -20,6 +20,23 @@ Keep and send the HTTP-only `ovc_session` cookie issued at staff sign-in for pro
 
 After login, a staff account with required but unenrolled MFA can use `GET /auth/me`, MFA status and enrollment, and `POST /auth/logout`; other protected requests return 403 until enrollment. The `user` in login, verification, and `GET /auth/me` includes `mfa_enabled` and `mfa_required`. During recovery hold, login, MFA verification, and logout still work, but MFA management writes are blocked.
 
+### Staff OIDC Single Sign-On
+
+Optional BYO OpenID Connect SSO (`database/072_staff_oidc_sso.sql`) keeps local email/password and TOTP sign-in available as a fallback.
+
+| Route | Auth / permission | Behavior |
+| --- | --- | --- |
+| `GET /auth/oidc/status` | Public | Returns `{ enabled: true, provider_name }` when OIDC is enabled and a valid callback origin is configured, or `{ enabled: false }`. |
+| `GET /auth/oidc/start` | Public | Discovers `.well-known/openid-configuration`, stores a 10-minute single-use `identity.oidc_auth_state` row (PKCE `S256`, `state`, `nonce`), sets the HttpOnly `ovc_oidc_state` cookie (`Path=/api/v1/auth/oidc/callback`, `SameSite=Lax`, `Secure` on HTTPS), and redirects to the provider's `authorization_endpoint`. |
+| `GET /auth/oidc/callback` | Public | Verifies the `ovc_oidc_state` cookie against `state_hash` using constant-time comparison, consumes the state atomically, exchanges the authorization code with PKCE `code_verifier` (and `client_secret_basic` / `client_secret_post` fallback if configured), fetches JWKS and verifies the ID token signature (`RS256`, `PS256`, `ES256`) and claims (`iss`, `aud`/`azp`, `exp`, `iat`, `nbf`, `nonce`). Matches `identity.staff_oidc_identity` or auto-links by `email_verified: true` when enabled. If local MFA is enrolled and `amr` does not assert MFA (`mfa`, `otp`, `hwk`, `swk`, `fido`, `webauthn`), issues an HttpOnly `ovc_oidc_mfa` cookie (`Path=/api/v1/auth`, 5-minute TTL) and redirects to `/?sso_mfa=1` for `POST /auth/mfa/verify`; otherwise sets `ovc_session` and redirects to `/?sso_login=1`. Failure redirects to `/?sso_error=account` or `/?sso_error=signin`. |
+| `GET /admin/oidc` | `staff.manage` | Returns the location's provider configuration (`enabled`, `provider_name`, `issuer_url`, `client_id`, `scopes`, `auto_link_by_email`, `has_client_secret`, `callback_url`, and `links`). Never returns the plaintext client secret. |
+| `PUT /admin/oidc` | `staff.manage` + **Admin** role | Saves provider configuration; encrypts an optional `client_secret` with AES-256-GCM (`OIDC_ENCRYPTION_KEY` or `SESSION_SECRET`). Enabling requires an HTTPS `issuer_url`, `client_id`, and configured callback origin. |
+| `POST /admin/oidc/test` | `staff.manage` | Validates and fetches `.well-known/openid-configuration` from the supplied or saved `issuer_url` (public HTTPS address required; loopback HTTP allowed outside production). |
+| `PUT /admin/staff/:id/oidc-link` | `staff.manage` + role eligibility | Links an active or inactive staff account to an OIDC `subject` (`sub`) for the configured issuer. Returns 409 if the subject is already linked to another staff account. |
+| `DELETE /admin/staff/:id/oidc-link` | `staff.manage` + role eligibility | Removes the staff member's OIDC subject link and invalidates pending MFA challenges. |
+
+OIDC audit events: `auth.oidc_login`, `auth.oidc_login_failed`, `auth.oidc_identity_linked`, `auth.oidc_mfa_challenge`, `admin.oidc_config_updated`, `admin.oidc_identity_linked`, and `admin.oidc_identity_unlinked`.
+
 ## Public integrations
 
 In **Administration → Integrations**, a staff member with `integrations.manage` can create, rotate, and revoke scoped API keys and manage webhook subscriptions. Copy the raw key or signing secret when it is issued: it is not shown again. Rotating or revoking an API key invalidates the previous value immediately.
@@ -231,6 +248,27 @@ The portal is independent of staff authentication. Protected portal routes requi
 | `GET /portal/patients/:patientId/attachments`, `POST /portal/patients/:patientId/attachments` | Lists the household's own upload metadata or uploads a file for a pet in the household. Send the file fields in [Clinical attachments](#clinical-attachments), without links to a visit, appointment, or lab order. |
 
 The client's primary and additional account emails qualify, as does a household member's email with the **Primary contact** role. The same email on multiple active client accounts cannot be used to request a link. See [Client portal](Client-Portal) for user steps and [SMTP configuration](Admin-Deployment#configure-email-smtp) for delivery settings.
+
+## Stripe Checkout and text-to-pay
+
+Optional BYO Stripe Checkout (`database/071_stripe_checkout.sql`) is disabled by default until `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_CHECKOUT_ORIGIN` (or `PORTAL_ORIGIN` / `APPOINTMENT_MESSAGE_ORIGIN`) are set, or `STRIPE_MOCK_MODE=true` is enabled on a disposable local demo/test database. OpenVetClinic never stores raw card numbers or security codes.
+
+| Method and path | Auth / permission | Behavior |
+| --- | --- | --- |
+| `GET /portal/payment-methods` | Portal session | Returns `{ online_payments: { configured, mode }, saved_payment_methods }` for the household in the active Stripe mode (`live` or `mock`, separated by `livemode`). |
+| `POST /portal/invoices/:invoiceId/checkout` | Portal session | Creates or reuses an open 31-minute Stripe Checkout `payment` session for an unpaid household invoice (balance > 0 and <= 99,999,999 minor units) and returns `{ checkout_url }`. |
+| `POST /portal/payment-methods/setup` | Portal session | Creates a Stripe Checkout `setup` session to save a tokenized card for the household and returns `{ checkout_url }`. |
+| `DELETE /portal/payment-methods/:id` | Portal session | Detaches a saved card in Stripe (in live mode) and marks it `detached`, reassigning the default card if needed. |
+| `POST /portal/stripe/mock/:id/complete` | Portal session (`STRIPE_MOCK_MODE=true` only) | Completes a local demo Checkout `payment` or `setup` session without calling Stripe. |
+| `GET /payments/invoices/:invoiceId/text-to-pay` | `billing.read` or `billing.write` | Lists generated text-to-pay links for the invoice (`id`, `amount_minor`, `currency`, `channel`, `expires_at`, `paid_at`, `revoked_at`, `created_at`) and `online_payments` status. |
+| `POST /payments/invoices/:invoiceId/text-to-pay` | `billing.write` | Generates a 24-hour expiring tokenized link (`/#pay/<token>`, stored as a SHA-256 `token_hash`) for an open invoice and returns the link metadata and `url` for staff to copy manually into SMS. |
+| `POST /payments/text-to-pay/:linkId/revoke` | `billing.write` | Revokes an unpaid link and expires any open Stripe Checkout session linked to it. |
+| `GET /pay/:token` | Public | Returns clinic branding, `invoice_number`, `amount_minor`, `currency`, `expires_at`, `status` (`open`, `paid`, `closed`, `changed`, `expiring`), and `online_payments` without exposing household details or saved cards. Revoked or expired unpaid links return 410. |
+| `POST /pay/:token/checkout` | Public | Creates or reuses a Stripe Checkout `payment` session for an active, unchanged text-to-pay link (without attaching a household Stripe customer or saved cards) and returns `{ checkout_url }`. |
+| `POST /pay/:token/mock/:id/complete` | Public (`STRIPE_MOCK_MODE=true` only) | Completes a local demo text-to-pay Checkout session. |
+| `POST /webhooks/stripe` | Public (signed JSON) | Exempt from same-origin CSRF checks; requires unmodified raw `application/json` body and verifies `Stripe-Signature` HMAC-SHA256 (`v1=`) with 5-minute (300 s) replay tolerance using constant-time comparison. Idempotently reconciles `checkout.session.completed` and `checkout.session.expired` via `billing.stripe_webhook_event`, recording `card_not_present` payments (or crediting overpayments/voided-invoice payments to `billing.deposit`) and saving tokenized card descriptors from `setup_intents`. |
+
+Stripe audit events: `stripe.payment_method_saved`, `stripe.payment_method_detached`, `stripe.payment_link_created`, `stripe.payment_link_revoked`, and `deposit.recorded` (when excess or voided-invoice payment is credited as a deposit).
 
 ## Staff portal request queues
 

@@ -20,7 +20,16 @@ Finalizing checkout with a catalog item that has an active [recall rule](Vaccine
 
 After an [ownership transfer](Clients-and-Pets#transfer-ownership), past visits and billing stay with the original owner. For an appointment moved to the new owner, obtain a new approval before using an estimate; the old approval remains in estimate history but cannot authorize the new owner's charges.
 
-Record cash, check, external terminal or hosted card payments, and gift cards only after receiving them outside OpenVetClinic. The app does not process payments or external refunds. Never enter card numbers or other card details.
+Record cash, check, external terminal or card payments, and gift cards only after receiving them outside OpenVetClinic. When the clinic configures [optional BYO Stripe Checkout](Client-Portal#pay-an-invoice-or-save-a-card), clients can pay open invoices online from the [Client portal](Client-Portal) or via a staff-generated [Text-to-pay link](#text-to-pay-links), and signed Stripe webhooks reconcile those `card_not_present` payments into the ledger automatically. External refunds must still be issued in Stripe or your payment processor and recorded in the clinic ledger. Never enter card numbers or other card details.
+
+## Text-to-pay links
+
+On any posted invoice with an open balance, staff with `billing.write` can choose **Text-to-pay link** to generate a tokenized payment URL (`/#pay/<token>`) that expires after 24 hours. Use **Copy link** to paste the URL manually into a text message to the client; OpenVetClinic does not send text-to-pay SMS messages automatically.
+
+- Anyone with an active link can view the invoice number, amount due, and clinic branding and complete Stripe Checkout without signing in, but cannot see household details or use the household's saved cards.
+- If the invoice balance changes, is paid, or is voided, or if less than 31 minutes remain before link expiry, the public link cannot start a new checkout.
+- Staff with `billing.write` can choose **Revoke link** before payment to invalidate the link and expire any open Stripe Checkout session for it. Staff with `billing.read` or `billing.write` can view generated link statuses (`Expires …`, `Paid`, `Expired`, `Revoked`).
+- Online payments are disabled by default until Stripe is configured; see [Admin deployment](Admin-Deployment#configure-stripe-checkout) for BYO Stripe keys and local mock mode.
 
 ## Share an estimate for approval
 

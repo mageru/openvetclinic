@@ -14,8 +14,8 @@ These are the default permissions. Accounting can look up clients and pets but c
 
 | Billing permission | Allows |
 | --- | --- |
-| `billing.read` | View client accounts, ledger history, checkout, and receipts |
-| `billing.write` | Post invoices and record payments and deposits |
+| `billing.read` | View client accounts, ledger history, checkout, receipts, and generated text-to-pay link statuses |
+| `billing.write` | Post invoices, record payments and deposits, and generate or revoke text-to-pay links |
 | `billing.override` | Edit client tax exemption, override prices, add custom charges, and merge client accounts when combined with `clients.write` |
 | `billing.refund` | Record refunds, issue credit notes, and void invoices |
 | `billing.reconcile` | View daily tender totals and record end-of-day reconciliation |
@@ -58,6 +58,8 @@ The [online booking flow](Online-Booking) does not grant staff scheduling permis
 | View your own credential and skill records through the API and see your own expiry alerts | Signed-in staff | All staff roles |
 | View the location's credentials, skills, and alerts; open Team & roles | `staff.read` | Admin, Practice Manager |
 | Add, edit, or remove credentials and replace skill tags | `staff.manage` | Admin, Practice Manager |
+| View OIDC SSO settings, test provider discovery, and link or unlink OIDC subjects for manageable staff accounts | `staff.manage` (and permission to manage the target staff role for linking) | Admin, Practice Manager |
+| Edit and enable OIDC SSO provider configuration | `staff.manage` and the **Admin** role | Admin |
 | Open the weekly roster, submit your own time-off and swap requests, and view or cancel requests where permitted | `schedules.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
 | View the location's rotation templates, coverage rules and on-call rota | `schedules.read` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR, Kennel / Boarding Staff |
 | Manage or apply rotation templates, configure coverage rules, and create, generate or hand off on-call duties | `schedules.manage` (the roster management tabs also require `schedules.read`) | Admin, Practice Manager |
