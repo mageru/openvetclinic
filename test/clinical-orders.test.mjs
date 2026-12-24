@@ -118,6 +118,12 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     const cancelledPart = originalComponents.find(row => row.catalog_item_id === procedure.id);
     assert.equal(cancelledPart.order_type, 'procedure');
     await move(cancelledPart, 'cancelled', 201, 'Replacement needed');
+    const beforeReplacement = await request(orderPath);
+    const mixedQuantity = await post(orderPath + '/from-estimate', {
+      version: estimate.version, lines: [{ item_id: bundle.id, quantity: 1 }],
+    }, 409);
+    assert.equal(mixedQuantity.message, 'Cancel the remaining bundle orders before ordering a different quantity.');
+    assert.deepEqual(await request(orderPath), beforeReplacement);
     const replaced = await post(orderPath + '/from-estimate', conversion);
     const components = replaced.filter(row => row.estimate_bundle_id === bundle.id && row.status !== 'cancelled');
     const replacement = components.find(row => row.catalog_item_id === procedure.id);

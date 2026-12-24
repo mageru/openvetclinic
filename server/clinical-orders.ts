@@ -199,6 +199,11 @@ export class ClinicalOrdersController {
           .filter(part => !existing.some(row => row.estimate_version === input.version && row.estimate_line_item_id === line.item_id
             && row.catalog_item_id === part.item_id && row.status !== 'cancelled'));
         if (!missing.length) continue;
+        if (parts?.length && existing.some(row => row.status !== 'cancelled' && row.estimate_version === input.version
+          && row.estimate_bundle_id === line.item_id
+          && row.quantity !== line.quantity * (parts.find(part => part.item_id === row.catalog_item_id)?.quantity ?? 0))) {
+          throw new ConflictException('Cancel the remaining bundle orders before ordering a different quantity.');
+        }
         await validateLineProvider(db, line.provider_id);
         for (const part of missing) {
           const qty = part.quantity * line.quantity;
