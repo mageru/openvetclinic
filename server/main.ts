@@ -53,6 +53,7 @@ import { RosterController } from './roster.js';
 import { CoverageRulesController } from './coverage-rules.js';
 import { MyRosterController, OnCallRotaController } from './on-call-rota.js';
 import { StaffRotationsController } from './staff-rotations.js';
+import { PortalStripeController, StripePublicController, TextToPayController } from './stripe-payments.js';
 import { SchedulingController, listenForBoardChanges } from './scheduling.js';
 import { SmsInboxController } from './sms-inbox.js';
 import { SearchController } from './search.js';
@@ -80,12 +81,13 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
     SpeciesController, GroomingController, ComplianceController, OnboardingController, BackupsController,
     PortalController, PortalAppointmentsController, StaffPortalMessagesController, RefillsController, OnlineBookingController,
     InsuranceClaimsController, InsurancePoliciesController, WellnessEnrollmentsController, WellnessPlansController,
-    IntegrationsController, PublicApiController, VisitActionsController, ClinicalAlertsController],
+    IntegrationsController, PublicApiController, VisitActionsController, ClinicalAlertsController,
+    PortalStripeController, StripePublicController, TextToPayController],
   providers: [{ provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}
 
-const app = await NestFactory.create<NestExpressApplication>(AppModule);
+const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
 app.useBodyParser('json', { limit: '6mb' });
 app.useBodyParser('urlencoded', { limit: '128kb', extended: false });
 const prefix = 'api/v1';
@@ -96,6 +98,7 @@ app.use(async (req: Request, res: Response, next: NextFunction) => {
     res.setHeader('Cache-Control', 'no-store');
     const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(req.method);
     const crossSite = req.get('sec-fetch-site') === 'cross-site';
+    const stripeWebhook = req.method === 'POST' && req.path.toLowerCase().replace(/\/$/, '') === '/api/v1/webhooks/stripe';
     const publicPath = req.path.startsWith(messagePath + '/') ? req.path.slice(messagePath.length + 1) : '';
     const provider = /^twilio\/(?:inbound|status\/[A-Za-z0-9-]+)$/.test(publicPath);
     const messageForm = /^(?:manage|unsubscribe)\/[A-Za-z0-9_.-]+$/.test(publicPath);
@@ -106,7 +109,7 @@ app.use(async (req: Request, res: Response, next: NextFunction) => {
       req.path.startsWith(path + '/') && /^[a-f0-9-]{36}\.[0-9]{10}\.[A-Za-z0-9_-]{43}$/.test(req.path.slice(path.length + 1)));
     const accepted = provider || (messageForm && !crossSite)
       ? req.is('application/x-www-form-urlencoded')
-      : req.path.toLowerCase().startsWith('/api/v1/public/') ? req.is('application/json')
+      : stripeWebhook || req.path.toLowerCase().startsWith('/api/v1/public/') ? req.is('application/json')
         : !publicPath && !crossSite && (req.is('application/json') || ((intakeForm || feedbackForm || estimateForm) && req.is('application/x-www-form-urlencoded')));
     if (!safeMethod && !accepted) {
       res.status(415).json({ message: 'Use a same-origin JSON request.' });

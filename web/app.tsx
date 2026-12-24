@@ -46,6 +46,7 @@ import { VisitScreen } from './visit.js';
 import { WallBoard } from './wall-board.js';
 import { WellnessPlansScreen } from './wellness.js';
 import { PortalScreen } from './portal.js';
+import { TextToPayScreen } from './text-to-pay.js';
 import { OnlineBooking } from './online-booking.js';
 import { Onboarding } from './onboarding.js';
 import { RefillQueueScreen } from './refills.js';
@@ -88,7 +89,7 @@ const route = () => (location.hash.slice(1) || 'overview').split('/', 3);
 function App() {
   const [[page, id, detail], setRoute] = useState(route);
   const isPortal = page === 'portal';
-  const publicPage = isPortal || page === 'book';
+  const publicPage = isPortal || page === 'book' || page === 'pay';
   const [branding, setBranding] = useState<ClinicBranding>();
   const [user, setUser] = useState<AuthUser | null>();
   const [clinic, updateClinic] = useState<Clinic>();
@@ -455,8 +456,10 @@ function App() {
     } catch { /* Retried when the browser reconnects. */ }
   }
 
-  if (isPortal) return <PortalScreen key={id === 'verify' ? detail : 'portal'}
-    token={id === 'verify' ? detail : undefined} branding={branding} />;
+  if (isPortal) return <PortalScreen key={id ? id + '/' + (detail ?? '') : 'portal'}
+    token={id === 'verify' ? detail : undefined} branding={branding}
+    checkoutState={id} mockId={id === 'mock' ? detail : undefined} />;
+  if (page === 'pay') return <TextToPayScreen key={(id ?? '') + '/' + (detail ?? '')} token={id ?? ''} state={detail} />;
   if (page === 'book') return <OnlineBooking />;
 
   if (page === 'token') return <TokenScreen key={id} token={id ?? ''} branding={branding}

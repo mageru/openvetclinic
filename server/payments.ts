@@ -43,7 +43,7 @@ export async function availableCredit(db: PoolClient, clientId: string) {
   return row;
 }
 
-export async function recordPayments(db: PoolClient, actorId: string, invoiceId: string, clientId: string,
+export async function recordPayments(db: PoolClient, actorId: string | null, invoiceId: string, clientId: string,
   remaining: number, payments: z.infer<typeof paymentList>) {
   if (payments.reduce((sum, row) => sum + row.amount_minor, 0) > remaining) {
     throw new ConflictException('Payments cannot exceed the invoice balance due.');
