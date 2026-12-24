@@ -15,7 +15,7 @@ const clientLinks = [
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
   'billing.wellness_enrollment', 'billing.payment_plan', 'billing.ar_late_fee',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
-  'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys',
+  'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.record_share',
   'portal.appointment_request', 'portal.message', 'clinical.prescription_refill_request',
   'compliance.legal_hold', 'compliance.privacy_request',
 ];
@@ -209,6 +209,8 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await db.query('UPDATE grooming.appointment SET version=version+1 WHERE (tenant_id,client_id)=($1,$2)', ids.slice(0, 2));
       const { rows: patients } = await db.query<{ id: string }>(
         'SELECT id FROM registry.patient WHERE (tenant_id,client_id)=($1,$2) ORDER BY id FOR UPDATE', ids.slice(0, 2));
+      await db.query(`UPDATE clinical.record_share SET revoked_at=now(),revoked_by=$3
+        WHERE tenant_id=$1 AND patient_id=ANY($2::uuid[]) AND revoked_at IS NULL`, [tenant, patients.map(patient => patient.id), actor]);
       for (const patient of patients) await ownershipEvent(db, actor, patient.id, source, target, reason, 'patient.owner_merged');
       await db.query(`UPDATE registry.client t SET version=t.version+1,
         additional_phones=$4,additional_emails=$5,addresses=$6,tags=$7,notes=$8,alerts=$9,
@@ -262,6 +264,9 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
       await db.query('DELETE FROM scheduling.appointment_patient WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query('UPDATE boarding.reservation SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
       await db.query('UPDATE grooming.appointment SET version=version+1 WHERE (tenant_id,patient_id)=($1,$2)', ids.slice(0, 2));
+      await db.query(`UPDATE clinical.record_share SET revoked_at=now(),revoked_by=$4
+        WHERE tenant_id=$1 AND patient_id IN ($2,$3) AND revoked_at IS NULL`, [...ids, actor]);
+      await db.query('UPDATE clinical.record_share SET patient_id=$3 WHERE (tenant_id,patient_id)=($1,$2)', ids);
       for (const table of patientLinks) {
         await db.query(`UPDATE ${table} SET patient_id=$3 WHERE (tenant_id,patient_id)=($1,$2)`, ids);
       }
@@ -301,6 +306,8 @@ export function transferPatient(actor: string, sourceId: string, patientId: stri
       WHERE (tenant_id,client_id,id)=($1,$2,$3) FOR UPDATE`, [tenant, source.id, patientId]);
     if (found(patient, 'Patient').deceased) throw new ConflictException('A deceased patient cannot be transferred.');
     await db.query("UPDATE registry.patient SET client_id=$3,status='transferred' WHERE (tenant_id,id)=($1,$2)", [tenant, patient.id, target.id]);
+    await db.query(`UPDATE clinical.record_share SET revoked_at=now(),revoked_by=$3
+      WHERE (tenant_id,patient_id)=($1,$2) AND revoked_at IS NULL`, [tenant, patient.id, actor]);
     await db.query(`UPDATE clinical.sms_threads SET patient_id=NULL,updated_at=clock_timestamp()
       WHERE (tenant_id,patient_id)=($1,$2)`, [tenant, patient.id]);
     await db.query("UPDATE clinical.visit_surveys SET status='revoked' WHERE (tenant_id,patient_id)=($1,$2) AND status='sent'",

@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `820adab`.
 
-**Summary:** 165 requirements — **120 Done**, **36 Partial**, **9 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **121 Done**, **35 Partial**, **9 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -14,7 +14,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | R-ROLE-1 | Server RBAC and scoped grants | Partial | `shared/rbac.ts`, `server/auth.ts`, `server/admin.ts`, `server/registry.ts`, `test/identity-audit.test.mjs`: read-only accounting with a billing-contact-only registry and location-scoped per-staff overrides apply to protected routes and live feeds without re-login. `server/portal.ts` and `test/client-portal-refills.test.mjs` cover separate household-scoped portal sign-in and access checks. Portal access is limited to account emails and delegated primary contacts; more granular portal grants are not implemented. |
 | R-ROLE-2 | Per-location staff membership and roles | Missing | `server/db.ts` fixes one active clinic/location; no multi-location role selection. |
-| R-ROLE-3 | Named staff accounts and managed identity | Partial | `server/auth.ts`, `server/admin.ts`, `web/admin.tsx`, `test/identity-audit.test.mjs`: one-time local invitation and recovery, inactivity timeout, session listing/revocation, immediate role/grant changes and last-active-admin protection. Identity-provider recovery, OIDC, MFA and SSO remain unimplemented. |
+| R-ROLE-3 | Named staff accounts and managed identity | Partial | `server/auth.ts`, `server/admin.ts`, `web/mfa.tsx`, `test/mfa-and-record-sharing.test.mjs`: local invitations and recovery, session controls, immediate grant changes, last-active-admin protection, and staff TOTP enrollment and sign-in with one-time recovery codes, admin reset and mandatory enrollment. Identity-provider recovery, OIDC and SSO remain unimplemented. |
 
 ## 4. Functional requirements
 
@@ -94,7 +94,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-12 | Patient/visit communication log | Done | `server/communications.ts`, `server/chart.ts`, `web/communications.tsx`: log and filter calls, emails, SMS and in-person notes against patients and visits; recorded messages appear in the chart timeline. `test/communications-intake.test.mjs`. |
 | MR-13 | Internal notes and assigned tasks with due dates | Done | `server/clinical-tasks.ts`, `web/clinical-tools.tsx`: visit-linked internal task notes, active staff assignment, clinic-local due dates, completion and a staff queue. |
 | MR-14 | Clinician-reviewed AI note drafting | Missing | `web/visit.tsx` has manual note entry only. |
-| MR-15 | PDF and structured clinical record sharing | Partial | `server/clinical-export.ts`, `web/clinical-tools.tsx`: date-filtered PDF and structured JSON downloads for manual sharing. Direct transmission and attachment files are not included. |
+| MR-15 | PDF and structured clinical record sharing | Done | `server/clinical-export.ts`, `web/clinical-tools.tsx`, `test/mfa-and-record-sharing.test.mjs`: date-filtered PDF and structured JSON downloads, plus direct email sharing of the summary PDF and selected clinical attachments via expiring, revocable links. Shares are audited and appear in the patient's communication log. |
 
 ### 4.6 Patient tracking and inpatient care
 
@@ -282,7 +282,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | NF-1 | Tablet-friendly web app on current major browsers | Partial | `web/style.css`, `index.html`: responsive web app; no current Chrome/Edge/Safari compatibility matrix verified. |
 | NF-2 | Search, page and calendar performance budgets | Partial | `scripts/benchmark.mjs` and `test/performance-ux-benchmarks.test.mjs` enforce p95 budgets for search, workspace bootstrap, and the rendered 15-doctor calendar locally; the architecture’s 50-user load target is unverified. |
 | NF-3 | Availability, offline reading and queued check-in | Partial | `public/sw.js`, `web/offline.ts`, and `test/offline.test.mjs`: cached schedule and patient summaries, persistent check-in queue, and reconnect sync. The 99.9% uptime target requires deployment monitoring. |
-| NF-4 | Secure transport/storage and strong staff identity | Partial | `server/auth.ts`, `shared/rbac.ts`, `test/identity-audit.test.mjs`: absolute and configurable idle session expiry, secure-cookie support and scoped permission controls. Deployed TLS and at-rest encryption are not verified; MFA and SSO are not implemented. |
+| NF-4 | Secure transport/storage and strong staff identity | Partial | `server/auth.ts`, `server/totp.ts`, `server/admin.ts`, `test/mfa-and-record-sharing.test.mjs`: absolute and configurable idle session expiry, secure-cookie support, scoped permissions, and staff TOTP MFA with one-time recovery codes and admin reset/enforcement. Deployed TLS and at-rest encryption are not verified; SSO remains unimplemented. |
 | NF-5 | Processor separation and no stored raw card data | Partial | `server/validation.ts`, `server/payments.ts`, `server/visits.ts`: no card fields; payment entry rejects card-number-like strings and accepts external references. Rejection tested in `test/payment-ledger.test.mjs`; no embedded processor integration or PCI attestation. |
 | NF-6 | Configurable medical and controlled-drug retention | Done | `database/050_compliance_retention_privacy.sql` stores location policies with a two-year controlled-drug minimum. `server/compliance-subject.ts` applies the recorded policy during privacy deletion review, using the last visit for medical records. `web/compliance.tsx` edits policy; `test/compliance-retention-privacy.test.mjs` verifies validation and record preservation. Expiration does not trigger automatic purges. |
 | NF-7 | Privacy requests, exports/deletion and legal exceptions | Done | `server/compliance.ts`, `server/compliance-subject.ts`, and `web/compliance.tsx` support audited, clinic-scoped subject-data exports and client contact anonymization with portal access removal, legal-hold blocks, and clinical, controlled-drug, and billing retention exceptions. Covered by `test/compliance-retention-privacy.test.mjs`. |

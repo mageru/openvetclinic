@@ -40,6 +40,7 @@ export function rememberStaffSession({ user, session }: StaffSession, passive = 
   try {
     const current = read<OfflineSession>(sessionStorage, sessionKey);
     const scope = staffScope(user);
+    if (user.mfa_required && !user.mfa_enabled) { clearOfflineReads(scope); return; }
     const sameAccount = current && staffScope(current.user) === scope;
     if (current && !sameAccount) clearOfflineReads(staffScope(current.user));
     if (!user.permissions.includes('clinical.read')) {

@@ -175,6 +175,8 @@ export async function anonymizeSubject(db: PoolClient, clientId: string) {
     notes='',alerts='',referral_source='',referring_clinic='',referring_vet='',tags='{}',
     tax_exempt_reason=NULL,version=version+1 WHERE (tenant_id,id)=($1,$2) RETURNING id`, args)).rows[0], 'Client');
   for (const sql of [
+    `UPDATE clinical.record_share SET recipient_name='Anonymized',recipient_email='',message='',revoked_at=COALESCE(revoked_at,now())
+      WHERE (tenant_id,client_id)=($1,$2) AND recipient_type='owner'`,
     'DELETE FROM portal.magic_link WHERE (tenant_id,client_id)=($1,$2)',
     `UPDATE portal.session SET revoked_at=now() WHERE (tenant_id,client_id)=($1,$2) AND revoked_at IS NULL`,
     `UPDATE portal.message SET sender_name='Anonymized client'

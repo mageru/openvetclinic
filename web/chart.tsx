@@ -147,7 +147,8 @@ export function ChartScreen({ id, clinic, user, initialSection }: { id: string; 
     <Alert error={error} />
     {!chart && !error && <LoadingSkeleton label="Loading chart…" />}
     {chart && <>
-      {exporting && <ExportRecord patientId={id} patient={chart.patient.name} onClose={() => setExporting(false)} />}
+      {exporting && <ExportRecord patientId={id} patient={chart.patient.name} ownerId={chart.patient.client_id}
+        canReadOwner={can(user, 'clients.read')} onClose={() => setExporting(false)} onShare={() => setRevision(v => v + 1)} />}
       <PatientBanner id={id} name={chart.patient.name} species={chart.patient.species} revision={revision} onChart />
       <nav className="chart-sections" aria-label="Chart sections">{(Object.keys(sections) as ChartSection[]).map(key =>
         <button className="btn" type="button" key={key} aria-current={section === key ? 'page' : undefined} data-park-section={key}

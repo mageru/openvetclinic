@@ -19,7 +19,7 @@ import { PatientChartController } from './chart.js';
 import { ClinicSettingsController } from './clinic-settings.js';
 import { ClinicalAlertsController } from './clinical-alerts.js';
 import { ClientDischargeController, ClinicalDocumentsController, DocumentTemplatesController } from './clinical-documents.js';
-import { ClinicalExportController } from './clinical-export.js';
+import { ClinicalExportController, SharedRecordController } from './clinical-export.js';
 import { ClinicalTasksController } from './clinical-tasks.js';
 import { ClinicImportController } from './clinic-import.js';
 import { CommunicationsController } from './communications.js';
@@ -71,7 +71,7 @@ import { processDueWebhookDeliveries, reportDeliveryError } from './webhooks.js'
   controllers: [AuthController, AdminController, AppointmentMessagesController, RegistryController, ReminderSettingsController, SchedulingController, RosterController, BoardingController, VisitsController,
     AuditController, CatalogController, ClientEstimateController, EstimateController, ReconciliationController, PatientChartController, PaymentsController, ReportsController, AccountsReceivableController,
     VaccinesController, RecallRulesController, RecallsController, InventoryController, PurchasingController, DocumentTemplatesController, ClinicalDocumentsController,
-    ClientDischargeController, ClinicalTasksController, ClinicalExportController, PrescriptionsController, ControlledDrugsController,
+    ClientDischargeController, ClinicalTasksController, ClinicalExportController, SharedRecordController, PrescriptionsController, ControlledDrugsController,
     InpatientController, LabsController, AttachmentsController, DentalAnesthesiaController, SearchController, AttendanceController, TriageController, WaitlistController,
     StaffCredentialsController, TimeOffRequestsController, ShiftSwapsController, TimeClockController, ClinicSettingsController,
     CoverageRulesController, MyRosterController, OnCallRotaController, StaffRotationsController,
@@ -112,7 +112,7 @@ app.use(async (req: Request, res: Response, next: NextFunction) => {
       return;
     }
     const exportsPostcards = req.method === 'GET' && req.path.toLowerCase().replace(/\/$/, '') === '/' + prefix + '/' + recallPostcardRoute;
-    if (exportsPostcards || (!safeMethod && !/^\/api\/v1\/auth\/(login|logout)\/?$/i.test(req.path))) {
+    if (exportsPostcards || (!safeMethod && !/^\/api\/v1\/auth\/(login|logout|mfa\/verify)\/?$/i.test(req.path))) {
       try {
         if (await recoveryHoldActive()) {
           res.status(503).json({ message: 'Recovery hold is active. Reconcile delivery and payments before reopening the clinic.' });

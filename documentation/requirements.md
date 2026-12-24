@@ -170,7 +170,7 @@ The roster supports [multi-week rotation templates](../docs/wiki/Schedule.md#app
 | MR-14 | AI-assisted note drafting from dictation or ambient recording, always reviewed and signed by clinician | P2 |
 | MR-15 | Record sharing: send full or partial history to another clinic or the owner (PDF and structured export) | P1 |
 
-The demo implements witnessed, typed in-clinic signatures and immutable consent PDFs (MR-8); it does not support remote consent. It saves templated discharge instructions, emails or texts them with an expiring link when configured, and makes them visible in the visit household's portal (MR-11). Visit tasks have an assignee, due date, completion, and a task-only view for staff without chart access (MR-13). Authorized staff can download all available shareable history or a date range as PDF or JSON for manual sharing (MR-15); direct transmission is not part of that export.
+The demo implements witnessed, typed in-clinic signatures and immutable consent PDFs (MR-8); it does not support remote consent. It saves templated discharge instructions, emails or texts them with an expiring link when configured, and makes them visible in the visit household's portal (MR-11). Visit tasks have an assignee, due date, completion, and a task-only view for staff without chart access (MR-13). Authorized staff can download shareable history as PDF or JSON, or email an expiring, revocable link to a date-filtered PDF summary and selected attachments (MR-15).
 
 ### 4.6 Patient tracking and inpatient care
 

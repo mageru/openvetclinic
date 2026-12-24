@@ -117,6 +117,9 @@ Upcoming reserved stays move with an ownership transfer; historical stays keep t
 ![Boarding schedule and kennel occupancy calendar](docs/screenshots/boarding.png)
 
 ### Staff Roster
+
+Before enrolling staff in two-factor authentication on a deployed clinic, set `MFA_ENCRYPTION_KEY` to a private, stable random value (for example, generated with `openssl rand -hex 32`). Use the same key on each API instance and when restoring a database backup. If the key is lost or replaced, affected staff must use a recovery code or ask an admin to reset MFA and enroll again. The built-in key is for local development only.
+
 Plan shifts, breaks, time off, and on-call duties. Use **Weekly roster** to review daily coverage or **My roster** to check your own shifts and change notices on a phone.
 
 ![Weekly staff roster with shift blocks and credential expiration alerts](docs/screenshots/staff-roster.png)
