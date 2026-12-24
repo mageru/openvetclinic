@@ -420,6 +420,14 @@ export class AiScribeSettingsController {
       let apiKeyEncrypted = existing?.api_key_encrypted ?? null;
       let apiKeyHint = existing?.api_key_hint ?? null;
       const keyUpdated = Boolean(input.api_key);
+      const endpointChanged = Boolean(
+        existing && (existing.provider !== input.provider || existing.base_url !== baseUrl),
+      );
+      if (existing?.api_key_encrypted && endpointChanged && !input.api_key && !input.clear_api_key) {
+        throw new BadRequestException(
+          'Re-enter your API key when changing the AI provider or base URL so the saved key is never sent to a different endpoint.',
+        );
+      }
       if (input.clear_api_key) {
         apiKeyEncrypted = null;
         apiKeyHint = null;

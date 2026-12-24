@@ -178,6 +178,20 @@ test('BYO LLM AI SOAP drafts: config encryption, graceful unconfigured fallback,
     assert.equal(testResult.model, 'gpt-4o-mini');
     assert.equal(llmRequests.at(-1)?.headers.authorization, `Bearer ${rawSecret}`);
 
+    // Changing provider or base_url without supplying a new key is refused so saved keys cannot be exfiltrated
+    await call('integrations/ai-scribe', 400, 'PUT', {
+      enabled: true,
+      provider: 'openai_compatible',
+      base_url: `http://127.0.0.1:${llmPort}/other-v1`,
+      model: 'gpt-4o-mini',
+    }, adminCookie);
+    await call('integrations/ai-scribe', 400, 'PUT', {
+      enabled: true,
+      provider: 'anthropic',
+      base_url: mockBaseUrl,
+      model: 'claude-3-5-haiku-latest',
+    }, adminCookie);
+
     const { rows: auditRows } = await db.query("SELECT action, metadata FROM audit.event WHERE action LIKE 'integration.ai_scribe.%'");
     assert.ok(auditRows.some(r => r.action === 'integration.ai_scribe.updated'));
     assert.ok(auditRows.some(r => r.action === 'integration.ai_scribe.tested'));
