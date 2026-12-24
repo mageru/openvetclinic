@@ -357,7 +357,7 @@ export class OidcController {
     });
     if (outcome === 'mfa') return oidcRedirect(req, res, '/?sso_mfa=' + sessionToken);
     if (outcome) return loginFailure(req, res, outcome);
-    oidcRedirect(req, res, '/', sessionToken);
+    oidcRedirect(req, res, '/?sso_login=1', sessionToken);
   }
 
   @RequirePermission('staff.manage')

@@ -52,6 +52,10 @@ import { RefillQueueScreen } from './refills.js';
 import { IntegrationsScreen } from './integrations.js';
 import './style.css';
 
+function notifyStaffAccount(user: AuthUser) {
+  try { localStorage.setItem(offlineAccountKey, staffScope(user)); } catch { /* Storage is optional. */ }
+}
+
 const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | 'kennel' | 'users' | 'shield' | 'palette' | 'receipt', Permission?][] = [
   ['overview', 'Overview', 'home'],
   ['schedule', 'Schedule', 'calendar', 'appointments.read'],
@@ -290,7 +294,9 @@ function App() {
   useEffect(() => {
     if (publicPage) return;
     if (page === 'token') { clearOfflineReads(); setUser(null); return; }
-    if (ssoMfa.current || localSignOut.current || pendingStaffLogout()) { setUser(null); return; }
+    const url = new URL(location.href);
+    const ssoLogin = url.searchParams.get('sso_login') === '1';
+    if (ssoMfa.current || (localSignOut.current && !ssoLogin) || pendingStaffLogout()) { setUser(null); return; }
     let current = true;
     const restore = () => {
       const cached = offlineSession();
@@ -302,7 +308,15 @@ function App() {
     const authenticate = () => {
       if (!navigator.onLine) { restore(); return; }
       api<StaffSession>('auth/me').then(session => {
-        if (!current || localSignOut.current || pendingStaffLogout()) return;
+        if (!current || (localSignOut.current && !ssoLogin) || pendingStaffLogout()) return;
+        if (ssoLogin) {
+          localSignOut.current = false;
+          resumeStaffSession();
+          notifyStaffAccount(session.user);
+          const currentUrl = new URL(location.href);
+          currentUrl.searchParams.delete('sso_login');
+          history.replaceState(history.state, '', currentUrl);
+        }
         rememberStaffSession(session); setUser(session.user); setOffline(false);
       }).catch(e => {
         if (!current) return;
@@ -480,7 +494,7 @@ function App() {
         localSignOut.current = false;
         resumeStaffSession();
         rememberStaffSession(session);
-        try { localStorage.setItem(offlineAccountKey, staffScope(session.user)); } catch { /* Storage is optional. */ }
+        notifyStaffAccount(session.user);
         setUser(session.user); setOffline(false); setSignInMessage(''); refresh();
       }} />;
   }

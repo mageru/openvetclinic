@@ -201,11 +201,11 @@ test('optional staff OIDC sign-on', { timeout: 45_000 }, async t => {
     return { callbackUrl: redirect.headers.get('location'), stateCookie };
   }
 
-  async function complete(attempt, expected = '/') {
+  async function complete(attempt, expected = '/?sso_login=1') {
     const result = await request(attempt.callbackUrl, { cookie: attempt.stateCookie, status: 302 });
     assert.equal(result.headers.get('location'), expected);
     assert(result.headers.getSetCookie().some(value => value.startsWith('ovc_oidc_state=;')));
-    if (expected !== '/') assert.equal(result.cookie, undefined);
+    if (expected !== '/?sso_login=1') assert.equal(result.cookie, undefined);
     return result.cookie;
   }
 
