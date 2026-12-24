@@ -6,6 +6,8 @@ Open **Compliance & Privacy** from the staff navigation or search for it in the 
 
 Before entering live data, use the seeded checklist to review medical retention, controlled-substance logs, consent, access control, privacy and records requests, and incident response for your jurisdiction. Use **Review item** to record a status, supporting evidence, and jurisdiction notes. Use **Add checklist item** for local requirements. The checklist records the clinic’s decisions; it does not certify legal compliance.
 
+Review speech and AI provider data handling before using [dictation or AI SOAP drafts](Visit-Notes#dictation-and-ai-soap-drafts) with live records. Browser speech recognition may send audio to the browser vendor. Optional AI generation sends the transcript and limited visit context to the configured model provider, and the database retains generated drafts and their transcripts after acceptance or discard.
+
 ## Retention policies
 
 Enter the clinic’s jurisdiction, retention periods, and policy notes in **Retention Policies**, then choose **Save retention policy**. The starting jurisdiction is **Unconfigured**.

@@ -99,6 +99,8 @@ Serve the built app over HTTPS with `/sw.js` and built assets at the same origin
 | `PORT` | API | `3000` | HTTP listen port; match it in the proxy upstream. |
 | `SESSION_IDLE_TIMEOUT_SECONDS` | API | `1800` | Integer from 1 to 86400 seconds; invalid values fall back to 1800. The absolute session lifetime is fixed at 24 hours. |
 | `MFA_ENCRYPTION_KEY` | API | Local-development key when neither this nor `SESSION_SECRET` is set outside production | Set a dedicated, private stable random value before staff enroll. Use the same key across API instances and restores. If lost or changed, affected staff need an unused recovery code or a staff manager reset and re-enrollment. |
+| `AI_ENCRYPTION_KEY` | API | Falls back to `SESSION_SECRET`; development-only fallback if both are unset outside production | Set a dedicated stable secret for the AI provider key. Use the same value across API instances and restores; if changed or lost, re-enter the provider key. Production encryption requires one of the two secrets. |
+| `OVC_AI_ALLOW_LOOPBACK` | API | Unset | Keep unset in production. `1` permits literal loopback connections to `127.0.0.1` or `[::1]`, including HTTP, for local tests. |
 | `OVC_ADMIN_EMAIL` | Migration runner | Unset | Required with `OVC_ADMIN_PASSWORD` for provisioning or reset. Valid email up to 254 characters; trimmed and lowercased. |
 | `OVC_ADMIN_PASSWORD` | Migration runner | Unset | Required with `OVC_ADMIN_EMAIL`; 8–200 characters. Inject as a secret. |
 | `OVC_ADMIN_NAME` | Migration runner | `Clinic Admin` | Optional display name; trimmed and capped at 100 characters. |
@@ -202,6 +204,12 @@ Apply migration `database/049_online_booking_multipet_telemedicine.sql` with `np
 - Set the same private, randomly generated `ONLINE_BOOKING_CODE_SECRET` on every API instance. Without it, an instance uses an in-memory secret that changes at restart; a pending code may fail on another instance.
 - Set `TELEMEDICINE_VIDEO_BASE_URL` to the clinic-approved HTTPS room URL base without credentials, query, or fragment. It defaults to public Jitsi Meet for demos. Review the video provider’s access and privacy settings before live calls. OpenVetClinic links to the provider; it does not host call media.
 - Verify the booking path at `/#book` with fictional data. Confirm that the schedule receives the appointment and shows all pets, and that a video visit shows its link. The confirmation records and displays a required deposit without collecting payment.
+
+## Configure AI SOAP Scribe
+
+Run `npm run db:migrate` to apply `database/070_ai_soap_drafts.sql`. Keep AI generation disabled until the clinic has approved the provider's data handling. Configure the model and clinic-supplied key in [Integrations → AI SOAP Scribe](../docs/wiki/Integrations.md#configure-ai-soap-scribe). Store encryption secrets separately from database backups. Treat any restored transcript or draft as clinical data, and keep outbound AI provider access blocked on isolated rehearsal copies.
+
+The API requires HTTPS base URLs without embedded credentials, queries, or fragments. On connection it checks resolved addresses and blocks private and reserved destinations, connects only to checked addresses, and does not follow redirects. The loopback exception only applies to the literal addresses above, not `localhost` or other private services. Browser dictation is independent of the AI provider and may use the browser vendor's remote speech service.
 
 ## Configure public API and webhooks
 

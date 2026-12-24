@@ -529,7 +529,21 @@ These routes require an existing visit (check the patient in first). The appoint
 | `PUT /appointments/:appointmentId/visit/note` | `clinical.write`; also `clinical.sign` when signing | Saves a draft or signs and locks it with `sign: true`. Send the SOAP sections, `weight_kg` (or `null`), and the current `version` (`0` for a new note). Optional `vitals` and `exam` capture structured findings; exam statuses are `normal`, `abnormal`, and `not_examined`. |
 | `POST /appointments/:appointmentId/visit/addenda` | `clinical.write` and `clinical.sign` | Appends nonempty `body` to a signed note. Returns `id`, `author_id`, `author_name`, `body`, and `signed_at`. No edit or delete route is available. |
 
-Signing requires SOAP text or an exam exception. Stale note versions, edits to signed notes, and addenda on unsigned notes return 409. The browser sends a `draft_write_id` for note writes and an `id` for addendum submissions so it can retry without recording the same write twice. Both routes accept `expected_author_id` to reject submissions if the signed-in account has changed.
+Signing requires SOAP text or an exam exception. A signing request returns 409 while any AI SOAP draft is pending review. Stale note versions, edits to signed notes, and addenda on unsigned notes also return 409. The browser sends a `draft_write_id` for note writes and an `id` for addendum submissions so it can retry without recording the same write twice. Both routes accept `expected_author_id` to reject submissions if the signed-in account has changed.
+
+## AI SOAP scribe and drafts
+
+| Method and path | Permission | Behavior |
+| --- | --- | --- |
+| `GET /integrations/ai-scribe` | `integrations.manage` | Returns the location's configuration summary: `enabled`, `configured`, `provider`, `base_url`, `model`, `has_api_key`, masked `api_key_hint`, and `updated_at`. Never returns the key. |
+| `PUT /integrations/ai-scribe` | `integrations.manage` | Send `enabled`, `provider` (`openai`, `anthropic`, or `openai_compatible`), `model`, and optional `base_url`, `api_key`, or `clear_api_key`. Enabling requires a saved key; a provider or URL change requires replacing or clearing the previous key. Returns the same masked summary. |
+| `POST /integrations/ai-scribe/test` | `integrations.manage` | Tests the saved configuration using a synthetic prompt and returns `{ok, provider, model, latency_ms}`. No saved or decryptable key returns 400; provider failure returns 502. |
+| `GET /appointments/:appointmentId/visit/ai-drafts` | `clinical.read` | Returns `{configured, enabled, provider, model, drafts}`, up to 20 rows with pending reviews first. Rows include transcript, generated SOAP sections, status, author and review metadata. |
+| `POST /appointments/:appointmentId/visit/ai-drafts` | `clinical.write` | Send `{transcript}` (1–24,000 characters). Generates a `pending_review` draft without changing the SOAP note. Disabled or unconfigured generation returns 400, a signed note returns 409, and provider failure returns 502. |
+| `POST /appointments/:appointmentId/visit/ai-drafts/:draftId/accept` | `clinical.write` | Send reviewed SOAP sections (at least one nonempty), optional `mode` (`replace` by default or `append`), and optionally `expected_note_version` (`0` for a new note). Applies reviewed text to the unsigned SOAP note and returns the accepted draft. A stale supplied version, signed note, or already reviewed draft returns 409. |
+| `POST /appointments/:appointmentId/visit/ai-drafts/:draftId/discard` | `clinical.write` | Marks a pending draft `discarded` without modifying the note; returns 409 if already reviewed. |
+
+Audited actions include `integration.ai_scribe.updated`, `integration.ai_scribe.tested` (success or provider failure), and `clinical.ai_draft.generated`, `clinical.ai_draft.failed`, `clinical.ai_draft.accepted`, and `clinical.ai_draft.discarded`. Acceptance records `edited_before_accept`. Browser dictation is separate and does not use these endpoints.
 
 ## Dental and anesthesia
 

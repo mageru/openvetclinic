@@ -94,6 +94,8 @@ Any signed-in staff member can change their own [appearance preference](Account#
 
 For [visit notes](Visit-Notes), `clinical.read` permits viewing the record and its signed addenda, and `clinical.write` permits saving drafts. Signing a note or appending a signed addendum requires both `clinical.write` and `clinical.sign`. Managing location- and visit-type templates requires `clinical.templates.manage` (Admin only by default). No permission allows editing a signed note or addendum.
 
+For [AI SOAP drafts](Visit-Notes#dictation-and-ai-soap-drafts), `clinical.read` permits listing saved drafts and transcripts, and `clinical.write` permits generating, accepting, or discarding drafts. Acceptance does not sign the note. Even a staff member with signing access must resolve every pending draft before signing. Browser dictation does not grant additional record access or require an AI configuration permission.
+
 For [vaccines and recalls](Vaccines-and-Recalls), clinical read access includes vaccination history and signed PDF downloads. Clinical write access allows recording vaccinations and adding or resolving patient recalls. Veterinarians and Admins can sign vaccinations. Admins can also configure recall rules, process due notices, and export postcards from **Reminders & Recalls**.
 
 ### Clinical workflows
@@ -140,7 +142,7 @@ Owners submit feedback or unsubscribe from marketing email using a signed link w
 
 ## Integration management
 
-The [Integrations](Integrations) screen and `/api/v1/integrations/*` require `integrations.manage` (**Manage API keys & webhooks**). Admin has it by default; the default Practice Manager role does not. This permission allows staff to issue, rotate, and revoke API keys and to manage webhook subscriptions, signing secrets, and delivery retries. It does not substitute for a scoped API key on [public integration routes](API#public-integrations).
+The [Integrations](Integrations) screen and `/api/v1/integrations/*` require `integrations.manage` (**Manage API keys & webhooks**). Admin has it by default; the default Practice Manager role does not. This permission allows staff to issue, rotate, and revoke API keys, manage webhook subscriptions, signing secrets, and delivery retries, and configure and test the [AI SOAP Scribe](Integrations#configure-ai-soap-scribe). It does not substitute for a scoped API key on [public integration routes](API#public-integrations).
 
 ## Compliance and privacy
 

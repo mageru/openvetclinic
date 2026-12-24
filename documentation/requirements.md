@@ -167,7 +167,7 @@ The roster supports [multi-week rotation templates](../docs/wiki/Schedule.md#app
 | MR-11 | Discharge instructions from templates, emailed/texted to client and visible in client portal | P1 |
 | MR-12 | Record calls, texts, emails, and in-person contact against a patient and optionally a visit. Show communications in the chart timeline and retain history when merging duplicate clients or patients. | P0 |
 | MR-13 | Internal notes and tasks (e.g. "call owner with lab results") assignable to staff with due dates | P0 |
-| MR-14 | AI-assisted note drafting from dictation or ambient recording, always reviewed and signed by clinician | P2 |
+| MR-14 | Generate an optional AI SOAP draft from clinician-dictated or pasted text. The clinician must review and accept or discard the draft before signing the note separately. The shipped workflow does not record ambient audio. | P2 |
 | MR-15 | Record sharing: send full or partial history to another clinic or the owner (PDF and structured export) | P1 |
 
 The demo implements witnessed, typed in-clinic signatures and immutable consent PDFs (MR-8); it does not support remote consent. It saves templated discharge instructions, emails or texts them with an expiring link when configured, and makes them visible in the visit household's portal (MR-11). Visit tasks have an assignee, due date, completion, and a task-only view for staff without chart access (MR-13). Authorized staff can download shareable history as PDF or JSON, or email an expiring, revocable link to a date-filtered PDF summary and selected attachments (MR-15).
@@ -325,7 +325,7 @@ This section summarizes published research and guidance on clinical software usa
 | UX-6 | Default to "normal" for exam body systems so clinicians record only exceptions. Use templates, macros and smart phrases that pull in vitals, weight and patient data. |
 | UX-7 | Done: [One-step visit actions](../docs/wiki/Visit-Notes.md#record-one-step-clinical-actions) record treatment, vaccination, or prescription, update the note or signed addendum, and save applicable draft charges and stock usage together. |
 | UX-8 | Autosave drafts continuously. No work is ever lost on timeout, network loss or tab close. |
-| UX-9 | Design for speech: dictation into any text field, and an optional AI scribe (MR-14) that produces a draft the clinician must review. AI-generated content is visually marked until accepted. |
+| UX-9 | [Browser dictation](../docs/wiki/Visit-Notes.md#dictation-and-ai-soap-drafts) in supported editable text fields, with inline SOAP, addendum, and transcript controls. The optional clinic-configured scribe (MR-14) produces a visibly marked draft that requires review. |
 | UX-10 | Target 3 clicks or fewer for the top 10 tasks. Measure clicks and time on task for each release (see 5.3). The [local browser benchmark](../docs/wiki/Development.md#performance-and-workflow-benchmarks) enforces the click budget for ten scripted workflows. |
 
 The demo implements UX-8 for SOAP drafts when browser storage is available. Unsynced changes can be recovered in the same browser by the same staff account after reconnecting; this is not the read-only offline mode in NF-3.

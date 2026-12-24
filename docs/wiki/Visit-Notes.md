@@ -42,6 +42,16 @@ Under **Vitals**, the temperature field shows the normal rectal reference range 
 
 To issue a prescription or calculate a dose, open the patient chart rather than the SOAP note. See [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs).
 
+## Dictation and AI SOAP drafts
+
+In a browser that supports the Web Speech API, focus a visible editable text field and choose **Dictate** in the top bar. Use the inline dictation buttons to speak directly into a SOAP section, an addendum, or the **Visit dictation / transcript** field. Grant microphone access when prompted and stop dictation when finished. Check the inserted text. If browser support or microphone access is unavailable, type or paste instead.
+
+Dictation does not need an AI key. OpenVetClinic uses the browser's speech recognition service, which may send audio to the browser vendor. Use dictation only if the clinic permits that processing.
+
+If your clinic has enabled the [AI SOAP Scribe](Integrations#configure-ai-soap-scribe), dictate or paste encounter notes into **Visit dictation / transcript**, then choose **Generate AI SOAP draft**. Only generate for an unsigned visit. This sends the transcript and limited visit context to the configured model provider; it does not send microphone audio to that provider. If AI generation is unavailable or fails, continue charting manually.
+
+The review panel is marked **AI-GENERATED DRAFT · UNREVIEWED**. Review and correct each section marked **AI draft**, then choose **Accept & replace SOAP**, **Accept & append to SOAP**, or **Discard draft**. Acceptance saves reviewed text as an unsigned note, not a signature. Resolve every pending AI draft before signing; saving manual edits does not clear pending review.
+
 ## Autosave and recovery
 
 Edits autosave to the visit after a short pause. **Save draft** is still available. Until synced, changes are kept in this browser when local storage is available; they are not visible to other staff. If the connection drops, the open editor retries when it reconnects. If you close the tab or your session expires, reconnect and reopen the visit in the same browser with the same staff account. If multiple local drafts are available, use **Open recovered draft** to select one.

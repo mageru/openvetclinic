@@ -1103,6 +1103,28 @@ flowchart LR
 
 **Shipped SOAP draft recovery (UX-8).** The editor keeps unsynced SOAP and addendum drafts in plaintext browser `localStorage`, keyed by staff account, tenant, location and visit. With browser storage available, edits survive network loss, idle timeout or tab close. The open SOAP editor retries after reconnect; otherwise the same staff account must reopen the visit in the same browser once the server is reachable. A note version mismatch or server-side signature stops autosave and leaves the local text available to copy. Deliberate sign-out clears unsynced drafts for that account. Recovery does not provide offline chart access or offline signing.
 
+**Shipped dictation and AI SOAP drafts (UX-9, MR-14).** The browser Web Speech API inserts text into an editable field without calling the clinic AI integration; the browser's service may process audio remotely. Generation is a separate, explicit request. The API sends transcript text and limited visit context to the configured provider, then saves its structured output separately from the unsigned note.
+
+`070_ai_soap_drafts.sql` adds location-scoped `integrations.ai_scribe_config` (provider, model, base URL, encrypted key, and masked hint) and `clinical.ai_soap_draft` (visit, transcript, generated sections, provider/model, author, status, and review metadata). The provider key is encrypted with AES-256-GCM. See [deployment rules](admin-deployment.md#configure-ai-soap-scribe) for endpoint restrictions and [API and audits](../docs/wiki/API.md#ai-soap-scribe-and-drafts) for permissions and events.
+
+```mermaid
+erDiagram
+    LOCATION ||--o| AI_SCRIBE_CONFIG : configures
+    STAFF o|--o{ AI_SCRIBE_CONFIG : updates
+    VISIT ||--o{ AI_SOAP_DRAFT : has
+    STAFF ||--o{ AI_SOAP_DRAFT : authors
+    STAFF o|--o{ AI_SOAP_DRAFT : reviews
+```
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending_review: Generate
+    pending_review --> accepted: Review and append or replace unsigned text
+    pending_review --> discarded: Review and discard
+```
+
+Accept updates the unsigned note and marks the draft reviewed in one transaction. Discard changes the draft status without changing the note. The note-signing endpoint checks for any pending draft under the visit lock and returns 409 until all are resolved. Without an enabled key, manual charting and supported browser dictation still work.
+
 **Shipped staff offline mode (NF-3).** The built app registers `public/sw.js` to cache the shell and built assets. It does not cache authenticated API responses, which use `Cache-Control: no-store`. The app explicitly copies previously loaded schedule and board data and limited patient summaries into `sessionStorage`, scoped to staff account, tenant, and location. Reads are limited by the cached session's absolute and idle expiry; patient summaries require `clinical.read`. This is not full chart, lab, or attachment access. On deliberate sign-out the app clears local snapshots and the staff account's persistent `localStorage` check-in queue.
 
 ```mermaid

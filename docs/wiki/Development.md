@@ -48,6 +48,8 @@ After building, run `node --test test/dental-anesthesia-billing.test.mjs` to che
 
 For [prospective clinical orders](Visit-Notes#prospective-clinical-orders), `npm run db:migrate` applies `067_prospective_clinical_orders.sql` and `068_order_charge_source_uniqueness.sql`. `server/clinical-orders.ts` handles order writes and CSV exports; `server/order-records.ts` handles scoped reads and notes visibility, and `server/missed-charges.ts` builds reconciliation. After building, run `node --test test/clinical-orders.test.mjs` against disposable PostgreSQL to cover approved prices, per-order capture, pending checkout, exclusions, duplicates, and CSVs. It uses `TEST_PORT + 65` (3066 by default).
 
+After building, run `node --test test/ai-soap-drafts.test.mjs` against disposable PostgreSQL. It uses a local mock provider, applies `070_ai_soap_drafts.sql`, and tests key storage, configuration fallback, permissions, review before signing, and audits. The API uses `TEST_PORT + 92` (3093 by default). Browser dictation is implemented separately in `web/dictation.tsx` and requires browser speech support and microphone permission.
+
 Run `node --test test/command-palette-dark-mode.test.mjs` after building to check preference validation and isolation, search permissions and matching, and registry invoice-match ranking.
 
 Run `node --test test/purchasing.test.mjs` after building to check vendor catalogs, reorder suggestions by location, order status and permissions, and partial and full lot receiving. It uses `TEST_PORT + 17` (3018 by default).
