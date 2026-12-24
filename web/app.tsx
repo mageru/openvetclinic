@@ -127,7 +127,7 @@ function App() {
   const sync = useOfflineWorkspace(needsMfa ? null : user, offline || publicPage || page === 'token', refresh);
   const scope = user && staffScope(user);
   const localSignOut = useRef(signedOutLocally());
-  const ssoMfa = useRef(new URLSearchParams(location.search).get('sso_mfa') ?? undefined);
+  const ssoMfa = useRef(new URLSearchParams(location.search).get('sso_mfa') === '1');
   const staffId = user?.id;
   const appointmentDetail = ['visit', 'checkout', 'estimate'].includes(page);
   const activePage = appointmentDetail ? 'board' : page === 'reconciliation' ? 'catalog' : page === 'chart' ? 'clients' : page;
@@ -490,7 +490,7 @@ function App() {
     </div>;
     return <LoginScreen branding={branding} notice={signInMessage} ssoMfa={ssoMfa.current} ssoError={new URLSearchParams(location.search).get('sso_error')}
       onLogin={session => {
-        ssoMfa.current = undefined;
+        ssoMfa.current = false;
         localSignOut.current = false;
         resumeStaffSession();
         rememberStaffSession(session);

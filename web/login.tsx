@@ -18,14 +18,14 @@ export function LoginScreen({ branding, notice, ssoError, ssoMfa, onLogin }: {
   branding?: ClinicBranding;
   notice?: string;
   ssoError?: string | null;
-  ssoMfa?: string;
+  ssoMfa?: boolean;
   onLogin: (session: StaffSession) => void;
 }) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [challenge, setChallenge] = useState(ssoMfa);
+  const [challenge, setChallenge] = useState<{ token?: string } | undefined>(ssoMfa ? {} : undefined);
   const [code, setCode] = useState('');
   const [providerName, setProviderName] = useState<string>();
   const [ssoNotice, setSsoNotice] = useState(ssoError === 'account'
@@ -41,7 +41,7 @@ export function LoginScreen({ branding, notice, ssoError, ssoMfa, onLogin }: {
   }, []);
 
   useEffect(() => {
-    if (ssoError == null && ssoMfa === undefined) return;
+    if (ssoError == null && !ssoMfa) return;
     const url = new URL(location.href);
     url.searchParams.delete('sso_error');
     url.searchParams.delete('sso_mfa');
@@ -54,7 +54,7 @@ export function LoginScreen({ branding, notice, ssoError, ssoMfa, onLogin }: {
     setBusy(true);
     setError('');
     try {
-      onLogin(await api<StaffSession>('auth/mfa/verify', 'POST', { challenge_token: challenge, code }));
+      onLogin(await api<StaffSession>('auth/mfa/verify', 'POST', { challenge_token: challenge.token, code }));
     } catch (err) {
       setError(errorText(err));
     } finally {
@@ -73,7 +73,7 @@ export function LoginScreen({ branding, notice, ssoError, ssoMfa, onLogin }: {
       });
       if ('challenge_token' in session) {
         setPassword('');
-        setChallenge(session.challenge_token);
+        setChallenge({ token: session.challenge_token });
       } else onLogin(session);
     } catch (err) {
       setError(errorText(err));

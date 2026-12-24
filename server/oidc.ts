@@ -13,7 +13,8 @@ import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { canManageStaffRole } from '../shared/rbac.js';
 import {
-  createSession, createStaffMfaChallenge, CurrentUser, hashToken, loadPermissionGrants, Public, RequirePermission, setSessionCookie, type AuthUser,
+  createSession, createStaffMfaChallenge, CurrentUser, hashToken, loadPermissionGrants, Public, RequirePermission,
+  setOidcMfaCookie, setSessionCookie, type AuthUser,
 } from './auth.js';
 import { audit, location, pool, scope, transaction } from './db.js';
 import { id, parse, required, text } from './validation.js';
@@ -372,7 +373,10 @@ export class OidcController {
       await audit(db, staff.id, 'auth.oidc_login', staff.id, { subjectType: 'staff' });
       return null;
     });
-    if (outcome === 'mfa') return oidcRedirect(req, res, '/?sso_mfa=' + sessionToken);
+    if (outcome === 'mfa') {
+      setOidcMfaCookie(req, res, sessionToken);
+      return oidcRedirect(req, res, '/?sso_mfa=1');
+    }
     if (outcome) return loginFailure(req, res, outcome);
     oidcRedirect(req, res, '/?sso_login=1', sessionToken);
   }

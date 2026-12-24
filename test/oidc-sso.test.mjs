@@ -253,15 +253,17 @@ test('optional staff OIDC sign-on', { timeout: 45_000 }, async t => {
     const challenged = await request(attempt.callbackUrl, { cookie: attempt.stateCookie, status: 302 });
     assert.equal(challenged.cookie, undefined);
     assert(challenged.headers.getSetCookie().some(value => value.startsWith('ovc_oidc_state=;')));
-    const redirect = challenged.headers.get('location');
-    assert.match(redirect, /^\/\?sso_mfa=[A-Za-z0-9_-]{43}$/);
-    assert.equal((await request(redirect)).headers.get('referrer-policy'), 'no-referrer');
-    const challenge_token = new URL(redirect, origin).searchParams.get('sso_mfa');
-    const verifyMfa = (code, status) => request('auth/mfa/verify', { method: 'POST', body: { challenge_token, code }, status });
+    assert.equal(challenged.headers.get('location'), '/?sso_mfa=1');
+    const mfaCookie = challenged.headers.getSetCookie().find(value => value.startsWith('ovc_oidc_mfa='));
+    assert.match(mfaCookie, /^ovc_oidc_mfa=[A-Za-z0-9_-]{43};/);
+    for (const attribute of ['Path=/api/v1/auth', 'Max-Age=300', 'HttpOnly', 'SameSite=Lax']) assert(mfaCookie.includes(attribute));
+    const verifyMfa = (code, status) => request('auth/mfa/verify', { method: 'POST', cookie: mfaCookie.split(';')[0], body: { code }, status });
+    await request('auth/mfa/verify', { method: 'POST', body: { code: generateTotpCode(secret) }, status: 400 });
     assert.equal((await verifyMfa('not-a-code', 401)).cookie, undefined);
     const verified = await verifyMfa(generateTotpCode(secret), 200);
     assert.equal(verified.data.user.id, staffId);
     assert(verified.cookie);
+    assert(verified.headers.getSetCookie().some(value => value.startsWith('ovc_oidc_mfa=;') && value.includes('Path=/api/v1/auth')));
     await verifyMfa(generateTotpCode(secret), 401);
     assert.equal((await db.query("SELECT 1 FROM audit.event WHERE action='auth.oidc_mfa_challenge' AND subject_id=$1", [staffId])).rowCount, 1);
 
