@@ -106,7 +106,7 @@ SELECT tenant_id, location_id, provider_id, action, id, starts_at, 'Load doctor'
 FROM load_slot CROSS JOIN unnest(ARRAY['appointment.booked', 'clinical.read', 'note.signed']) action WHERE day < 0;
 
 -- status_at defaults to the load time, which would put years of visits on today's board.
-UPDATE scheduling.appointment SET status_at = ends_at WHERE status = 'checked_out' AND ends_at < now() - interval '1 day';
+UPDATE scheduling.appointment SET status_at = ends_at WHERE status = 'checked_out' AND ends_at < now();
 
 DROP TABLE load_slot;
 ANALYZE;
