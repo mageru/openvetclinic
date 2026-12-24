@@ -44,6 +44,8 @@ After building, run `node --test test/registry-lifecycle.test.mjs` to test profi
 
 After building, run `node --test test/scheduling-workflows.test.mjs` for recurring visits and conflicts, procedure reminders, waitlist delivery and acceptance, triage, and attendance policy and fees. This suite uses `TEST_PORT + 40` (3041 by default).
 
+Booking preflight coverage is in `test/scheduling-workflows.test.mjs` (staff) and `test/online-booking-multipet-telemedicine.test.mjs` (portal clients). `test/ux-locale-contrast.test.mjs` covers shared formatting, the portal and booking configuration payloads, selected contrast pairs in light and dark themes, and shared dialog labels. These are targeted accessibility checks, not a full WCAG 2.1 AA audit.
+
 After building, run `node --test test/dental-anesthesia-billing.test.mjs` to check the adult tooth maps, clinical records, missed-charge capture and checkout guard, and provider revenue attribution. The integration test uses the base test port plus 16 (3017 by default).
 
 For [prospective clinical orders](Visit-Notes#prospective-clinical-orders), `npm run db:migrate` applies `067_prospective_clinical_orders.sql` and `068_order_charge_source_uniqueness.sql`. `server/clinical-orders.ts` handles order writes and CSV exports; `server/order-records.ts` handles scoped reads and notes visibility, and `server/missed-charges.ts` builds reconciliation. After building, run `node --test test/clinical-orders.test.mjs` against disposable PostgreSQL to cover approved prices, per-order capture, pending checkout, exclusions, duplicates, and CSVs. It uses `TEST_PORT + 65` (3066 by default).

@@ -18,7 +18,7 @@ Open **Client portal** from the staff sign-in page, or go to `/#portal`. The mob
 
 ## Book a visit online
 
-Choose **Book a visit online** to confirm an available time directly. While signed in, choose pets from your household without a separate guest code. See [Online booking and video visits](Online-Booking) for slot selection, deposits, and how to join a video visit.
+Choose **Book a visit online** to confirm an available time directly. While signed in, choose pets from your household without a separate guest code. The portal displays visit dates and times using your clinic's time zone and format settings. See [Online booking and video visits](Online-Booking) for slot checks, deposits, and how to join a video visit.
 
 ## Request an appointment or refill
 

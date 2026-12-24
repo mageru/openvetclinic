@@ -278,6 +278,8 @@ See [Schedule](Schedule) for the staff workflows and [API](API#appointments-and-
 
 The public `/#book` page calls the [online booking API](API#online-booking) for types, slots, guest codes, and booking. It uses a portal session or a verified six-digit guest code, not a staff session or integration key. Before committing a booking, the API checks the full slot again against clinic settings, shifts, staff availability, and required resources. Staff booking and online booking share patient and scheduling checks.
 
+Staff can preview conflicts when booking or rescheduling. The online preview is narrower: it checks only overlaps for pets and appointments on the signed-in household's account. Both previews use read-only transactions and neither reserves the slot. The write still checks for conflicts. Portal summary and booking configuration return clinic locale, date and time formats, and time zone for display; request dates and times remain clinic-local ISO dates and 24-hour times.
+
 ```mermaid
 flowchart LR
     Browser["Guest or portal client at #book"] --> Booking["Online booking API"]

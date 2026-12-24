@@ -4,6 +4,8 @@ Open the **Patient chart** from **Clients & pets** or a checked-in visit. The **
 
 ## Place an order and enter results
 
+Patient-specific lab dialogs show the patient identity summary. Check it before placing an order, saving results, or signing off.
+
 1. In **Labs**, select **New lab order**. Choose **In-house** or **Reference lab**. Provider suggestions include **In-House Analyzer**, **IDEXX**, **Antech**, and **Zoetis**; you can also type a custom provider. Pick a preset panel or enter a custom panel code and name, assign an active doctor, and add the specimen, accession number, and notes as needed.
 2. The order starts as **Ordered**. Use **Mark collected** or **Mark in progress** as work proceeds. A collected order can move to **In progress**. You can cancel from any of these three states, but not after results are entered.
 3. Select **Enter results**. Enter a numeric value, a text observation, or both for each analyte. Add units, numeric limits or reference text, and the observation time if known. Saving results moves the order to **Resulted**; you can add another batch until it is reviewed. Cancelled and reviewed orders don't accept new results.

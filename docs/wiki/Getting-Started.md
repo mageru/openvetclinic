@@ -11,6 +11,12 @@ Open [http://localhost:3000](http://localhost:3000). Choose **Alex Rivera** (Adm
 
 To try the [client portal](Client-Portal), open **Client portal** on the sign-in page. In the local demo without SMTP, use `olivia@example.test` and follow the demo sign-in link.
 
+## Use a keyboard or touch screen
+
+On the staff workspace, sign-in, client portal, and online booking screens, press **Tab** to reveal **Skip to main content** before moving through navigation. Use it to jump to the main screen area. Focus indicators show the active control, and shared dialogs expose their titles and any instructions to assistive technology. Appointment badges pair symbols with written statuses so color is not the only cue.
+
+On tablets and devices with coarse touch pointers, controls such as compact actions, board handles, and flowsheet cells have targets at least 44 by 44 CSS pixels.
+
 ## Search the workspace
 
 Select **Search** in the header or press **Ctrl+K** (**Cmd+K** on Mac). Do this from any signed-in workspace screen to find permitted screens, quick actions, clients, pets, and invoices. Type part of a name, phone number, microchip, or an invoice number, or try an action such as **Book appointment**. Available results depend on your [permissions](Roles-and-Permissions#workspace-search).
