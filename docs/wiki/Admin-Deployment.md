@@ -84,7 +84,7 @@ Configure the proxy to:
 - Overwrite client-supplied `X-Forwarded-Proto` with `https` on HTTPS requests. The application uses it to set the session cookie's `Secure` attribute.
 - Preserve streaming at `/api/v1/board/events`: disable response buffering and use a read timeout longer than the stream's 15-second periodic events.
 - Allow 6 MB JSON request bodies for uploads. The app accepts attachments up to 4 MB before base64 encoding.
-- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, `/api/v1/intake/:token`, `/api/v1/shared-records/:token` (including its download subpaths), and `/api/v1/pay/:token`. Do not cache shared record or payment-link responses.
+- Redact token-bearing paths in access logs: `/api/v1/appointment-messages/manage/:token`, `/api/v1/appointment-messages/unsubscribe/:token`, `/api/v1/client-discharge/:token`, `/api/v1/intake/:token`, `/api/v1/shared-records/:token` (including its download subpaths), and `/api/v1/pay/:token` (including its subpaths such as `/checkout`). Do not cache shared record or payment-link responses.
 - Forward the unmodified raw JSON body and `Stripe-Signature` header to `POST /api/v1/webhooks/stripe` if BYO Stripe Checkout is enabled.
 
 ## Verify offline operation
