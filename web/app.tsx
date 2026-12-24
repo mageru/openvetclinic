@@ -719,7 +719,7 @@ function App() {
             aria-haspopup="dialog" onClick={() => { setPaletteInitialQuery(''); setPalettePatients(false); setPaletteOpen(true); }}>
             <Icon name="search" size={15} /> Search <kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
-          {(can(user, 'clients.read') || can(user, 'billing.read') || can(user, 'catalog.manage')) &&
+          {(can(user, 'clients.read') || can(user, 'catalog.manage')) &&
             <ScanLookup key={[user.id, offline, ...user.permissions].join(':')} {...{ user, clinic, offline }}
               navigate={navigateWorkspace} onCheckIn={refresh}
               search={code => { setPaletteInitialQuery(code); setPalettePatients(false); setPaletteOpen(true); }} />}

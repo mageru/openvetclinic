@@ -37,17 +37,26 @@ export class SearchController {
   async scan(@CurrentUser() user: AuthUser, @Query('code') raw?: string): Promise<ScanResult> {
     const code = parse(text(100).default(''), raw);
     const [tenant, location] = scope;
-    const result: ScanResult = { code, patient: null, check_in_appointment: null, inventory_item: null };
-    if (!code) return result;
+    if (!code) return { code, patients: [], inventory_items: [] };
+    const canSeeAppointments = user.permissions.includes('appointments.read') || user.permissions.includes('appointments.status');
     const [patients, items] = await Promise.all([
       user.permissions.includes('clients.read') && !billingContactsOnly(user)
-        ? pool.query<NonNullable<ScanResult['patient']>>(`SELECT p.id,p.client_id,p.name,p.species,p.microchip,p.rabies_tag,c.name AS client_name
+        ? pool.query<ScanResult['patients'][number]>(`SELECT p.id,p.client_id,p.name,p.species,p.microchip,p.rabies_tag,c.name AS client_name,
+            CASE WHEN appointment.id IS NOT NULL THEN row_to_json(appointment) END AS check_in_appointment
           FROM registry.patient p JOIN registry.client c ON (c.tenant_id,c.id)=(p.tenant_id,p.client_id)
+          LEFT JOIN LATERAL (
+            SELECT a.id,a.version,a.starts_at,a.status,a.reason
+            FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
+            WHERE $4 AND (a.tenant_id,a.location_id,a.patient_id)=(p.tenant_id,$3,p.id)
+              AND a.status IN ('booked','confirmed')
+              AND (a.starts_at AT TIME ZONE l.time_zone)::date=(now() AT TIME ZONE l.time_zone)::date
+            ORDER BY a.starts_at,a.id LIMIT 1
+          ) appointment ON true
           WHERE p.tenant_id=$1 AND ((btrim(p.microchip) <> '' AND lower(btrim(p.microchip))=lower($2))
             OR lower(btrim(p.rabies_tag))=lower($2))
-          ORDER BY (lower(btrim(p.microchip))=lower($2)) DESC,p.id LIMIT 1`, [tenant, code]) : null,
-      user.permissions.includes('catalog.manage') || user.permissions.includes('billing.read')
-        ? pool.query<NonNullable<ScanResult['inventory_item']>>(`SELECT i.id,i.code,i.description AS name,i.category,i.track_stock,
+          ORDER BY (lower(btrim(p.microchip))=lower($2)) DESC,p.name,p.id LIMIT 10`, [tenant, code, location, canSeeAppointments]) : null,
+      user.permissions.includes('catalog.manage')
+        ? pool.query<ScanResult['inventory_items'][number]>(`SELECT i.id,i.code,i.description AS name,i.category,i.track_stock,
           stock.on_hand, CASE WHEN matched.id IS NOT NULL THEN row_to_json(matched) END AS lot
           FROM billing.catalog_item i
           LEFT JOIN LATERAL (
@@ -63,24 +72,12 @@ export class SearchController {
               ON (m.tenant_id,m.catalog_location_id,m.location_id,m.lot_id)=(l.tenant_id,l.catalog_location_id,$2,l.id)
             WHERE (l.tenant_id,l.catalog_location_id,l.item_id)=(i.tenant_id,i.location_id,i.id)
           ) stock
-          WHERE (i.tenant_id,i.location_id)=($1,$2) AND (lower(btrim(i.code))=lower($3) OR matched.id IS NOT NULL)
-          ORDER BY (lower(btrim(i.code))=lower($3)) DESC,matched.on_hand DESC NULLS LAST,i.id LIMIT 1`, [tenant, location, code]) : null,
+          WHERE (i.tenant_id,i.location_id)=($1,$2)
+            AND (lower(btrim(i.code))=lower($3) OR lower(btrim(i.barcode))=lower($3) OR matched.id IS NOT NULL)
+          ORDER BY (lower(btrim(i.code))=lower($3)) DESC,
+            (lower(btrim(i.barcode))=lower($3)) DESC NULLS LAST,matched.on_hand DESC NULLS LAST,i.code,i.id LIMIT 10`, [tenant, location, code]) : null,
     ]);
-    result.patient = patients?.rows[0] ?? null;
-    result.inventory_item = items?.rows[0] ?? null;
-    if (result.patient && (user.permissions.includes('appointments.read') || user.permissions.includes('appointments.status'))) {
-      const { rows } = await pool.query<NonNullable<ScanResult['check_in_appointment']>>(`SELECT a.id,a.version,a.starts_at,a.status,a.reason
-        FROM scheduling.appointment a JOIN identity.location l ON (l.tenant_id,l.id)=(a.tenant_id,a.location_id)
-        WHERE (a.tenant_id,a.location_id)=($1,$2) AND a.status IN ('booked','confirmed')
-          AND (a.patient_id=$3 OR EXISTS (
-            SELECT 1 FROM scheduling.appointment_patient ap
-            WHERE (ap.tenant_id,ap.location_id,ap.appointment_id,ap.patient_id)=(a.tenant_id,a.location_id,a.id,$3)
-          ))
-          AND (a.starts_at AT TIME ZONE l.time_zone)::date=(now() AT TIME ZONE l.time_zone)::date
-        ORDER BY a.starts_at,a.id LIMIT 1`, [tenant, location, result.patient.id]);
-      result.check_in_appointment = rows[0] ?? null;
-    }
-    return result;
+    return { code, patients: patients?.rows ?? [], inventory_items: items?.rows ?? [] };
   }
 
   @Get()

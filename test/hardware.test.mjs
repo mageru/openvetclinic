@@ -69,17 +69,24 @@ test('exact scan lookup scopes patient, appointment and inventory results', { ti
   execFileSync(process.execPath, ['scripts/database.mjs', '--seed'], { env });
   db = new pg.Client({ connectionString: url.href });
   await db.connect();
-  await db.query(`UPDATE registry.patient SET rabies_tag=' RB-BISCUIT ' WHERE name='Biscuit';
+  await db.query(`UPDATE registry.patient SET rabies_tag=' RB-BISCUIT ' WHERE name IN ('Biscuit','Maple');
+    INSERT INTO scheduling.appointment_patient (tenant_id,location_id,appointment_id,patient_id)
+    SELECT a.tenant_id,a.location_id,a.id,p.id FROM scheduling.appointment a
+    JOIN registry.patient p ON p.tenant_id=a.tenant_id AND p.name='Maple'
+    WHERE a.reason='Vaccination visit' AND a.status='booked';
     INSERT INTO identity.staff (tenant_id,location_id,name,email,role,password_hash)
     SELECT tenant_id,location_id,'Scan reviewer','accounts@example.test','accounting',password_hash
     FROM identity.staff WHERE email='admin@willowcreek.vet';
-    UPDATE billing.catalog_item SET track_stock=true WHERE code='FLEA';
+    UPDATE billing.catalog_item SET track_stock=true,barcode=' Barcode-AbC-123 ' WHERE code='FLEA';
+    UPDATE billing.catalog_item SET track_stock=true WHERE code='DHPP';
     INSERT INTO inventory.lot (tenant_id,catalog_location_id,item_id,lot_number,expires_on)
     SELECT tenant_id,location_id,id,'FLEA-LOT-01',DATE '2030-01-01' FROM billing.catalog_item WHERE code='FLEA';
     INSERT INTO inventory.movement (tenant_id,catalog_location_id,location_id,lot_id,kind,quantity,reason,actor_id)
     SELECT l.tenant_id,l.catalog_location_id,l.catalog_location_id,l.id,'receive',12,'Hardware test',s.id
     FROM inventory.lot l JOIN identity.staff s ON (s.tenant_id,s.location_id)=(l.tenant_id,l.catalog_location_id)
     WHERE l.lot_number='FLEA-LOT-01' AND s.email='admin@willowcreek.vet'`);
+  await db.query(`INSERT INTO inventory.lot (tenant_id,catalog_location_id,item_id,lot_number,expires_on)
+    SELECT tenant_id,location_id,id,'FLEA-LOT-01',DATE '2031-01-01' FROM billing.catalog_item WHERE code='DHPP'`);
 
   server = spawn(process.execPath, ['dist/server/main.js'], { env, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = '';
@@ -104,30 +111,41 @@ test('exact scan lookup scopes patient, appointment and inventory results', { ti
   const technician = await login('jamie@willowcreek.vet');
   const path = code => 'search/scan?' + new URLSearchParams({ code });
   const scan = async (cookie, code) => (await call(path(code), { cookie })).result;
-  const empty = code => ({ code, patient: null, check_in_appointment: null, inventory_item: null });
+  const empty = code => ({ code, patients: [], inventory_items: [] });
 
   await call(path('FLEA'), { status: 401 });
   await call(path('a'.repeat(101)), { cookie: admin, status: 400 });
   for (const code of ['', 'unknown', 'FLE', 'FLEA%', '98514100000000']) assert.deepEqual(await scan(admin, code), empty(code));
   assert.deepEqual(await scan(accountant, '985141000000005'), empty('985141000000005'));
+  for (const code of ['FLEA', 'FLEA-LOT-01', 'Barcode-AbC-123']) {
+    assert.deepEqual(await scan(accountant, code), empty(code));
+  }
   assert.deepEqual(await scan(technician, 'FLEA'), empty('FLEA'));
-  const { patient, check_in_appointment: booked } = await scan(admin, ' 985141000000005 ');
+  const { patients: [patient] } = await scan(admin, ' 985141000000005 ');
+  const booked = patient.check_in_appointment;
   assert.equal(patient.name, 'Biscuit');
   assert.equal(booked.status, 'booked');
   assert.equal(booked.reason, 'Vaccination visit');
   assert.ok(booked.starts_at);
-  assert.equal((await scan(admin, 'rb-biscuit')).patient.id, patient.id);
-  assert.equal((await scan(admin, '985141000000001')).check_in_appointment, null);
+  const sharedTag = (await scan(admin, 'rb-biscuit')).patients;
+  assert.deepEqual(sharedTag.map(match => [match.name, match.check_in_appointment?.id ?? null]),
+    [['Biscuit', booked.id], ['Maple', null]]);
+  assert.equal(sharedTag[0].id, patient.id);
+  assert.equal((await scan(admin, '985141000000001')).patients[0].check_in_appointment, null);
   const { result: checkIn } = await call('appointments/' + booked.id + '/status', {
     cookie: admin, body: { status: 'checked_in', version: booked.version }, status: 200,
   });
   assert.equal(checkIn.status, 'checked_in');
-  assert.equal((await scan(admin, 'rb-biscuit')).check_in_appointment, null);
-  const sku = (await scan(accountant, ' flea ')).inventory_item;
+  assert.equal((await scan(admin, 'rb-biscuit')).patients[0].check_in_appointment, null);
+  const [sku] = (await scan(admin, ' flea ')).inventory_items;
   assert.deepEqual({ ...sku, id: undefined }, {
     id: undefined, code: 'FLEA', name: 'Flea prevention', category: 'Pharmacy', track_stock: true, on_hand: 12, lot: null,
   });
-  const lot = (await scan(admin, ' flea-lot-01 ')).inventory_item;
+  assert.deepEqual((await scan(admin, ' barcode-abc-123 ')).inventory_items, [sku]);
+  const [lot, secondLot] = (await scan(admin, ' flea-lot-01 ')).inventory_items;
   assert.equal(lot.id, sku.id);
   assert.deepEqual({ ...lot.lot, id: undefined }, { id: undefined, lot_number: 'FLEA-LOT-01', expires_on: '2030-01-01', on_hand: 12 });
+  assert.equal(secondLot.code, 'DHPP');
+  assert.equal(secondLot.lot.expires_on, '2031-01-01');
+  assert.equal(secondLot.lot.on_hand, 0);
 });

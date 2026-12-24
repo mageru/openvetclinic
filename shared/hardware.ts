@@ -15,10 +15,10 @@ export function parseScaleReading(raw: string): ScaleReading | null {
 
 export type ScanResult = {
   code: string;
-  patient: { id: string; client_id: string; name: string; species: string; microchip: string; rabies_tag: string; client_name: string } | null;
-  check_in_appointment: { id: string; version: number; starts_at: string; status: 'booked' | 'confirmed'; reason: string } | null;
-  inventory_item: { id: string; code: string; name: string; category: string; track_stock: boolean; on_hand: number;
-    lot: { id: string; lot_number: string; expires_on: string | null; on_hand: number } | null } | null;
+  patients: { id: string; client_id: string; name: string; species: string; microchip: string; rabies_tag: string; client_name: string;
+    check_in_appointment: { id: string; version: number; starts_at: string; status: 'booked' | 'confirmed'; reason: string } | null }[];
+  inventory_items: { id: string; code: string; name: string; category: string; track_stock: boolean; on_hand: number;
+    lot: { id: string; lot_number: string; expires_on: string | null; on_hand: number } | null }[];
 };
 
 type WedgeKey = Pick<KeyboardEvent, 'key' | 'timeStamp' | 'altKey' | 'ctrlKey' | 'metaKey' | 'isComposing' | 'repeat'>;
