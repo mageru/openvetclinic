@@ -56,6 +56,7 @@ body { margin: 0; }
 @media (prefers-reduced-motion: reduce) { .loading-skeleton i { animation: none; } }
 .portal-sign-in { width: min(100%, 460px); }
 .portal-workspace { width: min(100%, 1120px); margin: auto; padding: clamp(12px, 4vw, 36px); display: grid; gap: 18px; }
+.portal-content { display: grid; gap: 18px; }
 .portal-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 16px; }
 .portal-header .login-brand { margin: 0; }
 .portal-welcome { background: var(--forest); color: white; border-radius: 14px; padding: clamp(16px, 4vw, 30px); overflow-wrap: anywhere; }
@@ -190,7 +191,9 @@ button, select { cursor: pointer; }
 .demo, .live, .note-state { display: inline-flex; align-items: center; gap: 7px; border-radius: 999px; background: var(--soft); color: var(--green); padding: 6px 11px; font-size: 12px; font-weight: 700; white-space: nowrap; }
 .demo i, .live i, .badge i, .lane i { width: 7px; height: 7px; background: currentColor; border-radius: 50%; display: inline-block; flex: none; }
 .live-degraded { background: #fff6df; color: #654c19; }
-main { padding: 28px 32px 40px; max-width: 1520px; margin: auto; }
+main, .online-booking { padding: 28px 32px 40px; max-width: 1520px; }
+main { margin: auto; }
+:is(.online-booking, .portal-workspace) > main { padding: 0; margin: 0; min-width: 0; }
 .page-head { display: flex; gap: 20px; justify-content: space-between; align-items: center; margin: 4px 0 26px; }
 h1 { font-size: clamp(32px, 4vw, 43px); line-height: 1.08; letter-spacing: -.049em; }
 h2 { font-size: 19px; letter-spacing: -.025em; line-height: 1.25; }
@@ -861,7 +864,7 @@ button.catalog-price:hover:not(:disabled) { border-color: var(--green); }
   .brand img, .brand-logo { width: 33px; height: 33px; flex: none; }
   .brand strong { font-size: 15px; }
   .brand small { font-size: 8px; letter-spacing: .7px; }
-  main, .topbar { padding-inline: 21px; }
+  main, .online-booking, .topbar { padding-inline: 21px; }
   .appointment-actions { min-width: 115px; }
   .board-scroll-hint { display: flex; align-items: center; gap: 8px; color: var(--muted); margin-bottom: 8px; font-size: 13px; }
   .preset-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -878,12 +881,12 @@ button.catalog-price:hover:not(:disabled) { border-color: var(--green); }
   .topbar { min-height: 47px; }
   .topbar, .topbar-right { flex-wrap: wrap; }
   .btn.topbar-password, .btn.topbar-signout { display: inline-flex; }
-  main { padding-top: 16px; }
+  main, .online-booking { padding-top: 16px; }
   .login-layout { grid-template-columns: 1fr; }
   .color-pickers { grid-template-columns: 1fr; }
 }
 @media (max-width: 550px) {
-  main, .topbar { padding-inline: 13px; }
+  main, .online-booking, .topbar { padding-inline: 13px; }
   .page-head, .panel-head { flex-wrap: wrap; }
   .welcome { padding: 21px 15px; }
   .welcome-content { max-width: none; }

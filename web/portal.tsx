@@ -101,7 +101,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
 
   const alive = data.pets.filter(pet => !pet.deceased);
   const instant = (value: string) => formatDateTime(value, data);
-  return <><SkipLink /><main id="main-content" tabIndex={-1} className="portal-workspace">
+  return <><SkipLink /><div className="portal-workspace">
     <header className="panel portal-header">
       <div className="login-brand"><img className="login-logo" src={logo} alt="" /><div><h1>{title}</h1><small>CLIENT PORTAL</small></div></div>
       <div className="actions"><a className="btn primary" href="#book">Book a visit online</a>
@@ -112,6 +112,7 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
       {tabs.map(label => <button key={label} className={tab === label ? 'btn primary' : 'btn'}
         aria-pressed={tab === label} onClick={() => setTab(label)}>{label}</button>)}
     </nav>
+    <main id="main-content" tabIndex={-1} className="portal-content">
     <Alert error={error} />
     {notice && <p className="portal-notice" role="status">{notice}</p>}
 
@@ -229,5 +230,6 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
         <p>{money(row.amount_minor, row.currency)} · {displayStatus(row.method)}</p>
       </article>)}</div>
     </section>}
-  </main></>;
+    </main>
+  </div></>;
 }

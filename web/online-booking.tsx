@@ -37,20 +37,22 @@ export function OnlineBooking() {
     return () => controller.abort();
   }, []);
 
-  return <><SkipLink /><main id="main-content" tabIndex={-1} className="online-booking">
+  return <><SkipLink /><div className="online-booking">
     <header className="panel booking-header">
       <div className="login-brand"><img className="login-logo" alt="" src={config?.branding.logo_data_url ?? '/clinic.svg'} />
         <div><strong>{config?.branding.clinic_name ?? 'OpenVetClinic'}</strong>
           {config && <small>{config.branding.location_name}</small>}</div></div>
       <nav aria-label="Booking links"><a href="#portal">Client portal</a><a href="#overview">Staff sign-in</a></nav>
     </header>
-    <div className="booking-heading"><div className="eyebrow">ONLINE BOOKING</div>
-      <h1>Book a visit for your pet</h1><p>Pick a visit and a time that works for you.</p></div>
-    <Alert error={loadError} />
-    {!loadError && (config && account !== undefined
-      ? <BookingForm config={config} account={account} />
-      : <p role="status">Loading online booking…</p>)}
-  </main></>;
+    <main id="main-content" tabIndex={-1}>
+      <div className="booking-heading"><div className="eyebrow">ONLINE BOOKING</div>
+        <h1>Book a visit for your pet</h1><p>Pick a visit and a time that works for you.</p></div>
+      <Alert error={loadError} />
+      {!loadError && (config && account !== undefined
+        ? <BookingForm config={config} account={account} />
+        : <p role="status">Loading online booking…</p>)}
+    </main>
+  </div></>;
 }
 
 function BookingForm({ config, account }: { config: BookingConfig; account: Pick<PortalSummary, 'pets' | 'session'> | null }) {

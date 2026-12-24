@@ -64,6 +64,7 @@ test('status badges have non-color cues and shared dialogs have unique accessibl
   const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false } });
   t.after(() => vite.close());
   const { Badge, Dialog, SkipLink } = await vite.ssrLoadModule('/web/ui.tsx');
+  const { OnlineBooking } = await vite.ssrLoadModule('/web/online-booking.tsx');
   const { labels } = await vite.ssrLoadModule('/web/api.ts');
   for (const [status, label] of Object.entries(labels)) {
     const badge = renderToStaticMarkup(createElement(Badge, { status }));
@@ -81,6 +82,7 @@ test('status badges have non-color cues and shared dialogs have unique accessibl
   assert.equal(dialogs[1][2], undefined);
   assert.ok(dialogs[1][3].includes('<h2 id="' + dialogs[1][1] + '">Second dialog</h2>'));
   assert.match(renderToStaticMarkup(createElement(SkipLink)), /href="#main-content">Skip to main content<\/a>/);
+  assert.match(renderToStaticMarkup(createElement(OnlineBooking)), /<\/nav><\/header><main id="main-content" tabindex="-1">/);
 });
 
 test('contrast, locale and weight display helpers', async t => {
