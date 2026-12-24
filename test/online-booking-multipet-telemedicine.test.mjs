@@ -204,7 +204,7 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       const previousVisit = await staff('appointments', 201, {
         ...input, date: onlineDay, time: '16:30', patient_id: transferred.id,
       });
-      assert.equal(previousVisit.client_id, outsider.id);
+      assert.equal((await staff('appointments/' + previousVisit.id)).client_id, outsider.id);
       await db.query('UPDATE registry.patient SET client_id=$1 WHERE id=$2', [household.id, transferred.id]);
       assert.deepEqual(await call('online-booking/check-pet-overlap', 200, {
         method: 'POST', cookie: bookingCookie,
