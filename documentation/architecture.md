@@ -147,7 +147,7 @@ flowchart LR
 |---|---|
 | Payments | Send the local attempt ID, amount and currency. Map the external ID back to the attempt; permissions, invoices and allocations remain in Billing. |
 | Communications | Send the minimum contact and message content needed. Store provider delivery IDs and inbound events; keep patient linkage and consent in the clinic system. |
-| Labs and imaging | Planned: link imported results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. The demo records orders and results manually. Keep DICOM storage/viewing in PACS (LB-3). |
+| Labs and imaging | Planned: link imported results to an existing order by verified identifiers; send unmatched results to review instead of attaching by name. The demo records orders and results manually. Long-term DICOM storage stays in the clinic's PACS (LB-3): the server proxies DICOMweb search and retrieval for linked studies with encrypted credentials, and the browser renders them. Small uploaded `.dcm` attachments are viewable without a PACS. |
 | Accounting and cutover | Send summarized sales, tax and payment mappings to accounting, not medical records. Preview, apply, and export the six clinic cutover datasets as CSVs; broader PIMS migration still needs mapping and reconciliation (AD-3, BL-15). |
 | Pet insurance | Authorized staff download a claim form and share it outside the app. There is no insurer submission or direct-pay adapter. Claim state stays separate from the invoice ledger (BL-10). |
 | Public integrations | Scoped keys authorize selected versioned REST operations. Outbound webhooks send event and record IDs plus event-specific fields, not full patient or payment records. Bulk CSV import does not emit per-row events. |

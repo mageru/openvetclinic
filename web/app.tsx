@@ -51,6 +51,7 @@ import { OnlineBooking } from './online-booking.js';
 import { Onboarding } from './onboarding.js';
 import { RefillQueueScreen } from './refills.js';
 import { IntegrationsScreen } from './integrations.js';
+import { ImagingWorklist } from './imaging.js';
 import { GlobalDictationControl } from './dictation.js';
 import './style.css';
 
@@ -64,6 +65,7 @@ const nav: readonly [string, string, 'home' | 'calendar' | 'board' | 'clock' | '
   ['board', 'Status board', 'board', 'appointments.read'],
   ['tasks', 'Staff tasks', 'clock', 'clinical.tasks'],
   ['labs', 'Lab results', 'board', 'clinical.read'],
+  ['imaging', 'Imaging worklist', 'board', 'clinical.read'],
   ['refills', 'Refill queue', 'receipt', 'clinical.read'],
   ['roster', 'Staff roster', 'clock'],
   ['boarding', 'Boarding', 'kennel', 'boarding.read'],
@@ -776,6 +778,7 @@ function App() {
           {page === 'tasks' && (can(user, 'clinical.tasks')
             ? <TaskWorkspace key={id ?? 'queue'} appointmentId={id} standalone today={clinic.today} user={user} onChange={refresh} /> : <AccessDenied />)}
           {page === 'labs' && (can(user, 'clinical.read') ? <LabQueueScreen user={user} clinic={clinic} /> : <AccessDenied />)}
+          {page === 'imaging' && (can(user, 'clinical.read') ? <ImagingWorklist clinic={clinic} /> : <AccessDenied />)}
           {page === 'refills' && (can(user, 'clinical.read') || can(user, 'appointments.read')
             ? <RefillQueueScreen user={user} clinic={clinic} revision={revision} /> : <AccessDenied />)}
           {page === 'roster' && <RosterScreen clinic={clinic} user={user} />}

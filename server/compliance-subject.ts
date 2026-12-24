@@ -125,6 +125,11 @@ export async function retentionExceptions(db: PoolClient, clientId: string) {
         LEFT JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=
           (f.tenant_id,f.location_id,COALESCE(v.appointment_id,f.appointment_id,o.appointment_id))
         WHERE f.tenant_id=$1 AND COALESCE(a.client_id,${ownerAt('p', 'COALESCE(o.ordered_at,f.created_at)')})=$2
+      UNION ALL SELECT i.location_id,i.patient_id,i.created_at,false
+        FROM (SELECT tenant_id,location_id,patient_id,created_at FROM clinical.imaging_order
+          UNION ALL SELECT tenant_id,location_id,patient_id,created_at FROM clinical.imaging_study) i
+        JOIN registry.patient p ON (p.tenant_id,p.id)=(i.tenant_id,i.patient_id)
+        WHERE i.tenant_id=$1 AND ${ownerAt('p', 'i.created_at')}=$2
       UNION ALL SELECT o.location_id,o.patient_id,COALESCE(o.resulted_at,o.ordered_at),false FROM subject_lab_orders o
       UNION ALL SELECT r.location_id,r.patient_id,r.observed_at,false FROM subject_lab_orders o
         JOIN clinical.lab_result r ON (r.tenant_id,r.location_id,r.order_id)=(o.tenant_id,o.location_id,o.id)

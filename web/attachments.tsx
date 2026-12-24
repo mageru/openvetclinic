@@ -1,6 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { attachmentCategories, attachmentMaxBytes, attachmentMimeTypes } from '../shared/labs.js';
+import {
+  attachmentCategories, attachmentMaxBytes, attachmentMimeTypes, dicomMaxBytes, dicomMimeType,
+} from '../shared/labs.js';
 import { api, can, errorText, formatDateTime, type AuthUser, type Clinic } from './api.js';
+import { DicomViewer } from './dicom-viewer.js';
 import { useConfirmPatient } from './patient-context.js';
 import { Alert, Dialog, Empty, formValues } from './ui.js';
 
@@ -9,14 +12,18 @@ type Attachment = {
   size_bytes: number; uploaded_by_name: string; uploaded_by_portal: boolean; created_at: string; notes: string;
 };
 
-async function filePayload(file?: File) {
-  if (!file || !attachmentMimeTypes.some(type => type === file.type) || file.size < 1 || file.size > attachmentMaxBytes) {
-    throw new Error('Choose a non-empty JPEG, PNG, WebP or PDF file up to 4 MB.');
+async function filePayload(file?: File, allowDicom = false) {
+  // Browsers usually report no MIME type for .dcm files.
+  const dicom = allowDicom && !!file && /\.(dcm|dicom)$/i.test(file.name);
+  const mime = dicom ? dicomMimeType : file?.type;
+  if (!file || !(dicom || attachmentMimeTypes.some(type => type === mime)) || file.size < 1 ||
+    file.size > (dicom ? dicomMaxBytes : attachmentMaxBytes)) {
+    throw new Error('Choose a non-empty JPEG, PNG, WebP or PDF file up to 4 MB' + (allowDicom ? ', or a DICOM file up to 32 MB.' : '.'));
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = '';
   for (let i = 0; i < bytes.length; i += 16384) binary += String.fromCharCode(...bytes.subarray(i, i + 16384));
-  return { file_name: file.name, mime_type: file.type, content_base64: btoa(binary) };
+  return { file_name: file.name, mime_type: mime, content_base64: btoa(binary) };
 }
 
 export function PortalDocuments({ pets, stamp }: { pets: { id: string; name: string }[]; stamp: (value: string) => string }) {
@@ -114,7 +121,7 @@ export function ClinicalAttachments({ id, patient, appointmentId, clinic, user, 
   }
   function upload(event: FormEvent<HTMLFormElement>) {
     const values = formValues(event);
-    void mutate(async () => api(path, 'POST', { ...values, appointment_id: appointmentId, ...await filePayload(file) }));
+    void mutate(async () => api(path, 'POST', { ...values, appointment_id: appointmentId, ...await filePayload(file, true) }));
   }
   const contentUrl = (row: Attachment) => '/api/v1/' + path + '/' + row.id + '/content';
   const close = () => { if (!busy) open(undefined); };
@@ -135,13 +142,13 @@ export function ClinicalAttachments({ id, patient, appointmentId, clinic, user, 
         {write && <button className="btn compact" onClick={() => { if (confirmPatient('delete an attachment')) open({ kind: 'delete', row }); }}>Delete</button>}
       </div>
     </li>)}</ul>}
-    {action === 'upload' && <Dialog title="Upload clinical attachment" hint="JPEG, PNG, WebP or PDF, up to 4 MB." onClose={close}>
+    {action === 'upload' && <Dialog title="Upload clinical attachment" hint="JPEG, PNG, WebP or PDF up to 4 MB, or DICOM (.dcm) up to 32 MB." onClose={close}>
       <form onSubmit={upload}>
         <label>Title<input name="title" maxLength={160} required /></label>
         <label>Category<select name="category">{Object.entries(attachmentCategories).map(([key, value]) =>
           <option key={key} value={key}>{value}</option>)}</select></label>
         <label>Notes<textarea name="notes" maxLength={4000} /></label>
-        <label>Choose a file<input type="file" accept={attachmentMimeTypes.join(',')} onChange={e => {
+        <label>Choose a file<input type="file" accept={[...attachmentMimeTypes, dicomMimeType, '.dcm', '.dicom'].join(',')} onChange={e => {
           if (e.target.files?.[0]) setFile(e.target.files[0]);
         }} /></label>
         <label>Capture from camera<input type="file" accept="image/*" capture="environment" onChange={e => {
@@ -155,7 +162,8 @@ export function ClinicalAttachments({ id, patient, appointmentId, clinic, user, 
     </Dialog>}
     {action && action !== 'upload' && (action.kind === 'preview'
       ? <Dialog title={action.row.title} onClose={close}>
-        {action.row.mime_type === 'application/pdf'
+        {action.row.mime_type === dicomMimeType ? <DicomViewer url={contentUrl(action.row)} />
+          : action.row.mime_type === 'application/pdf'
           ? <iframe title={action.row.title} src={contentUrl(action.row)} className="attachment-pdf" />
           : <img className="attachment-image" src={contentUrl(action.row)} alt={action.row.title} />}
         <a className="btn compact" href={contentUrl(action.row)} download={action.row.file_name}>Download</a>

@@ -6,6 +6,7 @@ import {
   type AiScribeProvider,
 } from '../shared/ai-scribe.js';
 import { api, errorText, formatDateTime } from './api.js';
+import { PacsPanel } from './imaging.js';
 import { Alert, Dialog, Empty, Icon } from './ui.js';
 
 type Metadata = { scopes: string[]; events: string[] };
@@ -351,6 +352,7 @@ export function IntegrationsScreen() {
     {!meta && !error && <p role="status">Loading integrations…</p>}
     {secret && <OneTimeSecret key={secret.value} secret={secret} onDismiss={() => setSecret(undefined)} />}
     <AiScribePanel />
+    <PacsPanel />
     <section className="panel" style={{ marginBottom: 14 }}>
       <div className="panel-head"><div><h2>API keys</h2><p>Grant only the scopes each integration needs.</p></div>
         <button className="btn primary" disabled={!meta || busy} onClick={() => setEditor({ kind: 'key' })}><Icon name="plus" /> Create API key</button>

@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `820adab`.
 
-**Summary:** 165 requirements — **127 Done**, **32 Partial**, **6 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **127 Done**, **33 Partial**, **5 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -85,7 +85,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-3 | Full vitals capture | Done | `server/visits.ts`, `web/visit.tsx`: all eight vitals in versioned drafts and signed notes; `test/workflow.test.mjs`. |
 | MR-4 | Diagnoses and coded problem list | Done | `server/chart.ts`, `web/chart.tsx`: coded active problems and visit-linked diagnoses; staff enter the VeNom code from their reference list (no local terminology catalog); `test/workflow.test.mjs`. |
 | MR-5 | Signed locked notes and addenda | Done | `database/019_soap_legal_notes.sql`, `server/visits.ts`, `web/soap-note.tsx`: shows the signer/time and allows append-only signed corrections with their own author/time and audit event; `test/workflow.test.mjs`. |
-| MR-6 | Clinical attachments and tablet camera capture | Partial | `server/attachments.ts`, `web/attachments.tsx`, `web/visit.tsx`, `web/chart.tsx`, `test/labs-attachments.test.mjs`: chart/visit file upload, tablet camera input, preview, download, and audited access. Radiographs can be attached as images or PDFs; DICOM/PACS integration remains separate (LB-3). |
+| MR-6 | Clinical attachments and tablet camera capture | Partial | `server/attachments.ts`, `web/attachments.tsx`, `web/visit.tsx`, `web/chart.tsx`, `test/labs-attachments.test.mjs`: chart/visit file upload, tablet camera input, preview, download, and audited access. Radiographs can be attached as images, PDFs or DICOM (`.dcm`, up to 32 MB) files with an in-browser viewer (`web/dicom-viewer.tsx`, `test/dicom-pacs.test.mjs`); PACS integration is tracked under LB-3. |
 | MR-7 | Itemized estimate, approvals and order conversion | Done | `server/billing.ts`, `server/clinical-orders.ts`, `web/billing.tsx`: approved lines and expanded bundles become prospective lab, procedure, prescription, or service orders with approved price snapshots, per-line providers, status tracking, and CSV export. Covered in `test/clinical-orders.test.mjs`. |
 | MR-8 | Consent form templates and e-signatures | Done | `server/clinical-documents.ts`, `web/clinical-tools.tsx`: editable anesthesia, surgery and euthanasia templates; witnessed in-clinic e-signature on an exact form snapshot; immutable signed PDF archive. |
 | MR-9 | Species-specific dental chart | Done | Canine and feline Modified Triadan charts with tooth-level findings and procedures. |
@@ -169,7 +169,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 |---|---|---|---|
 | LB-1 | Lab orders, returned results and trends | Partial | `database/028_labs_and_attachments.sql`, `server/labs.ts`, `web/labs.tsx`, `test/labs-attachments.test.mjs`: orders for in-house and reference destinations, manual result entry, abnormal flags, and chart trends. Automated order transmission and result import from lab devices/vendors are not wired. |
 | LB-2 | Doctor results queue and client communication | Done | `server/labs.ts`, `web/labs.tsx`, `server/chart.ts`, `test/labs-attachments.test.mjs`: doctor-scoped review queue, DVM/admin sign-off, and attributed manual follow-up logging. After review, doctors and admins can also send opted-in email or SMS from the queue; delivery attempts are logged automatically to the chart timeline. |
-| LB-3 | DICOM worklist and PACS integration | Missing | No imaging module or viewer in `server/` or `web/`. |
+| LB-3 | DICOM worklist and PACS integration | Partial | `shared/dicom.ts`, `web/dicom-viewer.tsx`, `server/imaging.ts`, `web/imaging.tsx`, `database/075_dicom_imaging_pacs.sql`, `test/dicom-pacs.test.mjs`: client-side viewing (window/level, zoom, pan, invert, metadata), optional admin-configured DICOMweb/Orthanc study search, linking and viewing with encrypted credentials, and an in-app imaging worklist. Remaining: no DICOM Modality Worklist (DIMSE MWL) service for modalities to query, so accession numbers are entered on the modality by hand; compressed transfer syntaxes other than baseline JPEG cannot be rendered from uploads; no PACS upload (STOW-RS). |
 | LB-4 | Printer, scanner, terminal and scale integration | Missing | `web/visit.tsx` displays receipts, manually records external card payments and takes typed weights; no device integration. |
 
 ### 4.11 Reporting and analytics

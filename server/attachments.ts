@@ -1,7 +1,8 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query, Res, StreamableFile } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
-import { attachmentCategories, attachmentMaxBytes, attachmentMimeTypes } from '../shared/labs.js';
+import { isDicom } from '../shared/dicom.js';
+import { attachmentCategories, attachmentMaxBytes, attachmentMimeTypes, clinicalMimeTypes, dicomMaxBytes, dicomMimeType } from '../shared/labs.js';
 import { CurrentUser, RequirePermission, type AuthUser } from './auth.js';
 import { audit, scope, transaction } from './db.js';
 import { clinicalLinks, labPatient } from './labs.js';
@@ -14,20 +15,26 @@ export const attachmentInput = z.object({
   content_base64: z.string().min(4).max(4 * Math.ceil(attachmentMaxBytes / 3)),
   notes: text(4000).default(''),
 });
-const input = attachmentInput.extend({ appointment_id: id.nullish(), visit_id: id.nullish(), lab_order_id: id.nullish() });
+const input = attachmentInput.extend({
+  mime_type: z.enum(clinicalMimeTypes),
+  content_base64: z.string().min(4).max(4 * Math.ceil(dicomMaxBytes / 3)),
+  appointment_id: id.nullish(), visit_id: id.nullish(), lab_order_id: id.nullish(),
+});
 export const attachmentMetadata = `id,patient_id,appointment_id,visit_id,lab_order_id,category,title,file_name,mime_type,
   size_bytes,notes,uploaded_by,uploaded_by_name,portal_client_id IS NOT NULL AS uploaded_by_portal,created_at`;
 
-export function decodePayload(data: string, mime: typeof attachmentMimeTypes[number]) {
+export function decodePayload(data: string, mime: typeof clinicalMimeTypes[number]) {
   const bytes = Buffer.from(data, 'base64');
-  if (!bytes.length || bytes.length > attachmentMaxBytes || bytes.toString('base64') !== data) {
-    throw new BadRequestException('Upload a valid base64 file up to 4 MB.');
+  const limit = mime === dicomMimeType ? dicomMaxBytes : attachmentMaxBytes;
+  if (!bytes.length || bytes.length > limit || bytes.toString('base64') !== data) {
+    throw new BadRequestException(`Upload a valid base64 file up to ${limit / 1024 / 1024} MB.`);
   }
   const expected = {
     'image/jpeg': () => bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255])),
     'image/png': () => bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])),
     'image/webp': () => bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP',
     'application/pdf': () => bytes.toString('ascii', 0, 5) === '%PDF-',
+    'application/dicom': () => isDicom(bytes),
   };
   if (!expected[mime]()) throw new BadRequestException('The file does not match its declared file type.');
   return bytes;

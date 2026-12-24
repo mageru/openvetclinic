@@ -4,6 +4,7 @@ import { kgToLb, formatWeight } from '../shared/weight.js';
 import { localShortcut } from './shortcuts.js';
 import { api, can, errorText, formatDay, formatDateTime, type AuthUser, type Clinic, type Patient, type Recall, type Vaccination } from './api.js';
 import { ClinicalAttachments } from './attachments.js';
+import { PatientImaging } from './imaging.js';
 import { CommunicationLog, SubmittedIntake } from './communications.js';
 import { ExportRecord } from './clinical-tools.js';
 import { useNavigationWarning } from './drafts.js';
@@ -34,10 +35,10 @@ type Chart = {
   recent_labs: LabOrder[];
   insurance_policies: { id: string; insurer: string; policy_number: string }[];
 };
-type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'labs' | 'attachments' | 'weights' | 'reminders' | 'communications' | 'identity';
+type ChartSection = 'summary' | 'timeline' | 'prescriptions' | 'vaccines' | 'labs' | 'attachments' | 'imaging' | 'weights' | 'reminders' | 'communications' | 'identity';
 const sections: Record<ChartSection, string> = {
   summary: 'Summary', timeline: 'Timeline', prescriptions: 'Prescriptions', vaccines: 'Vaccines & Recalls',
-  labs: 'Labs', attachments: 'Attachments',
+  labs: 'Labs', attachments: 'Attachments', imaging: 'Imaging',
   weights: 'Weight history', reminders: 'Reminders', communications: 'Communications & intake', identity: 'Demographics',
 };
 const categories = [
@@ -184,6 +185,7 @@ export function ChartScreen({ id, clinic, user, initialSection }: { id: string; 
         onChange={() => setRevision(value => value + 1)} />}
       {section === 'attachments' && <ClinicalAttachments id={id} patient={chart.patient.name} clinic={clinic} user={user}
         onChange={() => setRevision(value => value + 1)} />}
+      {section === 'imaging' && <PatientImaging key={id} id={id} patient={chart.patient.name} clinic={clinic} user={user} />}
       {section === 'prescriptions' && <Prescriptions key={id} id={id} patient={chart.patient.name} species={chart.patient.species}
         latestWeight={chart.weights[0]?.weight_kg} user={user} clinic={clinic} onChange={() => setRevision(value => value + 1)} />}
       {section === 'vaccines' && <VaccinesAndRecalls id={id} user={user} today={clinic.today} vaccinations={chart.vaccinations}

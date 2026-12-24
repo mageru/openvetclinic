@@ -278,6 +278,12 @@ Clinic administrators can configure a bring-your-own OpenID Connect provider in 
 
 In production, configure `OIDC_CALLBACK_ORIGIN` (or `APPOINTMENT_MESSAGE_ORIGIN`) with the public HTTPS origin and set `OIDC_ENCRYPTION_KEY` (or `SESSION_SECRET`) before saving a client secret. The OIDC provider must be reachable over HTTPS at a public address. Loopback HTTP is supported for non-production testing.
 
+## Optional imaging PACS
+
+Uploaded DICOM (`.dcm`) attachments up to 32 MB open in the browser viewer without any PACS. To search, link and view studies held in your own Orthanc or other DICOMweb server, an administrator can enter its DICOMweb root URL and credentials under **Integrations → Imaging PACS**. Orthanc needs its DICOMweb plugin.
+
+The server makes all PACS requests. By default it only connects to public HTTPS addresses. For a PACS on the clinic network or over plain HTTP, set `PACS_ALLOW_PRIVATE_NETWORK=1`. In production, set `PACS_ENCRYPTION_KEY` (or `SESSION_SECRET`) before saving a password or token.
+
 ## Tests
 
 ```sh
