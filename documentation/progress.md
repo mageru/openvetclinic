@@ -2,7 +2,7 @@
 
 Tracks the numbered requirements in [Product Requirements v0.4](requirements.md). Baseline: merged code on `main` at `820adab`.
 
-**Summary:** 165 requirements — **123 Done**, **33 Partial**, **9 Missing**, **0 In open PR**.
+**Summary:** 165 requirements — **125 Done**, **33 Partial**, **7 Missing**, **0 In open PR**.
 
 **Status key:** **Done** = the full requirement is evidenced in the baseline; **Partial** = some behavior is implemented but something is missing or unverified; **Missing** = no implementation of the requirement was found; **In open PR** = another open PR implements a material part, not necessarily the entire requirement. A design proposal or database field alone does not prove a workflow. File paths are relative to the repository root.
 
@@ -93,7 +93,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | MR-11 | Templated discharge instructions with delivery | Done | `server/clinical-documents.ts`, `server/portal.ts`: saved instructions can be emailed, texted by expiring link to eligible numbers, and read in the visit household’s portal. Covered in `test/clinical-workflows.test.mjs` and `test/client-portal-refills.test.mjs`. |
 | MR-12 | Patient/visit communication log | Done | `server/communications.ts`, `server/chart.ts`, `web/communications.tsx`: log and filter calls, emails, SMS and in-person notes against patients and visits; recorded messages appear in the chart timeline. `test/communications-intake.test.mjs`. |
 | MR-13 | Internal notes and assigned tasks with due dates | Done | `server/clinical-tasks.ts`, `web/clinical-tools.tsx`: visit-linked internal task notes, active staff assignment, clinic-local due dates, completion and a staff queue. |
-| MR-14 | Clinician-reviewed AI note drafting | Missing | `web/visit.tsx` has manual note entry only. |
+| MR-14 | Clinician-reviewed AI note drafting | Done | `database/070_ai_soap_drafts.sql`, `server/ai-scribe.ts`, `web/soap-note.tsx`, `web/integrations.tsx`, `test/ai-soap-drafts.test.mjs`: optional clinic BYO LLM API key (encrypted at rest) generates structured SOAP drafts from dictation or pasted notes; drafts are explicitly labeled, editable before acceptance, audited across generation/acceptance/discard, block signing while unreviewed, and degrade safely when unconfigured. |
 | MR-15 | PDF and structured clinical record sharing | Done | `server/clinical-export.ts`, `web/clinical-tools.tsx`, `test/mfa-and-record-sharing.test.mjs`: date-filtered PDF and structured JSON downloads, plus direct email sharing of the summary PDF and selected clinical attachments via expiring, revocable links. Shares are audited and appear in the patient's communication log. |
 
 ### 4.6 Patient tracking and inpatient care
@@ -215,7 +215,7 @@ Tracks the numbered requirements in [Product Requirements v0.4](requirements.md)
 | UX-6 | Normal exam defaults and smart phrases | Done | `web/soap-note.tsx`: defaults body systems to Normal with exceptions and Not examined; quick text inserts patient data, weight and recorded vitals. |
 | UX-7 | One-step notes, charge and stock actions | Done | `web/visit-actions.tsx` and `server/visit-actions.ts` record treatment, vaccination or prescription, append SOAP text or a signed addendum, and create the applicable draft charge and stock movements in one transaction. `test/visit-actions-alerts.test.mjs` covers rollback and single-dose vaccination deductions. |
 | UX-8 | Autosave and lossless draft recovery | Partial | `web/soap-draft.ts`, `web/drafts.ts`: continuous versioned SOAP saves and account-scoped browser recovery after disconnect, timeout or tab closure. Conflicting drafts remain available instead of overwriting the record. Recovery requires browser storage if the server is unreachable. |
-| UX-9 | Dictation and reviewed AI drafts | Missing | No built-in dictation or scribe in `web/visit.tsx`. |
+| UX-9 | Dictation and reviewed AI drafts | Done | `web/dictation.tsx`, `web/app.tsx`, `web/soap-note.tsx`, `server/ai-scribe.ts`, `test/ai-soap-drafts.test.mjs`: browser Web Speech API dictation into any focused text field and per-section SOAP/addendum/transcript controls, plus optional BYO LLM AI scribe drafts visually marked until reviewed and accepted. |
 | UX-10 | Measure top workflows against three clicks | Done | `scripts/benchmark.mjs` and `test/performance-ux-benchmarks.test.mjs`: exercise ten staff workflows in Chrome and assert a three-click limit; report scripted time on task. |
 
 ### Alerts that are trusted
