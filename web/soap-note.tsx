@@ -111,12 +111,19 @@ export function SoapNote({ appointment, user, clinic, onSave, actionRevision, on
     setAiBusy(true);
     setAiError('');
     try {
+      let expectedVersion = note!.version;
       if (draft.dirty) {
-        await draft.save('manual');
+        const savedVersion = await draft.save('manual');
+        if (savedVersion === null) {
+          setAiError('Save or fix your pending note edits before accepting this AI draft.');
+          return;
+        }
+        expectedVersion = savedVersion;
       }
       const updated = await api<AiSoapDraft>(path + '/ai-drafts/' + pendingAiDraft.id + '/accept', 'POST', {
         ...aiReviewText,
         mode,
+        expected_note_version: expectedVersion,
       });
       setAiState(prev => prev ? { ...prev, drafts: prev.drafts.map(item => item.id === updated.id ? updated : item) } : prev);
       setAiReviewText(undefined);
