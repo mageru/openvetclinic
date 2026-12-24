@@ -3,21 +3,51 @@ import type { FormEvent } from 'react';
 import { api, ApiError, errorText, formatDay, money, formatDateTime, type ClinicBranding, type PortalSummary } from './api.js';
 import { PortalDocuments } from './attachments.js';
 import { PortalMessages } from './portal-messages.js';
+import { launchCheckout, type OnlinePayments } from './text-to-pay.js';
 import { Alert, Badge, SkipLink, formValues } from './ui.js';
 
 const tabs = ['Pets', 'Appointments', 'Vaccines', 'Discharge Instructions', 'Prescriptions & Refills', 'Invoices & Receipts',
   'Messages', 'Documents'] as const;
 const displayStatus = (status: string) => status[0].toUpperCase() + status.slice(1).replaceAll('_', ' ');
 
-export function PortalScreen({ token, branding }: { token?: string; branding?: ClinicBranding }) {
+type PaymentSettings = { online_payments: OnlinePayments; saved_payment_methods: {
+  id: string; brand: string; last4: string; exp_month: number; exp_year: number; is_default: boolean;
+}[] };
+const checkoutNotices: Record<string, string> = {
+  'payment-returned': 'Returned from Checkout. Your receipt will appear here once the clinic receives payment confirmation.',
+  'payment-cancelled': 'Checkout was cancelled. No payment was recorded by returning here.',
+  'setup-returned': 'Returned from Checkout. Your card will appear here once the clinic receives confirmation.',
+  'setup-cancelled': 'Card setup was cancelled.',
+};
+
+export function PortalScreen({ token, branding, checkoutState, mockId }: {
+  token?: string; branding?: ClinicBranding; checkoutState?: string; mockId?: string;
+}) {
+  const checkoutNotice = checkoutState && checkoutNotices[checkoutState];
   const [data, setData] = useState<PortalSummary>();
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<(typeof tabs)[number]>('Pets');
+  const [tab, setTab] = useState<(typeof tabs)[number]>(checkoutNotice || mockId ? 'Invoices & Receipts' : 'Pets');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [demoUrl, setDemoUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmToken, setConfirmToken] = useState(token);
+  const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>();
+  const [paymentError, setPaymentError] = useState('');
+
+  useEffect(() => {
+    if (tab !== 'Invoices & Receipts' || !data) return;
+    const controller = new AbortController();
+    api<PaymentSettings>('portal/payment-methods', 'GET', undefined, { signal: controller.signal })
+      .then(setPaymentSettings)
+      .catch(e => { if (!controller.signal.aborted) setPaymentError(errorText(e)); });
+    return () => controller.abort();
+  }, [tab, data]);
+
+  async function paymentAction(action: () => Promise<unknown>) {
+    setBusy(true); setPaymentError('');
+    try { await action(); } catch (e) { setPaymentError(errorText(e)); } finally { setBusy(false); }
+  }
 
   useEffect(() => {
     if (confirmToken) { setLoading(false); return; }
@@ -213,6 +243,15 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
 
     {tab === 'Invoices & Receipts' && <section className="portal-section" aria-label="Invoices and receipts">
       <h2>Invoices &amp; Receipts</h2>
+      {checkoutNotice && <p role="status">{checkoutNotice}</p>}
+      <Alert error={paymentError} />
+      {mockId && paymentSettings?.online_payments.mode === 'mock' && <article className="panel portal-card">
+        <h3>Demo Stripe Checkout</h3><p>No cards are collected and no real money is charged.</p>
+        <div className="actions"><button className="btn primary" disabled={busy} onClick={() => void paymentAction(async () => {
+          const result = await api<{ mode: 'payment' | 'setup' }>('portal/stripe/mock/' + encodeURIComponent(mockId) + '/complete', 'POST');
+          location.hash = '#portal/' + result.mode + '-returned';
+        })}>Complete demo checkout</button><a className="btn" href="#portal">Cancel</a></div>
+      </article>}
       <div className="panel portal-card"><h3>Balance due</h3><p className="portal-balance">{money(data.balance_due_minor, data.currency)}</p></div>
       <h2>Invoices</h2>
       {!data.invoices.length && <p className="muted">No invoices on this account.</p>}
@@ -222,7 +261,25 @@ export function PortalScreen({ token, branding }: { token?: string; branding?: C
         {row.lines.length > 0 && <details><summary>Invoice items</summary><ul>
           {row.lines.map(line => <li key={line.position}>{line.quantity} × {line.description} — {money(line.total_minor, row.currency)}</li>)}
         </ul></details>}
+        {paymentSettings?.online_payments.configured && Number(row.balance_due_minor) > 0 &&
+          <button className="btn primary" disabled={busy} onClick={() => void paymentAction(
+            () => launchCheckout('portal/invoices/' + row.id + '/checkout'))}>Pay online</button>}
       </article>)}</div>
+      <h2>Saved payment methods</h2>
+      {paymentSettings ? <>
+        {!paymentSettings.online_payments.configured && <p className="muted">Online payments are not available at this clinic.</p>}
+        {!paymentSettings.saved_payment_methods.length && <p className="muted">No cards on file.</p>}
+        <div className="portal-grid">{paymentSettings.saved_payment_methods.map(method => <article className="panel portal-card" key={method.id}>
+          <h3>{displayStatus(method.brand)} ending in {method.last4}</h3>
+          <p>Expires {method.exp_month}/{method.exp_year}{method.is_default && ' · Default'}</p>
+          {paymentSettings.online_payments.configured && <button className="btn" disabled={busy} onClick={() => void paymentAction(async () => {
+            await api('portal/payment-methods/' + method.id, 'DELETE');
+            setPaymentSettings(await api<PaymentSettings>('portal/payment-methods'));
+          })}>Remove</button>}
+        </article>)}</div>
+        {paymentSettings.online_payments.configured && <div><button className="btn" disabled={busy} onClick={() =>
+          void paymentAction(() => launchCheckout('portal/payment-methods/setup'))}>Add card</button></div>}
+      </> : !paymentError && <p role="status">Loading payment methods…</p>}
       <h2>Payment receipts</h2>
       {!data.receipts.length && <p className="muted">No payments on file.</p>}
       <div className="portal-grid">{data.receipts.map(row => <article className="panel portal-card" key={row.id}>

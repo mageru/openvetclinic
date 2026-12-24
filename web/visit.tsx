@@ -13,6 +13,7 @@ import { AnesthesiaWorkspace, DentalWorkspace } from './dental-anesthesia.js';
 import { InvoiceInsurance } from './insurance.js';
 import { useConfirmPatient } from './patient-context.js';
 import { SoapNote } from './soap-note.js';
+import { TextToPayLinkDialog } from './text-to-pay.js';
 import { VisitActions } from './visit-actions.js';
 import { Alert, Dialog, Icon, PatientBanner, formValues } from './ui.js';
 import { invoiceDraftKey, readDraft, useNavigationWarning, writeDraft } from './drafts.js';
@@ -326,7 +327,7 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
             {receipt.tax_exempt ? ' (client exempt)' : line.price_snapshot?.tax_category === 'medical_exempt' ? ' (medical exempt)' : ''}</small>
         </td></tr>)}</tbody></table></div>
     <div className="invoice-total"><span>Invoice total</span><strong>{money(receipt.total_minor, receipt.currency)}</strong></div>
-    <ReceiptLedger receipt={receipt} user={user} patient={appointment.patient} availableCredit={availableCredit} refresh={async () => {
+    <ReceiptLedger receipt={receipt} user={user} clinic={clinic} patient={appointment.patient} availableCredit={availableCredit} refresh={async () => {
       const result = await api<CheckoutStatus>(path + '?include=account');
       setReceipt(result.receipt);
       setAvailableCredit(Number(result.available_credit_minor));
@@ -438,10 +439,11 @@ function Checkout({ appointment, clinic, user, branding, revision, onPaid }: {
 const receiptActions = { payments: 'Record additional payment', refunds: 'Issue refund', 'credit-notes': 'Issue credit note', void: 'Void invoice' };
 type ReceiptAction = keyof typeof receiptActions;
 
-function ReceiptLedger({ receipt, user, patient, availableCredit, refresh }: {
-  receipt: Receipt; user: AuthUser; patient: string; availableCredit: number; refresh: () => Promise<void>;
+function ReceiptLedger({ receipt, user, clinic, patient, availableCredit, refresh }: {
+  receipt: Receipt; user: AuthUser; clinic: Clinic; patient: string; availableCredit: number; refresh: () => Promise<void>;
 }) {
   const [action, setAction] = useState<ReceiptAction>();
+  const [textToPay, setTextToPay] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -482,6 +484,7 @@ function ReceiptLedger({ receipt, user, patient, availableCredit, refresh }: {
     <div className="invoice-total"><span>Balance due</span><strong>{amount(due)}</strong></div>
     {!receipt.voided_at && <div className="billing-inline">
       {can(user, 'billing.write') && due > 0 && <button className="btn primary" onClick={() => open('payments')}>{receiptActions.payments}</button>}
+      {can(user, 'billing.write') && due > 0 && <button className="btn" onClick={() => setTextToPay(true)}>Text-to-pay link</button>}
       {can(user, 'billing.refund') && <>
         <button className="btn" disabled={netPaid <= 0} onClick={() => open('refunds')}>{receiptActions.refunds}</button>
         <button className="btn" disabled={Number(receipt.total_minor) <= receipt.credit_notes.reduce((sum, row) => sum + Number(row.amount_minor), 0)}
@@ -489,6 +492,7 @@ function ReceiptLedger({ receipt, user, patient, availableCredit, refresh }: {
         <button className="btn" onClick={() => open('void')}>{receiptActions.void}</button>
       </>}
     </div>}
+    {textToPay && <TextToPayLinkDialog invoiceId={receipt.invoice_id} clinic={clinic} onClose={() => setTextToPay(false)} />}
     {action && <Dialog title={action === 'void' ? `Void invoice #${receipt.invoice_number} for ${patient}?` : receiptActions[action]}
       onClose={() => { if (!busy) setAction(undefined); }}
       hint={action === 'payments' ? 'Available account credit: ' + amount(availableCredit) : action === 'refunds'

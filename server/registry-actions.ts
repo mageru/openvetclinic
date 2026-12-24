@@ -14,6 +14,7 @@ const clientLinks = [
   'registry.patient', 'boarding.reservation', 'inpatient.admission', 'grooming.appointment',
   'billing.payment', 'billing.deposit', 'billing.refund', 'billing.credit_note', 'billing.collections_log', 'billing.statement_log',
   'billing.wellness_enrollment', 'billing.payment_plan', 'billing.ar_late_fee', 'billing.opening_balance',
+  'billing.saved_payment_method', 'billing.payment_link', 'billing.stripe_checkout_session',
   'scheduling.appointment_series', 'scheduling.waitlist_entry', 'scheduling.triage_entry', 'scheduling.attendance_event',
   'clinical.patient_communications', 'clinical.intake_form_requests', 'clinical.visit_surveys', 'clinical.record_share',
   'portal.appointment_request', 'portal.message', 'clinical.prescription_refill_request',
@@ -233,6 +234,14 @@ export function mergeRecord(actor: string, kind: 'client' | 'patient', sourceId:
           THEN t.marketing_email_changed_at END
         FROM registry.client s,registry.client t
         WHERE (s.tenant_id,s.id)=($1,$2) AND (t.tenant_id,t.id)=($1,$3) AND (r.tenant_id,r.client_id)=(s.tenant_id,s.id)`, ids);
+      await db.query(`DELETE FROM billing.stripe_customer s USING billing.stripe_customer t
+        WHERE (s.tenant_id,s.client_id,t.client_id)=($1,$2,$3)
+          AND (s.tenant_id,s.location_id,s.livemode)=(t.tenant_id,t.location_id,t.livemode)`, ids);
+      await db.query('UPDATE billing.stripe_customer SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)', ids);
+      await db.query(`UPDATE billing.saved_payment_method s SET is_default=false
+        WHERE (s.tenant_id,s.client_id)=($1,$2) AND s.is_default AND EXISTS (
+          SELECT 1 FROM billing.saved_payment_method t WHERE t.client_id=$3 AND t.is_default AND t.status='active'
+          AND (t.tenant_id,t.location_id,t.livemode,t.provider_mode)=(s.tenant_id,s.location_id,s.livemode,s.provider_mode))`, ids);
       for (const table of clientLinks) {
         await db.query(`UPDATE ${table} SET client_id=$3 WHERE (tenant_id,client_id)=($1,$2)`, ids);
       }
