@@ -11,6 +11,7 @@ import { emailField } from './client-profile.js';
 import { clinicCsv, csvDateTime, decodeCsvCell } from './clinic-export.js';
 import { audit, scope, tenant, transaction } from './db.js';
 import { readCsv } from './import-csv.js';
+import { generatedVideoLink } from './scheduling.js';
 import { date, parse, required, text } from './validation.js';
 
 const mapping = z.record(required(80), required(120));
@@ -81,7 +82,7 @@ const schemas = {
 type Data<K extends ImportFile> = z.output<typeof schemas[K]>;
 type PatientRef = { id: string; client_id: string };
 type AppointmentRef = { id: string; starts_at: string; version: number; message_revision: number };
-type Booking = PatientRef & { provider_id: string; patient_id: string; starts_at: string; ends_at: string };
+type Booking = PatientRef & { provider_id: string; patient_id: string; starts_at: string; ends_at: string; is_telemedicine: boolean };
 type Links = { patients: string; catalog: { item_id: string; quantity: number }[];
   opening_balances: string; appointments: Booking; reminders: AppointmentRef };
 type Candidate<T, Link> = ImportRow & { data?: T; id: string; link?: Link };
@@ -296,19 +297,20 @@ async function inspectAppointments(db: PoolClient, candidates: Cutover['appointm
   if (!rows.length) return;
   const { rows: staff } = await db.query<{ id: string; email: string }>(`SELECT id,lower(email) AS email FROM identity.staff
     WHERE (tenant_id,location_id)=($1,$2) AND lower(email)=ANY($3::text[])`, [...scope, rows.map(row => fold(row.data.provider_email))]);
-  const { rows: types } = await db.query<{ id: string }>(`SELECT id FROM scheduling.appointment_type
+  const { rows: types } = await db.query<{ id: string; is_telemedicine: boolean }>(`SELECT id,is_telemedicine FROM scheduling.appointment_type
     WHERE tenant_id=$1 AND id=ANY($2::text[])`, [tenant, rows.map(row => row.data.type_id)]);
   const providers = new Map(staff.map(row => [row.email, row.id]));
-  const typeIds = new Set(types.map(row => row.id));
+  const appointmentTypes = new Map(types.map(row => [row.id, row]));
   for (const row of rows) {
     const pet = pets.get(row.data.patient_source_id);
     const provider = providers.get(fold(row.data.provider_email));
+    const type = appointmentTypes.get(row.data.type_id);
     if (!pet) flag(row, 'rejected', 'Pet source ID does not resolve to a valid pet in this source.');
     if (!provider) flag(row, 'rejected', 'Provider email does not match staff at this clinic location.');
-    if (!typeIds.has(row.data.type_id)) flag(row, 'rejected', 'Appointment type was not found.');
+    if (!type) flag(row, 'rejected', 'Appointment type was not found.');
     if (instant(row.data.starts_at) >= instant(row.data.ends_at)) flag(row, 'rejected', 'Appointment end must be after its start.');
-    if (row.status === 'ready' && pet && provider) row.link = { id: row.id, client_id: pet.client_id, patient_id: pet.id,
-      provider_id: provider, starts_at: row.data.starts_at, ends_at: row.data.ends_at };
+    if (row.status === 'ready' && pet && provider && type) row.link = { id: row.id, client_id: pet.client_id, patient_id: pet.id,
+      provider_id: provider, starts_at: row.data.starts_at, ends_at: row.data.ends_at, is_telemedicine: type.is_telemedicine };
   }
   const active = rows.flatMap(row => row.link && !['cancelled', 'no_show'].includes(row.data.status ?? '')
     ? [{ row, slot: row.link, start: instant(row.link.starts_at), end: instant(row.link.ends_at) }] : []);
@@ -403,11 +405,12 @@ async function applyImport(db: PoolClient, actor: string, source: string, rows: 
       source, data.source_id, actor]);
   }
   for (const { id, link, data } of ready(rows.appointments)) {
-    const { client_id, patient_id, provider_id } = link!;
+    const { client_id, patient_id, provider_id, is_telemedicine } = link!;
     const status = data.status ?? 'booked';
     await db.query(`INSERT INTO scheduling.appointment (tenant_id,location_id,id,client_id,patient_id,provider_id,type_id,
-      starts_at,ends_at,reason,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
-    [...scope, id, client_id, patient_id, provider_id, data.type_id, data.starts_at, data.ends_at, data.reason, status]);
+      starts_at,ends_at,reason,status,video_link) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    [...scope, id, client_id, patient_id, provider_id, data.type_id, data.starts_at, data.ends_at, data.reason, status,
+      is_telemedicine ? generatedVideoLink(id) : null]);
     if (visitStatuses.has(status)) {
       await db.query(`INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id)
         VALUES ($1,$2,$3,$4)`, [...scope, id, patient_id]);
