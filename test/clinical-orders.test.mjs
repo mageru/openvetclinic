@@ -219,6 +219,11 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     const exportReconciliation = await request(path + '/charge-reconciliation.csv');
     assert.match(exportReconciliation, /"clinical_order".*"uncharged"/);
     assert.match(exportReconciliation, /"excluded_charge".*"Incorrect mapping"/);
+    const duplicateRows = exportReconciliation.split('\r\n').filter(row => row.startsWith('"duplicate_charge",'));
+    assert.equal(duplicateRows.length, 2);
+    for (const charge of examCharges) {
+      assert.ok(duplicateRows.some(row => row.startsWith('"duplicate_charge","' + charge.id + '",')));
+    }
     const recaptured = await patch(orderPath + '/' + missing.id, { catalog_item_id: correctedItem.id });
     assert.notEqual(recaptured.charge_id, mapped.charge_id);
     assert.equal(recaptured.catalog_item_id, correctedItem.id);
