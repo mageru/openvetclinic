@@ -435,10 +435,14 @@ test('wellness plans, pet insurance and CSV registry import', { timeout: 45000 }
       const { data: later } = await request('clinic-import/apply', 'POST', {
         source,
         opening_balances: encode('opening_balances', [['B8', '=C6', '2090-07-01', 100]]),
-        appointments: encode('appointments', [['A8', 'P6', provider, 'wellness', end, '2090-07-23T09:00:00-04:00', 'Next slot']]),
+        appointments: encode('appointments', [['A8', 'P6', provider, 'wellness', end, '2090-07-23T09:00:00-04:00', 'Next slot', 'checked_in']]),
         reminders: encode('reminders', [['R8', 'A6', 'sms', schedule, 'Other channel']]),
       }, 201);
       assert.deepEqual(later.created, { ...cutoverZeros, opening_balances: 1, appointments: 1, reminders: 1 });
+      const { rows: visits } = await db.query(`SELECT a.status,v.patient_id=a.patient_id AS linked FROM clinical.visit v
+        JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(v.tenant_id,v.location_id,v.appointment_id)
+        WHERE a.reason IN ('Cutover appointment','Next slot')`);
+      assert.deepEqual(visits, [{ status: 'checked_in', linked: true }]);
 
       const expected = {
         clients: ["'=C6", 'Cutover household', 'cutover@example.test', "'+15551230033"],

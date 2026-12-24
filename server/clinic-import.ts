@@ -51,6 +51,7 @@ const timestamp = z.iso.datetime({ offset: true }).refine(value => !/\.\d{7}/.te
 }).refine(value => /^\d{4}-/.test(value) && !value.startsWith('0000'), 'Enter a UTC year from 0001 to 9999.');
 const appointmentStatus = z.enum(['booked', 'confirmed', 'checked_in', 'in_room', 'with_doctor', 'ready_for_checkout',
   'checked_out', 'no_show', 'cancelled']);
+const visitStatuses = new Set(['checked_in', 'in_room', 'with_doctor', 'ready_for_checkout', 'checked_out']);
 const schemas = {
   clients: z.object({ source_id: sourceId, name: required(100), email: emailField.default(''), phone: text(40).default('') }),
   patients: z.object({ source_id: sourceId, client_source_id: sourceId, name: required(100), species: required(50),
@@ -368,6 +369,10 @@ async function applyImport(db: PoolClient, actor: string, source: string, rows: 
     await db.query(`INSERT INTO scheduling.appointment (tenant_id,location_id,id,client_id,patient_id,provider_id,type_id,
       starts_at,ends_at,reason,status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [...scope, id, client_id, patient_id, provider_id, data.type_id, data.starts_at, data.ends_at, data.reason, status]);
+    if (visitStatuses.has(status)) {
+      await db.query(`INSERT INTO clinical.visit (tenant_id,location_id,appointment_id,patient_id)
+        VALUES ($1,$2,$3,$4)`, [...scope, id, patient_id]);
+    }
     await db.query(`INSERT INTO scheduling.transition (tenant_id,location_id,appointment_id,version,actor_id,status)
       VALUES ($1,$2,$3,1,$4,$5)`, [...scope, id, actor, status]);
   }
