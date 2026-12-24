@@ -36,7 +36,7 @@ Railway has deprecated [Config as Code](https://docs.railway.com/config-as-code)
 
 ### Option A: Configure the dashboard
 
-1. Create a dedicated demo project and add a PostgreSQL service named `Postgres` with persistent storage.
+1. Create a dedicated demo project and add a PostgreSQL 17 service named `Postgres` with persistent storage.
 2. Add a `web` service from the repository root using the Dockerfile. Set `DATABASE_URL=${{Postgres.DATABASE_URL}}` in its service variables (substitute the name of your PostgreSQL service if different). Leave the start command at the Dockerfile default. It applies migrations, seeds only if there is no clinic tenant, and serves on `0.0.0.0` using Railway's `PORT`. Data persists across deploys and restarts.
 3. Set the web deployment healthcheck to `/` (timeout: 300 seconds). The root URL serves the frontend after startup migration and seeding have completed. Use trusted ingress if enabling a domain.
 4. Add a separate `demo-reset` service from the same repository and branch, using the same Dockerfile. Set its `DATABASE_URL` to the same demo PostgreSQL service and set `ALLOW_DEMO_RESET=true` **only on `demo-reset`**. Set the start command to `npm run demo:reset`, the cron schedule to `0 8 * * *` (08:00 UTC daily, after midnight in the demo clinic’s `America/Chicago` time zone), and the restart policy to **Never**. Do not configure a domain or healthcheck for the job; it does not listen on a port.
@@ -54,7 +54,9 @@ railway config plan
 
 Link only the demo project and environment. The definition sets up `Postgres`, `web`, and `demo-reset` without public domains. Review the plan; do not proceed if it would remove or replace an existing database, volume, or service you intend to keep. Run `railway config apply` only after reviewing the plan. If you enable a web domain in the dashboard, use trusted ingress.
 
-For an existing demo, make the names in the definition match the existing services so Railway does not plan replacements. Before deploying the commit that removes the legacy files, copy their settings into the dashboard as shown above and clear any old **Config File** paths in the service settings. See [Railway's cutover instructions](https://docs.railway.com/infrastructure-as-code#migrating-from-config-as-code), then preview and apply as above if adopting IaC.
+For an existing demo, match the service names, the exact PostgreSQL image and tag (or digest), and the database volume mount path to the running deployment before planning. The definition uses Railway's PostgreSQL 17 image for new demos. Do not apply a cutover plan that changes the existing database image or mount path: changing the image does not migrate an existing data directory to a different major version. Handle any [major version upgrade](https://docs.railway.com/databases/postgresql-major-upgrade) separately.
+
+Before deploying the commit that removes the legacy files, copy their settings into the dashboard as shown above and clear any old **Config File** paths in the service settings. See [Railway's cutover instructions](https://docs.railway.com/infrastructure-as-code#migrating-from-config-as-code), then preview and apply as above if adopting IaC.
 
 ### Verify the scheduled reset
 

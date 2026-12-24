@@ -1,7 +1,10 @@
-import { defineRailway, github, postgres, project, service } from 'railway/iac';
+import { database, defineRailway, github, project, service } from 'railway/iac';
 
 export default defineRailway(() => {
-  const database = postgres('Postgres');
+  const postgres = database('Postgres', 'postgres', {
+    image: 'ghcr.io/railwayapp-templates/postgres-ssl:17',
+    defaultMountPath: '/var/lib/postgresql/data',
+  });
   const source = github('openvetclinic/openvetclinic', { branch: 'main' });
 
   const web = service('web', {
@@ -10,7 +13,7 @@ export default defineRailway(() => {
     healthcheck: '/',
     healthcheckTimeout: 300,
     env: {
-      DATABASE_URL: database.env.DATABASE_URL,
+      DATABASE_URL: postgres.env.DATABASE_URL,
     },
   });
 
@@ -23,10 +26,10 @@ export default defineRailway(() => {
       restartPolicyType: 'NEVER',
     },
     env: {
-      DATABASE_URL: database.env.DATABASE_URL,
+      DATABASE_URL: postgres.env.DATABASE_URL,
       ALLOW_DEMO_RESET: 'true',
     },
   });
 
-  return project('openvetclinic-demo', { resources: [database, web, demoReset] });
+  return project('openvetclinic-demo', { resources: [postgres, web, demoReset] });
 });
