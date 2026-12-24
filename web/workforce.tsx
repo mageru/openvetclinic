@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { api, can, errorText, type AuthUser, type Clinic, type RosterResponse, type ShiftSwapRequest,
+import { api, can, errorText, formatDate, formatDateTime, formatTime, type AuthUser, type Clinic, type RosterResponse, type ShiftSwapRequest,
   type StaffShift, type TimeOffRequest, type Timesheet } from './api.js';
 import { Alert, Dialog, Empty, Icon, RoleBadge, formValues } from './ui.js';
 
@@ -57,7 +57,7 @@ export function RequestWorkspace({ kind, clinic, user }: { kind: RequestKind; cl
       setRevision(v => v + 1);
       const flagged = [...new Map(result.flagged_appointments?.map(a => [a.id, a])).values()];
       setNotice(`Request ${decision}.` + (flagged.length ? ' Flagged for scheduling review: '
-        + flagged.map(a => `${a.patient} (${a.local_time})`).join(', ') + '.' : ''));
+        + flagged.map(a => `${a.patient} (${formatTime(a.local_time)})`).join(', ') + '.' : ''));
     } catch (err) { setError(errorText(err)); }
     finally { setBusy(false); }
   }
@@ -96,11 +96,12 @@ export function RequestWorkspace({ kind, clinic, user }: { kind: RequestKind; cl
           return <tr key={request.id}>
             <td><strong>{name}</strong>{!timeOff && <small>With {request.target_staff_name}</small>}</td>
             <td>{timeOff ? <>
-              {request.start_date}{request.end_date !== request.start_date && ' to ' + request.end_date}
-              <small>{request.start_time}–{request.end_time}</small>
+              {formatDate(request.start_date)}{request.end_date !== request.start_date && ' to ' + formatDate(request.end_date)}
+              <small>{formatTime(request.start_time)}–{formatTime(request.end_time)}</small>
             </> : <>
-              {request.requester_shift_start ?? 'Original shift unavailable'}
-              <small>{request.target_shift_start ?? (request.target_shift_required ? 'Target shift unavailable' : 'Coverage only')}</small>
+              {request.requester_shift_start ? formatDateTime(request.requester_shift_start) : 'Original shift unavailable'}
+              <small>{request.target_shift_start ? formatDateTime(request.target_shift_start)
+                : request.target_shift_required ? 'Target shift unavailable' : 'Coverage only'}</small>
             </>}</td>
             <td>{request.reason || '—'}</td>
             <td><span className={'badge badge-' + statusStyle[request.status]}><i />{request.status}</span>
@@ -169,7 +170,7 @@ function RequestForm({ kind, clinic, user, canManage, busy, onSubmit }: {
   }
 
   const shiftOption = (shift: StaffShift) => <option key={shift.id} value={shift.id}>
-    {shift.shift_date} · {shift.start_time}–{shift.end_time}
+    {formatDate(shift.shift_date)} · {formatTime(shift.start_time)}–{formatTime(shift.end_time)}
   </option>;
 
   return <form className="workforce-filters workflow-body" onSubmit={submit}>
@@ -259,16 +260,13 @@ export function TimeClockWorkspace({ clinic, user }: { clinic: Clinic; user: Aut
   }
 
   const active = data?.active;
-  const formatTime = (value: string) => new Intl.DateTimeFormat('en-US', {
-    timeZone: clinic.time_zone, hour: 'numeric', minute: '2-digit',
-  }).format(new Date(value));
 
   return <div className="workflow-stack">
     <section className="panel">
       <div className="panel-head">
         <div><h2>Time clock</h2>
           <p role="status">{!data ? 'Loading clock status…' : !active ? 'You are clocked out.' : active.break_start_at
-            ? 'On break since ' + formatTime(active.break_start_at) : 'Clocked in since ' + formatTime(active.clock_in_at)}</p>
+            ? 'On break since ' + formatTime(active.break_start_at, clinic) : 'Clocked in since ' + formatTime(active.clock_in_at, clinic)}</p>
         </div>
       </div>
       <div className="workflow-body">
@@ -308,9 +306,9 @@ export function TimeClockWorkspace({ clinic, user }: { clinic: Clinic; user: Aut
         <thead><tr><th>Staff</th><th>Work date</th><th>Clock in</th><th>Clock out</th><th>Break</th><th>Net hours</th><th>Notes</th></tr></thead>
         <tbody>{data.entries.map(entry => <tr key={entry.id}>
           <td><strong>{entry.staff_name}</strong><div><RoleBadge role={entry.staff_role} /></div></td>
-          <td>{entry.work_date}</td>
-          <td>{formatTime(entry.clock_in_at)}</td>
-          <td>{entry.clock_out_at ? formatTime(entry.clock_out_at) : 'In progress'}</td>
+          <td>{formatDate(entry.work_date)}</td>
+          <td>{formatTime(entry.clock_in_at, clinic)}</td>
+          <td>{entry.clock_out_at ? formatTime(entry.clock_out_at, clinic) : 'In progress'}</td>
           <td>{entry.break_minutes} min</td>
           <td>{entry.net_hours.toFixed(2)}</td>
           <td>{entry.notes || '—'}</td>

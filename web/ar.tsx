@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { agingBuckets, agingLabels, collectionsChannels, paymentPlanCadences, type CollectionsEntry, type LateFee, type LateFeePolicy,
   type PaymentPlan, type ReceivableClient, type Receivables } from '../shared/ar.js';
-import { api, can, download, errorText, formatDay, money, type AuthUser, type Clinic } from './api.js';
+import { api, can, download, errorText, formatDay, money, formatDate, formatDateTime, type AuthUser, type Clinic } from './api.js';
 import { ReportNavigation } from './reports.js';
 import { Alert, Empty, formValues } from './ui.js';
 
@@ -203,7 +203,7 @@ function ClientPaymentTerms({ client, path, canWrite, policy, today, currency, o
           <td>{formatDay(fee.assessed_on)}<small>{fee.assessed_by_name}</small></td>
           <td>{fee.fee_type === 'flat' ? 'Flat fee' : 'Interest'}</td><td>{format(fee.amount_minor)}</td>
           <td>{fee.reason || '—'}</td><td>{fee.status}</td>
-          <td>{fee.waiver_reason || '—'}{fee.waived_at && <small>{fee.waived_by_name} · {new Date(fee.waived_at).toLocaleDateString()}</small>}</td>
+          <td>{fee.waiver_reason || '—'}{fee.waived_at && <small>{fee.waived_by_name} · {formatDate(fee.waived_at)}</small>}</td>
           {canWrite && <td>{fee.status === 'assessed' && (waiving === fee.id ? <form onSubmit={event => {
             const { reason } = formValues(event);
             void act(async () => {
@@ -248,7 +248,7 @@ function ClientFollowUps({ client, user, path, onChange }: {
     {entries && (entries.length ? <div className="table-scroll"><table>
       <thead><tr><th>Date</th><th>Staff</th><th>Channel</th><th>Outcome</th><th>Note</th><th>Next follow-up</th></tr></thead>
       <tbody>{entries.map(entry => <tr key={entry.id}>
-        <td><time dateTime={entry.recorded_at}>{new Date(entry.recorded_at).toLocaleString()}</time></td>
+        <td><time dateTime={entry.recorded_at}>{formatDateTime(entry.recorded_at)}</time></td>
         <td>{entry.actor_name}</td><td>{entry.channel}</td><td>{entry.outcome}</td><td>{entry.note}</td>
         <td>{entry.next_follow_up_on ? formatDay(entry.next_follow_up_on) : '—'}</td>
       </tr>)}</tbody>

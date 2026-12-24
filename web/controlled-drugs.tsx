@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { amountText, quantityUnits, strengthUnits } from '../shared/medication.js';
-import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic } from './api.js';
+import { api, can, errorText, formatDay, formatDateTime, type AuthUser, type Clinic } from './api.js';
 import { Options } from './prescriptions.js';
 import { Alert, Dialog, Icon, formValues } from './ui.js';
 
@@ -73,7 +73,7 @@ function Ledger({ bottle, user, clinic, revision, refresh }: {
       .catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
   }, [entriesPath, revision]);
-  const instant = (value: string) => formatDay(value, clinic.time_zone) + ' · ' + formatTime(value, clinic);
+  const instant = (value: string) => formatDateTime(value, clinic);
   async function confirm() {
     if (!attest) return;
     setBusy(true); setError('');
@@ -187,7 +187,7 @@ function RecordEntry({ bottle, clinic, kind, entriesPath, bottlePath, close, sav
       {kind === 'dispense' && <>
         <label>Matching prescription<select name="prescription_id" required defaultValue="">
           <option value="">{!prescriptions ? 'Loading prescriptions…' : !prescriptions.length ? 'No matching prescriptions' : 'Select prescription'}</option>
-          {prescriptions?.map(row => <option value={row.id} key={row.id}>{row.patient} · {row.client} · {formatDay(row.created_at, clinic.time_zone)}</option>)}
+          {prescriptions?.map(row => <option value={row.id} key={row.id}>{row.patient} · {row.client} · {formatDay(row.created_at, clinic)}</option>)}
         </select></label>
         <label>Client address<input name="client_address" required maxLength={250} /></label>
       </>}

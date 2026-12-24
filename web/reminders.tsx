@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { renderReminder } from '../shared/reminders.js';
-import { api, errorText } from './api.js';
-import type { ReminderRule } from './api.js';
+import { api, errorText, formatDate, formatDateTime, formatTime } from './api.js';
+import type { DateTimePreferences, ReminderRule } from './api.js';
 import { RecallQueue, RecallRules } from './recalls.js';
 import { Alert, Dialog } from './ui.js';
 
@@ -82,7 +82,7 @@ function RuleEditor({ rule, clinicName, onSaved }: { rule: ReminderRule; clinicN
     <label>Confirmation template
       <textarea rows={3} maxLength={320} required value={draft.confirmation_template}
         onChange={e => setDraft({ ...draft, confirmation_template: e.target.value })} /></label>
-    <p><strong>Confirmation preview:</strong> {renderReminder(draft.confirmation_template, { clinic: clinicName, date: 'January 15, 2027', time: '2:30 PM' })}</p>
+    <p><strong>Confirmation preview:</strong> {renderReminder(draft.confirmation_template, { clinic: clinicName, date: formatDate('2027-01-15'), time: formatTime('14:30') })}</p>
     <fieldset className="reminder-options"><legend>Reminder channels</legend>
       <label><input type="checkbox" checked={draft.email} onChange={e => setDraft({ ...draft, email: e.target.checked })} /> Email</label>
       <label><input type="checkbox" checked={draft.sms} onChange={e => setDraft({ ...draft, sms: e.target.checked })} /> SMS</label>
@@ -93,7 +93,7 @@ function RuleEditor({ rule, clinicName, onSaved }: { rule: ReminderRule; clinicN
       <textarea rows={3} maxLength={320} required value={draft.template}
         onChange={e => setDraft({ ...draft, template: e.target.value })} /></label>
     <p className="muted">Use {'{clinic}'}, {'{date}'} and {'{time}'}. Avoid clinical details. Changes apply to new and rescheduled bookings.</p>
-    <p><strong>Reminder preview:</strong> {renderReminder(draft.template, { clinic: clinicName, date: 'January 15, 2027', time: '2:30 PM' })}</p>
+    <p><strong>Reminder preview:</strong> {renderReminder(draft.template, { clinic: clinicName, date: formatDate('2027-01-15'), time: formatTime('14:30') })}</p>
     <>
       {!rule.is_procedure && <p className="muted">Pre-op and fasting messages are only sent for procedure appointment types.</p>}
       {(['pre_op', 'fasting'] as const).map(kind => {
@@ -113,7 +113,7 @@ function RuleEditor({ rule, clinicName, onSaved }: { rule: ReminderRule; clinicN
             <textarea rows={3} maxLength={320} required value={draft[`${kind}_template`]}
               onChange={e => setDraft({ ...draft, [`${kind}_template`]: e.target.value })} /></label>
           <p><strong>Preview:</strong> {renderReminder(draft[`${kind}_template`], {
-            clinic: clinicName, date: 'January 15, 2027', time: '10:00 AM', patient: 'Juniper',
+            clinic: clinicName, date: formatDate('2027-01-15'), time: formatTime('10:00'), patient: 'Juniper',
             drop_off: '8:00 AM', pick_up: '3:00 PM', fasting_hours: 8, pre_op_instructions: 'Bring the medication list.',
           })}</p>
         </fieldset>;
@@ -132,7 +132,7 @@ interface Reminder {
   scheduled_at: string; sent_at: string | null; delivered_at: string | null; attempts: number; last_error: string | null;
 }
 
-export function ReminderHistory({ id, patient, timeZone, onClose }: { id: string; patient: string; timeZone: string; onClose: () => void }) {
+export function ReminderHistory({ id, patient, clinic, onClose }: { id: string; patient: string; clinic: DateTimePreferences; onClose: () => void }) {
   const [rows, setRows] = useState<Reminder[]>();
   const [error, setError] = useState('');
   useEffect(() => {
@@ -142,7 +142,6 @@ export function ReminderHistory({ id, patient, timeZone, onClose }: { id: string
     }).catch(e => { if (current) setError(errorText(e)); });
     return () => { current = false; };
   }, [id]);
-  const date = new Intl.DateTimeFormat('en-US', { timeZone, dateStyle: 'medium', timeStyle: 'short' });
   return <Dialog title={'Appointment messages · ' + patient} onClose={onClose}>
     <Alert error={error} />
     {!rows && !error && <p role="status">Loading message history…</p>}
@@ -155,7 +154,7 @@ export function ReminderHistory({ id, patient, timeZone, onClose }: { id: string
         <td><strong>{row.status[0].toUpperCase() + row.status.slice(1)}</strong>
           {row.attempts > 0 && <small>{row.attempts} {row.attempts === 1 ? 'attempt' : 'attempts'}</small>}
           {row.last_error && <small>{row.last_error}</small>}</td>
-        <td>{date.format(new Date(row.delivered_at ?? row.sent_at ?? row.scheduled_at))}</td>
+        <td>{formatDateTime(row.delivered_at ?? row.sent_at ?? row.scheduled_at, clinic)}</td>
       </tr>)}</tbody>
     </table></div>}
   </Dialog>;

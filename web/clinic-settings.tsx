@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { clinicSettingsApi, errorText, formatDay } from './api.js';
+import { clinicSettingsApi, errorText, formatDay, formatTime } from './api.js';
 import type { ClinicAppointmentType, ClinicAppointmentTypeInput, ClinicHour, ClinicResource, ClinicResourceInput, ClinicSettingsResponse } from './api.js';
 import { SpeciesSettings } from './species.js';
 import { Alert, formValues } from './ui.js';
@@ -103,7 +103,7 @@ function ClosureSettings({ initial }: { initial: ClinicSettingsResponse['closure
     {closures.length ? <div className="table-scroll"><table>
       <thead><tr><th>Date</th><th>Time</th><th>Reason</th><th>Actions</th></tr></thead>
       <tbody>{closures.map(row => <tr key={row.id}>
-        <td>{formatDay(row.closure_date)}</td><td>{row.all_day ? 'All day' : `${row.start_time}–${row.end_time}`}</td><td>{row.reason}</td>
+        <td>{formatDay(row.closure_date)}</td><td>{row.all_day ? 'All day' : `${formatTime(row.start_time ?? '')}–${formatTime(row.end_time ?? '')}`}</td><td>{row.reason}</td>
         <td><button type="button" className="btn compact" disabled={busy} aria-label={'Delete closure: ' + row.reason}
           onClick={() => void save(async () => {
             await clinicSettingsApi.deleteClosure(row.id);

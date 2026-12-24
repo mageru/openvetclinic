@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { can, complianceApi, errorText, type AuthUser, type ComplianceCheck, type ComplianceHold,
+import { can, complianceApi, errorText, formatDate, type AuthUser, type ComplianceCheck, type ComplianceHold,
   type ComplianceIncident, type ComplianceOverview, type ComplianceRequest, type RetentionPolicy } from './api.js';
 import { Alert, Dialog, Empty, Icon, formValues } from './ui.js';
 
@@ -11,7 +11,7 @@ const incidentStates = ['open', 'investigating', 'contained', 'resolved', 'close
 const severities = ['low', 'medium', 'high', 'critical'];
 const words = (value: string) => ({ ccpa: 'CCPA', gdpr: 'GDPR' }[value] ??
   value.replaceAll('_', ' ').replace(/^./, char => char.toUpperCase()));
-const day = (value: string) => new Date(value.length === 10 ? value + 'T00:00:00' : value).toLocaleDateString();
+const day = formatDate;
 const localTimestamp = (value: string | null) => {
   if (!value) return '';
   const date = new Date(value);

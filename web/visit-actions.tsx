@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { api, can, errorText, type Appointment, type AuthUser } from './api.js';
+import { api, can, errorText, formatDate, type Appointment, type AuthUser } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
 import { PrescriptionEditor } from './prescriptions.js';
 import { Alert, Dialog, Icon, formValues } from './ui.js';
@@ -122,7 +122,7 @@ function ActionEditor({ kind, data, appointment, endpoint, canBill, close, saved
           <label>Vaccine name<input value={vaccineName} onChange={event => setVaccineName(event.target.value)} required maxLength={160} /></label>
           {item?.track_stock ? <label>Stock lot<select name="stock_lot_id" key={item.id} required><option value="">Select a lot</option>
             {availableLots.map(lot => <option key={lot.id} value={lot.id}>{lot.lot_number} · {lot.on_hand} available
-              {lot.expires_on ? ' · expires ' + lot.expires_on : ''}</option>)}</select></label>
+              {lot.expires_on ? ' · expires ' + formatDate(lot.expires_on) : ''}</option>)}</select></label>
             : <label>Lot number<input name="lot_number" maxLength={80} /></label>}
           <label>Dose<input name="dose" maxLength={60} /></label>
           <label>Route<input name="route" maxLength={60} /></label>

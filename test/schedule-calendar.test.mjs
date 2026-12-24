@@ -44,7 +44,7 @@ test('week queries anchor to Monday and include Sunday across month and DST boun
 });
 
 test('closure labels distinguish weekly hours, holidays, and unconfigured days', () => {
-  assert.equal(clinicDay(settings, day).label, '09:00–16:00');
+  assert.equal(clinicDay(settings, day, { time_format: '24h' }).label, '09:00–16:00');
   assert.deepEqual(clinicDay(settings, day).closures.map(row => row.reason), ['Inspection']);
   assert.equal(clinicDay(settings, '2026-10-30').label, 'Holiday / closed');
   assert.equal(clinicDay(settings, '2026-10-31').label, 'Closed');

@@ -44,7 +44,9 @@ const PUBLIC_KEY = 'ovc:public';
 const PERMISSIONS_KEY = 'ovc:permissions';
 const ANY_PERMISSION_KEY = 'ovc:any-permission';
 const ENROLLMENT_KEY = 'ovc:enrollment';
+const PASSIVE_SESSION_KEY = 'ovc:passive-session';
 const AllowMfaEnrollment = () => SetMetadata(ENROLLMENT_KEY, true);
+export const PassiveSession = () => SetMetadata(PASSIVE_SESSION_KEY, true);
 
 export interface AuthUser {
   id: string;
@@ -172,7 +174,8 @@ export class AuthGuard implements CanActivate {
 
     const tokenHash = hashToken(token);
     const { user, expires_at } = await checkSession(tokenHash,
-      req.get('x-ovc-passive') !== '1' && !req.get('accept')?.includes('text/event-stream'),
+      !this.reflector.getAllAndOverride<boolean>(PASSIVE_SESSION_KEY, targets) &&
+        req.get('x-ovc-passive') !== '1' && !req.get('accept')?.includes('text/event-stream'),
       this.reflector.getAllAndOverride<boolean>(ENROLLMENT_KEY, targets));
     const expectedStaff = req.get('x-ovc-expected-staff');
     if (expectedStaff && expectedStaff !== user.id) throw new UnauthorizedException('The active staff account changed. Sign in again.');

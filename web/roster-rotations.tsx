@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, type CoverageRule, type RotationSlot, type StaffRotation } from './api.js';
+import { api, formatTime, type CoverageRule, type RotationSlot, type StaffRotation } from './api.js';
 import { RosterDialog, StaffSelect, useRosterResource, useRosterStaff, reviewNotice, WEEKDAYS } from './roster-tools.js';
 import { Alert, Empty } from './ui.js';
 
@@ -86,7 +86,7 @@ export function ShiftRotations({ today, canManage }: { today: string; canManage:
       {template.notes && <p>{template.notes}</p>}
       <details><summary>Rotation slots</summary><ul>
         {template.slots.map(slot => <li key={`${slot.week_index}-${slot.weekday}-${slot.start_time}`}>
-          Week {slot.week_index + 1} · {WEEKDAYS[slot.weekday]} · {slot.start_time}–{slot.end_time} · {slot.kind === 'shift' ? 'Shift' : 'On call'}
+          Week {slot.week_index + 1} · {WEEKDAYS[slot.weekday]} · {formatTime(slot.start_time)}–{formatTime(slot.end_time)} · {slot.kind === 'shift' ? 'Shift' : 'On call'}
           {slot.notes ? ` · ${slot.notes}` : ''}
         </li>)}
       </ul></details>

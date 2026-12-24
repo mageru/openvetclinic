@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { api, errorText, type AuthUser, type ClinicStaffOption, type OnCallAssignment, type OnCallRotaResponse, type OnCallRotation } from './api.js';
+import { api, errorText, formatTime, type AuthUser, type ClinicStaffOption, type OnCallAssignment, type OnCallRotaResponse, type OnCallRotation } from './api.js';
 import { Acknowledgement, rosterDate } from './personal-roster.js';
 import { RosterDialog, StaffSelect, reviewNotice, useRosterResource, useRosterStaff } from './roster-tools.js';
 import { Alert, Empty, formValues, RoleBadge } from './ui.js';
@@ -41,7 +41,7 @@ export function OnCallRota({ today, user, canManage }: { today: string; user: Au
       {Boolean(rota.data?.rotations.length) && <div className="roster-card-list">
         {rota.data?.rotations.map(rotation => <article className="roster-detail-card" key={rotation.id}>
           <div><h3>{rotation.name}{!rotation.active && ' (inactive)'}</h3>
-            <p className="muted">{rotation.tier === 'primary' ? 'Primary' : 'Backup'} · {rotation.start_time}–{rotation.end_time} · Changes every {rotation.rotation_days} day{rotation.rotation_days === 1 ? '' : 's'}</p></div>
+            <p className="muted">{rotation.tier === 'primary' ? 'Primary' : 'Backup'} · {formatTime(rotation.start_time)}–{formatTime(rotation.end_time)} · Changes every {rotation.rotation_days} day{rotation.rotation_days === 1 ? '' : 's'}</p></div>
           <p>Order: {rotation.staff_ids.map(id => staff.find(member => member.id === id)?.name ?? 'Unavailable staff').join(' → ')}</p>
           {rotation.notes && <p>{rotation.notes}</p>}
           {canManage && <div className="actions">
@@ -66,7 +66,7 @@ export function OnCallRota({ today, user, canManage }: { today: string; user: Au
       {rota.data?.start === range.start && rota.data.end === range.end && (rota.data.assignments.length === 0
         ? <Empty>No on-call duties scheduled in this date range.</Empty>
         : <div className="roster-card-list">{rota.data.assignments.map(duty => <article className="roster-detail-card" key={duty.id}>
-          <div><h3>{rosterDate(duty.shift_date)} · {duty.start_time}–{duty.end_time}</h3><p>{duty.staff_name} <RoleBadge role={duty.staff_role} /></p></div>
+          <div><h3>{rosterDate(duty.shift_date)} · {formatTime(duty.start_time)}–{formatTime(duty.end_time)}</h3><p>{duty.staff_name} <RoleBadge role={duty.staff_role} /></p></div>
           <span className="roster-kind shift-on_call">{duty.tier === 'primary' ? 'Primary' : 'Backup'}</span>
           {duty.escalation_notes && <p>{duty.escalation_notes}</p>}
           <div className="actions">
@@ -106,7 +106,7 @@ export function OnCallRota({ today, user, canManage }: { today: string; user: Au
       <label>Escalation notes<textarea name="escalation_notes" maxLength={300} /></label>
     </RosterDialog>}
     {modal?.kind === 'handoff' && <RosterDialog title="Hand off on-call duty" onClose={close} submitLabel="Confirm handoff"
-      hint={`${modal.duty.staff_name} · ${rosterDate(modal.duty.shift_date)} · ${modal.duty.start_time}–${modal.duty.end_time}`}
+      hint={`${modal.duty.staff_name} · ${rosterDate(modal.duty.shift_date)} · ${formatTime(modal.duty.start_time)}–${formatTime(modal.duty.end_time)}`}
       onSubmit={async values => {
         const result = await api<{ flagged_appointments: unknown[] }>(`on-call-rota/assignments/${modal.duty.id}/reassign`, 'PATCH', values);
         saved(`On-call duty handed off.${reviewNotice(result)}`);

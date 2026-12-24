@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { attachmentCategories, attachmentMaxBytes, attachmentMimeTypes } from '../shared/labs.js';
-import { api, can, errorText, formatDay, formatTime, type AuthUser, type Clinic } from './api.js';
+import { api, can, errorText, formatDateTime, type AuthUser, type Clinic } from './api.js';
 import { useConfirmPatient } from './patient-context.js';
 import { Alert, Dialog, Empty, formValues } from './ui.js';
 
@@ -127,7 +127,7 @@ export function ClinicalAttachments({ id, patient, appointmentId, clinic, user, 
     {!!rows?.length && <ul className="chart-items">{rows.map(row => <li key={row.id}>
       <strong>{row.title}</strong> <span className="note-state">{attachmentCategories[row.category]}</span>
       {row.uploaded_by_portal && <span className="badge">Client portal</span>}
-      <p>{row.file_name} · {Math.max(1, Math.ceil(row.size_bytes / 1024))} KB · {row.uploaded_by_name} · {formatDay(row.created_at, clinic.time_zone)} {formatTime(row.created_at, clinic)}</p>
+      <p>{row.file_name} · {Math.max(1, Math.ceil(row.size_bytes / 1024))} KB · {row.uploaded_by_name} · {formatDateTime(row.created_at, clinic)}</p>
       {row.notes && <p>{row.notes}</p>}
       <div className="chart-entry-actions">
         <button className="btn compact" onClick={() => open({ kind: 'preview', row })}>Preview</button>

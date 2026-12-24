@@ -66,6 +66,15 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     const other = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Peach', species: 'Cat' });
     const third = await call(`clients/${owner.id}/patients`, 201, 'POST', { name: 'Hazel', species: 'Dog' });
     const book = { patient_id: patient.id, provider_id, type_id: 'wellness', date: day, time: '11:00', reason: 'Follow-up' };
+    const preflight = (input, status = 200, session = cookie) => call('appointments/check-conflicts', status, 'POST', input, session);
+    const { reason, ...slot } = book;
+    const sessionActivity = async () => (await db.query('SELECT last_activity_at::text FROM identity.session ORDER BY token_hash')).rows;
+    const beforePreflight = await sessionActivity();
+    assert.deepEqual(await preflight(slot), { conflicts: [] });
+    assert.deepEqual(await sessionActivity(), beforePreflight);
+    assert.deepEqual(await call('appointments?patient_id=' + patient.id), []);
+    await preflight({ ...slot, time: 'invalid' }, 400);
+    await preflight(slot, 403, kennelCookie);
     const placeNearNow = async (appointmentId, firstOffset, lastOffset) => {
       const { rowCount } = await db.query(`UPDATE scheduling.appointment a
         SET starts_at=slot.start,ends_at=slot.start+interval '30 minutes'
@@ -123,6 +132,15 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     });
     const [later, following] = laterSeries.appointments;
     const opening = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: addDays(day, 1) });
+    const occupied = { ...slot, date: addDays(day, 1) };
+    const providerWarning = (await preflight(occupied)).conflicts[0];
+    assert.match(providerWarning.message, /already booked/);
+    assert.equal(providerWarning.overridable, false);
+    const patientWarning = (await preflight({ ...occupied, patient_id: other.id, provider_id: clinic.doctors[1].id })).conflicts[0];
+    assert.match(patientWarning.message, /pets already has an appointment/);
+    assert.equal(patientWarning.overridable, false);
+    assert.deepEqual(await preflight({ date: occupied.date, time: slot.time, exclude_appointment_id: opening.id }), { conflicts: [] });
+    assert.equal((await call('appointments/' + opening.id)).version, opening.version);
     assert.deepEqual((await call('appointments?patient_id=' + patient.id)).map(row => row.id), [procedure.id, later.id, following.id]);
     assert.deepEqual(await call('appointments?patient_id=' + randomUUID()), []);
     await call('appointments?patient_id=invalid', 400);
@@ -138,12 +156,22 @@ ${response.status >= 500 ? logs.slice(-4000) : ''}`);
     await call('appointments/' + equipmentOpening.id + '/status', 200, 'POST', {
       version: equipmentOpening.version, status: 'cancelled', reason: 'Opening with unavailable equipment',
     });
+    const equipmentWarning = (await preflight({ ...slot, date: equipmentDay, equipment_ids: [equipment.id] })).conflicts[0];
+    assert.equal(equipmentWarning.message, equipment.name + ' is already booked at that time.');
+    assert.equal(equipmentWarning.overridable, false);
     assert.equal((await call('waitlist'))[0].latest_offer, null);
     const blocked = await call('appointments', 201, 'POST', { ...book, patient_id: other.id, date: addDays(day, 3) });
     await call('staff-shifts', 201, 'POST', { staff_id: provider_id, shift_date: addDays(day, 3), start_time: '11:00', end_time: '11:30', kind: 'time_off' });
     await call('appointments/' + blocked.id + '/status', 200, 'POST', { version: blocked.version + 1, status: 'cancelled', reason: 'Provider on leave' });
     assert.equal((await call('waitlist'))[0].latest_offer, null);
     const shiftBooking = { ...book, patient_id: other.id, date: addDays(day, 3) };
+    const shiftWarning = (await preflight(shiftBooking, 200, receptionistCookie)).conflicts[0];
+    assert.equal(shiftWarning.overridable, true);
+    const closure = { ...slot, time: '02:00' };
+    const adminWarnings = (await preflight(closure)).conflicts;
+    const receptionWarnings = (await preflight(closure, 200, receptionistCookie)).conflicts;
+    assert.ok(adminWarnings.some(warning => /clinic/i.test(warning.message) && warning.overridable));
+    assert.ok(receptionWarnings.some(warning => /clinic/i.test(warning.message) && !warning.overridable));
     assert.match((await call('appointments', 409, 'POST', shiftBooking, receptionistCookie)).message, /override reason/);
     const overrideBooking = await call('appointments', 201, 'POST', {
       ...shiftBooking, override_reason: 'Reception override for this shift',
