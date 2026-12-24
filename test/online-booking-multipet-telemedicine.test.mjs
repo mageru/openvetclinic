@@ -200,6 +200,16 @@ test('staff, guest and portal booking with multiple pets and video visits', { ti
       const video = await book(args, 201, bookingCookie);
       assert.deepEqual(await preflight(200, bookingCookie, [additional.id]), { overlap: true });
       await preflight(400, bookingCookie, [outsidePet.id]);
+      const transferred = await pet(outsider.id, 'Recently transferred');
+      const previousVisit = await staff('appointments', 201, {
+        ...input, date: onlineDay, time: '16:30', patient_id: transferred.id,
+      });
+      assert.equal(previousVisit.client_id, outsider.id);
+      await db.query('UPDATE registry.patient SET client_id=$1 WHERE id=$2', [household.id, transferred.id]);
+      assert.deepEqual(await call('online-booking/check-pet-overlap', 200, {
+        method: 'POST', cookie: bookingCookie,
+        body: { ...args, time: '16:30', patient_ids: [transferred.id] },
+      }), { overlap: false });
       const summary = await call('portal/summary', 200, { cookie: portalCookie });
       const upcoming = summary.appointments.find(appointment => appointment.id === video.id);
       assert.equal(upcoming.video_link, video.video_link);

@@ -393,10 +393,9 @@ function videoLink(appointmentId: string, isTelemedicine: boolean, link?: string
 export async function hasPatientOverlap(db: PoolClient, ids: string[], start: Date, end: Date, appointmentId?: string, clientId?: string) {
   const { rowCount } = await db.query(`SELECT 1 FROM scheduling.appointment_patient ap
     JOIN scheduling.appointment a ON (a.tenant_id,a.location_id,a.id)=(ap.tenant_id,ap.location_id,ap.appointment_id)
-    JOIN registry.patient p ON (p.tenant_id,p.id)=(ap.tenant_id,ap.patient_id)
     WHERE ap.tenant_id=$1 AND ap.patient_id=ANY($2::uuid[]) AND a.id IS DISTINCT FROM $3::uuid
       AND a.status NOT IN ('cancelled','no_show') AND tstzrange(a.starts_at,a.ends_at) && tstzrange($4,$5)
-      AND ($6::uuid IS NULL OR p.client_id=$6)
+      AND ($6::uuid IS NULL OR a.client_id=$6)
     LIMIT 1`, [tenant, ids, appointmentId ?? null, start, end, clientId ?? null]);
   return Boolean(rowCount);
 }
