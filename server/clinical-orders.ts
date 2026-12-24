@@ -6,7 +6,7 @@ import {
   clinicalOrderTypes, estimateLines, inferClinicalOrderType, type ClinicalOrder, type ClinicalOrderType, type Price,
 } from '../shared/billing.js';
 import { CurrentUser, RequireAnyPermission, RequirePermission, type AuthUser } from './auth.js';
-import { appointment, currentEstimate, insertCharge, pricing } from './billing.js';
+import { appointment, charges, currentEstimate, insertCharge, pricing } from './billing.js';
 import { audit, scope, transaction } from './db.js';
 import { validateLineProvider } from './dental-anesthesia.js';
 import { lockStock } from './inventory.js';
@@ -95,11 +95,14 @@ async function capture(db: PoolClient, order: ClinicalOrder, actor: string, visi
       throw new ConflictException('Cancel this outdated estimate order and reorder from the current approved estimate.');
     }
     if (order.estimate_version !== null && order.estimate_bundle_id !== null) {
-      const { rows: [component] } = await db.query<{ id: string }>(`
-        SELECT id FROM billing.charge WHERE ${appointmentScope} AND excluded_at IS NULL
+      const { rows: [component] } = await db.query<{ id: string; quantity: number }>(`
+        SELECT id,quantity FROM billing.charge WHERE ${appointmentScope} AND excluded_at IS NULL
           AND estimate_version=$4 AND estimate_bundle_id=$5 AND item_id=$6`,
       [...scope, order.appointment_id, order.estimate_version, order.estimate_bundle_id, order.catalog_item_id]);
       if (component) {
+        if (component.quantity !== order.quantity) {
+          throw new ConflictException('Exclude the existing bundle charge with a different quantity before completing this order.');
+        }
         chargeId = component.id;
         const providerId = order.provider_id ?? visit.provider_id;
         const { rowCount } = await db.query(`UPDATE billing.charge SET provider_id=$5
@@ -198,10 +201,15 @@ export class ClinicalOrdersController {
       if (!approved || approved.version !== input.version) throw new ConflictException('Only the current approved estimate can be ordered.');
       const included = estimateLines(approved);
       const existing = await listClinicalOrders(db, appointmentId);
+      const activeCharges = await charges(db, appointmentId);
       for (const line of input.lines) {
         const estimate = included.find(row => row.item_id === line.item_id);
         if (!estimate) throw new BadRequestException('Order only approved estimate lines.');
         const parts = estimate.price.components;
+        if (parts?.length && activeCharges.some(row => row.estimate_version === input.version && row.estimate_bundle_id === line.item_id
+          && row.quantity !== line.quantity * (parts.find(part => part.item_id === row.item_id)?.quantity ?? 0))) {
+          throw new ConflictException('Exclude the remaining bundle charges before ordering a different quantity.');
+        }
         const missing = (parts?.length ? parts : [{ item_id: line.item_id, quantity: 1, price: estimate.price }])
           .filter(part => !existing.some(row => row.estimate_version === input.version && row.estimate_line_item_id === line.item_id
             && row.catalog_item_id === part.item_id && row.status !== 'cancelled'));
