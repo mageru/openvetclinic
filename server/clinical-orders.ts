@@ -84,12 +84,12 @@ async function getOrder(db: PoolClient, appointmentId: string, orderId: string, 
 
 async function capture(db: PoolClient, order: ClinicalOrder, actor: string, visit: Awaited<ReturnType<typeof writableVisit>>) {
   if (!order.catalog_item_id || order.charge_status === 'included') return;
-  if (order.estimate_version !== null && (await db.query(`
+  if ((await db.query(`
     SELECT 1 FROM billing.charge WHERE ${appointmentScope} AND excluded_at IS NULL AND item_id=$4
-      AND estimate_version IS NOT NULL AND estimate_bundle_id IS NOT DISTINCT FROM $5::uuid
-      AND ($5::uuid IS NULL OR estimate_version=$6)`,
-  [...scope, order.appointment_id, order.catalog_item_id, order.estimate_bundle_id, order.estimate_version])).rowCount) {
-    throw new ConflictException('This estimate item already has an active charge. Exclude it before capturing the clinical order charge.');
+      AND (estimate_bundle_id IS NOT DISTINCT FROM $5::uuid
+        OR (estimate_bundle_id IS NULL AND estimate_version IS NULL AND COALESCE(source_action,'') NOT LIKE 'order:%'))`,
+  [...scope, order.appointment_id, order.catalog_item_id, order.estimate_bundle_id])).rowCount) {
+    throw new ConflictException('This item already has an active charge. Review it before capturing another clinical order charge.');
   }
   await lockStock(db);
   const price = order.price_snapshot ?? await pricing(db, order.catalog_item_id, 'standard', visit.today);

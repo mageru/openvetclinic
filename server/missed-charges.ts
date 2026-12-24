@@ -100,7 +100,7 @@ export async function chargeReconciliation(db: PoolClient, appointmentId: string
     WITH visit_charges AS (
       SELECT c.id,c.item_id,c.quantity,c.price,c.estimate_version,c.estimate_bundle_id,c.provider_id,s.name AS provider_name,
         c.source_action,c.excluded_at,c.exclusion_reason,
-        count(*) FILTER (WHERE c.excluded_at IS NULL AND c.estimate_bundle_id IS NULL) OVER (PARTITION BY c.item_id) AS item_count,
+        count(*) FILTER (WHERE c.excluded_at IS NULL) OVER (PARTITION BY c.item_id) AS item_count,
         count(*) FILTER (WHERE c.excluded_at IS NULL) OVER (PARTITION BY c.source_action) AS source_count
       FROM billing.charge c LEFT JOIN identity.staff s
         ON (s.tenant_id,s.location_id,s.id)=(c.tenant_id,c.location_id,c.provider_id)
@@ -108,7 +108,7 @@ export async function chargeReconciliation(db: PoolClient, appointmentId: string
     )
     SELECT id,item_id,quantity,price,estimate_version,estimate_bundle_id,provider_id,provider_name,
       source_action,excluded_at,exclusion_reason,excluded_at IS NULL AS duplicate
-    FROM visit_charges WHERE excluded_at IS NOT NULL OR (estimate_bundle_id IS NULL AND item_count>1)
+    FROM visit_charges WHERE excluded_at IS NOT NULL OR item_count>1
       OR (source_action IS NOT NULL AND source_count>1)
     ORDER BY price->>'description',id`, [...scope, appointmentId]);
   const result: ChargeReconciliation = {
