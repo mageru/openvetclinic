@@ -104,7 +104,7 @@ For [vaccines and recalls](Vaccines-and-Recalls), clinical read access includes 
 | Prepare and witness client consent; save and email discharge instructions | `clinical.write` (the visit screen also requires `clinical.read`) | Admin, Veterinarian, Veterinary Technician |
 | Manage consent and discharge templates in **Clinical templates** | `clinical.templates.manage` | Admin |
 | View, assign, and complete staff tasks | `clinical.tasks` | Admin, Practice Manager, Veterinarian, Veterinary Technician, Receptionist / CSR |
-| Download a clinical record from the patient chart | `clinical.read` and `clinical.export` | Admin, Practice Manager, Veterinarian |
+| Download a clinical record; create, view, or revoke record shares from the patient chart | `clinical.read` and `clinical.export` | Admin, Practice Manager, Veterinarian |
 
 Witnessing a client's consent signature is not signing a SOAP note and does not require `clinical.sign`. Task access does not grant chart access: staff without `clinical.read` use the task-only visit screen. The **Overdue tasks** card requires task access and access to daily metrics (`appointments.read` or `reports.financial`). See [Clinical workflows](Clinical-Workflows).
 

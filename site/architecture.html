@@ -184,6 +184,7 @@
           </div>
           <div class="setup">
             <p>Self-hosting keeps your clinic’s records in a PostgreSQL database you control. In the demo, Docker Compose starts PostgreSQL and Mailpit; the app and optional worker run separately on Node.js.</p>
+            <p>The <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Admin-Deployment#deploy-a-persistent-demo-on-railway">Railway demo setup</a> uses Infrastructure as Code for PostgreSQL 17, the web app, and a nightly reset. Use it only with fictional data.</p>
             <p>For a clinic installation, configure PostgreSQL, apply migrations, and run the web service behind an HTTPS reverse proxy that preserves event streaming.</p>
             <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/wiki/Admin-Deployment">Read the deployment guide <span aria-hidden="true">↗</span></a><br>
             <a class="text-link" href="https://github.com/openvetclinic/openvetclinic/blob/main/documentation/architecture.md">See the broader architecture proposal <span aria-hidden="true">↗</span></a>

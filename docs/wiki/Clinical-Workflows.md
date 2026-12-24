@@ -41,6 +41,14 @@ Open **Clinical templates** from the sidebar without opening a visit. Staff with
 
 In **Patient chart**, select **Export record**, choose **PDF** or **Structured JSON**, and select **Download record**. Set **From date** and/or **Through date** to limit the export, including the dates selected, or leave both blank for all available history.
 
-The export includes patient details, visit summaries, signed SOAP notes and addenda, signed consent text, discharge instructions, vaccinations, issued prescriptions, structured lab orders and results, and chart entries other than communications. Consent and discharge entries use the clinic-local appointment date, while lab results use their clinic-local observation date. The export excludes SOAP and consent drafts, billing, staff tasks, communications, and attachment files, including separate consent PDFs. Check the patient and contents before sharing the downloaded file through an approved channel; the app does not send the export for you.
+The export includes patient details, visit summaries, signed SOAP notes and addenda, signed consent text, discharge instructions, vaccinations, issued prescriptions, structured lab orders and results, and chart entries other than communications. Consent and discharge entries use the clinic-local appointment date, while lab results use their clinic-local observation date. The export excludes SOAP and consent drafts, billing, staff tasks, communications, and attachment files, including separate consent PDFs. Check the patient and contents before sharing the downloaded file through an approved channel.
 
 ![Export clinical record dialog with From date, Through date, and Format fields](images/clinical-record-export.jpg)
+
+## Share a patient record
+
+With clinical read and export access, open **Patient chart → Export record → Share via email**. Set the same optional date filters, then enter a recipient email and optionally a name, recipient type, and note. **Use owner email** fills in the current owner's details when available. Select only the clinical attachments you want to share, choose an expiry of 1–30 days (default 7), and select **Share clinical record**.
+
+The link opens a saved summary PDF and only the selected files; it is not a portal invitation and does not require sign-in. Anyone with the link can use it until expiry or revocation, so verify the recipient and tell them not to forward it. If SMTP is not configured, use **Copy share link** and send it through an approved secure channel. If email delivery could not be confirmed, check with the recipient before sending it manually.
+
+**Recent shares** shows delivery status, expiry, and views of the share page. Use **Revoke** to block future access; this does not recall previously downloaded copies. Ownership transfers also revoke existing links. Creation and revocation are audited, and the delivery outcome appears in the patient's [communication log](Clients-and-Pets#communication-log).

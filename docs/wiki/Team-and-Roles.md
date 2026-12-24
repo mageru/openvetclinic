@@ -12,6 +12,12 @@ In the permissions matrix and staff grants, look under **Reporting** for financi
 
 In the clinical group, **Manage clinical templates**, **Assign and complete staff tasks**, and **Export clinical records for sharing** control separate capabilities. A staff member can have task access without permission to read visit notes; record export also requires clinical read access.
 
+## Staff MFA policy and reset
+
+The **MFA** column in **Staff directory** shows whether each account is enrolled and whether enrollment is required. With `staff.manage` and permission to manage the target account, use **Require MFA** to block workspace access until that staff member enrolls. **Make MFA optional** changes the policy without turning off an enrolled authenticator.
+
+If someone loses both their authenticator and recovery codes, verify their identity before choosing **Reset MFA**. It clears their authenticator, recovery codes, and pending sign-in challenges and signs them out of all sessions. The requirement stays in place; a staff member with required MFA must enroll again after signing in with their password. Both policy changes and resets are audited.
+
 ## Credentials and skills
 
 In **Team & roles → Staff directory**, select the credential count in a staff member's **Credentials & skills** column. With staff management access, choose **Add credential** to record a license, DEA registration, continuing education (CE), or certification. Enter a title and, as applicable, the credential number, issuing authority, issue and expiry dates, and notes. You can edit or remove records from the same dialog. Enter comma-separated **Skill tags** and choose **Save skills** to replace the list. Tags are normalized and duplicates are removed.

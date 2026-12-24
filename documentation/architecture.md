@@ -1055,6 +1055,14 @@ sequenceDiagram
     Staff->>API: Request date-filtered patient record (read and export access)
     API->>PG: Read exportable history and audit the request
     API-->>Staff: Download PDF or JSON
+    opt Direct record sharing
+        Staff->>API: Select recipient, dates, attachments and expiry
+        API->>PG: Save summary PDF snapshot, share and attachment links
+        API-->>Staff: Return expiring link and delivery status
+        Client->>API: Open share link and request downloads
+        API->>PG: Validate active share and retrieve allowed files
+        API-->>Client: Download summary PDF or selected attachment
+    end
 ```
 
 ## 6. Staff UX, offline behavior and access
@@ -1111,7 +1119,7 @@ Check-in is the only queued write and has an optimistic status indicator. The wo
 
 **Local performance verification (NF-2, UX-10).** The [benchmark](../docs/wiki/Development.md#performance-and-workflow-benchmarks) uses a disposable PostgreSQL database and a single local browser with caching disabled. It enforces p95 budgets below 300 ms for global search, 1,500 ms for cold workspace load, and 1,000 ms for a calendar grid with 15 doctors and 120 appointments. It also checks the three-click limit for ten staff workflows. It does not establish performance at 50 concurrent users or 99.9% uptime.
 
-**Access (R-ROLE-1, NF-4, UX-31).** Staff OIDC with enforced MFA, optional Google/Microsoft SSO, secure HTTP-only session cookies, inactivity timeout and server-side permission checks. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links or SMS codes with attempt limits; authorize against explicit client-to-record relationships. No account creation required for booking; household permissions do not follow from possession of a patient URL.
+**Access (R-ROLE-1, NF-4, UX-31).** The shipped staff sign-in uses local email and password accounts, authenticator-app TOTP with one-time recovery codes, per-account enrollment policy, HTTP-only session cookies (secure over HTTPS), inactivity timeout, and server-side permission checks. OIDC and optional Google/Microsoft SSO remain proposed. Apply explicit toggles to signing/addenda, refunds, controlled drug writes and financial reports. Portal sign-in uses short-lived, single-use magic links; guest booking also supports SMS verification. No account creation is required for booking, and household permissions do not follow from possession of a patient URL. Clinical record share links separately grant time-limited access only to a saved summary and selected attachments. See the [staff authentication flow](../docs/wiki/Architecture.md#staff-sign-in-and-mfa) and [record sharing API](../docs/wiki/API.md#direct-clinical-record-sharing).
 
 The shipped SOAP API checks `clinical.read` for reads, `clinical.write` for draft saves, both `clinical.write` and `clinical.sign` for signing and addenda, and `clinical.templates.manage` for template writes. The default Admin role can manage templates; Admins and veterinarians can sign, and technicians can draft.
 

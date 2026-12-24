@@ -26,7 +26,7 @@ With appointment read access, open **Client details** and find **Attendance & No
 - **Book**: Open the booking dialog with the pet already selected. See [Schedule](Schedule).
 - **Chart**: With clinical read access, review allergies and [Vaccines & Recalls](Vaccines-and-Recalls). Recording a tagged rabies vaccination can also update the patient's rabies tag. Use the dose calculator, view issued prescriptions and print their PDF labels; staff with signing permission can issue prescriptions. See [Prescriptions and controlled drugs](Prescriptions-and-Controlled-Drugs).
 
-In the patient chart, authorized staff can use **Export record** to download a PDF or structured JSON file for manual sharing. See [Clinical workflows](Clinical-Workflows#export-a-patient-record) for the date filters and what the file includes.
+In the patient chart, authorized staff can use **Export record** to download a PDF or structured JSON file, or [share a summary PDF and selected files](Clinical-Workflows#share-a-patient-record) with an expiring link. See [Export a patient record](Clinical-Workflows#export-a-patient-record) for the date filters and what the file includes.
 
 A nonempty microchip cannot be shared by two patient records, regardless of lifecycle status. If a chip is already in use or was cleared for review in an older database, verify the chip against the patient before making corrections.
 
@@ -81,11 +81,13 @@ Client merges move linked legal holds and privacy requests to the surviving clie
 - **Client merge:** moves patients, household members, bookings, and linked billing records to the retained client. It combines notes, alerts, tags, addresses, and additional contacts without changing the retained client's primary contact details or consent. If the combined profile exceeds a field limit, edit the records before retrying.
 - **Patient merge:** both records must belong to the same client and agree on deceased status. If both have a microchip, the numbers must match. The retained record can inherit a missing microchip, and gets the linked clinical and booking history, including one-step visit actions and clinical alert events. The merge relinks those events without changing their outcomes or override reasons. Resolve any conflicting active stays or booking overlaps before retrying.
 
-Both kinds of merge preserve communication history and intake records on the retained record. A client merge revokes outstanding intake links issued to the source client.
+Both kinds of merge preserve communication history and intake records on the retained record. A client merge revokes outstanding intake links issued to the source client and record-share links for patients moved from that client. A patient merge revokes links for both charts.
 
 Merges also preserve CSV source-ID links and wellness enrollment history; conflicting enrollments must be resolved first. A patient merge moves insurance policies to the retained chart and keeps existing invoice claims.
 
 ## Transfer ownership
+
+An ownership transfer revokes existing [clinical record links](Clinical-Workflows#share-a-patient-record) for that patient.
 
 On the pet row choose **More… → Transfer ownership**, select the new owner, and enter a reason. The patient keeps the same chart and is listed under the new owner as **Transferred**. Booked and confirmed medical appointments, upcoming reserved boarding stays, and future scheduled grooming bookings move to the new owner. Past visits, billing, boarding, and grooming history keep the original owner; any prior estimate approvals for moved appointments remain available as history but cannot be used for the new owner. Eligible appointment messages are queued for the new owner after the old jobs are suppressed. **More… → Ownership & bereavement** shows who transferred from and to, when, and why.
 

@@ -17,7 +17,7 @@ For the reporting dashboard and Reports screens, see the [reporting screenshots]
 - **Communications & Pre-visit Intake** — Log calls, texts, emails, and in-person conversations in the [patient chart](docs/wiki/Clients-and-Pets.md#communication-log) or visit. Send consent-checked [owner updates](docs/wiki/Status-Board.md#send-an-owner-update) from the Status Board or Inpatient Flowsheet. Share a private, expiring, single-use [intake form](docs/wiki/Schedule.md#pre-visit-intake-forms); responses appear in the chart and attach to the visit on check-in.
 - **Wellness Plans & Pet Insurance** — Enroll eligible patients in [wellness plans](docs/wiki/Clients-and-Pets.md#wellness-plans), track plan payments and refunds separately, and apply remaining service benefits at checkout. Record pet insurance policies and [track claims from the invoice](docs/wiki/Checkout.md#pet-insurance-claims), with a downloadable PDF for manual submission. A claim does not post a payment.
 - **Client & Pet CSV Import** — Map columns, preview duplicates and rejected rows without writing, and apply validated rows together. Safe reruns skip previously imported IDs; the import never updates existing records.
-- **Clinical Documents & Follow-up** — Witnessed in-clinic consent with immutable signed PDFs, emailed discharge instructions with optional expiring client links, assignable staff tasks with an overdue count on **Overview**, and date-filtered PDF or JSON record export for manual sharing.
+- **Clinical Documents & Follow-up** — Witnessed in-clinic consent with immutable signed PDFs, emailed discharge instructions with optional expiring client links, assignable staff tasks with an overdue count on **Overview**, and date-filtered PDF or JSON exports or [expiring, revocable links](docs/wiki/Clinical-Workflows.md#share-a-patient-record) to a summary PDF and selected attachments.
 - **Prescriptions & Dose Calculator** — Issue prescriptions from the patient chart and print PDF labels. Check weight-based doses against active chart allergies, selected species contraindications, and available reference ranges.
 - **Controlled Drug Log** — Register individual bottles and track exact running balances, independently witnessed dispensing, waste, and physical counts, plus discrepancy alerts and a per-bottle inspection CSV.
 - **Dental, Anesthesia & Charge Capture** — Chart adult canine and feline teeth with Modified Triadan numbering, record anesthesia drugs and timed vitals, attribute production to providers per charge line, and review missed charges before checkout.
@@ -116,9 +116,11 @@ Upcoming reserved stays move with an ownership transfer; historical stays keep t
 
 ![Boarding schedule and kennel occupancy calendar](docs/screenshots/boarding.png)
 
-### Staff Roster
+### Staff two-factor authentication
 
-Before enrolling staff in two-factor authentication on a deployed clinic, set `MFA_ENCRYPTION_KEY` to a private, stable random value (for example, generated with `openssl rand -hex 32`). Use the same key on each API instance and when restoring a database backup. If the key is lost or replaced, affected staff must use a recovery code or ask an admin to reset MFA and enroll again. The built-in key is for local development only.
+Staff can [set up authenticator-app MFA](docs/wiki/Account.md#two-factor-authentication) and save one-time recovery codes; staff managers can [require enrollment or reset MFA](docs/wiki/Team-and-Roles.md#staff-mfa-policy-and-reset). Before enrolling staff in a deployed clinic, set `MFA_ENCRYPTION_KEY` to a private, stable random value (for example, generated with `openssl rand -hex 32`). Use the same key on each API instance and when restoring a database backup. If the key is lost or replaced, affected staff must use a recovery code or ask a staff manager to reset MFA and enroll again. The built-in key is for local development only.
+
+### Staff Roster
 
 Plan shifts, breaks, time off, and on-call duties. Use **Weekly roster** to review daily coverage or **My roster** to check your own shifts and change notices on a phone.
 
@@ -297,7 +299,7 @@ Eligible inpatient treatments can add draft charges automatically. Invoiced cata
 | Document | Purpose |
 |---|---|
 | [GitHub Wiki](https://github.com/openvetclinic/openvetclinic/wiki) · [Source pages](docs/wiki/Home.md) | Current user and developer guides |
-| [Admin deployment and configuration](documentation/admin-deployment.md) | Packaging, deployment, PostgreSQL, email, and monitoring |
+| [Admin deployment and configuration](documentation/admin-deployment.md) | Packaging, deployment, PostgreSQL, email, and monitoring; [Railway demo IaC](documentation/admin-deployment.md#deploy-a-persistent-demo-on-railway) |
 | [Integrations guide](https://github.com/openvetclinic/openvetclinic/wiki/Integrations) | Set up API keys and webhook subscriptions; inspect and retry deliveries |
 | [Client and pet CSV import runbook](documentation/clinic-csv-import.md) | File mapping, dry run, cutover, and recovery |
 | [Product requirements](documentation/requirements.md) | Draft product requirements and release priorities |
