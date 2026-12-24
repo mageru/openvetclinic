@@ -108,6 +108,7 @@ export interface MissedCharge {
   issue: 'missing_mapping' | 'uncharged';
   catalog_item_id: string | null; provider_id: string | null;
   order_id?: string;
+  estimate_version?: number | null;
 }
 
 export interface ReconciliationCharge extends Charge {

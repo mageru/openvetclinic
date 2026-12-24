@@ -36,7 +36,7 @@ export async function missedCharges(db: PoolClient, appointmentId: string) {
       WHERE (c.tenant_id,c.location_id,c.appointment_id)=($1,$2,$3) AND c.excluded_at IS NULL
     ), uncharged_orders AS (
       SELECT o.id AS order_id,'order:' || o.id AS source_action,'clinical_order' AS kind,o.description,o.catalog_item_id,
-        o.provider_id,CASE WHEN o.catalog_item_id IS NULL THEN 'missing_mapping' ELSE 'uncharged' END AS issue
+        o.provider_id,o.estimate_version,CASE WHEN o.catalog_item_id IS NULL THEN 'missing_mapping' ELSE 'uncharged' END AS issue
       FROM clinical.clinical_order o
       WHERE (o.tenant_id,o.location_id,o.appointment_id)=($1,$2,$3) AND o.status='completed'
         AND NOT EXISTS (SELECT FROM billing.charge c

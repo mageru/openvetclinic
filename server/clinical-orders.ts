@@ -145,7 +145,7 @@ export class ClinicalOrdersController {
       [...pending_orders.map(row => ['pending_order', row.id, 'order:' + row.id, row.description, row.catalog_item_id, row.quantity,
         row.provider_id, row.estimate_version, row.status, null]),
       ...missed_charges.map(row => [row.kind, row.order_id ?? row.source_action, row.source_action, row.description, row.catalog_item_id, null,
-        row.provider_id, null, row.issue, null]),
+        row.provider_id, row.estimate_version, row.issue, null]),
       ...excluded_charges.map(row => toChargeRow('excluded_charge', row)),
       ...duplicate_charges.map(row => toChargeRow('duplicate_charge', row))]);
   }

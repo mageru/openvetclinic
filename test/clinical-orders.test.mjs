@@ -88,6 +88,7 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     const exam = catalog.find(row => row.code === 'EXAM');
     const procedure = catalog.find(row => row.code === 'DENTAL-CLEAN');
     const lab = catalog.find(row => row.code === 'LAB-CBC');
+    const correctedItem = catalog.find(row => row.code === 'IP-FLUIDS');
     const bundle = await post('catalog', { code: 'ORD-KIT', description: 'Order test kit', kind: 'bundle', category: 'Kits',
       unit: 'kit', components: [{ item_id: exam.id, quantity: 2 }, { item_id: procedure.id, quantity: 1 }] });
     const line = (item_id, optional = false) => ({ item_id, low_quantity: 1, high_quantity: 3, optional });
@@ -188,6 +189,7 @@ test('prospective clinical orders preserve approved prices and reconcile perform
       lab.fees.find(row => row.level === 'standard').unit_price_minor);
     assert.deepEqual((await reconcile()).missed_charges, []);
     assert.equal((await patch(orderPath + '/' + missing.id, { catalog_item_id: lab.id })).charge_id, mapped.charge_id);
+    await patch(orderPath + '/' + missing.id, { catalog_item_id: correctedItem.id }, 409);
     assert.equal((await charges()).filter(row => row.id === mapped.charge_id)[0].quantity, 2);
     const examCharges = (await charges()).filter(row => row.item_id === exam.id);
     assert.equal(examCharges.length, 2);
@@ -196,6 +198,8 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     await post(path + '/charges/' + mapped.charge_id + '/exclude', { reason: 'Incorrect mapping' });
     const summary = await reconcile();
     assert.deepEqual(summary.missed_charges.map(row => [row.order_id, row.issue]), [[missing.id, 'uncharged']]);
+    assert.equal(summary.missed_charges[0].estimate_version, null);
+    assert.equal(summary.missed_charges[0].catalog_item_id, lab.id);
     assert.deepEqual(summary.excluded_charges.map(row => row.id).sort(), [oneStep.id, mapped.charge_id].sort());
     assert.deepEqual(summary.duplicate_charges.map(row => row.id).sort(), examCharges.map(row => row.id).sort());
     const checkoutSummary = await request(path + '/checkout');
@@ -207,8 +211,12 @@ test('prospective clinical orders preserve approved prices and reconcile perform
     const exportReconciliation = await request(path + '/charge-reconciliation.csv');
     assert.match(exportReconciliation, /"clinical_order".*"uncharged"/);
     assert.match(exportReconciliation, /"excluded_charge".*"Incorrect mapping"/);
-    const recaptured = await patch(orderPath + '/' + missing.id, { catalog_item_id: lab.id });
+    const recaptured = await patch(orderPath + '/' + missing.id, { catalog_item_id: correctedItem.id });
     assert.notEqual(recaptured.charge_id, mapped.charge_id);
+    assert.equal(recaptured.catalog_item_id, correctedItem.id);
+    assert.equal(recaptured.charge_status, 'included');
+    assert.equal((await charges()).find(row => row.id === recaptured.charge_id).item_id, correctedItem.id);
+    assert.ok((await reconcile()).excluded_charges.some(row => row.id === mapped.charge_id && row.item_id === lab.id));
     assert.deepEqual((await reconcile()).missed_charges, []);
     const { rows: [audit] } = await db.query(`SELECT count(*)::int AS count FROM audit.event
       WHERE subject_id=$1 AND action='clinical_order.completed'`, [completed.id]);

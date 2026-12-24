@@ -694,11 +694,13 @@ function ProspectiveOrders({ appointment, clinic, orders, catalog, providers, ed
             </small>}</td>
           {editable && <td>
             {pending && <ClinicalOrderActions order={order} appointment={appointment} onChange={onChange} />}
-            {order.status !== 'cancelled' && !order.catalog_item_id && catalog.length > 0 &&
+            {catalog.length > 0 && ((pending && !order.catalog_item_id) ||
+              (order.status === 'completed' && order.estimate_version === null && order.charge_status !== 'included')) &&
               <form className="billing-inline" onSubmit={e => {
                 const data = formData(e); void save('PATCH', '/' + order.id, { catalog_item_id: data.get('catalog') });
               }}>
-                <select name="catalog" aria-label={'Map catalog item for ' + order.description} defaultValue="" required>
+                <select name="catalog" aria-label={'Map catalog item for ' + order.description}
+                  defaultValue={order.catalog_item_id ?? ''} required>
                   <Options items={catalog} level="standard" clinic={clinic} /></select>
                 <button className="btn compact" disabled={busy}>{pending ? 'Map catalog item' : 'Map & capture charge'}</button>
               </form>}
@@ -902,11 +904,12 @@ export function MissedChargeCheck({ appointment, clinic, user, reconciliation, o
         {editable && (catalog || row.catalog_item_id) && <form className="billing-inline" onSubmit={e => {
           const data = formData(e); void add(row, data.get('item') || row.catalog_item_id);
         }}>
-          {catalog && (!row.order_id || !row.catalog_item_id) && <select key={row.catalog_item_id ?? 'unlinked'} name="item" aria-label={'Catalog item for ' + row.description}
+          {catalog && (!row.order_id || row.estimate_version == null) && <select key={row.catalog_item_id ?? 'unlinked'} name="item" aria-label={'Catalog item for ' + row.description}
             defaultValue={catalog.some(item => item.id === row.catalog_item_id && catalogPrice(item, catalog, 'standard', clinic.today))
               ? row.catalog_item_id! : ''} required>
             <Options items={catalog} level="standard" clinic={clinic} /></select>}
-          <button className="btn compact" disabled={busy}>{row.issue === 'missing_mapping' ? 'Map & capture charge' : 'Add charge'}</button>
+          <button className="btn compact" disabled={busy}>{row.issue === 'missing_mapping'
+            || (row.order_id && row.estimate_version == null && catalog) ? 'Map & capture charge' : 'Add charge'}</button>
         </form>}
       </div>)}
       {!!rows.length && onAcknowledge && <label className="billing-check">
